@@ -337,21 +337,33 @@ class WorkflowRunStore:
             )
             return cursor.rowcount == 1
 
-    def is_execution_authorized(self, run_id: str, *, worker_id: str) -> bool:
-        """Revalidate a claimed task's lease and approval immediately before dispatch.
+    def is_execution_authorized(
+        self, run_id: str, *, worker_id: str,
+        lease_generation: int, lease_token: str,
+    ) -> bool:
+        """Revalidate this exact credential-bearing claim immediately before dispatch.
 
-        This check is deliberately read-only. It narrows the claim-to-provider
-        revocation window but cannot make a remote provider invocation atomic
-        with a concurrent logout/revocation.
+        Worker identity alone is not a claim credential: a delayed attempt from
+        the same worker process identity must not dispatch after a retry.
+        This read-only check narrows the revocation window but cannot make a
+        remote provider invocation atomic with concurrent logout/revocation.
         """
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
-            raise ValueError("worker_id must be non-empty bounded text.")
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
         now = _now()
         with self._connect() as db:
             row = db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone()
-            if row is None or row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+            if (
+                row is None or row["state"] != "running"
+                or row["lease_owner"] != worker_id.strip()
+                or row["lease_generation"] != lease_generation
+                or row["lease_token_hash"] is None
+                or not secrets.compare_digest(
+                    row["lease_token_hash"],
+                    hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
+                )
+            ):
                 return False
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                 return False
