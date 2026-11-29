@@ -12,6 +12,15 @@ _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
 _MAX_BODY = 10_000
 _PREFIX = "/v1/integrations/oauth/providers"
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
+
 
 class AuthenticatedOAuthAuthorizationAPI:
     """Expose only host-configured OAuth services; never accept provider URLs."""
@@ -177,7 +186,7 @@ class AuthenticatedOAuthAuthorizationAPI:
                 break
         if not chunks:
             return {}
-        value = json.loads(chunks.decode("utf-8"))
+        value = json.loads(chunks.decode("utf-8"), object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
