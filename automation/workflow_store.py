@@ -93,6 +93,13 @@ class WorkflowRun:
     approved_expires_at: str | None
 
 
+@dataclass(frozen=True)
+class WorkflowLeaseClaim:
+    """One-time plaintext lease credential returned only at successful claim."""
+    run: WorkflowRun
+    lease_token: str
+
+
 class WorkflowRunStore:
     """SQLite lifecycle journal with idempotent creation and compare-and-swap updates."""
 
@@ -122,7 +129,7 @@ class WorkflowRunStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     lease_owner TEXT,
                     lease_expires_at TEXT,
-                    lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
+                    lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),\n                    lease_token_hash TEXT,
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
@@ -405,6 +412,121 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(claimed)
 
+
+    def claim_next_with_credential(
+        self, *, worker_id: str, lease_seconds: int = 60,
+    ) -> WorkflowLeaseClaim | None:
+        """Atomically claim work and return a fresh one-time bearer credential."""
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        token = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND NOT EXISTS (SELECT 1 FROM revoked_approval_sessions r "
+                "WHERE r.session_hash=workflow_runs.approved_session_hash) "
+                "ORDER BY created_at, run_id LIMIT 100"
+            ).fetchall()
+            row = next((
+                candidate for candidate in rows
+                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                or (
+                    candidate["approved_by"] and candidate["approved_at"]
+                    and candidate["approved_session_hash"] and candidate["approved_expires_at"]
+                    and candidate["approved_expires_at"] >= now
+                    and candidate["approval_digest"] == candidate["request_digest"]
+                )
+            ), None)
+            if row is None:
+                return None
+            changed = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?, lease_generation=lease_generation+1,
+                    lease_token_hash=?
+                WHERE run_id=? AND version=? AND state='queued'
+            """, (now, worker_id.strip(), expires, digest, row["run_id"], row["version"]))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return WorkflowLeaseClaim(self._row(claimed), token)
+
+    @staticmethod
+    def _validate_lease_credential(worker_id: str, lease_generation: int, lease_token: str) -> None:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_generation) is not int or lease_generation < 1:
+            raise ValueError("lease_generation must be a positive integer.")
+        if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 128 or not lease_token.isascii():
+            raise ValueError("lease_token must be bounded ASCII credential text.")
+
+    def verify_lease_credential(
+        self, run_id: str, *, worker_id: str, lease_generation: int, lease_token: str,
+    ) -> bool:
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
+        now = _now()
+        digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT state, lease_owner, lease_generation, lease_expires_at, lease_token_hash "
+                "FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            return bool(
+                row and row["state"] == "running" and row["lease_owner"] == worker_id
+                and row["lease_generation"] == lease_generation
+                and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                and row["lease_token_hash"]
+                and secrets.compare_digest(row["lease_token_hash"], digest)
+            )
+
+    def renew_lease_with_credential(
+        self, run_id: str, *, worker_id: str, lease_generation: int, lease_token: str,
+        expected_version: int, lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError("workflow run not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("workflow run version changed; reload before renewing.")
+            if not (
+                row["state"] == "running" and row["lease_owner"] == worker_id
+                and row["lease_generation"] == lease_generation
+                and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                and row["lease_token_hash"]
+                and secrets.compare_digest(row["lease_token_hash"], digest)
+            ):
+                raise WorkflowTransitionError("lease credential is stale, invalid, or no longer active.")
+            changed = db.execute("""
+                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                WHERE run_id=? AND version=? AND state='running' AND lease_owner=?
+                    AND lease_generation=? AND lease_token_hash=? AND lease_expires_at>=?
+            """, (expires, now, run_id, expected_version, worker_id, lease_generation, digest, now))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("workflow lease changed concurrently or expired.")
+            return self._row(db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone())
+
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
         lease_seconds: int = 60,
@@ -562,7 +684,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, attempts=?, lease_owner=?,
                     lease_expires_at=?,
-                    lease_generation=lease_generation + CASE WHEN ?='running' THEN 1 ELSE 0 END
+                    lease_generation=lease_generation + CASE WHEN ?='running' THEN 1 ELSE 0 END, lease_token_hash=NULL
                 WHERE run_id=? AND version=?
             """, (
                 to_state, result_json, error_code, now, attempts, lease_owner,
