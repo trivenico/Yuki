@@ -278,34 +278,37 @@ class YukiConversationAPI:
                 if already_active:
                     self._generation_slot.release()
                     return await self._respond(send, 409, {"error": "generation_already_active"})
-                worker = asyncio.create_task(asyncio.to_thread(
-                    self.conversations.reply,
-                    owner_id=user.user_id,
-                    conversation_id=match.group(1),
-                    user_text=payload["content"],
-                    request_id=payload["request_id"],
-                    expected_version=payload["expected_version"],
-                    tools=tools,
-                    cancellation_requested=cancellation.is_set,
-                ))
-
-                async def watch_disconnect():
-                    while True:
-                        incoming = await receive()
-                        if incoming.get("type") == "http.disconnect":
-                            cancellation.set()
-                            return
-
-                disconnect_watcher = asyncio.create_task(watch_disconnect())
+                worker = None
+                disconnect_watcher = None
                 try:
+                    # Task creation is inside the cleanup scope: even a scheduling
+                    # failure must retire the active reservation and admission slot.
+                    worker = asyncio.create_task(asyncio.to_thread(
+                        self.conversations.reply,
+                        owner_id=user.user_id,
+                        conversation_id=match.group(1),
+                        user_text=payload["content"],
+                        request_id=payload["request_id"],
+                        expected_version=payload["expected_version"],
+                        tools=tools,
+                        cancellation_requested=cancellation.is_set,
+                    ))
+
+                    async def watch_disconnect():
+                        while True:
+                            incoming = await receive()
+                            if incoming.get("type") == "http.disconnect":
+                                cancellation.set()
+                                return
+
+                    disconnect_watcher = asyncio.create_task(watch_disconnect())
                     done, _ = await asyncio.wait(
                         {worker, disconnect_watcher},
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if disconnect_watcher in done and not worker.done():
                         cancellation.set()
-                        # The synchronous worker must finish before releasing
-                        # generation admission; cancelling its await cannot stop it.
+                        # The synchronous worker must finish before releasing generation admission.
                         try:
                             await asyncio.shield(worker)
                         except Exception:
@@ -315,21 +318,32 @@ class YukiConversationAPI:
                     return await self._respond(send, 200, result)
                 except asyncio.CancelledError:
                     cancellation.set()
-                    try:
-                        await asyncio.shield(worker)
-                    except Exception:
-                        pass
+                    if worker is not None:
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
+                    raise
+                except BaseException:
+                    # If watcher creation or setup fails after the worker starts,
+                    # signal cancellation and retain the slot until its thread exits.
+                    cancellation.set()
+                    if worker is not None and not worker.done():
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
                     raise
                 finally:
-                    disconnect_watcher.cancel()
-                    try:
-                        await disconnect_watcher
-                    except asyncio.CancelledError:
-                        pass
-                    except Exception:
-                        # A transport receive failure is also a disconnect
-                        # boundary; it must not bypass registry/slot cleanup.
-                        pass
+                    if disconnect_watcher is not None:
+                        disconnect_watcher.cancel()
+                        try:
+                            await disconnect_watcher
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception:
+                            # Receive failures are also a disconnect boundary.
+                            pass
                     with self._active_lock:
                         if self._active_generations.get(active_key) is cancellation:
                             self._active_generations.pop(active_key, None)
