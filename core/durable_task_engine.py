@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 MAX_JSON_BYTES = 1_000_000
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
@@ -38,7 +40,7 @@ class DurableTaskEngine:
                 self.db_path, timeout=10, isolation_level=None, uri=True
             )
         else:
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            self.db_path = prepare_private_sqlite_path(self.db_path)
         with closing(self._connect()) as c:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS goals(
