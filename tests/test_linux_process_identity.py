@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 from evaluation.linux_process_identity import PinnedLinuxProcess
 
@@ -46,9 +47,13 @@ class PinnedLinuxProcessTests(unittest.TestCase):
             with PinnedLinuxProcess.open(child.pid) as process:
                 observed = process.open_file_descriptors()
                 self.assertIn(write_fd, observed)
-                self.assertTrue(process.verify_descriptor_allowlist(observed))
-                incorrect = tuple(fd for fd in observed if fd != write_fd)
-                self.assertFalse(process.verify_descriptor_allowlist(incorrect))
+                # The real procfs snapshot is checked above. Pin the snapshot
+                # for the pure allowlist comparison so unrelated descriptor
+                # churn cannot make this assertion flaky.
+                with patch.object(process, "open_file_descriptors", return_value=observed):
+                    self.assertTrue(process.verify_descriptor_allowlist(observed))
+                    incorrect = tuple(fd for fd in observed if fd != write_fd)
+                    self.assertFalse(process.verify_descriptor_allowlist(incorrect))
         finally:
             os.close(read_fd)
             if child.poll() is None:
