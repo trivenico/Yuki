@@ -20,6 +20,11 @@ class MCPRemoteError(MCPError):
     """The remote server returned an explicit JSON-RPC error response."""
 
 
+class MCPPreDispatchError(MCPError):
+    """A request was rejected locally before transport dispatch began."""
+    pass
+
+
 class MCPHTTPClient:
     MAX_RESPONSE_BYTES = 1_000_000
     PROTOCOL_VERSION = "2025-03-26"
