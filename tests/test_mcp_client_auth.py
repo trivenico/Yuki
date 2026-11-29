@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from core.mcp_client import MCPError, MCPHTTPClient
@@ -70,6 +71,43 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
                 client._rpc("tools/list", {})
             self.assertNotIn("secret-token-value", str(raised.exception))
             self.assertEqual(client._test_transport.requests, [])
+
+
+    def test_transport_failure_under_lease_is_not_misclassified_as_predispatch(self):
+        events = []
+        @contextmanager
+        def lease():
+            events.append("acquired")
+            try:
+                yield
+            finally:
+                events.append("released")
+
+        def provider():
+            import time
+            return ("opaque-token", time.monotonic() + 30, "owner:provider:account", lease)
+
+        client = self._client(provider)
+        client._http.post_json = lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("transport failed after dispatch")
+        )
+        with self.assertRaisesRegex(RuntimeError, "transport failed after dispatch"):
+            client._rpc("tools/call", {"name": "write"})
+        self.assertEqual(events, ["acquired", "released"])
+
+    def test_lease_acquisition_failure_blocks_before_transport(self):
+        @contextmanager
+        def lease():
+            raise RuntimeError("lease unavailable")
+            yield
+
+        import time
+        client = self._client(lambda: (
+            "opaque-token", time.monotonic() + 30, "owner:provider:account", lease
+        ))
+        with self.assertRaisesRegex(MCPError, "lease could not be acquired"):
+            client._rpc("tools/list", {})
+        self.assertEqual(client._test_transport.requests, [])
 
     def test_provider_must_be_callable(self):
         with patch.object(MCPHTTPClient, "_validate_endpoint",
