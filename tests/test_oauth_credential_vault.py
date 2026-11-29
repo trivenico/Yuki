@@ -116,6 +116,14 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-a")), 1)
         self.assertEqual(len(self.vault.list_accounts(owner_id="owner-b")), 1)
 
+    def test_explicit_empty_credential_generation_is_rejected(self):
+        with self.assertRaisesRegex(OAuthCredentialError, "invalid_credential_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="access.token", refresh_token=None, expires_at=2000,
+                scopes=[], credential_generation="",
+            )
+
     def test_duplicate_store_rejected(self):
         self.store()
         with self.assertRaisesRegex(OAuthCredentialError, "credential_already_exists"):
