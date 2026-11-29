@@ -37,6 +37,7 @@ class DockerGateContainerClient:
         docker_binary: str,
         docker_host: str,
         runner: Callable[..., object] | None = None,
+        popen: Callable[..., object] | None = None,
         operation_timeout_seconds: float = 15.0,
     ) -> None:
         if type(docker_binary) is not str or not docker_binary.startswith("/"):
@@ -48,6 +49,7 @@ class DockerGateContainerClient:
         self.docker_binary = docker_binary
         self.docker_host = docker_host
         self.runner = runner or subprocess.run
+        self.popen = popen or subprocess.Popen
         self.operation_timeout_seconds = float(operation_timeout_seconds)
 
     def _run(self, argv: Sequence[str], *, timeout: float | None = None) -> object:
@@ -76,7 +78,13 @@ class DockerGateContainerClient:
             raise ExecutionGateDockerLifecycleError("container name is invalid")
         if type(argv) not in (tuple, list) or len(argv) < 4:
             raise ExecutionGateDockerLifecycleError("gate container create argv is invalid")
-        if argv[0] != self.docker_binary or argv[1] != "create" or container_name not in argv:
+        if argv[0] != self.docker_binary or argv[1] != "create":
+            raise ExecutionGateDockerLifecycleError("gate container create argv does not invoke Docker create")
+        try:
+            name_index = argv.index("--name")
+        except ValueError as exc:
+            raise ExecutionGateDockerLifecycleError("gate container create argv omits an explicit name") from exc
+        if name_index + 1 >= len(argv) or argv[name_index + 1] != container_name:
             raise ExecutionGateDockerLifecycleError("gate container create argv does not bind the requested identity")
         result = self._run(argv)
         if result.returncode != 0:
@@ -100,15 +108,16 @@ class DockerGateContainerClient:
     def remove(self, *, container_name: str) -> bool:
         if type(container_name) is not str or not re.fullmatch(r"yuki-[0-9a-f]{32}", container_name):
             raise ExecutionGateDockerLifecycleError("container name is invalid")
-        result = self._run([self.docker_binary, "rm", "--force", container_name])
+        result = self._run([self.docker_binary, "rm", "-f", container_name])
         if result.returncode == 0:
             return True
-        # Idempotent cleanup is accepted only when the daemon confirms the
-        # exact name is already absent; daemon errors otherwise fail closed.
+        # A failed rm is not proof of absence: it may mean daemon outage,
+        # permission failure, or an unresolved container. Never report cleanup
+        # success unless Docker explicitly confirms removal.
         inspect = self._run([self.docker_binary, "inspect", container_name])
         if inspect.returncode != 0:
-            return True
-        raise ExecutionGateDockerLifecycleError("Docker could not remove the gate container")
+            raise ExecutionGateDockerLifecycleError("Docker could not verify gate container removal")
+        raise ExecutionGateDockerLifecycleError("Docker reports the gate container still exists")
 
     def follow_logs(
         self, *, container_id: str, output_limit_bytes: int,
@@ -122,7 +131,7 @@ class DockerGateContainerClient:
             raise TypeError("should_stop must be callable")
         argv = [self.docker_binary, "logs", container_id]
         try:
-            process = subprocess.Popen(
+            process = self.popen(
                 argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env={"DOCKER_HOST": self.docker_host, "PATH": "/usr/bin:/bin"},
             )
