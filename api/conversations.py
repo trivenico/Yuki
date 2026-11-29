@@ -25,6 +25,16 @@ _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
 
 
+def _unique_json_object(pairs):
+    """Reject duplicate keys at every object depth instead of silently taking the last."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 class YukiConversationAPI:
     """Small ASGI 3 application for login, logout and persistent chat."""
 
@@ -384,7 +394,10 @@ class YukiConversationAPI:
             if not event.get("more_body", False):
                 break
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
+            value = json.loads(
+                chunks.decode("utf-8") or "{}",
+                object_pairs_hook=_unique_json_object,
+            )
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):
