@@ -376,6 +376,24 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(failed.state, "failed")
 
 
+    def test_running_task_cannot_be_cancelled_without_worker_stop_protocol(self):
+        task = self.create("running-cancel-fenced")
+        claim = self.runtime.claim_next(actor_id="alice", worker_id="worker-a")
+        self.assertEqual(claim.task.task_id, task.task_id)
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.cancel(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.task.version,
+            )
+        current = self.store.get(task.task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "worker-a")
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-a",
+            lease_generation=claim.task.lease_generation,
+            lease_token=claim.lease_token,
+        ))
+
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()
         cancelled = self.runtime.cancel(actor_id="alice", task_id=task.task_id,
