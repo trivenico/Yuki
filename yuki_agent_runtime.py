@@ -363,11 +363,6 @@ class TaskStore:
                 return self._decode(
                     db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
                 )
-            if row["deadline_at"] and row["deadline_at"] <= now:
-                db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
-                           (now, "task deadline expired", task_id))
-                self._event(db, task_id, "deadline_expired")
-                return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
             db.execute("UPDATE agent_tasks SET lease_expires_at=?,updated_at=? WHERE id=?", (lease, now, task_id))
             self._event(db, task_id, "heartbeat", {"worker_id": worker_id.strip()})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
