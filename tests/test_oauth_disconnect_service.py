@@ -12,7 +12,13 @@ class Vault:
         self.deleted = False
     def get(self, **kwargs):
         return self.credential
-    def disconnect(self, **kwargs):
+    def begin_disconnect(self, **kwargs):
+        self.begin_disconnect_kwargs = kwargs
+        if getattr(self.credential, "refresh_state", "ready") == "in_progress":
+            return False
+        self.credential.refresh_state = "uncertain"
+        return True
+    def finish_disconnect(self, **kwargs):
         self.disconnect_kwargs = kwargs
         if self.disconnect_error:
             raise self.disconnect_error
@@ -35,8 +41,47 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
     def credential(self):
         return SimpleNamespace(
             access_token="secret-access-token",
-            refresh_token="secret-refresh-token", version=7, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            refresh_token="secret-refresh-token", version=7, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", refresh_state="ready",
         )
+
+    def test_refresh_in_progress_prevents_disconnect_revocation(self):
+        credential = self.credential()
+        credential.refresh_state = "in_progress"
+        vault, transport = Vault(credential), Transport()
+        service = OAuthDisconnectService(
+            credential_vault=vault, transport=transport,
+            provider_id="provider", client_id="client",
+            revocation_endpoint="https://auth.example.com/revoke",
+        )
+        result = service.disconnect(
+            owner_id="owner", account_id="account",
+            expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        self.assertFalse(result["disconnected"])
+        self.assertFalse(result["revocation_attempted"])
+        self.assertEqual(transport.calls, [])
+        self.assertFalse(vault.deleted)
+
+    def test_disconnect_fences_refresh_before_remote_revocation(self):
+        credential = self.credential()
+        vault, transport = Vault(credential), Transport()
+        original_request = transport.request_form_status
+        def request(endpoint, *, fields):
+            self.assertEqual(credential.refresh_state, "uncertain")
+            return original_request(endpoint, fields=fields)
+        transport.request_form_status = request
+        service = OAuthDisconnectService(
+            credential_vault=vault, transport=transport,
+            provider_id="provider", client_id="client",
+            revocation_endpoint="https://auth.example.com/revoke",
+        )
+        result = service.disconnect(
+            owner_id="owner", account_id="account",
+            expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        self.assertTrue(result["disconnected"])
+        self.assertEqual(credential.refresh_state, "uncertain")
+        self.assertTrue(vault.deleted)
 
     def test_revokes_refresh_token_then_deletes_local_credentials(self):
         vault, transport = Vault(self.credential()), Transport()
