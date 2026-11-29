@@ -28,7 +28,7 @@ class FakeRegistry(SQLiteOAuthConnectionRegistry):
         return SimpleNamespace(
             provider_id=kwargs["provider_id"], account_id=kwargs["account_id"],
             scopes=tuple(kwargs["scopes"]), connected_at=123,
-            credential_generation=kwargs.get("credential_version"),
+            credential_generation=kwargs.get("credential_generation"),
         )
 
 
