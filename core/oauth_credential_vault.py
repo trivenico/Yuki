@@ -99,19 +99,29 @@ class SQLiteOAuthCredentialVault:
                 refresh_state TEXT NOT NULL DEFAULT 'ready' CHECK(refresh_state IN ('ready','in_progress','uncertain')),
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
-            columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
-            if "credential_generation" not in columns:
-                db.execute("ALTER TABLE oauth_credentials ADD COLUMN credential_generation TEXT")
-            if "refresh_state" not in columns:
-                db.execute("ALTER TABLE oauth_credentials ADD COLUMN refresh_state TEXT NOT NULL DEFAULT 'ready'")
-            legacy = db.execute(
-                "SELECT owner_id, provider_id, account_id FROM oauth_credentials WHERE credential_generation IS NULL"
-            ).fetchall()
-            for owner, provider, account in legacy:
-                db.execute(
-                    "UPDATE oauth_credentials SET credential_generation=? WHERE owner_id=? AND provider_id=? AND account_id=?",
-                    (secrets.token_hex(32), owner, provider, account),
-                )
+            # Serialize schema inspection and ALTER TABLE operations. Multiple
+            # application workers may initialize the vault simultaneously.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
+                if "credential_generation" not in columns:
+                    db.execute("ALTER TABLE oauth_credentials ADD COLUMN credential_generation TEXT")
+                if "refresh_state" not in columns:
+                    db.execute("ALTER TABLE oauth_credentials ADD COLUMN refresh_state TEXT NOT NULL DEFAULT 'ready' CHECK(refresh_state IN ('ready','in_progress','uncertain'))")
+                legacy = db.execute(
+                    "SELECT owner_id, provider_id, account_id FROM oauth_credentials WHERE credential_generation IS NULL"
+                ).fetchall()
+                for owner, provider, account in legacy:
+                    db.execute(
+                        "UPDATE oauth_credentials SET credential_generation=? WHERE owner_id=? AND provider_id=? AND account_id=?",
+                        (secrets.token_hex(32), owner, provider, account),
+                    )
+                db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
 
     @contextmanager
