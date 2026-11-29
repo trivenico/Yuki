@@ -324,6 +324,32 @@ class ConversationStoreTests(unittest.TestCase):
             self.assertTrue(accepted["created"])
             self.assertEqual(accepted["message"]["content"], "Current response")
 
+    def test_committed_assistant_append_replays_after_lease_release(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="worker-retry", ttl_seconds=30,
+        )
+        first = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="assistant", content="Persisted response",
+            idempotency_key="assistant:ambiguous-commit", expected_version=0,
+            lease_token="worker-retry",
+        )
+        self.assertTrue(first["created"])
+        self.assertTrue(self.store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="worker-retry",
+        ))
+        replay = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="assistant", content="Persisted response",
+            idempotency_key="assistant:ambiguous-commit", expected_version=0,
+            lease_token="worker-retry",
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(replay["message"]["message_id"], first["message"]["message_id"])
+
     def test_expired_lease_cannot_persist_assistant_even_before_reclaim(self):
         from unittest.mock import patch
 
