@@ -124,6 +124,9 @@ class NativeRunnerCtypesTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux loader security check")
     def test_trusted_loader_uses_pinned_procfs_descriptor(self):
+        # These tests must exercise the real loader, not the setUp() mock.
+        self.loader.stop()
+        self.addCleanup(self.loader.start)
         with tempfile.TemporaryDirectory() as directory:
             library_path = os.path.join(directory, "libyuki.so")
             with open(library_path, "wb") as stream:
@@ -141,6 +144,9 @@ class NativeRunnerCtypesTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux loader security check")
     def test_trusted_loader_rejects_writable_library(self):
+        # These tests must exercise the real loader, not the setUp() mock.
+        self.loader.stop()
+        self.addCleanup(self.loader.start)
         with tempfile.TemporaryDirectory() as directory:
             library_path = os.path.join(directory, "libyuki.so")
             with open(library_path, "wb") as stream:
@@ -153,6 +159,9 @@ class NativeRunnerCtypesTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux loader security check")
     def test_trusted_loader_rejects_symlink(self):
+        # These tests must exercise the real loader, not the setUp() mock.
+        self.loader.stop()
+        self.addCleanup(self.loader.start)
         with tempfile.TemporaryDirectory() as directory:
             target = os.path.join(directory, "target.so")
             link = os.path.join(directory, "link.so")
