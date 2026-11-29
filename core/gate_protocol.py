@@ -30,8 +30,13 @@ def _validate_json_value(value: Any, *, depth: int = 0) -> None:
     if depth > MAX_JSON_DEPTH:
         raise GateProtocolError("JSON nesting exceeds protocol limit")
     if value is None or type(value) in (bool, int, str):
-        if type(value) is str and ("\x00" in value or len(value.encode("utf-8")) > MAX_FRAME_BYTES):
-            raise GateProtocolError("JSON string exceeds protocol limits")
+        if type(value) is str:
+            try:
+                encoded = value.encode("utf-8", errors="strict")
+            except UnicodeError as exc:
+                raise GateProtocolError("JSON string is not valid Unicode") from exc
+            if "\x00" in value or len(encoded) > MAX_FRAME_BYTES:
+                raise GateProtocolError("JSON string exceeds protocol limits")
         if type(value) is int and not -(2**63) <= value < 2**63:
             raise GateProtocolError("JSON integer exceeds protocol limits")
         return
