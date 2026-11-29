@@ -45,7 +45,8 @@ class PinnedLinuxProcessTests(unittest.TestCase):
                 observed = process.open_file_descriptors()
                 self.assertIn(write_fd, observed)
                 self.assertTrue(process.verify_descriptor_allowlist(observed))
-                self.assertFalse(process.verify_descriptor_allowlist(expected + (65535,)))
+                incorrect = tuple(fd for fd in observed if fd != write_fd)
+                self.assertFalse(process.verify_descriptor_allowlist(incorrect))
         finally:
             os.close(read_fd)
             if child.poll() is None:
