@@ -318,15 +318,10 @@ class ConversationService:
                 status = "failed"
                 answer = "I couldn't complete that request because the AI service or a guarded operation failed."
 
-            assistant_result = self.store.append_message(
+            assistant_result = self.store.append_assistant_and_finish_generation(
                 owner_id=owner_id, conversation_id=conversation_id,
-                role="assistant", content=answer,
-                idempotency_key=f"assistant:{request_id}",
+                request_id=request_id, content=answer,
                 expected_version=user_result["version"], lease_token=lease_token,
-            )
-            self.store.finish_generation(
-                owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id,
                 status=status if status in {"completed", "failed", "cancelled"} else "failed",
             )
             return {
