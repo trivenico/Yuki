@@ -81,15 +81,18 @@ class MCPHTTPClient:
 
     def _authorization_header(self):
         if self._access_token_provider is None:
-            return None, None, None
+            return None, None, None, None
         try:
             credential = self._access_token_provider()
         except Exception:
             raise MCPPreDispatchError("MCP authorization credentials are unavailable.") from None
         expires_at = None
         principal_id = None
-        if isinstance(credential, tuple) and len(credential) in (2, 3):
-            if len(credential) == 3:
+        dispatch_lease_factory = None
+        if isinstance(credential, tuple) and len(credential) in (2, 3, 4):
+            if len(credential) == 4:
+                token, expires_at, principal_id, dispatch_lease_factory = credential
+            elif len(credential) == 3:
                 token, expires_at, principal_id = credential
             else:
                 token, expires_at = credential
@@ -100,6 +103,10 @@ class MCPHTTPClient:
         if (not isinstance(token, str) or not token or len(token) > 8192
                 or not self._BEARER_TOKEN.fullmatch(token)):
             raise MCPPreDispatchError("MCP authorization credentials are invalid.")
+        if dispatch_lease_factory is not None and not callable(dispatch_lease_factory):
+            raise MCPPreDispatchError("MCP dispatch lease provider is invalid.")
+        if self._require_principal_binding and dispatch_lease_factory is None:
+            raise MCPPreDispatchError("MCP credentials require a durable dispatch lease.")
         if principal_id is not None and (
                 not isinstance(principal_id, str) or not principal_id
                 or len(principal_id) > 256
@@ -109,7 +116,7 @@ class MCPHTTPClient:
             raise MCPPreDispatchError("MCP credentials require a stable principal identifier.")
         if expires_at is not None and expires_at <= time.monotonic():
             raise MCPPreDispatchError("MCP authorization credentials have expired.")
-        return "Bearer " + token, expires_at, principal_id
+        return "Bearer " + token, expires_at, principal_id, dispatch_lease_factory
 
     def _validate_session_principal(self, principal_id, *, initializing=False):
         if self._require_principal_binding and principal_id is None:
@@ -129,7 +136,7 @@ class MCPHTTPClient:
         # session established while the provider was running.
         with self._state_lock:
             request_generation = self._session_generation
-        authorization, authorization_expires_at, principal_id = self._authorization_header()
+        authorization, authorization_expires_at, principal_id, dispatch_lease_factory = self._authorization_header()
         with self._state_lock:
             if self._session_generation != request_generation:
                 raise MCPPreDispatchError(
@@ -138,10 +145,11 @@ class MCPHTTPClient:
             self._validate_session_principal(principal_id, initializing=(method == "initialize"))
             return self._rpc_locked(method, params, notification=notification,
                                     authorization_header=authorization,
-                                    authorization_expires_at=authorization_expires_at)
+                                    authorization_expires_at=authorization_expires_at,
+                                    dispatch_lease_factory=dispatch_lease_factory)
 
     def _rpc_locked(self, method, params=None, *, notification=False, authorization_header=None,
-                    authorization_expires_at=None):
+                    authorization_expires_at=None, dispatch_lease_factory=None):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
@@ -158,7 +166,24 @@ class MCPHTTPClient:
         if authorization_expires_at is not None and time.monotonic() >= authorization_expires_at:
             raise MCPPreDispatchError("MCP authorization credentials expired before dispatch.")
         try:
-            status, response_headers, body = self._http.post_json(self.endpoint, payload=payload, headers=headers)
+            if dispatch_lease_factory is None:
+                status, response_headers, body = self._http.post_json(
+                    self.endpoint, payload=payload, headers=headers
+                )
+            else:
+                try:
+                    with dispatch_lease_factory():
+                        status, response_headers, body = self._http.post_json(
+                            self.endpoint, payload=payload, headers=headers
+                        )
+                except MCPPreDispatchError:
+                    raise
+                except Exception:
+                    raise MCPPreDispatchError(
+                        "MCP dispatch lease could not be acquired; request was not sent."
+                    ) from None
+        except MCPPreDispatchError:
+            raise
         except MCPPinnedTransportError:
             raise MCPError("MCP server was unreachable or rejected the request.") from None
         if type(status) is not int or not isinstance(response_headers, dict) or not isinstance(body, bytes):
@@ -294,6 +319,7 @@ class MCPHTTPClient:
             result = self._rpc_locked(
                 "tools/list", {}, authorization_header=authorization,
                 authorization_expires_at=authorization_expires_at,
+                dispatch_lease_factory=dispatch_lease_factory,
             )
         tools = result.get("tools", []) if isinstance(result, dict) else None
         if not isinstance(tools, list):
@@ -388,6 +414,7 @@ class MCPHTTPClient:
                     "tools/call", {"name": name, "arguments": dispatch_arguments},
                     authorization_header=authorization,
                     authorization_expires_at=authorization_expires_at,
+                    dispatch_lease_factory=dispatch_lease_factory,
                 )
         except MCPPreDispatchError:
             try:
