@@ -41,6 +41,7 @@ class StoredOAuthCredential:
     version: int
     connected_at: int
     refresh_token: str | None = field(default=None, repr=False)
+    lifecycle_generation: int = 1
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
@@ -104,6 +105,10 @@ class SQLiteOAuthCredentialVault:
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
+            db.execute("""INSERT OR IGNORE INTO oauth_credential_lifecycle
+                (owner_id, provider_id, account_id, generation, state, updated_at)
+                SELECT owner_id, provider_id, account_id, 1, 'connected', updated_at
+                FROM oauth_credentials""")
 
     @contextmanager
     def _connect(self):
@@ -261,6 +266,9 @@ class SQLiteOAuthCredentialVault:
                 refresh_ciphertext,expires_at,scopes_json,version,connected_at
                 FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
                 (owner, provider, account)).fetchone()
+            lifecycle = db.execute("""SELECT generation FROM oauth_credential_lifecycle
+                WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                (owner, provider, account)).fetchone()
         if row is None:
             return None
         access = self._decrypt(row[0], row[1], self._aad(owner, provider, account, "access"), "access_token")
@@ -275,14 +283,16 @@ class SQLiteOAuthCredentialVault:
             owner_id=owner, provider_id=provider, account_id=account,
             access_token=access, expires_at=row[4], scopes=scopes,
             version=row[6], connected_at=row[7], refresh_token=refresh,
+            lifecycle_generation=int(lifecycle[0]) if lifecycle else 1,
         )
 
     def rotate(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int, expected_refresh_token: str,
         access_token: str, refresh_token: str | None, expires_at: int, scopes,
+        expected_generation: int | None = None,
     ) -> int:
-        """Atomically replace a grant only if the refresh-token generation is current."""
+        """Atomically replace a grant only if token and lifecycle generations are current."""
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -291,6 +301,10 @@ class SQLiteOAuthCredentialVault:
         refresh = self._token(refresh_token, "refresh_token", required=False)
         if type(expected_version) is not int or expected_version < 1:
             raise OAuthCredentialError("invalid_expected_version")
+        if expected_generation is not None and (
+            type(expected_generation) is not int or expected_generation < 1
+        ):
+            raise OAuthCredentialError("invalid_expected_generation")
         if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
             raise OAuthCredentialError("invalid_token_expiry")
         normalized_scopes = self._scopes(scopes)
@@ -303,6 +317,13 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                lifecycle = db.execute("""SELECT generation, state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if expected_generation is not None and (
+                    lifecycle is None or lifecycle[0] != expected_generation or lifecycle[1] != "connected"
+                ):
+                    raise OAuthCredentialError("stale_authorization_generation")
                 row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
