@@ -309,13 +309,15 @@ class SQLiteOAuthCredentialVault:
 
     def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
-        expected_version: int | None = None,
+        expected_version: int | None = None, credential_generation: str | None = None,
     ) -> bool:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
             raise OAuthCredentialError("invalid_expected_version")
+        if credential_generation is not None and not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -323,6 +325,13 @@ class SQLiteOAuthCredentialVault:
                     cursor = db.execute(
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                         (owner, provider, account),
+                    )
+                elif credential_generation is not None:
+                    cursor = db.execute(
+                        """DELETE FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=?
+                          AND version=? AND credential_generation=?""",
+                        (owner, provider, account, expected_version, credential_generation),
                     )
                 else:
                     cursor = db.execute(
