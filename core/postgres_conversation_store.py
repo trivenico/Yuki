@@ -145,9 +145,17 @@ class PostgresConversationStore(ConversationStore):
             """CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
                 ON conversation_generation_runs(owner_id, status, updated_at)""",
         ]
-        with self._connect() as db:
-            for statement in statements:
-                db.execute(statement)
+        # Schema DDL must be serialized across independent application
+        # instances. IF NOT EXISTS is idempotent, but it does not itself provide
+        # a cross-process migration lock around the full DDL sequence.
+        with self.pool.connection() as connection:
+            with connection.transaction():
+                connection.execute(
+                    "SELECT pg_advisory_xact_lock(%s)",
+                    (0x59554B495343484D,),
+                )
+                for statement in statements:
+                    connection.execute(statement)
 
     def close(self) -> None:
         """Close the pool during application shutdown."""
