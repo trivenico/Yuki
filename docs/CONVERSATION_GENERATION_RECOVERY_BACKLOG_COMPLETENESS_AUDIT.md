@@ -47,3 +47,15 @@ This finding does not establish unauthorized execution, duplicate tool execution
 ## Review limitations
 
 Source inspection at PR #1346 base head `c6d4bd5a17b8ffc2dead3a0161c3f0e7bad4f1ec`. No runtime code was changed, no tests were executed, and no production database or telemetry was inspected.
+
+## Remediation committed on PR #1346
+
+The bounded recent-history lookup has been replaced with an owner- and conversation-scoped point lookup by `user_message_id`. Recovery now repeatedly drains batches of up to 100 running rows until none remain, rather than processing only one batch. A running row whose referenced user message is missing now fails closed with an explicit conflict instead of being silently skipped. Recovery also checks that each terminal status transition succeeds.
+
+Regression coverage now includes:
+- A referenced user message outside the latest-200 history window.
+- A backlog of 101 running generations, proving recovery drains more than one page.
+- Owner isolation for direct message lookup.
+- Replay of the already-persisted answer without invoking the model again.
+
+The implementation and regression tests are committed on the PR branch. Tests have not been run locally; GitHub Actions is pending. The original production occurrence remains unverified.
