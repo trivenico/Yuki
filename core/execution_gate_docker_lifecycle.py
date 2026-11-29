@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import subprocess
+import threading
 import time
 from typing import Callable, Sequence
 
@@ -51,6 +52,10 @@ class DockerGateContainerClient:
         self.runner = runner or subprocess.run
         self.popen = popen or subprocess.Popen
         self.operation_timeout_seconds = float(operation_timeout_seconds)
+        # Remember only removals this client observed Docker confirm. The monitor
+        # and executor may both enforce cleanup for the same unique container.
+        self._removed_names: set[str] = set()
+        self._removal_lock = threading.Lock()
 
     def _run(self, argv: Sequence[str], *, timeout: float | None = None) -> object:
         if type(argv) not in (tuple, list) or not argv:
@@ -108,9 +113,13 @@ class DockerGateContainerClient:
     def remove(self, *, container_name: str) -> bool:
         if type(container_name) is not str or not re.fullmatch(r"yuki-[0-9a-f]{32}", container_name):
             raise ExecutionGateDockerLifecycleError("container name is invalid")
-        result = self._run([self.docker_binary, "rm", "-f", container_name])
-        if result.returncode == 0:
-            return True
+        with self._removal_lock:
+            if container_name in self._removed_names:
+                return True
+            result = self._run([self.docker_binary, "rm", "-f", container_name])
+            if result.returncode == 0:
+                self._removed_names.add(container_name)
+                return True
         # A failed rm is not proof of absence: it may mean daemon outage,
         # permission failure, or an unresolved container. Never report cleanup
         # success unless Docker explicitly confirms removal.
