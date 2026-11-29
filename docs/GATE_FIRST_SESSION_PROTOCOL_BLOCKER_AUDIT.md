@@ -122,3 +122,15 @@ ordinary descendants that inherited stdout/stderr from keeping the pipes open.
 This is still client-side process cleanup: it does not prove that a request already
 accepted by the Docker daemon has been cancelled or rolled back. Daemon-side state
 must continue to be reconciled using immutable container IDs and verified absence.
+
+## Authorization binding handoff gap (2026-11-29)
+
+- GateFirstDockerSandboxExecutor validates the current task owner and worker lease locally, but constructs the session with only the task ID, worker ID, spec ID, image, expected UID, and observer callbacks.
+- The collector factory receives only the session binder and release callbacks. Its invocation receives task ID, worker ID, generated container name, execution-spec object, and sandbox profile; it does not receive the task/lease record or an explicit lease-generation value.
+- The executor resolves the workspace path for Docker create, but does not retain/pass a separately authenticated workspace snapshot identity to the session or collector.
+- AgentExecutionSpec defines role, instructions, capabilities, and budget, but does not itself expose canonical persisted bytes, a digest, or a lease generation.
+- The session constructor surface therefore cannot, by itself, bind the complete authorization object described in the v1 design. A collector closure might obtain some values from other trusted services, but that provenance and consistency contract is not explicit or testable from the current executor API.
+
+Before implementing ExecutionGateAuthorizationSession, define a typed, immutable host authorization context created from the authoritative task store and workspace resolver. It should carry the lease generation/token digest, owner and worker binding, canonical persisted spec bytes plus digest, image and policy digests, exact argv and environment allowlist, workspace snapshot identity, and exact container/process identity. The executor must pass or cryptographically bind that context to the collector/session; no field may be accepted from the gate. Tests must mutate each field between lease validation and release and prove that release is denied. If the task store cannot provide a stable lease generation or canonical persisted spec, that is a prerequisite gap—not a reason to synthesize one locally.
+
+This is an API/authorization provenance blocker, not a demonstrated exploit. No production code or execution behavior was changed by this audit note.
