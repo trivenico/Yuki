@@ -19,6 +19,7 @@ from core.conversation_application_runtime import (
 )
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
+from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
@@ -29,9 +30,10 @@ from evaluation.service import EvaluationService
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, *, rate_limit_database_path: str):
         self.app = app
-        self.web = YukiWebApplication(app)
+        limited_app = SensitiveEndpointRateLimitMiddleware(app, rate_limit_database_path)
+        self.web = YukiWebApplication(limited_app)
         self.application = application
         self.store = application.store
         self._closed = False
@@ -155,7 +157,7 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, rate_limit_database_path=auth_service.database_path)
     except Exception:
         application.close()
         raise
