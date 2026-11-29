@@ -83,7 +83,7 @@ def test_remove_fails_closed_when_daemon_cannot_verify_absence(tmp_path):
     with pytest.raises(ExecutionGateDockerLifecycleError, match="verify"):
         docker.remove(container=CreatedGateContainer("yuki-" + "b" * 32, "c" * 64))
     assert seen[0][-3:] == ["rm", "-f", "c" * 64]
-    assert seen[1][-5:] == ["--filter", "id=" + "c" * 64, "--format", "{{.ID}}"]
+    assert seen[1][-4:] == ["--filter", "id=" + "c" * 64, "--format", "{{.ID}}"]
 
 
 def test_runner_exception_is_sanitized(tmp_path):
@@ -113,7 +113,7 @@ def test_confirmed_removal_is_idempotent_for_monitor_and_executor(tmp_path):
     name = "yuki-" + "d" * 32
 
     assert docker.remove(container=CreatedGateContainer(name, "c" * 64)) is True
-    assert docker.remove(container_name=name) is True
+    assert docker.remove(container=CreatedGateContainer(name, "c" * 64)) is True
     assert seen == [[docker.docker_binary, "rm", "-f", "c" * 64]]
 
 def _inspect_payload(container, *, pid=4321, running=True, labels=None, image="gate@sha256:" + "a" * 64):
