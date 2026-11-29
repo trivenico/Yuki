@@ -92,11 +92,29 @@ class OIDCIdentityTokenVerifier:
         self._clock = clock
         self._skew = clock_skew_seconds
         self._max_age = maximum_token_age_seconds
+        self._discovery_algorithms = None
         if jwks_cache is not None and not callable(getattr(jwks_cache, "get", None)):
             raise TypeError("a trusted JWKS cache is required")
         self._jwks_cache = jwks_cache or OIDCJWKSCache(
             fetcher=lambda uri: self._transport.request_json("GET", uri),
         )
+
+    def bind_discovery_policy(
+        self, *, issuer: str, jwks_uri: str, client_id: str, allowed_algorithms,
+    ) -> None:
+        """Bind verification to one validated discovery snapshot and client."""
+        if (issuer != self._issuer or jwks_uri != self._jwks_uri
+                or client_id != self._client_id):
+            raise ValueError("OIDC verifier does not match discovered provider configuration")
+        if (not isinstance(allowed_algorithms, (tuple, list, set, frozenset))
+                or not allowed_algorithms
+                or any(not isinstance(item, str) or item not in _ALLOWED_ALGORITHMS
+                       for item in allowed_algorithms)):
+            raise ValueError("discovered OIDC signing algorithm policy is invalid")
+        policy = frozenset(allowed_algorithms)
+        if self._discovery_algorithms is not None and self._discovery_algorithms != policy:
+            raise ValueError("OIDC verifier discovery policy cannot be replaced")
+        self._discovery_algorithms = policy
 
     @staticmethod
     def _public_key(jwk: dict, algorithm: str):
@@ -166,7 +184,10 @@ class OIDCIdentityTokenVerifier:
         signature = _decode_segment(parts[2], maximum=2048)
         algorithm = header.get("alg")
         kid = header.get("kid")
-        if algorithm not in _ALLOWED_ALGORITHMS or not isinstance(kid, str) or not 1 <= len(kid) <= 256:
+        if (algorithm not in _ALLOWED_ALGORITHMS
+                or (self._discovery_algorithms is not None
+                    and algorithm not in self._discovery_algorithms)
+                or not isinstance(kid, str) or not 1 <= len(kid) <= 256):
             raise OIDCIdentityTokenError("oidc_algorithm_or_key_invalid")
         if (any(name in header for name in ("jku", "jwk", "x5u", "x5c", "crit", "b64"))
                 or ("typ" in header and header["typ"] != "JWT")):
