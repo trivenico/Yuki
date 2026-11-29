@@ -97,6 +97,42 @@ class ConversationStoreTests(unittest.TestCase):
         with self.assertRaises(ConversationConflict):
             self.append("user", "Different payload", "request-1", 1)
 
+    def test_interruption_message_and_generation_status_commit_atomically(self):
+        user = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="user", content="Interrupted work", idempotency_key="atomic-interrupt",
+            expected_version=0, generation_request_id="atomic-interrupt",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                """CREATE TRIGGER reject_interruption_status
+                   BEFORE UPDATE OF status ON conversation_generation_runs
+                   WHEN NEW.status='interrupted'
+                   BEGIN SELECT RAISE(ABORT, 'injected status failure'); END"""
+            )
+        with self.assertRaises(Exception):
+            self.store.append_interruption_and_finish_generation(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                request_id="atomic-interrupt", expected_version=user["version"],
+            )
+        self.assertEqual(self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [user["message"]])
+        self.assertEqual(len(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        )), 1)
+        with self.store._connect() as db:
+            db.execute("DROP TRIGGER reject_interruption_status")
+        result = self.store.append_interruption_and_finish_generation(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            request_id="atomic-interrupt", expected_version=user["version"],
+        )
+        self.assertEqual(result["message"]["role"], "assistant")
+        self.assertFalse(result["created"])
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [])
+
     def test_get_message_by_id_is_not_limited_to_recent_history(self):
         original = self.append("user", "Original", "original", 0)
         for index in range(205):
