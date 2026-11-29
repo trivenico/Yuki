@@ -68,6 +68,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(record.access_token, "access.token-1")
         self.assertEqual(record.refresh_token, "refresh.token-1")
         self.assertEqual(record.version, 1)
+        self.assertRegex(record.credential_generation, r"^[0-9a-f]{64}$")
         self.assertNotIn("access.token-1", repr(record))
 
     def test_owner_and_account_isolation(self):
@@ -96,6 +97,9 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
         self.assertEqual((record.access_token, record.refresh_token, record.scopes),
                          ("access.token-2", "refresh.token-2", ("jobs:read",)))
+        self.assertEqual(record.credential_generation, self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ).credential_generation)
         with self.assertRaisesRegex(OAuthCredentialError, "stale_refresh_generation"):
             self.vault.rotate(
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1",
