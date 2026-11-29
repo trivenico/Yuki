@@ -8,7 +8,7 @@ This is a resource-lifecycle defect on the client-disconnect/error path. It does
 
 ## Remediation
 
-The worker's loop-thread completion callback now makes room in the bounded queue if necessary and inserts the terminal sentinel synchronously with `put_nowait()`. It no longer creates a potentially permanent background task. If the client has already disconnected, queued intermediate events may be discarded because no response consumer remains; the worker still completes and the generation admission slot is released normally.
+The worker's loop-thread completion callback now creates a tracked asynchronous sentinel insertion task so queued terminal events are not discarded merely to make room for the sentinel. The response handler owns these completion tasks and cancels/awaits any still pending task in its `finally` block. Thus a normal slow consumer can drain the queue and receive the terminal event, while a client disconnect cannot leave a blocked sentinel task behind.
 
 ## Regression coverage
 
