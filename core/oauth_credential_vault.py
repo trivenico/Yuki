@@ -262,13 +262,20 @@ class SQLiteOAuthCredentialVault:
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
         with self._connect() as db:
-            row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
-                refresh_ciphertext,expires_at,scopes_json,version,connected_at
-                FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                (owner, provider, account)).fetchone()
-            lifecycle = db.execute("""SELECT generation FROM oauth_credential_lifecycle
-                WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                (owner, provider, account)).fetchone()
+            db.execute("BEGIN")
+            try:
+                row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
+                    refresh_ciphertext,expires_at,scopes_json,version,connected_at
+                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                lifecycle = db.execute("""SELECT generation FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
         if row is None:
             return None
         access = self._decrypt(row[0], row[1], self._aad(owner, provider, account, "access"), "access_token")
