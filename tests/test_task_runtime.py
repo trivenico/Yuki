@@ -263,6 +263,54 @@ class TaskRuntimeTests(unittest.TestCase):
                 error_code="worker_failed",
             )
 
+
+    def test_credential_backed_claim_requires_token_for_completion_and_failure(self):
+        task = self.create("credential-backed-terminal")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        self.assertEqual(claim.run.run_id, task.task_id)
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a", result={"ok": True},
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a",
+                error_code="worker_failed",
+            )
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, worker_id="worker-a",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+            result={"ok": True},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT lease_token_hash FROM workflow_runs WHERE run_id=?", (task.task_id,)
+            ).fetchone()
+        self.assertIsNone(row["lease_token_hash"])
+
+    def test_wrong_credential_cannot_fail_credential_backed_claim(self):
+        task = self.create("credential-backed-failure")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a",
+                lease_generation=claim.run.lease_generation,
+                lease_token="x" * len(claim.lease_token), error_code="worker_failed",
+            )
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, worker_id="worker-a",
+            lease_generation=claim.run.lease_generation,
+            lease_token=claim.lease_token, error_code="worker_failed",
+        )
+        self.assertEqual(failed.state, "failed")
+
+
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()
         cancelled = self.runtime.cancel(actor_id="alice", task_id=task.task_id,
