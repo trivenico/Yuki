@@ -372,3 +372,13 @@ Boundaries:
 - This generation is a fencing token, not a secret bearer credential. It prevents delayed prior attempts from mutating a later attempt, but does not defend against a malicious local process that can read the current row and impersonate its worker.
 - Cooperative checks cannot forcibly interrupt a handler blocked inside a provider/tool call. A handler must continue to enforce its own bounded operation deadlines and cancellation semantics; a lease expiring does not prove that an external side effect stopped.
 - This change does not provide hard cancellation, provider idempotency, or a gate-first execution boundary.
+
+
+### Follow-up: deadline-aware heartbeat fencing (2026-11-29)
+
+A final lifecycle review found that a valid running attempt could still renew its lease after its task deadline had elapsed. Although the cooperative worker context checked the deadline and terminal completion also enforced it, the heartbeat API itself did not terminalize the expired task.
+
+- `TaskStore.heartbeat` now checks the task deadline inside the same write transaction after validating the current claim generation and lease ownership.
+- An elapsed task deadline transitions the task to failed, clears worker/lease ownership, clears any result, and appends `deadline_expired`; it does not extend the lease.
+- Added a deterministic regression that moves the persisted deadline into the past and verifies heartbeat cannot extend the task.
+- This is separate from lease expiry: lease expiry records `lease_expired_outcome_unknown` because external side effects may have occurred; deadline expiry records `deadline_expired`.
