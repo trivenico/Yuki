@@ -481,6 +481,42 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(asyncio.run(run()), 400)
 
 
+    def test_stream_response_start_failure_releases_active_reservation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect before stream", "request_id": "send-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    raise OSError("simulated client disconnect")
+
+            with self.assertRaises(OSError):
+                await self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                )
+
+        asyncio.run(run())
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
     def test_authenticated_stream_endpoint_emits_sse_and_persists_reply(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
