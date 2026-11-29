@@ -272,6 +272,101 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertEqual(events, ["execution_started", "outcome_unknown"])
 
 
+
+    def test_serializes_concurrent_rpc_calls_and_correlates_each_response(self):
+        import threading
+        import time
+
+        class ConcurrentTransport:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.calls = []
+                self.active = 0
+                self.max_active = 0
+            def post_json(self, endpoint, *, payload, headers):
+                with self.lock:
+                    self.active += 1
+                    self.max_active = max(self.max_active, self.active)
+                    self.calls.append(payload["id"])
+                time.sleep(0.02)
+                response = (200, {"content-type":"application/json"},
+                            ('{"jsonrpc":"2.0","id":%d,"result":{"method":"%s"}}'
+                             % (payload["id"], payload["method"])).encode())
+                with self.lock:
+                    self.active -= 1
+                return response
+
+        transport = ConcurrentTransport()
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        results = []
+        failures = []
+        def invoke(method):
+            try:
+                results.append(client._rpc(method, {}))
+            except Exception as exc:
+                failures.append(exc)
+        threads = [
+            threading.Thread(target=invoke, args=("tools/list",)),
+            threading.Thread(target=invoke, args=("ping",)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=2)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(failures, [])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(sorted(transport.calls), [1, 2])
+        self.assertEqual(transport.max_active, 1)
+
+    def test_initialization_transition_is_atomic_against_tool_operations(self):
+        import threading
+
+        entered = threading.Event()
+        release = threading.Event()
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{}}}'),
+            (202, {}, b""),
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport,
+        )
+        original_post = transport.post_json
+        def gated_post(endpoint, *, payload, headers):
+            if payload["method"] == "notifications/initialized":
+                entered.set()
+                release.wait(timeout=2)
+            return original_post(endpoint, payload=payload, headers=headers)
+        transport.post_json = gated_post
+        init_thread = threading.Thread(target=client.initialize)
+        init_thread.start()
+        self.assertTrue(entered.wait(timeout=1))
+        operation_done = threading.Event()
+        def operate():
+            try:
+                client.call_tool("write_file", {})
+            except MCPError:
+                pass
+            finally:
+                operation_done.set()
+        operation_thread = threading.Thread(target=operate)
+        operation_thread.start()
+        self.assertFalse(operation_done.wait(timeout=0.05))
+        release.set()
+        init_thread.join(timeout=2)
+        operation_thread.join(timeout=2)
+        self.assertFalse(init_thread.is_alive())
+        self.assertFalse(operation_thread.is_alive())
+        self.assertTrue(operation_done.is_set())
+        self.assertEqual([call[1]["method"] for call in transport.calls],
+                         ["initialize", "notifications/initialized", "tools/call"])
+
     def test_list_tools_requires_successful_initialization(self):
         transport = FakeTransport([])
         client = MCPHTTPClient(
