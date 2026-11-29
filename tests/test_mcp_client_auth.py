@@ -110,6 +110,55 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
         self.assertEqual(events, ["execution_started", "execution_blocked"])
         self.assertEqual(client._test_transport.requests, [])
 
+    def test_strict_principal_binding_rejects_legacy_credentials(self):
+        with patch.object(MCPHTTPClient, "_validate_endpoint",
+                          return_value="https://mcp.example.com/mcp"):
+            transport = _Transport({"ok": True})
+            client = MCPHTTPClient(
+                "https://mcp.example.com/mcp", allowed_hosts=["mcp.example.com"],
+                access_token_provider=lambda: "opaque-token",
+                require_principal_binding=True, http_transport=transport,
+            )
+        with self.assertRaisesRegex(MCPError, "stable principal identifier"):
+            client._rpc("initialize", {})
+        self.assertEqual(transport.requests, [])
+
+    def test_principal_switch_is_blocked_for_session_requests(self):
+        import time
+        principal = ["account-A"]
+        client = self._client(lambda: ("opaque-token", time.monotonic() + 30, principal[0]))
+        client._require_principal_binding = True
+        client._session_principal_id = "account-A"
+        client._initialized = True
+        client.session_id = "session-A"
+        principal[0] = "account-B"
+        with self.assertRaisesRegex(MCPError, "principal changed"):
+            client._rpc("tools/list", {})
+        self.assertEqual(client._test_transport.requests, [])
+
+    def test_same_principal_token_refresh_is_allowed(self):
+        import time
+        client = self._client(lambda: ("refreshed-token", time.monotonic() + 30, "account-A"))
+        client._require_principal_binding = True
+        client._session_principal_id = "account-A"
+        client._initialized = True
+        self.assertEqual(client._rpc("tools/list", {}), {"ok": True})
+        self.assertEqual(client._test_transport.requests[0][2]["Authorization"], "Bearer refreshed-token")
+
+    def test_reinitialization_can_bind_a_new_principal(self):
+        import time
+        transport = _Transport({"protocolVersion": "2025-03-26", "capabilities": {}, "serverInfo": {}})
+        principals = iter(["account-B", "account-B"])
+        with patch.object(MCPHTTPClient, "_validate_endpoint",
+                          return_value="https://mcp.example.com/mcp"):
+            client = MCPHTTPClient(
+                "https://mcp.example.com/mcp", allowed_hosts=["mcp.example.com"],
+                access_token_provider=lambda: ("token", time.monotonic() + 30, next(principals)),
+                require_principal_binding=True, http_transport=transport,
+            )
+        client.initialize()
+        self.assertEqual(client._session_principal_id, "account-B")
+
 
 if __name__ == "__main__":
     unittest.main()
