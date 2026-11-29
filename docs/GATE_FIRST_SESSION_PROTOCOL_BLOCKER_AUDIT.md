@@ -269,3 +269,11 @@ Additional bypass closure:
 - CI on the preceding head exposed missing `task:claim` grants in the worker-supervisor test fixture. The fixture has been updated to match the intended capability contract.
 - CI also continues to expose the pre-existing full-suite collection blocker: `core.execution_gate_session` is imported by tests but does not exist yet. This is a real implementation blocker, not a test to skip.
 - The store's legacy `claim_next` remains callable for compatibility and still produces tokenless legacy leases. Tests and any remaining legacy consumers must be migrated before removing that path. Credential-backed leases are protected by the new APIs, but the task system is not yet exclusively credential-fenced.
+
+
+## Atomic terminal-event regression follow-up (2026-11-29)
+
+- CI found one coordinator dependency test manually composed a legacy terminal state transition followed by a standalone `task.completed` event.
+- That test pattern bypassed the invariant that terminal state and terminal journal event commit in one transaction. The test now uses `transition_with_event`, supplying the legacy worker identity for its deliberately tokenless compatibility lease.
+- This change is limited to the test's lifecycle simulation; production specialist workers continue to use credential-backed claims and terminal transitions.
+- The public standalone terminal-event rejection remains in place. Do not weaken it to preserve a test helper pattern.
