@@ -1,0 +1,1 @@
+CREATE INDEX idx_conversations_owner_updated ON public.conversations(owner_id, updated_at DESC);
