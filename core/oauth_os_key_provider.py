@@ -169,9 +169,10 @@ class OSKeyringOAuthKeyProvider:
             if marker is not None:
                 if marker != "ready":
                     raise OAuthOSKeyStoreError("os_key_provider_initialization_incomplete")
-                self._require_ready()
-                if self._get(self._USERNAME_ACTIVE) is None:
-                    raise OAuthOSKeyStoreError("os_key_provider_integrity_failure")
+                # Validate the complete published key set, not just the marker.
+                # A ready marker with a missing, malformed, or unindexed active key
+                # must never be treated as a successful bootstrap.
+                self.current_key()
                 return
             if any(self._get(name) is not None for name in (
                 self._USERNAME_ACTIVE, self._USERNAME_INDEX, self._USERNAME_HMAC
