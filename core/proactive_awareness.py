@@ -80,7 +80,7 @@ def build_operational_awareness(
 
     for task in task_items:
         state = getattr(task, "state", None)
-        if state not in _TASK_STATES:
+        if type(state) is not str or state not in _TASK_STATES:
             raise ValueError("task observation has an unknown state")
         name = _bounded_text(getattr(task, "name", None), "task name", _MAX_NAME)
         counts[state] += 1
@@ -104,7 +104,7 @@ def build_operational_awareness(
 
     for worker in worker_items:
         status = getattr(worker, "status", None)
-        if status not in _WORKER_STATES:
+        if type(status) is not str or status not in _WORKER_STATES:
             raise ValueError("worker observation has an unknown status")
         worker_id = _bounded_text(getattr(worker, "worker_id", None), "worker id", 128)
         if status == "stale":
