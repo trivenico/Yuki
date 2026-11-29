@@ -39,7 +39,10 @@ class GateContainerRuntimeIdentity:
             raise ValueError("runtime image is invalid")
         if type(self.labels) is not tuple or any(
             type(pair) is not tuple or len(pair) != 2
-            or any(type(item) is not str or not item for item in pair)
+            or any(
+                type(item) is not str or not item or "\\x00" in item or len(item) > 4096
+                for item in pair
+            )
             for pair in self.labels
         ):
             raise ValueError("runtime labels are invalid")
@@ -162,8 +165,10 @@ class DockerGateContainerClient:
             for key, value in expected_labels.items()
         ):
             raise ValueError("expected container labels are invalid")
-        if type(expected_image) is not str or not expected_image:
-            raise ValueError("expected image is invalid")
+        if type(expected_image) is not str or not re.fullmatch(
+            r".+@sha256:[0-9a-f]{64}", expected_image
+        ):
+            raise ValueError("expected image must be pinned by a SHA-256 digest")
         inspect_template = (
             '{"Id":{{json .Id}},"Name":{{json .Name}},'
             '"State":{"Running":{{json .State.Running}},"Pid":{{json .State.Pid}}},'
@@ -215,7 +220,11 @@ class DockerGateContainerClient:
             or type(pid) is not int or pid <= 0
             or type(config) is not dict or config.get("Image") != expected_image
             or type(labels) is not dict
-            or any(type(key) is not str or type(value) is not str for key, value in labels.items())
+            or any(
+                type(key) is not str or not key or "\\x00" in key or len(key) > 256
+                or type(value) is not str or "\\x00" in value or len(value) > 4096
+                for key, value in labels.items()
+            )
             or any(labels.get(key) != expected for key, expected in expected_labels.items())
         ):
             raise ExecutionGateDockerLifecycleError("Docker inspect identity does not match the authorized gate run")
