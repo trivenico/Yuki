@@ -258,6 +258,23 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 scopes=[], expected_generation=generation + 1,
             )
 
+
+    def test_direct_disconnect_cannot_delete_credential_with_active_lease(self):
+        self.store()
+        credential = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        lease = self.vault.acquire_dispatch_lease(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            generation=credential.lifecycle_generation,
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_dispatches_not_drained"):
+            self.vault.disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            )
+        self.assertIsNotNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.vault.release_dispatch_lease(lease)
+
     def test_rejects_expired_tokens_and_invalid_scopes(self):
         with self.assertRaisesRegex(OAuthCredentialError, "invalid_token_expiry"):
             self.vault.store(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
