@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -142,30 +142,34 @@ def test_observer_rejects_pid_namespace_change_during_observation():
                 expected_gid=1001,
             )
 
-def test_container_observer_uses_pid_and_container_from_verified_runtime_record():
-    from core.execution_gate_docker_lifecycle import GateContainerRuntimeIdentity
+def test_container_observer_inspects_exact_created_container_before_kernel_observation():
+    from core.execution_gate_docker_lifecycle import CreatedGateContainer
     from evaluation.gate_process_observer import observe_gate_container_process_identity
 
-    runtime = GateContainerRuntimeIdentity(
-        container_id="a" * 64,
-        name="/yuki-" + "b" * 32,
-        host_pid=4321,
-        image="gate@sha256:" + "c" * 64,
-        labels=(("yuki.task_id", "task-1"), ("yuki.worker_id", "worker-1")),
-    )
+    container = CreatedGateContainer("yuki-" + "b" * 32, "a" * 64)
+    runtime = SimpleNamespace(container_id="a" * 64, host_pid=4321)
+    docker = SimpleNamespace(inspect_running_identity=Mock(return_value=runtime))
     expected = object()
     with patch(
         "evaluation.gate_process_observer.observe_gate_process_identity",
         return_value=expected,
     ) as observe:
         result = observe_gate_container_process_identity(
-            runtime,
+            docker,
+            container,
+            expected_labels={"yuki.task_id": "task-1"},
+            expected_image="gate@sha256:" + "c" * 64,
             expected_relative_cgroup_path="yuki/run-1",
             trusted_cgroup_mount_root_fd=44,
             expected_uid=1000,
             expected_gid=1001,
         )
     assert result is expected
+    docker.inspect_running_identity.assert_called_once_with(
+        container,
+        expected_labels={"yuki.task_id": "task-1"},
+        expected_image="gate@sha256:" + "c" * 64,
+    )
     observe.assert_called_once_with(
         container_id="a" * 64,
         host_pid=4321,
@@ -177,12 +181,15 @@ def test_container_observer_uses_pid_and_container_from_verified_runtime_record(
     )
 
 
-def test_container_observer_rejects_untrusted_runtime_record():
+def test_container_observer_rejects_non_lifecycle_client_and_record():
     from evaluation.gate_process_observer import observe_gate_container_process_identity
 
-    with pytest.raises(TypeError, match="runtime identity"):
+    with pytest.raises(TypeError, match="Docker lifecycle client"):
         observe_gate_container_process_identity(
             object(),
+            object(),
+            expected_labels={},
+            expected_image="gate@sha256:" + "c" * 64,
             expected_relative_cgroup_path="yuki/run-1",
             trusted_cgroup_mount_root_fd=44,
             expected_uid=1000,
