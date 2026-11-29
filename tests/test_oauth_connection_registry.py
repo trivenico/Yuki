@@ -54,6 +54,19 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             owner_id="o", provider_id="p", account_id="a", expected_generation=2
         ))
 
+    def test_reregistration_without_generation_preserves_existing_grant_binding(self):
+        generation = "c" * 64
+        self.registry.register(
+            owner_id="o", provider_id="p", account_id="a",
+            scopes=("read",), credential_generation=generation,
+        )
+        updated = self.registry.register(
+            owner_id="o", provider_id="p", account_id="a", scopes=("write",),
+        )
+        self.assertEqual(updated.credential_generation, generation)
+        persisted = self.registry.get(owner_id="o", provider_id="p", account_id="a")
+        self.assertEqual(persisted.credential_generation, generation)
+
     def test_concurrent_legacy_schema_migration_is_serialized(self):
         import sqlite3
         import threading
