@@ -411,3 +411,22 @@ A second pass extended the approval check across the running attempt, not only t
 - Added a regression that changes the persisted token budget after claim and verifies that a subsequent completion cannot be accepted.
 
 This remains integrity detection inside the application store, not a defense against a local attacker able to rewrite both the database row and its digest. It also does not provide an authenticated approval session for this legacy API.
+
+
+## Legacy TaskStore / AgentWorker reachability assessment
+
+A production-composition trace was performed after the approval-digest hardening:
+
+- The installed CLI composition (`core/local_cli_runtime.py`) creates the shared conversation runtime with an empty guarded-tool registry and a deny-all tool authorizer. It does not construct `TaskStore` or `AgentWorker`.
+- The web composition (`scripts/run_web.py` and `api/runtime.py`) likewise constructs a deny-all tool runtime and does not construct the legacy task engine.
+- The desktop launcher (`ui/desktop/launch.py::_build_services`) constructs `WorkflowRunStore`, `TaskRuntime`, `SpecialistAgentCoordinator`, and the authenticated desktop session/permission authorizer. The desktop controller forwards approval with the authenticated session ID to `TaskRuntime.approve`; it does not construct `TaskStore` or `AgentWorker`.
+- Desktop plan dispatch delegates to `SpecialistAgentCoordinator.advance`, which creates workflow tasks. The inspected desktop service composition does not wire `SpecialistTaskWorker` or `WorkerSupervisor` into its lifecycle. Therefore this trace confirms the authorized task/control plane is composed, but does not establish that a production worker executor is currently connected.
+- `companion.application` delegates task approval and execution-control APIs to `TaskRuntime`; it does not import the legacy engine.
+- The legacy `AgentWorker` module directly imports `TaskStore`. The audited production entrypoints above contain no construction or import of either type. Existing tests exercise this legacy pair.
+
+Security disposition:
+
+1. Do not add a second session/approval system to `TaskStore` merely to make it resemble the primary workflow store. The audited production UI/API/CLI path uses the stronger `WorkflowRunStore` / `TaskRuntime` approval model.
+2. Treat `TaskStore` / `AgentWorker` as legacy compatibility/test infrastructure, not an approved production execution path. Any future production composition that wires them must be blocked pending a separate authenticated approval and lifecycle review; do not infer authorization from `approved_by` labels.
+3. The production desktop composition currently has a worker-wiring gap: it can propose, dispatch, approve, and manage durable workflow tasks, but this composition trace did not find a worker supervisor lifecycle. A future worker integration must use the credential-bearing `TaskRuntime.claim_next` path, enforce the task/session approval at dispatch, and bind the execution spec, handler/provider identity and sandbox policy to the reviewed task before enabling execution.
+4. This is a targeted composition trace of the named entrypoints, not proof that no other optional script, plugin, or downstream consumer imports the legacy module. Re-run a repository-wide import/reachability audit before any legacy worker deployment.
