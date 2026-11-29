@@ -71,6 +71,37 @@ class DesktopBackupTests(unittest.TestCase):
                 "interrupted restore must clean its staging directory",
             )
 
+    def test_sqlite_wal_database_is_snapshotted_without_sidecars(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "data"
+            source.mkdir()
+            database = source / "profile.sqlite3"
+            connection = sqlite3.connect(database)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+                connection.execute("INSERT INTO records(value) VALUES ('committed-before-backup')")
+                connection.commit()
+                self.assertTrue(Path(str(database) + "-wal").exists())
+                backup = root / "profile.yukibak"
+                create_encrypted_backup(source, backup, "a sufficiently long passphrase")
+            finally:
+                connection.close()
+            restored = root / "restored"
+            restore_encrypted_backup(backup, restored, "a sufficiently long passphrase")
+            restored_db = restored / ".yuki" / "profile.sqlite3"
+            check = sqlite3.connect(restored_db)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM records").fetchone()[0],
+                    "committed-before-backup",
+                )
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                check.close()
+            self.assertFalse(Path(str(restored_db) + "-wal").exists())
+
     def test_encrypted_backup_restores_files_and_preserves_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
