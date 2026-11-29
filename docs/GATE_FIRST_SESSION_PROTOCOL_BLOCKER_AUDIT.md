@@ -106,3 +106,8 @@ Until that adapter has real Linux integration coverage on supported Docker confi
 ## Immutable-ID cleanup hardening
 
 The Docker lifecycle cleanup API now accepts the original CreatedGateContainer record and removes by its full immutable container ID, not by its reusable generated name. After every rm attempt—including a zero exit status—it requires a successful daemon-side container listing filtered by that exact full ID and empty output before reporting cleanup success. Ambiguous daemon state, malformed output, or a remaining matching container is a hard failure. Duplicate monitor/executor cleanup is idempotent only for IDs whose absence was confirmed. This improves cleanup correlation but does not solve daemon compromise, host supervisor provenance, cgroup-root authentication, or runtime acceptance.
+
+
+## Docker CLI output resource bound
+
+The production Docker CLI execution path now uses nonblocking pipe draining with a combined 256 KiB stdout/stderr ceiling and a monotonic operation deadline. It kills the CLI and fails closed if output exceeds the ceiling or the deadline expires. The injected runner remains a test seam and is checked for output size after it returns; production must not configure an arbitrary runner. The Docker log path retains its separate 64 KiB stream ceiling. This bounds Yuki-side CLI buffering, not Docker daemon memory or the amount of work performed inside the daemon.
