@@ -61,7 +61,7 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
             lambda provider: self.service if provider == "provider" else None,
         )
 
-    def request(self, method, path, token=None, payload=None):
+    def request(self, method, path, token=None, payload=None, headers_override=None):
         sent = []
         raw = json.dumps(payload or {}).encode()
         delivered = False
@@ -74,7 +74,9 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         async def send(message):
             sent.append(message)
         headers = [(b"content-type", b"application/json")]
-        if token:
+        if headers_override is not None:
+            headers.extend(headers_override)
+        elif token:
             headers.append((b"authorization", f"Bearer {token}".encode()))
         scope = {"type": "http", "method": method, "path": path, "headers": headers}
         asyncio.run(self.app(scope, receive, send))
@@ -132,6 +134,17 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(self.service.complete_calls[0]["owner_id"], "owner")
         self.assertEqual(self.service.complete_calls[0]["session_id"], "valid-session-token-1234567890")
         self.assertEqual(self.registry.records[0]["scopes"], ("read",))
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, _ = self.request(
+            "POST", "/v1/integrations/oauth/providers/provider/authorize",
+            headers_override=[
+                (b"authorization", b"Bearer valid-session-token-1234567890"),
+                (b"authorization", b"Bearer valid-session-token-1234567890"),
+            ],
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(self.service.begin_calls, [])
 
     def test_invalid_session_cannot_start_authorization(self):
         status, _ = self.request(
