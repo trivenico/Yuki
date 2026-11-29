@@ -238,6 +238,9 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.calls = []
                 self.selected = FakeProvider(output="selected")
@@ -265,6 +268,9 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_routed_manager_without_release_hook_fails_before_allocation(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.create_calls = 0
             def create_selected_adapter(self):
@@ -284,6 +290,9 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_provider_preference_failures_never_fall_back_to_selected_provider(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.selected = FakeProvider(output="must-not-be-used")
             def create_selected_adapter(self):
@@ -308,6 +317,9 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_failed_routed_handler_build_releases_only_manager_owned_adapters(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.created = FakeProvider()
                 self.released = []
@@ -345,6 +357,9 @@ class SpecialistWorkerTests(unittest.TestCase):
             pass
 
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.adapter = InvalidAdapter()
                 self.released = []
