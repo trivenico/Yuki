@@ -123,7 +123,6 @@ static int pidfd_is_alive(int pidfd)
 static int waitpid_bounded(pid_t pid, int *status, int timeout_ms)
 {
     struct timespec deadline, now, pause_time;
-    long remaining;
     long remaining_ns;
     pid_t result;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return -1;
@@ -300,7 +299,7 @@ int yuki_linux_runner_spawn(const char *path,
         nonce_text[i * 2u + 1u] = hex[nonce[i] & 0x0fu];
     }
     nonce_text[sizeof(nonce_text) - 1u] = '\0';
-    argv[0] = path;
+    argv[0] = (char *)path;
     argv[1] = (char *)"3";
     argv[2] = pid_text;
     argv[3] = uid_text;
