@@ -135,7 +135,7 @@ class CgroupV2MembershipTests(unittest.TestCase):
         self.assertFalse(result.verified)
 
     def test_accepts_root_unified_cgroup_path(self):
-        self.assertEqual(_unified_cgroup_path("0::/\\n"), "/")
+        self.assertEqual(_unified_cgroup_path("0::/\n"), "/")
 
     def test_rejects_traversal_in_kernel_reported_cgroup_path(self):
         for path in ("/delegated/../runner", "/delegated//runner", "/delegated/./runner"):
