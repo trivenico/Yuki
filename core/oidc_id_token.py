@@ -104,7 +104,7 @@ class OIDCIdentityTokenVerifier:
     ) -> None:
         """Bind verification to one validated discovery snapshot and client."""
         if (issuer != self._issuer or jwks_uri != self._jwks_uri
-                or client_id != self._client_id):
+                or not isinstance(client_id, str) or not client_id or len(client_id) > 512):
             raise ValueError("OIDC verifier does not match discovered provider configuration")
         if (not isinstance(allowed_algorithms, (tuple, list, set, frozenset))
                 or not allowed_algorithms
@@ -114,6 +114,7 @@ class OIDCIdentityTokenVerifier:
         policy = frozenset(allowed_algorithms)
         if self._discovery_algorithms is not None and self._discovery_algorithms != policy:
             raise ValueError("OIDC verifier discovery policy cannot be replaced")
+        self._client_id = client_id
         self._discovery_algorithms = policy
 
     @staticmethod
