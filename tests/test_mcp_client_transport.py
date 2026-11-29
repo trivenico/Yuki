@@ -209,6 +209,62 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             {"path":"/safe","nested":{"value":"original"}},
         )
 
+
+    def test_surfaces_audit_failure_after_remote_tool_error(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"remote failure"}}')
+        ])
+        events = []
+        def audit(event, _invocation_id, _name):
+            events.append(event)
+            if event == "execution_failed":
+                raise OSError("private audit backend detail")
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport, execution_audit=audit,
+        )
+        with self.assertRaisesRegex(MCPError, "reported tool failure.*audit confirmation failed"):
+            client.call_tool("write_file", {})
+        self.assertEqual(events, ["execution_started", "execution_failed"])
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_surfaces_audit_failure_when_remote_outcome_is_unknown(self):
+        transport = FakeTransport([MCPPinnedTransportError("private transport detail")])
+        events = []
+        def audit(event, _invocation_id, _name):
+            events.append(event)
+            if event == "outcome_unknown":
+                raise OSError("private audit backend detail")
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport, execution_audit=audit,
+        )
+        with self.assertRaisesRegex(MCPError, "outcome is unknown.*audit confirmation failed") as caught:
+            client.call_tool("write_file", {})
+        self.assertNotIn("private", str(caught.exception))
+        self.assertEqual(events, ["execution_started", "outcome_unknown"])
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_does_not_retry_when_unknown_outcome_audit_fails(self):
+        transport = FakeTransport([MCPPinnedTransportError("connection lost")])
+        events = []
+        def audit(event, _invocation_id, _name):
+            events.append(event)
+            if event == "outcome_unknown":
+                raise OSError("audit unavailable")
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport, execution_audit=audit,
+        )
+        with self.assertRaises(MCPError):
+            client.call_tool("write_file", {})
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(events, ["execution_started", "outcome_unknown"])
+
     def test_rejects_non_string_nested_argument_keys(self):
         transport = FakeTransport([])
         client = MCPHTTPClient(
