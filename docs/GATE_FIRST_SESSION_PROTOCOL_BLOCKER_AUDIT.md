@@ -6,9 +6,9 @@
 
 ## CI evidence
 
-At PR head `2668f7c41e51059885fa25056b4411dff532c55c`, the focused **Gate process observer / Linux** job completed successfully (job `141330690022`). This verifies that focused observer/protocol regression job only; it is not a full executor or disposable-container acceptance test.
+At PR head `f997c5ce63c0490c1ddc47fe7cffa90152513ea1`, the focused **Gate process observer / Linux** job completed successfully (job `141331115325`). This verifies that focused observer/protocol regression job only; it is not a full executor or disposable-container acceptance test.
 
-The full Python 3.11 test jobs on Ubuntu, macOS, and Windows failed during pytest collection. The Linux/macOS/Windows logs identify:
+The full Python 3.11 test jobs on Ubuntu, macOS, and Windows failed during pytest collection (jobs `141331115293`, `141331115333`, and `141331115280`). All three logs identify:
 
 ```
 ModuleNotFoundError: No module named 'core.execution_gate_session'
