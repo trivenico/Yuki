@@ -17,6 +17,35 @@ class ExecutionGateDockerLifecycleError(RuntimeError):
     """Docker lifecycle operation failed or returned unverifiable data."""
 
 
+
+@dataclass(frozen=True, slots=True)
+class GateContainerRuntimeIdentity:
+    """Docker-daemon-reported identity for one exact running gate container."""
+
+    container_id: str
+    name: str
+    host_pid: int
+    image: str
+    labels: tuple[tuple[str, str], ...]
+
+    def __post_init__(self) -> None:
+        if type(self.container_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", self.container_id):
+            raise ValueError("runtime container ID is invalid")
+        if type(self.name) is not str or not re.fullmatch(r"/yuki-[0-9a-f]{32}", self.name):
+            raise ValueError("runtime container name is invalid")
+        if type(self.host_pid) is not int or self.host_pid <= 0:
+            raise ValueError("runtime host PID is invalid")
+        if type(self.image) is not str or not self.image or "\\x00" in self.image:
+            raise ValueError("runtime image is invalid")
+        if type(self.labels) is not tuple or any(
+            type(pair) is not tuple or len(pair) != 2
+            or any(type(item) is not str or not item for item in pair)
+            for pair in self.labels
+        ):
+            raise ValueError("runtime labels are invalid")
+        if len({key for key, _ in self.labels}) != len(self.labels):
+            raise ValueError("runtime labels contain duplicate keys")
+
 @dataclass(frozen=True, slots=True)
 class CreatedGateContainer:
     name: str
@@ -111,6 +140,77 @@ class DockerGateContainerClient:
         result = self._run([self.docker_binary, "start", container.container_id])
         if result.returncode != 0:
             raise ExecutionGateDockerLifecycleError("Docker could not start the gate container")
+
+
+    def inspect_running_identity(
+        self,
+        container: CreatedGateContainer,
+        *,
+        expected_labels: dict[str, str],
+        expected_image: str,
+    ) -> GateContainerRuntimeIdentity:
+        """Resolve an exact container ID to Docker's daemon-reported host PID.
+
+        The response is untrusted input and must match the immutable container
+        ID, generated name, image reference, and expected run labels. This is
+        runtime-record correlation, not kernel attestation.
+        """
+        if not isinstance(container, CreatedGateContainer):
+            raise TypeError("container must be a CreatedGateContainer")
+        if type(expected_labels) is not dict or any(
+            type(key) is not str or not key or type(value) is not str or not value
+            for key, value in expected_labels.items()
+        ):
+            raise ValueError("expected container labels are invalid")
+        if type(expected_image) is not str or not expected_image:
+            raise ValueError("expected image is invalid")
+        result = self._run([
+            self.docker_binary, "inspect", "--format", "{{json .}}", container.container_id,
+        ])
+        if result.returncode != 0:
+            raise ExecutionGateDockerLifecycleError("Docker could not inspect the gate container")
+        raw = getattr(result, "stdout", b"")
+        if type(raw) is bytes:
+            if len(raw) > 262_144:
+                raise ExecutionGateDockerLifecycleError("Docker inspect response exceeds size limit")
+            try:
+                raw = raw.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise ExecutionGateDockerLifecycleError("Docker inspect response is not UTF-8") from exc
+        if type(raw) is not str or len(raw.encode("utf-8")) > 262_144:
+            raise ExecutionGateDockerLifecycleError("Docker inspect response is invalid or oversized")
+        import json
+        try:
+            value = json.loads(raw)
+        except (ValueError, TypeError) as exc:
+            raise ExecutionGateDockerLifecycleError("Docker inspect response is malformed") from exc
+        if type(value) is not dict:
+            raise ExecutionGateDockerLifecycleError("Docker inspect response has an invalid shape")
+        state = value.get("State")
+        config = value.get("Config")
+        labels = config.get("Labels") if type(config) is dict else None
+        name = value.get("Name")
+        pid = state.get("Pid") if type(state) is dict else None
+        if (
+            value.get("Id") != container.container_id
+            or name != "/" + container.name
+            or type(state) is not dict or state.get("Running") is not True
+            or type(pid) is not int or pid <= 0
+            or type(config) is not dict or config.get("Image") != expected_image
+            or type(labels) is not dict
+            or any(labels.get(key) != expected for key, expected in expected_labels.items())
+        ):
+            raise ExecutionGateDockerLifecycleError("Docker inspect identity does not match the authorized gate run")
+        try:
+            return GateContainerRuntimeIdentity(
+                container_id=container.container_id,
+                name=name,
+                host_pid=pid,
+                image=expected_image,
+                labels=tuple(sorted(labels.items())),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ExecutionGateDockerLifecycleError("Docker inspect labels are invalid") from exc
 
     def remove(self, *, container_name: str) -> bool:
         if type(container_name) is not str or not re.fullmatch(r"yuki-[0-9a-f]{32}", container_name):
