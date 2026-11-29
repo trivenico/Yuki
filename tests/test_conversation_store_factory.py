@@ -57,6 +57,18 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Expected an integer"):
                 load_config(config_path)
 
+    def test_postgres_store_constructor_transport_policy_cannot_be_bypassed(self):
+        validate = PostgresConversationStore._validate_database_url
+        with self.assertRaisesRegex(ValueError, "require an explicit TLS"):
+            validate("postgresql://yuki:secret@db.example.test/yuki")
+        with self.assertRaisesRegex(ValueError, "require an explicit TLS"):
+            validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=disable")
+        with self.assertRaisesRegex(ValueError, "duplicate sslmode"):
+            validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=verify-full&sslmode=disable")
+        validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=verify-full")
+        validate("postgresql://yuki:secret@localhost/yuki")
+        validate("postgresql://yuki:secret@[::1]/yuki")
+
     def test_postgres_sql_translates_transaction_and_placeholders(self):
         self.assertEqual(
             PostgresConversationStore._postgres_sql("BEGIN IMMEDIATE"),
