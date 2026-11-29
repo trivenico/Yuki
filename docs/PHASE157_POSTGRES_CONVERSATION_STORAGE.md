@@ -56,11 +56,11 @@ Call `store.close()` during graceful application shutdown when using PostgreSQL.
 
 ## Migration and deployment safety
 
-The PostgreSQL adapter creates its schema idempotently when initialized. It does not silently migrate an existing SQLite database. Existing installations must use a separately reviewed export/import migration before switching backends; never point the PostgreSQL adapter at a SQLite file or assume data was copied.
+The PostgreSQL adapter validates a schema provisioned by the explicit `yuki-db-migrate` command; application startup never creates schema objects with the runtime database role. The migration runner applies a versioned 16-file manifest with SHA-256 history checks, a session advisory lock, a dedicated non-escalating LOGIN executor, and a pre-provisioned NOLOGIN owner role. It refuses to initialize a non-empty schema without its migration ledger. Existing databases created by the earlier unversioned adapter therefore require a separately reviewed, explicit adoption/export procedure; do not point the migration runner at them or assume automatic adoption. Existing installations must use a separately reviewed export/import migration before switching backends; never point the PostgreSQL adapter at a SQLite file or assume data was copied.
 
 Before production rollout:
-1. Provision a dedicated database and least-privilege application role.
-2. Enable TLS certificate verification and restrict network ingress.
+1. Provision a dedicated database, a non-escalating LOGIN migration executor, a NOLOGIN schema-owner role, and a least-privilege runtime application role. Grant the executor only the ability to SET ROLE to the owner and the minimum database/schema access required by the reviewed migration process.
+2. Supply the migration DSN through the systemd `database-url` credential (under `CREDENTIALS_DIRECTORY`) or `YUKI_DATABASE_URL`, never both. Run `yuki-db-migrate --plan` to inspect pending versions, then `yuki-db-migrate --apply` during a controlled maintenance window. Enable TLS certificate verification and restrict network ingress.
 3. Configure encrypted, off-host backups and retention.
 4. Test restore into a clean database and verify conversation counts and ownership boundaries.
 5. Set pool limits against the database connection budget across all application replicas.
