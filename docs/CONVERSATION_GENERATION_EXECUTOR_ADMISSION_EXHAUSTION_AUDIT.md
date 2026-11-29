@@ -3,7 +3,7 @@
 **Status:** Application-layer mitigation implemented; deployment-wide controls remain required  
 **Severity:** High availability risk for authenticated deployments  
 **Scope:** ASGI conversation API and synchronous conversation service  
-**Reviewed revision:** `f711e8e2d797e4561a171c9f6c24550eede9b5fa`
+**Reviewed revision:** `78d6435fc29133a88aff9f5c4d7ee18b5bf5f8d4`
 
 ## Finding
 
@@ -18,7 +18,8 @@ The per-conversation database lease prevents concurrent generation in one conver
 - Added a process-local bounded generation admission slot to `YukiConversationAPI`.
 - Both streaming and non-streaming generation routes must acquire the slot non-blockingly **before** submitting generation work to `asyncio.to_thread`.
 - Excess requests receive HTTP `429` with the stable error `generation_capacity_exhausted`; they do not enter the executor queue or start service-level lease heartbeats.
-- The slot is released in `finally` paths, including stream disconnect/error handling and non-streaming failures.
+- Cancellation handling now shields the underlying executor future and retains the generation slot until the worker thread actually exits. Cancelling an ASGI task cannot terminate a `to_thread` worker; releasing the slot at request-task cancellation would otherwise permit more background generations than the configured capacity.
+- Added a regression test that cancels a non-streaming request while its worker is blocked and verifies the slot remains occupied until the worker completes.
 - The default capacity is one, matching the existing service-instance-wide generation lock. This avoids creating a misleading larger queue in front of a lock that serializes all generations anyway.
 - Added an API regression test covering both streaming and non-streaming rejection when capacity is occupied.
 
@@ -30,4 +31,4 @@ The API currently returns `429` without a `Retry-After` value; clients should us
 
 ## Validation
 
-A regression test was added, but no local test command was run as part of this audit pass. CI status must be checked against the resulting commit before treating the change as validated. Existing CI checks on the reviewed parent revision were partially complete and are not evidence for this new change.
+Regression coverage now includes admission rejection for both routes and cancellation retaining the slot through worker completion. No local test command was run as part of this audit pass. CI status must be checked against the resulting commit before treating the change as validated. Existing CI checks on the reviewed parent revision were partially complete and are not evidence for this new change.
