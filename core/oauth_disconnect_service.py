@@ -46,9 +46,15 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
-        # Fence local deletion to the exact credential generation observed
-        # before remote revocation. A concurrent reauthorization must survive.
-        expected_version = getattr(credential, "version", None) if credential is not None else None
+        # If the credential vanished before this operation began, do not
+        # issue an unfenced delete that could erase a concurrent reauthorization.
+        if credential is None:
+            return {
+                "provider_id": self._provider_id, "account_id": account_id,
+                "disconnected": False, "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+        expected_version = credential.version
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
@@ -73,15 +79,6 @@ class OAuthDisconnectService:
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
                 expected_version=expected_version,
             )
-        except TypeError:
-            # Keep compatibility with test doubles/legacy vault adapters, but
-            # production vaults must implement generation-fenced disconnect.
-            try:
-                disconnected = self._vault.disconnect(
-                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
-                )
-            except Exception:
-                raise OAuthDisconnectError("local_credential_disconnect_failed") from None
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None
 
