@@ -17,13 +17,13 @@ class TaskStoreTests(unittest.TestCase):
             pass
         self.temp.cleanup()
 
-    def complete(self, task_id, worker_id, result):
+    def _complete_task(self, task_id, worker_id, result):
         return self.store.complete(
             task_id, worker_id, result,
             lease_generation=self.store.get(task_id)["attempts"],
         )
 
-    def fail(self, task_id, worker_id, error, **kwargs):
+    def _fail_task(self, task_id, worker_id, error, **kwargs):
         return self.store.fail(
             task_id, worker_id, error,
             lease_generation=self.store.get(task_id)["attempts"], **kwargs,
@@ -55,7 +55,7 @@ class TaskStoreTests(unittest.TestCase):
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
-        finished = self.complete(task["id"], "worker", {"passed": True})
+        finished = self._complete_task(task["id"], "worker", {"passed": True})
         self.assertEqual(finished["status"], "succeeded")
         self.assertEqual(finished["result"], {"passed": True})
         self.assertEqual([e["event"] for e in self.store.events(task["id"])],
@@ -123,10 +123,10 @@ class TaskStoreTests(unittest.TestCase):
     def test_retry_respects_attempt_budget(self):
         task = self.store.submit("test", {}, approval_required=False, max_attempts=2)
         self.store.claim_next("worker")
-        retried = self.fail(task["id"], "worker", "transient", retryable=True)
+        retried = self._fail_task(task["id"], "worker", "transient", retryable=True)
         self.assertEqual(retried["status"], "queued")
         self.store.claim_next("worker")
-        failed = self.fail(task["id"], "worker", "still failing", retryable=True)
+        failed = self._fail_task(task["id"], "worker", "still failing", retryable=True)
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["attempts"], 2)
 
