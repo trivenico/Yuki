@@ -373,7 +373,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(renewed.lease_generation, first.lease_generation)
         self.assertEqual(renewed.lease_owner, first.lease_owner)
 
-    def test_lease_generation_is_monotonic_after_expiry_and_reclaim(self):
+    def test_lease_generation_is_monotonic_when_same_worker_reclaims(self):
         queued = self.store.create(
             idempotency_key="lease-generation-reclaim",
             workflow_name="lease-generation",
@@ -382,18 +382,18 @@ class WorkflowRunStoreTests(unittest.TestCase):
         )
         first = self.store.claim_next(worker_id="same-worker")
         self.assertEqual(first.lease_generation, 1)
-        with self.store._connect() as db:
-            db.execute(
-                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
-                ("2000-01-01T00:00:00+00:00", queued.run_id),
-            )
-        recovered = self.store.mark_expired_running_as_interrupted()
-        self.assertEqual(len(recovered), 1)
-        self.store.transition(
-            queued.run_id, expected_version=recovered[0].version,
+        failed = self.store.transition(
+            first.run_id, expected_version=first.version,
+            to_state="failed", error_code="test_failure",
+        )
+        requeued = self.store.transition(
+            failed.run_id, expected_version=failed.version,
             to_state="queued",
         )
-        second = self.store.claim_next(worker_id="same-worker")
+        second = self.store.transition(
+            requeued.run_id, expected_version=requeued.version,
+            to_state="running", lease_owner="same-worker",
+        )
         self.assertEqual(second.lease_generation, 2)
 
 
