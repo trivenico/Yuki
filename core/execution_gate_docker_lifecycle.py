@@ -88,7 +88,7 @@ class DockerGateContainerClient:
         self.operation_timeout_seconds = float(operation_timeout_seconds)
         # Remember only removals this client observed Docker confirm. The monitor
         # and executor may both enforce cleanup for the same unique container.
-        self._removed_names: set[str] = set()
+        self._removed_ids: set[str] = set()
         self._removal_lock = threading.Lock()
 
     def _run(self, argv: Sequence[str], *, timeout: float | None = None) -> object:
@@ -136,7 +136,7 @@ class DockerGateContainerClient:
         if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
             raise ExecutionGateDockerLifecycleError("Docker returned an invalid container identity")
         with self._removal_lock:
-            self._removed_names.discard(container_name)
+            self._removed_ids.discard(value)
         return CreatedGateContainer(container_name, value)
 
     def start(self, container: CreatedGateContainer) -> None:
@@ -241,23 +241,44 @@ class DockerGateContainerClient:
         except (TypeError, ValueError) as exc:
             raise ExecutionGateDockerLifecycleError("Docker inspect labels are invalid") from exc
 
-    def remove(self, *, container_name: str) -> bool:
-        if type(container_name) is not str or not re.fullmatch(r"yuki-[0-9a-f]{32}", container_name):
-            raise ExecutionGateDockerLifecycleError("container name is invalid")
+    def remove(self, *, container: CreatedGateContainer) -> bool:
+        """Remove and verify absence of the exact immutable container ID."""
+        if not isinstance(container, CreatedGateContainer):
+            raise TypeError("container must be a CreatedGateContainer")
+        container_id = container.container_id
         with self._removal_lock:
-            if container_name in self._removed_names:
+            if container_id in self._removed_ids:
                 return True
-            result = self._run([self.docker_binary, "rm", "-f", container_name])
+            result = self._run([self.docker_binary, "rm", "-f", container_id])
             if result.returncode == 0:
-                self._removed_names.add(container_name)
+                self._removed_ids.add(container_id)
                 return True
-        # A failed rm is not proof of absence: it may mean daemon outage,
-        # permission failure, or an unresolved container. Never report cleanup
-        # success unless Docker explicitly confirms removal.
-        inspect = self._run([self.docker_binary, "inspect", container_name])
-        if inspect.returncode != 0:
-            raise ExecutionGateDockerLifecycleError("Docker could not verify gate container removal")
-        raise ExecutionGateDockerLifecycleError("Docker reports the gate container still exists")
+
+            # A failed rm is ambiguous. Query all containers by the immutable
+            # full ID; a successful empty result is the only accepted absence
+            # proof. A daemon error or any matching output remains a hard fail.
+            inspect = self._run([
+                self.docker_binary, "ps", "-a", "--no-trunc",
+                "--filter", "id=" + container_id, "--format", "{{.ID}}",
+            ])
+            if inspect.returncode != 0:
+                raise ExecutionGateDockerLifecycleError(
+                    "Docker could not verify gate container removal"
+                )
+            raw = getattr(inspect, "stdout", b"")
+            if type(raw) is bytes:
+                try:
+                    raw = raw.decode("ascii", errors="strict")
+                except UnicodeDecodeError as exc:
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker returned invalid container-list identity"
+                    ) from exc
+            if type(raw) is not str or raw.strip():
+                raise ExecutionGateDockerLifecycleError(
+                    "Docker reports the gate container still exists"
+                )
+            self._removed_ids.add(container_id)
+            return True
 
     def follow_logs(
         self, *, container_id: str, output_limit_bytes: int,
