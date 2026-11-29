@@ -343,8 +343,11 @@ class OpenAICompatibleProvider:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Cloud provider streaming request failed; redirects are not followed.") from exc
 
-        if not saw_done and finish_reason is None:
-            raise RuntimeError("Cloud provider stream ended before a completion event.")
+        # A valid Chat Completions SSE response has both a terminal choice
+        # finish_reason and the protocol [DONE] sentinel. Either one alone can
+        # indicate a truncated or malformed stream; never normalize it as complete.
+        if not saw_done or finish_reason is None:
+            raise RuntimeError("Cloud provider stream ended before a complete terminal sequence.")
         normalized_calls = []
         seen_ids = set()
         for index in sorted(tool_parts):
