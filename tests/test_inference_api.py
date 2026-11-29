@@ -34,7 +34,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None):
+    def request(self, method, path, payload=None, token=None, headers_override=None):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -47,8 +47,8 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 return {"type": "http.request", "body": body, "more_body": False}
             async def send(message):
                 sent.append(message)
-            headers = []
-            if token:
+            headers = list(headers_override) if headers_override is not None else []
+            if token and headers_override is None:
                 headers.append((b"authorization", f"Bearer {token}".encode()))
             await self.app({
                 "type": "http", "method": method, "path": path,
@@ -129,6 +129,30 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body["revoked"]), (200, True))
         status, body = self.request("POST", "/v1/inference/worker/jobs/claim", {}, device_token)
         self.assertEqual((status, body["error"]), (401, "invalid_device_credential"))
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, body = self.request(
+            "GET", "/v1/devices", headers_override=[
+                (b"authorization", f"Bearer {self.owner_one.token}".encode()),
+                (b"authorization", f"Bearer {self.owner_one.token}".encode()),
+            ],
+        )
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+    def test_device_revocation_cancels_active_job(self):
+        paired = self._pair_device()
+        device_id, device_token = paired["device"]["device_id"], paired["device_token"]
+        status, created = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model", "device_id": device_id, "input_text": "private work",
+        }, self.owner_one.token)
+        self.assertEqual(status, 201)
+        job_id = created["job"]["job_id"]
+        status, claimed = self.request("POST", "/v1/inference/claim", {}, device_token)
+        self.assertEqual(status, 200)
+        status, body = self.request("DELETE", f"/v1/devices/{device_id}", token=self.owner_one.token)
+        self.assertEqual((status, body["revoked"]), (200, True))
+        status, body = self.request("GET", f"/v1/inference/jobs/{job_id}", token=self.owner_one.token)
+        self.assertEqual((status, body["job"]["status"]), (200, "cancelled"))
 
     def test_device_bearer_cannot_authenticate_owner_endpoints(self):
         paired = self._pair_device()
