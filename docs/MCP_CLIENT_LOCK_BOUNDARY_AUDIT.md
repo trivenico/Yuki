@@ -1,0 +1,46 @@
+# MCP Client Lock-Boundary and Deadlock Audit
+
+## Scope
+
+Reviewed `core/mcp_client.py`, `tests/test_mcp_client_auth.py`, `tests/test_mcp_client_transport.py`, and `tests/test_mcp_execution_audit.py`. Focus: the `threading.RLock` lifecycle and interactions with user-supplied approval, audit, and credential callbacks.
+
+## Findings
+
+### 1. External approval and audit callbacks execute while the protocol lock is held
+
+`call_tool()` acquires `_state_lock` and holds it through argument validation, the user-supplied `approver`, the `execution_audit` start event, the remote RPC, and the completion/unknown-outcome audit event.
+
+A slow callback therefore blocks every other operation on the same client, including harmless protocol reads. More importantly, if a callback synchronously waits for a worker thread that calls the same client, that worker blocks on `_state_lock` while the callback waits for it: a cross-thread deadlock cycle.
+
+The re-entrant nature of `RLock` only permits same-thread re-entry; it does not prevent this cross-thread wait cycle.
+
+### 2. Credential provider also runs inside the protocol lock
+
+`_rpc_locked()` calls `_authorization_header()`, which invokes the injected `access_token_provider`. A provider that blocks on another thread using the client can create the same lock cycle. Token refresh latency also extends the serialized critical section.
+
+### 3. The network request is serialized under the lock
+
+This part is intentional in the current design: the client has one mutable session identifier, initialization state, and monotonically increasing request ID, and it correlates each synchronous response against that ID. Existing regression coverage explicitly verifies concurrent RPC serialization and atomic initialization transitions.
+
+Simply removing the lock or allowing parallel RPCs would risk session-header races, response/request correlation errors, and initialization interleaving. A safe redesign needs distinct lifecycle/state coordination and request serialization semantics, not a blanket lock removal.
+
+## Severity and exploitability
+
+This is a reliability/availability and integration deadlock risk, not evidence of an unauthenticated remote exploit. The risk requires a supplied callback (approval, audit, or token provider) to block while waiting for work that needs the same client, or to remain slow long enough to stall other operations. Since these callbacks are injected integration boundaries, their behavior is not guaranteed by the client.
+
+## Remediation design
+
+1. Keep a dedicated RPC serialization primitive for the current single-session synchronous transport, preserving response correlation.
+2. Do not invoke approval or durable audit callbacks while holding the protocol state lock. Use a staged call flow: snapshot/validate state, run approval outside locks, persist the start audit outside locks, then reacquire state coordination and revalidate initialization/session eligibility immediately before dispatch.
+3. If the state changed after the start audit was persisted, record a definitive not-dispatched/failed outcome; do not mislabel it as an unknown remote outcome.
+4. Obtain/refresh credentials outside the state lock, then validate and attach the resulting bearer token to the serialized request. Define behavior for token expiry during the wait for the RPC serialization primitive.
+5. Preserve the current no-blind-retry rule and the distinction between explicit remote failure, pre-dispatch failure, and ambiguous post-dispatch outcome.
+6. Add deterministic tests where each injected callback waits for a second thread attempting a benign operation on the same client. Verify no callback is invoked while the state lock is held, and retain the existing concurrent correlation and initialization-race tests.
+
+## Decision in this pass
+
+No blanket lock removal was made. The current lock protects real protocol invariants, and a safe callback-boundary refactor must also handle lifecycle changes between approval, audit, and dispatch. This pass records the verified lock-coupling risk and a concrete staged remediation plan rather than weakening request/session serialization.
+
+## Validation
+
+The reviewed tests include coverage for concurrent RPC correlation, atomic initialization transitions, approval argument snapshotting, audit failures, and credential injection. No local test run is claimed for this audit pass.
