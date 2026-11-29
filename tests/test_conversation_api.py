@@ -310,15 +310,15 @@ class ConversationAPITests(unittest.TestCase):
                 if message["type"] == "http.response.body":
                     await asyncio.sleep(0.01)
 
-            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)), \\
-                 patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
-                await asyncio.wait_for(self.app(
-                    {"type": "http", "method": "POST",
-                     "path": f"/v1/conversations/{cid}/messages/stream",
-                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
-                     "query_string": b""},
-                    receive, send,
-                ), timeout=2.0)
+            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)):
+                with patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
+                    await asyncio.wait_for(self.app(
+                        {"type": "http", "method": "POST",
+                         "path": f"/v1/conversations/{cid}/messages/stream",
+                         "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                         "query_string": b""},
+                        receive, send,
+                    ), timeout=2.0)
             return sent
 
         sent = asyncio.run(run())
