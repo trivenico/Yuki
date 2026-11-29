@@ -118,3 +118,6 @@ A session-boundary race was confirmed: `call_tool()` could validate an initializ
 The client now maintains a monotonically increasing session generation. It increments when explicit initialization begins and when an established session is invalidated by HTTP 404. `call_tool()` snapshots the generation before invoking approval and compares it again under the serialized state lock immediately before dispatch. If the generation changed, the operation is not sent and its durable lifecycle is closed with `execution_blocked`. This preserves callback execution outside the state lock while preventing an approval from silently crossing session boundaries.
 
 A regression test reinitializes the client inside the approval callback and verifies that only the initialize handshake reaches the transport, the tool call is blocked, and the audit sequence ends in `execution_blocked`. CI verification remains pending.
+
+
+Session-generation invalidation also covers server-issued session identifier rotation: whenever a response changes the active session ID, the generation advances under the protocol lock. Thus an operation approved before another serialized request rotates the session cannot dispatch using the replacement session context.
