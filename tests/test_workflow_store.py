@@ -506,6 +506,48 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 lease_token=first.lease_token, expected_version=second.run.version,
             )
 
+    def test_pre_dispatch_authorization_is_fenced_to_exact_claim_credential(self):
+        run = self.store.create(
+            idempotency_key="dispatch-credential-fence",
+            workflow_name="dispatch-credential-fence",
+            definition=[{"name": "step", "action": "emit", "argument": "x",
+                         "requires_approval": False}],
+        )
+        first = self.store.claim_next_with_credential(worker_id="same-dispatch-worker")
+        self.assertTrue(self.store.is_execution_authorized(
+            run.run_id, worker_id="same-dispatch-worker",
+            lease_generation=first.run.lease_generation,
+            lease_token=first.lease_token,
+        ))
+        failed = self.store.transition_with_event(
+            run.run_id, expected_version=first.run.version,
+            to_state="failed", error_code="test_failure",
+            event_kind="task.failed", actor_id="same-dispatch-worker",
+            event_payload={"error_code": "test_failure"},
+            worker_id="same-dispatch-worker",
+            lease_generation=first.run.lease_generation,
+            lease_token=first.lease_token,
+        )
+        self.store.transition(
+            failed.run_id, expected_version=failed.version, to_state="queued",
+        )
+        second = self.store.claim_next_with_credential(worker_id="same-dispatch-worker")
+        self.assertFalse(self.store.is_execution_authorized(
+            run.run_id, worker_id="same-dispatch-worker",
+            lease_generation=first.run.lease_generation,
+            lease_token=first.lease_token,
+        ))
+        self.assertFalse(self.store.is_execution_authorized(
+            run.run_id, worker_id="same-dispatch-worker",
+            lease_generation=second.run.lease_generation,
+            lease_token=first.lease_token,
+        ))
+        self.assertTrue(self.store.is_execution_authorized(
+            run.run_id, worker_id="same-dispatch-worker",
+            lease_generation=second.run.lease_generation,
+            lease_token=second.lease_token,
+        ))
+
     def test_expired_credential_cannot_be_verified_or_renewed(self):
         run = self.store.create(
             idempotency_key="credential-expired",
