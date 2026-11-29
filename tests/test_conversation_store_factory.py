@@ -69,6 +69,27 @@ class ConversationStoreFactoryTests(unittest.TestCase):
         validate("postgresql://yuki:secret@localhost/yuki")
         validate("postgresql://yuki:secret@[::1]/yuki")
 
+    def test_postgres_schema_initialization_uses_transaction_scoped_advisory_lock(self):
+        from unittest.mock import MagicMock, call, patch
+
+        connection = MagicMock()
+        transaction = MagicMock()
+        connection.transaction.return_value.__enter__.return_value = transaction
+        pool = MagicMock()
+        pool.connection.return_value.__enter__.return_value = connection
+        store = object.__new__(PostgresConversationStore)
+        store.pool = pool
+
+        with patch.object(PostgresConversationStore, "_initialize_schema", wraps=PostgresConversationStore._initialize_schema) as _:
+            # Exercise the production method with a mocked pool connection.
+            PostgresConversationStore._initialize_schema(store)
+
+        connection.execute.assert_any_call(
+            "SELECT pg_advisory_xact_lock(%s)", (0x59554B495343484D,)
+        )
+        self.assertTrue(connection.transaction.called)
+        self.assertGreater(connection.execute.call_count, 1)
+
     def test_postgres_sql_translates_transaction_and_placeholders(self):
         self.assertEqual(
             PostgresConversationStore._postgres_sql("BEGIN IMMEDIATE"),
@@ -81,7 +102,6 @@ class ConversationStoreFactoryTests(unittest.TestCase):
 
 
 
-    @unittest.skipUnless(os.environ.get("YUKI_TEST_POSTGRES_URL"), "PostgreSQL integration URL not configured")
     @unittest.skipUnless(os.environ.get("YUKI_TEST_POSTGRES_URL"), "PostgreSQL integration URL not configured")
     def test_postgres_concurrent_lease_claim_has_exactly_one_winner(self):
         from concurrent.futures import ThreadPoolExecutor
