@@ -10,9 +10,11 @@ class Vault:
         self.disconnect_result = disconnect_result
         self.disconnect_error = disconnect_error
         self.deleted = False
+        self.disconnect_kwargs = None
     def get(self, **kwargs):
         return self.credential
     def disconnect(self, **kwargs):
+        self.disconnect_kwargs = kwargs
         if self.disconnect_error:
             raise self.disconnect_error
         self.deleted = True
@@ -35,6 +37,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         return SimpleNamespace(
             access_token="secret-access-token",
             refresh_token="secret-refresh-token",
+            version=7,
         )
 
     def test_revokes_refresh_token_then_deletes_local_credentials(self):
@@ -47,6 +50,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         result = service.disconnect(owner_id="owner", account_id="account")
         self.assertEqual(transport.calls[0][1]["token"], "secret-refresh-token")
         self.assertTrue(vault.deleted)
+        self.assertEqual(vault.disconnect_kwargs["expected_version"], 7)
         self.assertTrue(result["remote_revoked"])
         self.assertTrue(result["disconnected"])
         self.assertNotIn("secret-refresh-token", repr(result))
@@ -75,7 +79,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertFalse(result["revocation_attempted"])
         self.assertFalse(result["remote_revoked"])
 
-    def test_missing_credential_still_clears_local_record(self):
+    def test_missing_credential_does_not_issue_unfenced_delete(self):
         vault = Vault(None, disconnect_result=False)
         service = OAuthDisconnectService(
             credential_vault=vault, transport=object(),
