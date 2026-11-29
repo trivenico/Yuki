@@ -60,6 +60,24 @@ The PostgreSQL adapter validates a schema provisioned by the explicit `yuki-db-m
 
 Before production rollout:
 1. Provision a dedicated database, a non-escalating LOGIN migration executor, a NOLOGIN schema-owner role, and a least-privilege runtime application role. Grant the executor only the ability to SET ROLE to the owner and the minimum database/schema access required by the reviewed migration process.
+Before running migrations, provision the roles as a database administrator (adapt database names and role names to the deployment):
+```sql
+CREATE ROLE yuki_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE yuki_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE yuki_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT yuki_schema_owner TO yuki_migrator;
+GRANT CONNECT ON DATABASE yuki TO yuki_migrator, yuki_runtime;
+GRANT USAGE, CREATE ON SCHEMA public TO yuki_schema_owner;
+GRANT USAGE ON SCHEMA public TO yuki_runtime;
+```
+After the initial migration, grant the runtime role only the required table operations and set owner-role defaults for future tables:
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO yuki_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE yuki_schema_owner IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO yuki_runtime;
+```
+The migration executor must not be a superuser or have role/database creation, replication, or RLS-bypass privileges. Keep its membership limited to the schema-owner role.
+
 2. Supply the migration DSN through the systemd `database-url` credential (under `CREDENTIALS_DIRECTORY`) or `YUKI_DATABASE_URL`, never both. Run `yuki-db-migrate --plan` to inspect pending versions, then `yuki-db-migrate --apply` during a controlled maintenance window. Enable TLS certificate verification and restrict network ingress.
 3. Configure encrypted, off-host backups and retention.
 4. Test restore into a clean database and verify conversation counts and ownership boundaries.
