@@ -225,3 +225,17 @@ def test_remove_rejects_container_still_present_after_failed_rm(tmp_path):
     container = CreatedGateContainer("yuki-" + "e" * 32, "f" * 64)
     with pytest.raises(ExecutionGateDockerLifecycleError, match="still exists"):
         docker.remove(container=container)
+
+
+def test_remove_rejects_container_still_present_even_when_rm_returns_zero(tmp_path):
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "rm":
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=("f" * 64).encode(), stderr=b"")
+    docker = client(tmp_path, runner)
+    container = CreatedGateContainer("yuki-" + "e" * 32, "f" * 64)
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="still exists"):
+        docker.remove(container=container)
+    assert len(calls) == 2
