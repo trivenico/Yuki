@@ -210,6 +210,7 @@ class ConversationStoreFactoryTests(unittest.TestCase):
                 db.execute("DELETE FROM conversations WHERE conversation_id=%s", (conversation["conversation_id"],))
             store.close()
 
+    @unittest.skipUnless(os.environ.get("YUKI_TEST_POSTGRES_URL"), "PostgreSQL integration URL not configured")
     def test_postgres_store_conversation_generation_and_lease_contract(self):
         store = PostgresConversationStore(
             os.environ["YUKI_TEST_POSTGRES_URL"], min_pool_size=1, max_pool_size=2
