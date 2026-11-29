@@ -102,10 +102,39 @@ class SQLiteOAuthCredentialVault:
                 provider_id TEXT NOT NULL,
                 account_id TEXT NOT NULL,
                 generation INTEGER NOT NULL CHECK(generation > 0),
-                state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected')),
+                state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected', 'revoking')),
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
+            # Existing databases were created with a CHECK constraint that did
+            # not include the transient revoking state. SQLite cannot alter a CHECK
+            # constraint in place, so rebuild this small metadata table transactionally.
+            lifecycle_sql = db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='oauth_credential_lifecycle'"
+            ).fetchone()
+            if lifecycle_sql is not None and "'revoking'" not in lifecycle_sql[0]:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    db.execute("ALTER TABLE oauth_credential_lifecycle RENAME TO oauth_credential_lifecycle_legacy")
+                    db.execute("""CREATE TABLE oauth_credential_lifecycle (
+                        owner_id TEXT NOT NULL,
+                        provider_id TEXT NOT NULL,
+                        account_id TEXT NOT NULL,
+                        generation INTEGER NOT NULL CHECK(generation > 0),
+                        state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected', 'revoking')),
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY(owner_id, provider_id, account_id)
+                    )""")
+                    db.execute("""INSERT INTO oauth_credential_lifecycle
+                        (owner_id, provider_id, account_id, generation, state, updated_at)
+                        SELECT owner_id, provider_id, account_id, generation, state, updated_at
+                        FROM oauth_credential_lifecycle_legacy""")
+                    db.execute("DROP TABLE oauth_credential_lifecycle_legacy")
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
             db.execute("""INSERT OR IGNORE INTO oauth_credential_lifecycle
                 (owner_id, provider_id, account_id, generation, state, updated_at)
                 SELECT owner_id, provider_id, account_id, 1, 'connected', updated_at
