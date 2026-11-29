@@ -556,6 +556,48 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_stream_send_failure_does_not_leak_blocked_sentinel_task(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        original_queue = asyncio.Queue
+
+        def produce_many_deltas(**kwargs):
+            for index in range(100):
+                kwargs["on_text_delta"](f"delta-{index}")
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect during stream", "request_id": "send-body-fails",
+                "expected_version": 0,
+            }).encode()
+            received = [{"type": "http.request", "body": body, "more_body": False}]
+
+            async def receive():
+                if received:
+                    return received.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                if message["type"] == "http.response.body" and message.get("more_body"):
+                    raise OSError("simulated disconnect during SSE")
+
+            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)):
+                with patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
+                    with self.assertRaises(OSError):
+                        await asyncio.wait_for(self.app(
+                            {"type": "http", "method": "POST",
+                             "path": f"/v1/conversations/{cid}/messages/stream",
+                             "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                             "query_string": b""},
+                            receive, send,
+                        ), timeout=2.0)
+
+        asyncio.run(run())
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
     def test_stream_completion_is_not_lost_when_event_queue_is_full(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
