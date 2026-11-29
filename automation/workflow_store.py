@@ -37,7 +37,7 @@ _STATES = frozenset({
 _TERMINAL = frozenset({"succeeded", "cancelled", "interrupted"})
 _TRANSITIONS = {
     "queued": frozenset({"running", "cancelled"}),
-    "running": frozenset({"waiting_approval", "succeeded", "failed", "cancelled", "interrupted"}),
+    "running": frozenset({"waiting_approval", "succeeded", "failed", "interrupted"}),
     "waiting_approval": frozenset({"queued", "cancelled"}),
     "failed": frozenset({"queued", "cancelled"}),
     "succeeded": frozenset(),
