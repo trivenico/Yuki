@@ -1,5 +1,7 @@
 """Run the Yuki web chat locally.
 
+Before first startup, initialize the native OS key store with
+`python scripts/initialize_oauth_keys.py` under the same service account.
 For public deployments, place this ASGI app behind a TLS-terminating reverse
 proxy, configure trusted host/rate-limit policy, and provision secrets securely.
 """
@@ -15,7 +17,7 @@ from core.config import load_config
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
-from core.inference_jobs import InferenceJobService
+from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
@@ -63,7 +65,9 @@ def create_app():
     )
     inference_database = workspace / "inference.sqlite3"
     device_pairing = DevicePairingService(inference_database)
-    inference_jobs = InferenceJobService(inference_database, device_pairing)
+    # This factory verifies the pre-initialized OS key store and refuses
+    # plaintext inference storage; it never bootstraps keys during startup.
+    inference_jobs = build_inference_job_service(inference_database, device_pairing)
     income_opportunities = SQLiteIncomeOpportunityStore(
         str(workspace / "income-opportunities.sqlite3")
     )
