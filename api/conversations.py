@@ -408,8 +408,18 @@ class YukiConversationAPI:
         """Run bounded synchronous API work without growing executor backlog."""
         if not self._sync_work_slot.acquire(blocking=False):
             raise SyncWorkCapacityExhausted("synchronous API work capacity exhausted")
+        worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
         try:
-            return await asyncio.to_thread(function, *args, **kwargs)
+            # Shield the executor future: cancelling the HTTP task cannot stop
+            # its worker thread, so retain admission until that thread finishes.
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(worker)
+            except Exception:
+                # Consume worker failure while preserving caller cancellation.
+                pass
+            raise
         finally:
             self._sync_work_slot.release()
 
