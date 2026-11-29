@@ -58,7 +58,8 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         )
 
     def test_legacy_schema_migrates_refresh_state_and_generation(self):
-        legacy = sqlite3.connect(self.path)
+        legacy_path = str(Path(self.tmp.name) / "legacy.sqlite3")
+        legacy = sqlite3.connect(legacy_path)
         try:
             legacy.execute("""CREATE TABLE oauth_credentials (
                 owner_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -74,7 +75,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         finally:
             legacy.close()
         migrated = SQLiteOAuthCredentialVault(
-            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+            legacy_path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
         with migrated._connect() as db:
             columns = {row[1]: row for row in db.execute("PRAGMA table_info(oauth_credentials)")}
