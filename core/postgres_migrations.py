@@ -88,16 +88,64 @@ def migrate(connection,*,apply=False,owner_role="yuki_schema_owner"):
         if not apply or not pending: return pending
         cursor.execute(f'SET ROLE "{owner_role}"')
         with connection.transaction():
-            cursor.execute("""CREATE TABLE IF NOT EXISTS public.yuki_schema_migrations (
-                version INTEGER PRIMARY KEY CHECK(version>0), name TEXT NOT NULL UNIQUE,
-                checksum CHAR(64) NOT NULL CHECK(checksum ~ '^[0-9a-f]{64}$'),
-                applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            with connection.cursor() as ledger_cursor:
+                ledger_cursor.execute("""CREATE TABLE IF NOT EXISTS public.yuki_schema_migrations (
+                    version INTEGER PRIMARY KEY CHECK(version>0), name TEXT NOT NULL UNIQUE,
+                    checksum CHAR(64) NOT NULL CHECK(checksum ~ '^[0-9a-f]{64}        return pending
+    except BaseException as e:
+        primary=e; raise
+    finally:
+        cleanup=None
+        if locked:
+            try:
+                cursor.execute("SELECT pg_advisory_unlock(%s)",(_LOCK,))
+                row=cursor.fetchone()
+                if row is not None and row[0] is not True: raise MigrationError("advisory unlock not confirmed")
+            except BaseException as e: cleanup=e
+        try: _reset_role_or_close_connection(cursor,connection)
+        except BaseException as e:
+            if cleanup is None: cleanup=e
+        try: cursor.close()
+        except BaseException as e:
+            if cleanup is None: cleanup=e
+        if primary is None and cleanup is not None: raise cleanup
+
+def _credential_dsn():
+    directory=os.environ.get("CREDENTIALS_DIRECTORY"); env=os.environ.get("YUKI_DATABASE_URL")
+    if directory and env: raise MigrationError("ambiguous database credential sources")
+    if directory:
+        try: value=(Path(directory)/"database-url").read_text(encoding="utf-8").strip()
+        except (OSError,UnicodeError) as e: raise MigrationError("systemd database credential unavailable") from e
+    else: value=env
+    if not isinstance(value,str) or not value.strip() or len(value)>4096 or "\n" in value or "\r" in value: raise MigrationError("database credential missing or invalid")
+    return value.strip()
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(prog="yuki-db-migrate"); group=parser.add_mutually_exclusive_group()
+    group.add_argument("--plan",action="store_true"); group.add_argument("--apply",action="store_true")
+    parser.add_argument("--owner-role",default="yuki_schema_owner"); args=parser.parse_args(argv)
+    try:
+        dsn=_credential_dsn()
+        import psycopg
+        conn=psycopg.connect(dsn,autocommit=True)
+        try: pending=migrate(conn,apply=args.apply,owner_role=args.owner_role)
+        finally: conn.close()
+        print(f"PostgreSQL migrations {'applied' if args.apply else 'pending'}: {','.join(map(str,pending)) or 'none'}")
+        return 0
+    except BaseException as e:
+        if isinstance(e,(KeyboardInterrupt,SystemExit)): raise
+        print(f"PostgreSQL migration failed ({type(e).__name__}); details redacted",file=sys.stderr); return 1
+
+if __name__=="__main__": raise SystemExit(main())
+),
+                    applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         for item in migrations:
             if item.version not in pending: continue
             with connection.transaction():
-                cursor.execute("SET LOCAL search_path = pg_catalog, public, pg_temp")
-                cursor.execute(item.sql)
-                cursor.execute("INSERT INTO public.yuki_schema_migrations(version,name,checksum) VALUES(%s,%s,%s)",(item.version,item.name,item.checksum))
+                with connection.cursor() as migration_cursor:
+                    migration_cursor.execute("SET LOCAL search_path = pg_catalog, public, pg_temp")
+                    migration_cursor.execute(item.sql)
+                    migration_cursor.execute("INSERT INTO public.yuki_schema_migrations(version,name,checksum) VALUES(%s,%s,%s)",(item.version,item.name,item.checksum))
         return pending
     except BaseException as e:
         primary=e; raise
