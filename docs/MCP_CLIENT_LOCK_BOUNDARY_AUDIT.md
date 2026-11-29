@@ -44,3 +44,21 @@ No blanket lock removal was made. The current lock protects real protocol invari
 ## Validation
 
 The reviewed tests include coverage for concurrent RPC correlation, atomic initialization transitions, approval argument snapshotting, audit failures, and credential injection. No local test run is claimed for this audit pass.
+
+
+## Additional correctness finding: pre-dispatch failures are classified as ambiguous
+
+The token provider is invoked by `_rpc_locked()` before `post_json()`. If the provider raises or returns an invalid token during `call_tool()`, the exception propagates into the generic RPC exception handler in `_call_tool_locked()`, which records `outcome_unknown`. In this path the transport has not been called, so the remote tool was not dispatched and its outcome is not ambiguous.
+
+The same generic handler can also classify a local pre-dispatch failure as unknown if it occurs before the transport call. This is a lifecycle/audit correctness defect in addition to the lock-coupling risk.
+
+### Required correction
+
+- Introduce a dedicated sanitized pre-dispatch exception for credential acquisition/validation and state revalidation failures.
+- Ensure the transport invocation boundary is explicit. Only failures after entering `post_json()` should be eligible for `outcome_unknown`; the transport itself must continue to signal ambiguous delivery when it cannot establish whether bytes reached the server.
+- Record a terminal blocked/not-dispatched event for pre-dispatch failures. The audit store already accepts `execution_blocked`, but the `MCPExecutionAudit` adapter currently does not; extend its event allowlist and add regression coverage.
+- Preserve `execution_started` before the dispatch attempt so the audit lifecycle remains durable. A pre-dispatch failure after that event should close the record with `execution_blocked`, not `outcome_unknown`.
+- Test provider exceptions, malformed credentials, and initialization/session invalidation between approval and dispatch. Assert zero transport calls and a blocked terminal audit event.
+- Keep the callback-boundary refactor staged: approval and audit callbacks must run without the protocol-state lock; the RPC serialization lock must still protect request IDs, session headers, and lifecycle transitions.
+
+No production code change was made for this additional finding in this audit pass; changing callback and lock ordering without a complete state-transition design could weaken the existing single-session invariants.
