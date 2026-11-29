@@ -13,7 +13,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew", "task:claim"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -264,6 +264,21 @@ class TaskRuntimeTests(unittest.TestCase):
             )
 
 
+
+
+
+    def test_runtime_claim_returns_token_separate_from_task_record(self):
+        task = self.create("runtime-claim-facade")
+        claim = self.runtime.claim_next(actor_id="alice", worker_id="worker-facade")
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim.task.task_id, task.task_id)
+        self.assertFalse(hasattr(claim.task, "lease_token"))
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-facade",
+            lease_generation=claim.task.lease_generation, lease_token=claim.lease_token,
+        ))
+        with self.assertRaises(PermissionError):
+            self.runtime.claim_next(actor_id="supervisor", worker_id="worker-facade")
 
 
     def test_credential_backed_progress_and_artifact_require_current_lease(self):
