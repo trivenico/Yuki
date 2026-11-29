@@ -21,6 +21,10 @@ MAX_TITLE_CHARS = 160
 MAX_USER_CHARS = 20_000
 MAX_ASSISTANT_CHARS = 24_000
 MAX_MESSAGES_PER_CONVERSATION = 5_000
+INTERRUPTION_MESSAGE = (
+    "This response was interrupted before completion. Please submit a new request; "
+    "Yuki will not automatically repeat potentially side-effecting actions."
+)
 
 
 class ConversationError(RuntimeError):
@@ -469,6 +473,87 @@ class ConversationStore:
                 (encoded, self._now(), owner, conversation_id, request_id.strip()),
             )
             return cursor.rowcount == 1
+
+    def append_interruption_and_finish_generation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Atomically persist the interruption notice and terminal run status."""
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
+            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        now = self._now()
+        key = "assistant:" + request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                conversation = db.execute(
+                    "SELECT * FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if conversation is None:
+                    raise ConversationNotFound("conversation not found.")
+                run = db.execute(
+                    """SELECT status FROM conversation_generation_runs
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id.strip()),
+                ).fetchone()
+                if run is None or run["status"] != "running":
+                    raise ConversationConflict("generation is no longer running; recovery must be retried.")
+                previous = db.execute(
+                    """SELECT * FROM conversation_messages
+                       WHERE conversation_id=? AND idempotency_key=?""",
+                    (conversation_id, key),
+                ).fetchone()
+                if previous is not None:
+                    if previous["role"] != "assistant" or previous["content"] != INTERRUPTION_MESSAGE:
+                        raise ConversationConflict("interruption idempotency key conflicts with an existing message.")
+                    message = self._message(previous)
+                else:
+                    if conversation["archived"]:
+                        raise ConversationConflict("conversation is archived.")
+                    if conversation["version"] != expected_version:
+                        raise ConversationConflict("conversation version changed; reload before recovery.")
+                    if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
+                        raise ConversationConflict("conversation message limit reached.")
+                    sequence = conversation["version"] + 1
+                    claimed = db.execute(
+                        """UPDATE conversations SET updated_at=?, version=?
+                           WHERE conversation_id=? AND owner_id=? AND version=?""",
+                        (now, sequence, conversation_id, owner, conversation["version"]),
+                    )
+                    if claimed.rowcount != 1:
+                        raise ConversationConflict("conversation version changed; retry recovery.")
+                    message_id = str(uuid.uuid4())
+                    db.execute(
+                        """INSERT INTO conversation_messages
+                           (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
+                           VALUES (?, ?, ?, 'assistant', ?, ?, ?)""",
+                        (message_id, conversation_id, sequence, INTERRUPTION_MESSAGE, key, now),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM conversation_messages WHERE message_id=?", (message_id,)
+                    ).fetchone()
+                    message = self._message(row)
+                finished = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status='interrupted', updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (now, now, owner, conversation_id, request_id.strip()),
+                )
+                if finished.rowcount != 1:
+                    raise ConversationConflict("generation status changed during recovery.")
+                latest = db.execute(
+                    "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                db.commit()
+                return {"message": message, "version": latest["version"], "created": previous is None}
+            except Exception:
+                db.rollback()
+                raise
 
     def finish_generation(
         self, *, owner_id: str, conversation_id: str, request_id: str,
