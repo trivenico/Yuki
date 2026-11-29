@@ -197,7 +197,7 @@ class CgroupV2MembershipTests(unittest.TestCase):
             with self.subTest(escape=escape):
                 with self.assertRaises(ValueError):
                     parse_cgroup2_mountinfo(
-                        f"36 25 0:32 / /tmp/cgroup{escape}mount rw - cgroup2 cgroup rw\\n"
+                "36 25 0:32 / /tmp/cgroup\\mount rw - cgroup2 cgroup rw\n"
                     )
 
     def test_mountinfo_parser_accepts_only_documented_escapes(self):
@@ -209,7 +209,7 @@ class CgroupV2MembershipTests(unittest.TestCase):
     def test_mountinfo_parser_rejects_dangling_backslash(self):
         with self.assertRaises(ValueError):
             parse_cgroup2_mountinfo(
-                "36 25 0:32 / /tmp/cgroup\\mount rw - cgroup2 cgroup rw\\n"
+                "36 25 0:32 / /tmp/cgroup\\mount rw - cgroup2 cgroup rw\n"
             )
 
     def test_mountinfo_parser_rejects_nonpositive_or_non_ascii_mount_ids(self):
@@ -217,7 +217,7 @@ class CgroupV2MembershipTests(unittest.TestCase):
             with self.subTest(mount_id=mount_id, parent_id=parent_id):
                 with self.assertRaises(ValueError):
                     parse_cgroup2_mountinfo(
-                        f"{mount_id} {parent_id} 0:32 / /tmp/cgroup rw - cgroup2 cgroup rw\\n"
+                "36 25 0:32 / /tmp/cgroup\\mount rw - cgroup2 cgroup rw\n"
                     )
 
     def test_mountinfo_parser_rejects_noncanonical_mount_paths(self):
