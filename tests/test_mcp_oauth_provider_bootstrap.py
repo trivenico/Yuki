@@ -79,6 +79,37 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(self.registration.calls[0][2]["application_type"], "web")
         self.assertEqual(prepared.authorization_service._redirect_uri, config().redirect_uri)
 
+    def test_binds_discovered_jwks_and_algorithm_policy_to_verifier(self):
+        class BoundVerifier(Verifier):
+            def __init__(self): self.policy = None
+            def bind_discovery_policy(self, **kwargs): self.policy = kwargs
+        verifier = BoundVerifier()
+        self.metadata.request_json = lambda method, url, **kwargs: (
+            {"resource": "https://api.example.com/mcp",
+             "authorization_servers": ["https://auth.example.com"]}
+            if "oauth-protected-resource" in url else
+            {"issuer": "https://auth.example.com",
+             "authorization_endpoint": "https://auth.example.com/authorize",
+             "token_endpoint": "https://auth.example.com/token",
+             "registration_endpoint": "https://auth.example.com/register",
+             "code_challenge_methods_supported": ["S256"],
+             "jwks_uri": "https://auth.example.com/jwks",
+             "id_token_signing_alg_values_supported": ["RS256"],}
+        )
+        bootstrap = MCPProviderOAuthBootstrap(
+            metadata_transport=self.metadata, registration_transport=self.registration,
+            oauth_transport=OAuthTransport(), transaction_store=Transactions(),
+            credential_vault=Vault(), identity_verifier_for_provider=lambda _: Verifier(),
+            oidc_verifier_for_provider=lambda _: verifier,
+        )
+        bootstrap.prepare(config())
+        self.assertEqual(verifier.policy, {
+            "issuer": "https://auth.example.com",
+            "jwks_uri": "https://auth.example.com/jwks",
+            "client_id": "public-client",
+            "allowed_algorithms": ("RS256",),
+        })
+
     def test_unapproved_token_host_fails_before_registration(self):
         def response(method, url, **kwargs):
             if "oauth-protected-resource" in url:
