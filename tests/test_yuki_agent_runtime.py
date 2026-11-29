@@ -177,10 +177,8 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIn("outcome unknown", recovered["error"])
 
     def test_heartbeat_cannot_extend_task_past_deadline(self):
-        from datetime import timedelta
         task = self.store.submit(
-            "test", {}, approval_required=False,
-            deadline_at=(__import__("yuki_agent_runtime")._now() + timedelta(seconds=5)),
+            "test", {}, approval_required=False, deadline_seconds=30,
         )
         claimed = self.store.claim_next("worker-a", lease_seconds=30)
         with self.store._session() as db:
