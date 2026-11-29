@@ -265,6 +265,40 @@ class TaskRuntimeTests(unittest.TestCase):
 
 
 
+
+    def test_credential_backed_progress_and_artifact_require_current_lease(self):
+        task = self.create("credential-event-fencing")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.record_progress(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, message="missing token",
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.record_artifact(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, artifact_type="report",
+                reference="artifact://stale",
+                worker_id="worker-a", lease_generation=claim.run.lease_generation,
+                lease_token="x" * len(claim.lease_token),
+            )
+        progress = self.runtime.record_progress(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, message="valid progress",
+            worker_id="worker-a", lease_generation=claim.run.lease_generation,
+            lease_token=claim.lease_token,
+        )
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=progress.version, artifact_type="report",
+            reference="artifact://valid", worker_id="worker-a",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        )
+        self.assertEqual(artifact.version, progress.version + 1)
+        events = self.runtime.events(actor_id="alice", task_id=task.task_id)
+        self.assertEqual([e.kind for e in events[-2:]], ["task.progress", "task.artifact"])
+
+
     def test_runtime_renews_credential_backed_lease_without_changing_epoch(self):
         task = self.create("runtime-credential-renew")
         claim = self.store.claim_next_with_credential(worker_id="worker-a")
