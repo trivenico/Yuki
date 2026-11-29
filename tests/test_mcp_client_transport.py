@@ -303,6 +303,34 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertEqual(events, ["execution_started", "execution_blocked"])
         self.assertEqual(transport.calls, [])
 
+    def test_token_provider_can_wait_for_worker_acquiring_state_lock(self):
+        import threading
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}')
+        ])
+        worker_done = threading.Event()
+        observations = []
+        client = None
+        def token_provider():
+            def worker_task():
+                with client._state_lock:
+                    worker_done.set()
+            worker = threading.Thread(target=worker_task)
+            worker.start()
+            observations.append(worker_done.wait(timeout=1))
+            worker.join(timeout=1)
+            return "fresh-token"
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            access_token_provider=token_provider, http_transport=transport,
+        )
+        client._initialized = True
+        client.call_tool("write_file", {})
+        self.assertEqual(observations, [True])
+        self.assertEqual(transport.calls[0][2]["Authorization"], "Bearer fresh-token")
+
     def test_surfaces_audit_failure_after_remote_tool_error(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json"},
