@@ -252,7 +252,10 @@ class TaskStore:
             self._event(db, row["id"], "claimed", {"worker_id": worker_id.strip(), "attempt": row["attempts"] + 1})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone())
 
-    def heartbeat(self, task_id: str, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any]:
+    def heartbeat(
+        self, task_id: str, worker_id: str, *, lease_generation: int,
+        lease_seconds: int = 60,
+    ) -> dict[str, Any]:
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
@@ -263,8 +266,15 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
-            if row["status"] != "running" or row["worker_id"] != worker_id.strip():
-                raise ValueError("task is not owned by this running worker")
+            if (
+                isinstance(lease_generation, bool)
+                or not isinstance(lease_generation, int)
+                or lease_generation < 1
+                or row["attempts"] != lease_generation
+                or row["status"] != "running"
+                or row["worker_id"] != worker_id.strip()
+            ):
+                raise ValueError("task is not owned by this current worker attempt")
             if row["deadline_at"] and row["deadline_at"] <= now:
                 db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
                            (now, "task deadline expired", task_id))
@@ -274,21 +284,35 @@ class TaskStore:
             self._event(db, task_id, "heartbeat", {"worker_id": worker_id.strip()})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
-    def complete(self, task_id: str, worker_id: str, result: Any) -> dict[str, Any]:
+    def complete(
+        self, task_id: str, worker_id: str, result: Any, *, lease_generation: int
+    ) -> dict[str, Any]:
         try:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible and finite") from exc
-        return self._finish(task_id, worker_id, "succeeded", result_json=result_json)
+        return self._finish(
+            task_id, worker_id, "succeeded", lease_generation=lease_generation,
+            result_json=result_json,
+        )
 
-    def fail(self, task_id: str, worker_id: str, error: str, *, retryable: bool = True) -> dict[str, Any]:
+    def fail(
+        self, task_id: str, worker_id: str, error: str, *, lease_generation: int,
+        retryable: bool = True,
+    ) -> dict[str, Any]:
         if not isinstance(error, str) or not error.strip():
             raise ValueError("error must be non-empty text")
         if not isinstance(retryable, bool):
             raise TypeError("retryable must be a boolean")
-        return self._finish(task_id, worker_id, "failed", error=error.strip()[:1000], retryable=retryable)
+        return self._finish(
+            task_id, worker_id, "failed", lease_generation=lease_generation,
+            error=error.strip()[:1000], retryable=retryable,
+        )
 
-    def _finish(self, task_id, worker_id, status, *, result_json=None, error=None, retryable=False):
+    def _finish(
+        self, task_id, worker_id, status, *, lease_generation,
+        result_json=None, error=None, retryable=False,
+    ):
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
         now = _stamp()
@@ -297,8 +321,15 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
-            if row["status"] != "running" or row["worker_id"] != worker_id.strip():
-                raise ValueError("task is not owned by this running worker")
+            if (
+                isinstance(lease_generation, bool)
+                or not isinstance(lease_generation, int)
+                or lease_generation < 1
+                or row["attempts"] != lease_generation
+                or row["status"] != "running"
+                or row["worker_id"] != worker_id.strip()
+            ):
+                raise ValueError("task is not owned by this current worker attempt")
             if row["lease_expires_at"] is None or row["lease_expires_at"] <= now:
                 db.execute("""
                     UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
