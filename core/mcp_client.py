@@ -132,12 +132,16 @@ class MCPHTTPClient:
             "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
             "clientInfo": {"name": "Yuki", "version": "0.1"},
         })
-        if not isinstance(result, dict):
-            raise MCPError("MCP initialize response is invalid.")
+        if (not isinstance(result, dict)
+                or not isinstance(result.get("protocolVersion"), str)
+                or result["protocolVersion"] != self.PROTOCOL_VERSION
+                or not isinstance(result.get("capabilities"), dict)
+                or not isinstance(result.get("serverInfo"), dict)):
+            raise MCPError("MCP initialize response is invalid or uses an unsupported protocol version.")
         self._initialized = True
         self._rpc("notifications/initialized", notification=True)
-        return {"server_info": result.get("serverInfo", {}),
-                "protocol_version": result.get("protocolVersion", self.PROTOCOL_VERSION)}
+        return {"server_info": result["serverInfo"],
+                "protocol_version": result["protocolVersion"]}
 
     @staticmethod
     def _sanitize_tool_schema(value, *, max_nodes=5000, max_depth=16):
