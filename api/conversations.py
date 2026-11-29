@@ -373,16 +373,24 @@ class YukiConversationAPI:
                     lambda: asyncio.create_task(events.put(sentinel))
                 )
 
-        await send({
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [
-                (b"content-type", b"text/event-stream; charset=utf-8"),
-                (b"cache-control", b"no-cache, no-store"),
-                (b"x-content-type-options", b"nosniff"),
-                (b"x-accel-buffering", b"no"),
-            ],
-        })
+        try:
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/event-stream; charset=utf-8"),
+                    (b"cache-control", b"no-cache, no-store"),
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-accel-buffering", b"no"),
+                ],
+            })
+        except BaseException:
+            # No worker was started, so retire the reservation immediately.
+            # This includes ASGI send failures and task cancellation.
+            with self._active_lock:
+                if self._active_generations.get(active_key) is cancellation:
+                    self._active_generations.pop(active_key, None)
+            raise
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
             while True:
