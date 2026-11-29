@@ -248,5 +248,30 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertFalse(client._initialized)
         self.assertEqual(len(transport.calls), 1)
 
+
+    def test_rejects_error_http_status_even_with_valid_jsonrpc_body(self):
+        transport = FakeTransport([
+            (500, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "unexpected HTTP status"):
+            client._rpc("tools/list", {})
+
+    def test_rejects_boolean_http_status(self):
+        transport = FakeTransport([
+            (True, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "invalid HTTP response"):
+            client._rpc("tools/list", {})
+
 if __name__ == "__main__":
     unittest.main()
