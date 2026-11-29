@@ -164,6 +164,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
             http_transport=transport,
         )
+        client._initialized = True
         with self.assertRaisesRegex(MCPError, "structural limits"):
             client.list_tools()
 
@@ -176,6 +177,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
             http_transport=transport,
         )
+        client._initialized = True
         with self.assertRaisesRegex(MCPError, "must be an object"):
             client.list_tools()
 
@@ -203,6 +205,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             allowed_tools={"write_file"}, approver=approver,
             http_transport=transport,
         )
+        client._initialized = True
         client.call_tool("write_file", {"path":"/safe","nested":{"value":"original"}})
         self.assertEqual(
             transport.calls[0][1]["params"]["arguments"],
@@ -225,7 +228,8 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             allowed_tools={"write_file"}, approver=lambda _name, _args: True,
             http_transport=transport, execution_audit=audit,
         )
-        with self.assertRaisesRegex(MCPError, "reported tool failure.*audit confirmation failed"):
+        client._initialized = True
+        with self.assertRaises(MCPError, "reported tool failure.*audit confirmation failed"):
             client.call_tool("write_file", {})
         self.assertEqual(events, ["execution_started", "execution_failed"])
         self.assertEqual(len(transport.calls), 1)
@@ -242,7 +246,8 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             allowed_tools={"write_file"}, approver=lambda _name, _args: True,
             http_transport=transport, execution_audit=audit,
         )
-        with self.assertRaisesRegex(MCPError, "outcome is unknown.*audit confirmation failed") as caught:
+        client._initialized = True
+        with self.assertRaises(MCPError, "outcome is unknown.*audit confirmation failed") as caught:
             client.call_tool("write_file", {})
         self.assertNotIn("private", str(caught.exception))
         self.assertEqual(events, ["execution_started", "outcome_unknown"])
@@ -260,10 +265,39 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             allowed_tools={"write_file"}, approver=lambda _name, _args: True,
             http_transport=transport, execution_audit=audit,
         )
+        client._initialized = True
         with self.assertRaises(MCPError):
             client.call_tool("write_file", {})
         self.assertEqual(len(transport.calls), 1)
         self.assertEqual(events, ["execution_started", "outcome_unknown"])
+
+
+    def test_list_tools_requires_successful_initialization(self):
+        transport = FakeTransport([])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "must be initialized"):
+            client.list_tools()
+        self.assertEqual(transport.calls, [])
+
+    def test_call_tool_requires_successful_initialization_before_approval(self):
+        transport = FakeTransport([])
+        approvals = []
+        audits = []
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"},
+            approver=lambda _name, _args: approvals.append(True) or True,
+            execution_audit=lambda *event: audits.append(event),
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "must be initialized"):
+            client.call_tool("write_file", {"path":"/safe"})
+        self.assertEqual(approvals, [])
+        self.assertEqual(audits, [])
+        self.assertEqual(transport.calls, [])
 
     def test_rejects_non_string_nested_argument_keys(self):
         transport = FakeTransport([])
