@@ -89,6 +89,19 @@ class OAuthConnectionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 401)
 
+    def test_registry_generation_change_returns_conflict(self):
+        original_remove = self.registry.remove
+        def replace_then_remove(**kwargs):
+            self.registry.records[("owner", "provider", "account")].generation = 2
+            return original_remove(**kwargs)
+        self.registry.remove = replace_then_remove
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session"
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "connection_generation_changed")
+        self.assertTrue(self.registry.records)
+
     def test_unknown_owner_connection_is_not_disconnected(self):
         status, body = self.request(
             "DELETE", "/v1/integrations/oauth/connections/provider/other", "valid-session"
