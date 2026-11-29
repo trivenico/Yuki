@@ -217,6 +217,33 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(current.access_token, "new.access")
         self.assertEqual(current.lifecycle_generation, 2)
 
+
+    def test_dispatch_lease_is_fenced_and_disconnect_waits_for_release(self):
+        self.store()
+        credential = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        lease = self.vault.acquire_dispatch_lease(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            generation=credential.lifecycle_generation,
+        )
+        self.assertEqual(self.vault.active_dispatch_count(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ), 1)
+        self.vault.begin_disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_lifecycle_not_dispatchable"):
+            self.vault.acquire_dispatch_lease(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                generation=credential.lifecycle_generation,
+            )
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_dispatches_not_drained"):
+            self.vault.finalize_disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            )
+        self.assertTrue(self.vault.release_dispatch_lease(lease))
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
+
     def test_rejects_expired_tokens_and_invalid_scopes(self):
         with self.assertRaisesRegex(OAuthCredentialError, "invalid_token_expiry"):
             self.vault.store(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
