@@ -97,7 +97,7 @@ def _unescape_mount_field(value: str) -> str:
         parts.extend((literal, allowed[escaped]))
         cursor = match.end()
     tail = value[cursor:]
-    if "\\" in tail or "\\x00" in value:
+    if "\\" in tail or "\x00" in value:
         raise ValueError("malformed mountinfo escape")
     parts.append(tail)
     return "".join(parts)
@@ -130,7 +130,7 @@ def parse_cgroup2_mountinfo(content: str) -> tuple[tuple[int, str, str, str], ..
         root = _unescape_mount_field(fields[3])
         mountpoint = _unescape_mount_field(fields[4])
         for mount_path in (root, mountpoint):
-            if not mount_path.startswith("/") or "\\x00" in mount_path:
+            if not mount_path.startswith("/") or "\x00" in mount_path:
                 raise ValueError("invalid cgroup2 mount path")
             if mount_path != "/" and any(
                 component in ("", ".", "..")
@@ -188,7 +188,7 @@ def verify_process_cgroup_membership(
             raise ValueError("invalid PID")
         if type(expected_cgroup_path) is not str or not expected_cgroup_path.startswith("/"):
             raise ValueError("expected cgroup path must be absolute")
-        if "\\x00" in expected_cgroup_path:
+        if "\x00" in expected_cgroup_path:
             raise ValueError("invalid expected cgroup path")
         if expected_cgroup_path != "/" and any(
             part in ("", ".", "..") for part in expected_cgroup_path.split("/")[1:]
