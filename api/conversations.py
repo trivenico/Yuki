@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from core.http_auth import bearer_token_from_scope
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -354,13 +355,8 @@ class YukiConversationAPI:
                 pass
 
     async def _principal(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = authorization.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None, None
         user = await asyncio.to_thread(self.auth.resolve_session, token)
         return user, token if user is not None else None
