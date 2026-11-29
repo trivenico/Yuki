@@ -200,9 +200,11 @@ class SQLiteOAuthCredentialVault:
                     (owner_id, provider_id, account_id, generation, state, updated_at)
                     VALUES (?, ?, ?, 1, 'available', ?)""",
                     (owner, provider, account, int(self._clock())))
-                row = db.execute("""SELECT generation FROM oauth_credential_lifecycle
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
+                if row is None or row[1] == "revoking":
+                    raise OAuthCredentialError("credential_lifecycle_not_authorizable")
                 db.execute("COMMIT")
                 return int(row[0])
             except Exception:
