@@ -61,10 +61,13 @@ class AuthenticatedOAuthConnectionAPI:
             )
             if record is None:
                 return await self._respond(send, 404, {"error": "connection_not_found"})
+            if getattr(record, "credential_version", None) is None:
+                return await self._respond(send, 409, {"error": "connection_requires_reauthorization"})
             try:
                 service = self._disconnect_for_provider(provider_id)
                 result = await asyncio.to_thread(
-                    service.disconnect, owner_id=user.user_id, account_id=account_id
+                    service.disconnect, owner_id=user.user_id, account_id=account_id,
+                    expected_credential_version=record.credential_version,
                 )
             except Exception:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
