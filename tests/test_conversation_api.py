@@ -93,6 +93,37 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(sent[0]["status"], 400)
         self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
 
+    def test_duplicate_authorization_headers_are_rejected(self):
+        async def run(headers):
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "GET", "path": "/v1/auth/me",
+                 "headers": headers, "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        token = f"Bearer {self.issued.token}".encode()
+        for headers in (
+            [(b"authorization", token), (b"authorization", b"Bearer forged")],
+            [(b"Authorization", b"Bearer forged"), (b"authorization", token)],
+        ):
+            sent = asyncio.run(run(headers))
+            self.assertEqual(sent[0]["status"], 401)
+            self.assertEqual(json.loads(sent[1]["body"]), {"error": "authentication_required"})
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,
