@@ -109,3 +109,12 @@ Review of the callback refactor found that an explicit second `initialize()` tra
 A follow-up integration review found a mismatch: `SQLiteApprovalAuditLog` accepted `execution_blocked`, and `MCPHTTPClient` emitted it for pre-dispatch credential failures, but `MCPExecutionAudit._EVENTS` did not include it. The adapter therefore rejected the terminal event, leaving a started execution unresolved even though the remote call had never been dispatched. The adapter allowlist now includes `execution_blocked`.
 
 Regression coverage now exercises a real `MCPExecutionAudit` backed by SQLite: a token-provider failure must persist `execution_started` followed by `execution_blocked`, preserve the hash chain, and make zero transport calls. A separate concurrent-writer test interleaves two invocation lifecycles through the same adapter and verifies distinct invocation hashes, complete terminal events, and a valid hash chain. These tests have been committed; CI results are still required before claiming they pass.
+
+
+## Session-generation binding for approval and dispatch
+
+A session-boundary race was confirmed: `call_tool()` could validate an initialized session, run the external approval callback, and then dispatch after a concurrent explicit reinitialization. The final initialized-state check alone was insufficient because it accepted the newly initialized session, even though approval had occurred against the prior session context.
+
+The client now maintains a monotonically increasing session generation. It increments when explicit initialization begins and when an established session is invalidated by HTTP 404. `call_tool()` snapshots the generation before invoking approval and compares it again under the serialized state lock immediately before dispatch. If the generation changed, the operation is not sent and its durable lifecycle is closed with `execution_blocked`. This preserves callback execution outside the state lock while preventing an approval from silently crossing session boundaries.
+
+A regression test reinitializes the client inside the approval callback and verifies that only the initialize handshake reaches the transport, the tool call is blocked, and the audit sequence ends in `execution_blocked`. CI verification remains pending.
