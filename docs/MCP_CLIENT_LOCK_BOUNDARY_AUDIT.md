@@ -133,3 +133,14 @@ The access-token provider now supports two return forms:
 For expiry-aware credentials, the client checks the deadline when credentials are acquired and checks it again under the protocol-state lock immediately before entering `post_json()`. If the token expires while waiting to acquire the serialized dispatch lock, the request is rejected locally with `MCPPreDispatchError`; for an approved tool invocation, the durable audit lifecycle closes with `execution_blocked` and the transport is not called. No automatic refresh/retry is attempted at this boundary because refreshing while holding the state lock would reintroduce the callback deadlock risk.
 
 Regression tests cover accepted expiry metadata, already-expired credentials, and a token that is valid when acquired but expired by the final pre-transport check. The expiry-aware tuple is an additive provider contract; integrations returning only strings remain responsible for ensuring their tokens have sufficient lifetime. CI verification is still required; no local test execution is claimed.
+
+
+## Session-bound credential snapshots for discovery and protocol requests
+
+A further concurrency pass found that expiry checking alone did not bind a credential snapshot to the session for which the request was prepared. In particular, `list_tools()` checked initialization, released the lock to obtain credentials, and then rechecked only that the client was initialized. If explicit reinitialization completed during the provider callback, discovery could have been sent to the replacement session using credentials acquired before that transition.
+
+The generic `_rpc()` path had the same gap for any caller that acquired credentials before a session-generation change. Both paths now snapshot `_session_generation` before invoking the external credential provider and compare it again under the state lock immediately before dispatch. A mismatch raises a pre-dispatch error and never enters the transport. The approved `call_tool()` path already binds approval to the generation and continues to do so independently.
+
+A deterministic regression test makes the token provider trigger a complete reinitialization while `list_tools()` is obtaining credentials. It asserts that only the initialize handshake is sent and no `tools/list` request crosses the session boundary. This also demonstrates why session-generation validation must cover discovery requests, not only side-effecting tool calls.
+
+Credential providers still return opaque identity-bearing tokens; the client can validate syntax and optional expiry but cannot infer whether a provider changed the authenticated principal. Integrations must ensure refreshed tokens represent the intended principal for the MCP server. CI verification is pending; no local test execution is claimed.
