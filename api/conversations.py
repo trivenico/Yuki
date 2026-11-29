@@ -330,6 +330,7 @@ class YukiConversationAPI:
                 return await self._respond(send, 409, {"error": "generation_already_active"})
             self._active_generations[active_key] = cancellation
         sentinel = object()
+        completion_tasks = []
 
         def publish(event):
             def enqueue():
@@ -367,16 +368,11 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                # The response consumer may already have exited after an ASGI
-                # send failure. Never schedule a blocking Queue.put() task here:
-                # a full queue with no consumer would leak that task forever.
+                # Preserve queued terminal events while waiting for room.
+                # The response handler owns this task and cancels it if the
+                # client disconnects before the queue can accept the sentinel.
                 def finish_stream():
-                    while events.full():
-                        try:
-                            events.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
-                    events.put_nowait(sentinel)
+                    completion_tasks.append(asyncio.create_task(events.put(sentinel)))
                 loop.call_soon_threadsafe(finish_stream)
 
         try:
@@ -435,6 +431,11 @@ class YukiConversationAPI:
                 await disconnect_watcher
             except asyncio.CancelledError:
                 pass
+            for completion_task in completion_tasks:
+                if not completion_task.done():
+                    completion_task.cancel()
+            if completion_tasks:
+                await asyncio.gather(*completion_tasks, return_exceptions=True)
 
     async def _run_sync(self, function, /, *args, **kwargs):
         """Run bounded synchronous API work without growing executor backlog."""
