@@ -70,6 +70,10 @@ class OIDCJWKSCache:
                 return deepcopy(entry[1])
 
             # Fetch while holding the lock: one refresh per URI at a time.
+            # Record forced attempts before I/O so failures and malformed
+            # responses are throttled just like successful rotation probes.
+            if force_refresh:
+                self._last_fetch[jwks_uri] = now
             try:
                 document = self._fetcher(jwks_uri)
             except Exception:
