@@ -143,6 +143,7 @@ class AuthenticatedOAuthAuthorizationAPI:
                         compensate, owner_id=user.user_id,
                         account_id=result["account_id"],
                         credential_version=result["credential_version"],
+                        credential_generation=result["credential_generation"],
                     )
                 except Exception:
                     rolled_back = False
