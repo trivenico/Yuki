@@ -51,3 +51,13 @@ This can corrupt operational metrics, recovery reporting, audit trails, and any 
 - Source inspection only.
 - No tests executed.
 - No runtime code changed.
+
+## Remediation committed on PR #1346
+
+The recovery write path now uses `ConversationStore.append_interruption_and_finish_generation()`. The store performs the conversation version claim, interruption-message insert, and conditional generation transition to `interrupted` inside one database transaction. A failure at any point rolls back both the message and status change. This shared store implementation is also used by the PostgreSQL adapter, whose connection wrapper translates the transaction start statement.
+
+Recovery also recognizes the exact persisted interruption notice when reconciling legacy rows left by the previous two-transaction implementation. Such rows are finalized as `interrupted`, not `completed`. Ordinary persisted assistant answers continue to reconcile as `completed`.
+
+Regression coverage injects a database trigger failure during the terminal status update and verifies that the interruption message insert is rolled back and the run remains running; after removing the injected failure, retry commits both together. A service-level regression covers correct classification of a legacy interruption notice.
+
+The implementation and tests are committed to the PR branch. They have not been executed locally in this pass. GitHub Actions results are checked separately; this report does not claim passing tests.
