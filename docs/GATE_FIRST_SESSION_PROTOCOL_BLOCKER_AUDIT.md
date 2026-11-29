@@ -228,3 +228,12 @@ Additional bypass closure:
 - Added tests proving missing and incorrect credentials are rejected, while valid credentials can append both event types in order.
 - This protects credential-backed claims; legacy claims without a token digest still use compatibility behavior and are not accepted as gate authorization.
 - Event payloads contain progress/artifact metadata only; the bearer token is never inserted into event payloads or task records.
+
+
+## Task runtime credential-bearing claim facade (2026-11-29)
+
+- Added `TaskRuntime.claim_next`, protected by the dedicated `task:claim` authorization capability.
+- The facade uses `WorkflowRunStore.claim_next_with_credential` and returns a `TaskLeaseClaim`: a normal `TaskRecord` plus a separate one-time bearer token.
+- The token is deliberately not added to `TaskRecord`, `TaskSummary`, list/get projections, or task event payloads.
+- This gives worker integrations a single runtime-level entry point for credential-bearing claims, renewal, progress/artifact writes, and terminal state changes.
+- Existing legacy claim callers still exist and must be migrated before legacy ID-only worker operations can be removed.
