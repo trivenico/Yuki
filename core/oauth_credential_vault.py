@@ -122,7 +122,6 @@ class SQLiteOAuthCredentialVault:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
-            db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
 
     @contextmanager
     def _connect(self):
