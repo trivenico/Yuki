@@ -141,7 +141,13 @@ class MCPHTTPClient:
                 or not isinstance(result.get("serverInfo"), dict)):
             raise MCPError("MCP initialize response is invalid or uses an unsupported protocol version.")
         self._initialized = True
-        self._rpc("notifications/initialized", notification=True)
+        try:
+            self._rpc("notifications/initialized", notification=True)
+        except Exception:
+            # Do not leave a half-open session marked usable after a failed handshake.
+            self._initialized = False
+            self.session_id = None
+            raise
         return {"server_info": result["serverInfo"],
                 "protocol_version": result["protocolVersion"]}
 
