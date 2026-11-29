@@ -2,7 +2,7 @@
 
 ## Summary
 
-**Confirmed cancellation-propagation gap:** the ordinary `POST /v1/conversations/{id}/messages` endpoint invokes `ConversationService.reply()` through `asyncio.to_thread()` without a cancellation callback or a disconnect watcher. The streaming endpoint has a separate disconnect watcher that sets a cancellation event and passes it to the service.
+**Finding remediated on the PR branch:** the ordinary `POST /v1/conversations/{id}/messages` endpoint previously invoked `ConversationService.reply()` through `asyncio.to_thread()` without a cancellation callback or a disconnect watcher. The streaming endpoint already had that lifecycle. The non-streaming endpoint now registers the same owner/conversation/request-scoped cancellation event, watches ASGI `http.disconnect`, and passes the event predicate into the service.
 
 Consequently, disconnecting a client from the non-streaming endpoint does not signal the synchronous generation worker to stop. Cancelling the ASGI coroutine also does not stop a function already executing in a worker thread. Generation may continue consuming provider resources and may persist an assistant response after the client has gone away.
 
