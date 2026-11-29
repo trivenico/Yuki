@@ -233,11 +233,12 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                lifecycle = db.execute("""SELECT generation FROM oauth_credential_lifecycle
+                lifecycle = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
                 if expected_generation is not None and (
                     lifecycle is None or lifecycle[0] != expected_generation
+                    or lifecycle[1] not in ("available", "disconnected")
                 ):
                     raise OAuthCredentialError("stale_authorization_generation")
                 row = db.execute(
