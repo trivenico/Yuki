@@ -63,6 +63,20 @@ class TaskStoreTests(unittest.TestCase):
             "approval_digest_mismatch",
         )
 
+    def test_legacy_unbound_approval_is_invalidated_during_migration(self):
+        task = self.store.submit("coding", {"goal": "review"})
+        self.store.approve(task["id"], approved_by="owner")
+        with self.store._session() as db:
+            db.execute("ALTER TABLE agent_tasks DROP COLUMN approved_digest")
+        migrated = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
+        current = migrated.get(task["id"])
+        self.assertFalse(current["approved"])
+        self.assertIsNone(migrated.claim_next("worker-a"))
+        self.assertEqual(
+            migrated.events(task["id"])[-1]["event"],
+            "approval_invalidated_legacy",
+        )
+
     def test_no_approval_needed_when_explicitly_disabled(self):
         task = self.store.submit("read-only", {}, approval_required=False)
         self.assertIsNotNone(self.store.claim_next("worker"))
