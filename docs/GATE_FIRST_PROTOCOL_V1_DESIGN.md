@@ -98,7 +98,7 @@ The observer must distinguish gate bootstrap from workload exec. The gate PID is
 - Cancellation after authorization but before observed exec: revoke the release state, close the session, remove the container, and report failure/cancellation. If revocation cannot be confirmed, quarantine for operator reconciliation.
 - Observer timeout, lease loss, malformed frame, disconnect, or failed MAC: deny/terminate; no direct Docker exec fallback.
 - After exec observation: the existing bounded post-exec monitor handles deadline, output cap, cancellation, and lease loss.
-- Cleanup is not successful merely because `docker rm` returned zero. Confirm absence by inspecting the exact immutable container ID; daemon errors and unknown state require operator reconciliation.
+- Cleanup is not successful merely because `docker rm` returned zero. The lifecycle client removes by the full immutable container ID and then requires a successful daemon-side `docker ps -a` query filtered by that exact ID with empty output. A daemon error, malformed output, or any matching container requires operator reconciliation. Confirmed removals are cached by full ID only to make duplicate monitor/executor cleanup idempotent.
 - Delete the private directory only after the socket is closed and all session resources are released. If cleanup fails, surface a hard failure and preserve enough non-secret identifiers for reconciliation.
 
 ## Required executable/build controls
