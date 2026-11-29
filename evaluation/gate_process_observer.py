@@ -95,6 +95,8 @@ def observe_gate_process_identity(
         namespace_inode = _read_pid_namespace_inode(host_pid)
         if not process.verify():
             raise ProcessLookupError("gate process exited during identity observation")
+        if _read_pid_namespace_inode(host_pid) != namespace_inode:
+            raise ProcessLookupError("gate PID namespace changed during identity observation")
 
         # Recheck cgroup membership after namespace inspection. This remains a
         # point-in-time observation; only a blocked process and a later
