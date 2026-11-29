@@ -35,7 +35,10 @@ class PinnedLinuxProcessTests(unittest.TestCase):
     def test_child_descriptor_allowlist_matches_actual_procfs_snapshot(self):
         read_fd, write_fd = os.pipe()
         child = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
+            [sys.executable, "-c",
+             "import os,sys,time; keep=int(sys.argv[1]); "
+             "os.closerange(3, keep); os.closerange(keep + 1, 65536); time.sleep(30)",
+             str(write_fd)],
             pass_fds=(write_fd,),
         )
         os.close(write_fd)
