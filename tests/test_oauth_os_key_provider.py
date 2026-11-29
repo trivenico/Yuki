@@ -1,4 +1,8 @@
 import base64
+import hashlib
+import os
+import stat
+import tempfile
 import unittest
 
 from core.oauth_os_key_provider import OSKeyringOAuthKeyProvider, OAuthOSKeyStoreError
@@ -78,6 +82,20 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthOSKeyStoreError, "read_failed") as raised:
             self.provider.current_key()
         self.assertNotIn("backend detail", str(raised.exception))
+
+    def test_process_lock_is_owner_private_and_released_after_use(self):
+        lock_name = "yuki-oauth-" + hashlib.sha256(
+            self.provider._service.encode("utf-8")
+        ).hexdigest() + ".lock"
+        lock_path = os.path.join(tempfile.gettempdir(), lock_name)
+        with self.provider._process_lock():
+            info = os.stat(lock_path)
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+        # A second acquisition proves the OS lock was released normally.
+        with self.provider._process_lock():
+            self.assertTrue(os.path.exists(lock_path))
 
     def test_backend_write_failure_does_not_publish_ready_state(self):
         self.backend.fail_writes = True
