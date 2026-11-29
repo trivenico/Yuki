@@ -201,6 +201,28 @@ class PinnedMCPHTTPTransportTests(unittest.TestCase):
                 )
         self.assertFalse(response.read_called)
 
+
+    def test_connection_close_failure_does_not_discard_valid_response(self):
+        class CloseFailureConnection(Connection):
+            def close(self):
+                raise OSError("sensitive close failure detail")
+        self.transport._factory = lambda *args, **kwargs: CloseFailureConnection(*args, **kwargs)
+        status, headers, body = self.transport.post_json(
+            "https://mcp.example.com/rpc", payload={"jsonrpc":"2.0","id":1}, headers={}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["id"], 1)
+
+    def test_connection_factory_failure_is_sanitized(self):
+        self.transport._factory = lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("sensitive factory detail")
+        )
+        with self.assertRaisesRegex(MCPPinnedTransportError, "mcp_endpoint_unavailable") as caught:
+            self.transport.post_json(
+                "https://mcp.example.com/rpc", payload={"id":1}, headers={}
+            )
+        self.assertNotIn("sensitive", str(caught.exception))
+
     def test_bounds_response(self):
         self.transport.MAX_RESPONSE_BYTES = 4
         with self.assertRaisesRegex(MCPPinnedTransportError, "mcp_response_too_large"):
