@@ -123,7 +123,7 @@ class SQLiteOAuthConnectionRegistry:
         account_id = self._identifier(account_id, "account_id")
         with self._connection() as db:
             row = db.execute("""
-                SELECT provider_id, account_id, scopes_json, connected_at
+                SELECT provider_id, account_id, scopes_json, connected_at, generation
                 FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?
             """, (owner_id, provider_id, account_id)).fetchone()
         if row is None:
