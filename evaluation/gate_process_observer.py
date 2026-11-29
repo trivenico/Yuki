@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from core.gate_process_identity import ObservedGateProcessIdentity
+from core.execution_gate_docker_lifecycle import GateContainerRuntimeIdentity
 from evaluation.cgroup_v2_fd import open_pinned_cgroup_directory, pinned_cgroup_contains_pid
 from evaluation.cgroup_v2_membership import verify_process_cgroup_membership_pinned
 from evaluation.linux_namespace_isolation import inspect_linux_process_isolation
@@ -118,3 +119,33 @@ def observe_gate_process_identity(
             pid_namespace_inode=namespace_inode,
             cgroup_inode=cgroup_info.st_ino,
         )
+
+
+
+def observe_gate_container_process_identity(
+    runtime_identity: GateContainerRuntimeIdentity,
+    *,
+    expected_relative_cgroup_path: str,
+    trusted_cgroup_mount_root_fd: int,
+    expected_uid: int,
+    expected_gid: int,
+) -> ObservedGateProcessIdentity:
+    """Bind kernel observations to the PID resolved from exact Docker inspect.
+
+    runtime_identity must be freshly obtained by
+    DockerGateContainerClient.inspect_running_identity using the exact created
+    container record, expected image digest, and task/worker labels. This
+    wrapper prevents a separate caller-provided PID from being substituted
+    between Docker's runtime record and the procfs observer.
+    """
+    if not isinstance(runtime_identity, GateContainerRuntimeIdentity):
+        raise TypeError("trusted Docker runtime identity is required")
+    return observe_gate_process_identity(
+        container_id=runtime_identity.container_id,
+        host_pid=runtime_identity.host_pid,
+        expected_host_pid=runtime_identity.host_pid,
+        expected_relative_cgroup_path=expected_relative_cgroup_path,
+        trusted_cgroup_mount_root_fd=trusted_cgroup_mount_root_fd,
+        expected_uid=expected_uid,
+        expected_gid=expected_gid,
+    )
