@@ -122,7 +122,9 @@ class MCPHTTPClient:
             if (not isinstance(received_session_id, str) or not 1 <= len(received_session_id) <= 1024
                     or any(ord(char) < 0x21 or ord(char) > 0x7e for char in received_session_id)):
                 raise MCPError("MCP server returned an invalid session identifier.")
-            self.session_id = received_session_id
+            if received_session_id != self.session_id:
+                self._session_generation += 1
+                self.session_id = received_session_id
         if notification:
             if status not in (202, 204) or body:
                 raise MCPError("MCP server returned an invalid notification response.")
