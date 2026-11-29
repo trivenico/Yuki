@@ -134,3 +134,27 @@ must continue to be reconciled using immutable container IDs and verified absenc
 Before implementing ExecutionGateAuthorizationSession, define a typed, immutable host authorization context created from the authoritative task store and workspace resolver. It should carry the lease generation/token digest, owner and worker binding, canonical persisted spec bytes plus digest, image and policy digests, exact argv and environment allowlist, workspace snapshot identity, and exact container/process identity. The executor must pass or cryptographically bind that context to the collector/session; no field may be accepted from the gate. Tests must mutate each field between lease validation and release and prove that release is denied. If the task store cannot provide a stable lease generation or canonical persisted spec, that is a prerequisite gap—not a reason to synthesize one locally.
 
 This is an API/authorization provenance blocker, not a demonstrated exploit. No production code or execution behavior was changed by this audit note.
+
+
+## Authoritative task-store and lease provenance gap (2026-11-29)
+
+A follow-up inspection of `automation/workflow_store.py`, `automation/task_runtime.py`, `automation/agent_task_journal.py`, and `automation/agent_execution_spec.py` confirms that the current durable workflow contract cannot yet supply the authorization context required by the gate-first executor.
+
+- `WorkflowRun` exposes `run_id`, state, general `version`, attempts, `lease_owner`, and `lease_expires_at`; it has no owner ID or execution-spec ID field.
+- `WorkflowRunStore.claim_next` sets worker ownership and expiry and increments the general workflow version. Progress/event writes and lease renewal also advance that same version. It is therefore a compare-and-swap revision, not a dedicated lease generation.
+- The workflow lease has no dedicated random fencing token or immutable lease-epoch field. Worker ID plus expiry is not sufficient to distinguish an old lease from a later lease held by the same worker identity.
+- `TaskRuntime.TaskRecord` is a projection of `WorkflowRun` and does not add owner or execution-spec identity. `AgentTaskJournal` validates the worker and expiry but does not mint a separate lease credential.
+- `AgentExecutionSpec` is a frozen in-memory dataclass with bounded fields, but has no canonical persisted serialization, schema/version identifier, or authoritative digest. Its immutability does not establish persistence provenance.
+- The executor unit test's `SimpleNamespace` supplies `owner_id` and `agent_execution_spec_id` by hand. That fixture does not establish that the production workflow store returns those fields.
+
+Consequently, the executor's current duck-typed task precondition is not yet backed by the inspected canonical workflow-store API. Do not reinterpret `WorkflowRun.version` as a lease generation, hash caller-provided owner/spec fields and call them authoritative, or infer missing fields from task payloads without a separately reviewed trusted composition contract.
+
+Required design work before session implementation:
+
+1. Choose the authoritative task record/store for gate-first execution and define how its owner and immutable execution-spec reference are created, persisted, and read under the same trusted profile boundary.
+2. Add a dedicated monotonically increasing lease epoch or an unguessable per-claim lease token, with atomic claim/renew/release semantics. A renewal must preserve the current epoch/token; a subsequent claim must get a new one. Expired or superseded credentials must be rejected at release time.
+3. Define a versioned canonical execution-spec encoding and digest over all security-relevant fields. Verify the persisted bytes and digest at authorization time rather than trusting a caller's dataclass instance.
+4. Define workspace snapshot identity from the immutable staging/publication mechanism; a resolved path alone is not a snapshot.
+5. Make the executor consume a typed record/context from this authority and add race tests for lease renewal, same-worker reclaim, owner/spec mutation, stale task version, and workspace replacement between initial validation and release.
+
+This finding is a missing contract/provenance issue, not evidence of an exploit. No runtime behavior was changed and no workload execution was enabled.
