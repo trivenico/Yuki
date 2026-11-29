@@ -74,13 +74,15 @@ def test_start_uses_exact_container_id(tmp_path):
     assert seen == [[docker.docker_binary, "start", "c" * 64]]
 
 
-def test_remove_is_idempotent_only_when_container_is_absent(tmp_path):
+def test_remove_fails_closed_when_daemon_cannot_verify_absence(tmp_path):
     seen = []
     def runner(argv, **kwargs):
         seen.append(argv)
-        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"daemon unavailable")
     docker = client(tmp_path, runner)
-    assert docker.remove(container_name="yuki-" + "b" * 32) is True
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="verify"):
+        docker.remove(container_name="yuki-" + "b" * 32)
+    assert seen[0][-3:] == ["rm", "-f", "yuki-" + "b" * 32]
     assert seen[1][-2:] == ["inspect", "yuki-" + "b" * 32]
 
 
