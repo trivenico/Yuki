@@ -20,6 +20,15 @@ _ALLOWED_CREATE = frozenset({
     "estimated_hours", "fit_score", "demand_score", "competition_score",
 })
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
+
 
 class AuthenticatedIncomeOpportunityAPI:
     """Owner-session routes; owner identity is never accepted from request data."""
@@ -147,7 +156,7 @@ class AuthenticatedIncomeOpportunityAPI:
                 raise ValueError("request_too_large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        value = json.loads(chunks.decode("utf-8") or "{}", object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request_must_be_object")
         return value
