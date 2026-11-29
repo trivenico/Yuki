@@ -342,7 +342,7 @@ class WorkflowRunStore:
         revocation window but cannot make a remote provider invocation atomic
         with a concurrent logout/revocation.
         """
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         now = _now()
         with self._connect() as db:
@@ -418,7 +418,7 @@ class WorkflowRunStore:
         self, *, worker_id: str, lease_seconds: int = 60,
     ) -> WorkflowLeaseClaim | None:
         """Atomically claim work and return a fresh one-time bearer credential."""
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
@@ -463,7 +463,7 @@ class WorkflowRunStore:
 
     @staticmethod
     def _validate_lease_credential(worker_id: str, lease_generation: int, lease_token: str) -> None:
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_generation) is not int or lease_generation < 1:
             raise ValueError("lease_generation must be a positive integer.")
