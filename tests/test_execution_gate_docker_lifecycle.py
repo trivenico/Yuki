@@ -116,3 +116,65 @@ def test_confirmed_removal_is_idempotent_for_monitor_and_executor(tmp_path):
     assert docker.remove(container_name=name) is True
     assert seen == [[docker.docker_binary, "rm", "-f", name]]
 
+def _inspect_payload(container, *, pid=4321, running=True, labels=None, image="gate@sha256:" + "a" * 64):
+    import json
+    return json.dumps({
+        "Id": container.container_id,
+        "Name": "/" + container.name,
+        "State": {"Running": running, "Pid": pid},
+        "Config": {
+            "Image": image,
+            "Labels": labels or {"yuki.task_id": "task-1", "yuki.worker_id": "worker-1"},
+        },
+    }).encode()
+
+
+def test_inspect_running_identity_binds_exact_container_pid_image_and_labels(tmp_path):
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    seen = []
+    def runner(argv, **kwargs):
+        seen.append(argv)
+        return SimpleNamespace(returncode=0, stdout=_inspect_payload(container), stderr=b"")
+    docker = client(tmp_path, runner)
+    identity = docker.inspect_running_identity(
+        container,
+        expected_labels={"yuki.task_id": "task-1", "yuki.worker_id": "worker-1"},
+        expected_image="gate@sha256:" + "a" * 64,
+    )
+    assert identity.container_id == container.container_id
+    assert identity.name == "/" + container.name
+    assert identity.host_pid == 4321
+    assert identity.image == "gate@sha256:" + "a" * 64
+    assert dict(identity.labels)["yuki.task_id"] == "task-1"
+    assert seen == [[docker.docker_binary, "inspect", "--format", "{{json .}}", container.container_id]]
+
+
+@pytest.mark.parametrize("payload", [
+    lambda c: _inspect_payload(c, pid=0),
+    lambda c: _inspect_payload(c, running=False),
+    lambda c: _inspect_payload(c, labels={"yuki.task_id": "other", "yuki.worker_id": "worker-1"}),
+    lambda c: _inspect_payload(c, image="other-image"),
+    lambda c: b'{"Id":"' + (b"c" * 64) + b'","Id":"' + (b"d" * 64) + b'"}',
+])
+def test_inspect_running_identity_rejects_untrusted_or_mismatched_response(tmp_path, payload):
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    docker = client(tmp_path, lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout=payload(container), stderr=b"",
+    ))
+    with pytest.raises(ExecutionGateDockerLifecycleError):
+        docker.inspect_running_identity(
+            container,
+            expected_labels={"yuki.task_id": "task-1", "yuki.worker_id": "worker-1"},
+            expected_image="gate@sha256:" + "a" * 64,
+        )
+
+
+def test_inspect_running_identity_rejects_oversized_response(tmp_path):
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    docker = client(tmp_path, lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout=b"x" * 262145, stderr=b"",
+    ))
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="size limit"):
+        docker.inspect_running_identity(
+            container, expected_labels={}, expected_image="gate@sha256:" + "a" * 64,
+        )
