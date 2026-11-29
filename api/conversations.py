@@ -438,11 +438,18 @@ class YukiConversationAPI:
             raise
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
-            while True:
-                incoming = await receive()
-                if incoming.get("type") == "http.disconnect":
-                    cancellation.set()
-                    return
+            try:
+                while True:
+                    incoming = await receive()
+                    if incoming.get("type") == "http.disconnect":
+                        cancellation.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # ASGI transport receive failures are also a cancellation
+                # boundary; never leave generation running without a client.
+                cancellation.set()
         disconnect_watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
