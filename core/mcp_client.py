@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import uuid
 from urllib.parse import urlsplit
 
@@ -44,6 +45,8 @@ class MCPHTTPClient:
         self.session_id = None
         self._initialized = False
         self._request_id = 0
+        # Serialize protocol state transitions and request/response correlation.
+        self._state_lock = threading.RLock()
 
     @staticmethod
     def _validate_endpoint(endpoint, allowed_hosts):
@@ -73,6 +76,10 @@ class MCPHTTPClient:
         return "Bearer " + token
 
     def _rpc(self, method, params=None, *, notification=False):
+        with self._state_lock:
+            return self._rpc_locked(method, params, notification=notification)
+
+    def _rpc_locked(self, method, params=None, *, notification=False):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
@@ -136,6 +143,10 @@ class MCPHTTPClient:
         return result["result"]
 
     def initialize(self):
+        with self._state_lock:
+            return self._initialize_locked()
+
+    def _initialize_locked(self):
         result = self._rpc("initialize", {
             "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
             "clientInfo": {"name": "Yuki", "version": "0.1"},
@@ -192,6 +203,10 @@ class MCPHTTPClient:
             raise MCPError("MCP client must be initialized before protocol operations.")
 
     def list_tools(self):
+        with self._state_lock:
+            return self._list_tools_locked()
+
+    def _list_tools_locked(self):
         self._require_initialized()
         result = self._rpc("tools/list", {})
         tools = result.get("tools", []) if isinstance(result, dict) else None
@@ -217,6 +232,10 @@ class MCPHTTPClient:
             self._execution_audit(event, invocation_id, tool_name)
 
     def call_tool(self, name, arguments):
+        with self._state_lock:
+            return self._call_tool_locked(name, arguments)
+
+    def _call_tool_locked(self, name, arguments):
         if not isinstance(name, str) or name not in self.allowed_tools:
             raise MCPError("MCP tool is not explicitly allow-listed.")
         if not isinstance(arguments, dict):
