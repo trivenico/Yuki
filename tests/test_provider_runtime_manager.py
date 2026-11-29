@@ -188,5 +188,48 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "closed"):
                 manager.select("openai")
 
+    def test_specialist_adapter_lease_pins_current_and_retired_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            class Provider:
+                def __init__(self, name):
+                    self.name = name
+                def close(self):
+                    events.append(self.name)
+            initial = Provider("initial")
+            adapter = SimpleNamespace(provider=initial)
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            self.assertIs(manager.create_selected_adapter(), initial)
+            with manager.lease_adapter(initial) as leased:
+                self.assertIs(leased, initial)
+                manager.select("ollama")
+                with self.assertRaisesRegex(RuntimeError, "active provider lease"):
+                    manager.close()
+                self.assertEqual(events, [])
+            current = manager.create_selected_adapter()
+            self.assertIs(current, adapter.provider)
+            with manager.lease_adapter(current) as leased:
+                self.assertIs(leased, current)
+            manager.close()
+            self.assertCountEqual(events, ["initial", "ollama"])
+
+    def test_specialist_adapter_lease_rejects_foreign_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = SimpleNamespace()
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=provider),
+                Path(directory) / "selection.json", environ={},
+                provider_factory=lambda cfg, environ: provider, catalog_factory=_catalog,
+            )
+            with self.assertRaisesRegex(RuntimeError, "not owned"):
+                with manager.lease_adapter(object()):
+                    pass
+            manager.close()
+
 if __name__ == "__main__":
     unittest.main()
