@@ -70,9 +70,9 @@ class MCPHTTPClient:
         try:
             token = self._access_token_provider()
         except Exception:
-            raise MCPError("MCP authorization credentials are unavailable.") from None
+            raise MCPPreDispatchError("MCP authorization credentials are unavailable.") from None
         if not isinstance(token, str) or not token or len(token) > 8192 or not self._BEARER_TOKEN.fullmatch(token):
-            raise MCPError("MCP authorization credentials are invalid.")
+            raise MCPPreDispatchError("MCP authorization credentials are invalid.")
         return "Bearer " + token
 
     def _rpc(self, method, params=None, *, notification=False):
@@ -232,10 +232,6 @@ class MCPHTTPClient:
             self._execution_audit(event, invocation_id, tool_name)
 
     def call_tool(self, name, arguments):
-        with self._state_lock:
-            return self._call_tool_locked(name, arguments)
-
-    def _call_tool_locked(self, name, arguments):
         if not isinstance(name, str) or name not in self.allowed_tools:
             raise MCPError("MCP tool is not explicitly allow-listed.")
         if not isinstance(arguments, dict):
@@ -269,10 +265,10 @@ class MCPHTTPClient:
             raise MCPError("MCP tool arguments must be JSON-serializable.") from None
         if len(encoded_arguments) > 64000:
             raise MCPError("MCP tool arguments exceed the 64 KB limit.")
-        self._require_initialized()
 
-        # Keep a private immutable-in-practice snapshot across approval and dispatch.
-        # The approver receives a separate copy and cannot alter the dispatched payload.
+        # Check initialization before approval, then run callbacks outside the lock.
+        with self._state_lock:
+            self._require_initialized()
         dispatch_arguments = json.loads(encoded_arguments.decode("utf-8"))
         approval_arguments = json.loads(encoded_arguments.decode("utf-8"))
         if self.approver is None or self.approver(name, approval_arguments) is not True:
@@ -285,22 +281,30 @@ class MCPHTTPClient:
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
         try:
-            result = self._rpc("tools/call", {"name": name, "arguments": dispatch_arguments})
+            # Revalidate and dispatch atomically against lifecycle transitions.
+            with self._state_lock:
+                if not self._initialized:
+                    raise MCPPreDispatchError("MCP client initialization changed before dispatch.")
+                result = self._rpc_locked(
+                    "tools/call", {"name": name, "arguments": dispatch_arguments}
+                )
+        except MCPPreDispatchError:
+            try:
+                self._record_execution("execution_blocked", invocation_id, name)
+            except Exception:
+                raise MCPError("MCP call was not dispatched, but durable audit confirmation failed.") from None
+            raise
         except MCPRemoteError:
             try:
                 self._record_execution("execution_failed", invocation_id, name)
             except Exception:
-                raise MCPError(
-                    "MCP server reported tool failure, but durable audit confirmation failed."
-                ) from None
+                raise MCPError("MCP server reported tool failure, but durable audit confirmation failed.") from None
             raise
         except Exception:
             try:
                 self._record_execution("outcome_unknown", invocation_id, name)
             except Exception:
-                raise MCPError(
-                    "MCP tool outcome is unknown and durable audit confirmation failed."
-                ) from None
+                raise MCPError("MCP tool outcome is unknown and durable audit confirmation failed.") from None
             raise
 
         event = "execution_failed" if isinstance(result, dict) and result.get("isError") is True else "executed"
@@ -308,7 +312,6 @@ class MCPHTTPClient:
             self._record_execution(event, invocation_id, name)
         except Exception:
             raise MCPError("MCP result received but durable audit confirmation failed.") from None
-
         serialized = json.dumps(result, ensure_ascii=False)
         scan = scan_untrusted_text(serialized)
         return {"result": result, "untrusted": True, "prompt_injection_scan": scan}
