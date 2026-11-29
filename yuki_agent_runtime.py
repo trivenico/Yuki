@@ -275,6 +275,19 @@ class TaskStore:
                 or row["worker_id"] != worker_id.strip()
             ):
                 raise ValueError("task is not owned by this current worker attempt")
+            if row["lease_expires_at"] is None or row["lease_expires_at"] <= now:
+                db.execute(
+                    """UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
+                       lease_expires_at=NULL,result_json=NULL,error=? WHERE id=?""",
+                    (now, "execution outcome unknown after worker lease expiry; automatic replay disabled", task_id),
+                )
+                self._event(db, task_id, "lease_expired_outcome_unknown", {
+                    "next_status": "failed", "automatic_replay": False,
+                    "attempt": row["attempts"],
+                })
+                return self._decode(
+                    db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+                )
             if row["deadline_at"] and row["deadline_at"] <= now:
                 db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
                            (now, "task deadline expired", task_id))
