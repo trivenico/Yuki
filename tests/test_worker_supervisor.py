@@ -182,7 +182,13 @@ class WorkerSupervisorTests(unittest.TestCase):
             thread.join(timeout=8)
             self.assertFalse(thread.is_alive(), "concurrent cycle did not finish")
         self.assertTrue(finished.wait(timeout=1))
-        self.assertEqual([item[0] for item in observations].count("running"), 2)
+        running_observations = [item for item in observations if item[0] == "running"]
+        # Two cycle admissions and one intermediate snapshot while the
+        # other concurrently admitted cycle remains active.
+        self.assertEqual(
+            [item[1]["active_cycles"] for item in running_observations],
+            [1, 2, 1],
+        )
         final_observation = observations[-1]
         self.assertEqual(final_observation[0], "idle")
         self.assertEqual(final_observation[1]["active_cycles"], 0)
