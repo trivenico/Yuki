@@ -132,3 +132,7 @@ def test_message_mac_verifies_and_rejects_tampering():
     assert not verify_message_mac(key, envelope(sequence=1), signature)
     assert not verify_message_mac(key, message, b"short")
     assert not verify_message_mac(key, message, hmac.digest(key, b"wrong", "sha256"))
+
+def test_canonical_json_rejects_unpaired_surrogate():
+    with pytest.raises(GateProtocolError, match="Unicode"):
+        canonical_json_bytes({"value": "\\ud800"})
