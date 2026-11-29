@@ -239,3 +239,35 @@ def test_remove_rejects_container_still_present_even_when_rm_returns_zero(tmp_pa
     with pytest.raises(ExecutionGateDockerLifecycleError, match="still exists"):
         docker.remove(container=container)
     assert len(calls) == 2
+
+
+def test_default_subprocess_path_captures_small_output_with_bounded_pipes(tmp_path):
+    import sys
+    binary = tmp_path / "docker-test"
+    binary.write_text(
+        "#!" + sys.executable + "\\nimport os; os.write(1, b'ok')\\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    docker = DockerGateContainerClient(
+        docker_binary=str(binary), docker_host="unix:///run/docker.sock",
+    )
+    result = docker._run([str(binary)])
+    assert result.returncode == 0
+    assert result.stdout == b"ok"
+    assert result.stderr == b""
+
+
+def test_default_subprocess_path_kills_command_that_exceeds_output_ceiling(tmp_path):
+    import sys
+    binary = tmp_path / "docker-test"
+    binary.write_text(
+        "#!" + sys.executable + "\\nimport os; os.write(1, b'x' * 300000)\\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    docker = DockerGateContainerClient(
+        docker_binary=str(binary), docker_host="unix:///run/docker.sock",
+    )
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="output exceeds size limit"):
+        docker._run([str(binary)])
