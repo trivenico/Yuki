@@ -51,6 +51,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertTrue(result["remote_revoked"])
         self.assertTrue(result["disconnected"])
         self.assertEqual(vault.disconnect_kwargs["expected_version"], 7)
+        self.assertEqual(vault.disconnect_kwargs["credential_generation"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertNotIn("secret-refresh-token", repr(result))
 
     def test_remote_failure_still_deletes_local_credentials_without_retry(self):
