@@ -94,6 +94,8 @@ def build_conversation_runtime(
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
         raise ValueError("inference_jobs must use the configured device_pairing service")
+    if inference_jobs is not None and not inference_jobs.encryption_enabled:
+        raise ValueError("hosted inference jobs require authenticated payload encryption")
     if income_opportunities is not None and not isinstance(
         income_opportunities, SQLiteIncomeOpportunityStore
     ):
