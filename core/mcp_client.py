@@ -104,9 +104,18 @@ class MCPHTTPClient:
             raise MCPError("MCP server returned an invalid JSON-RPC envelope.")
         if not notification and (type(result.get("id")) is not type(self._request_id) or result.get("id") != self._request_id):
             raise MCPError("MCP server returned a mismatched response identifier.")
-        if "error" in result:
+        has_result = "result" in result
+        has_error = "error" in result
+        if has_result == has_error:
+            raise MCPError("MCP server returned an invalid JSON-RPC response shape.")
+        if has_error:
+            error = result["error"]
+            if (not isinstance(error, dict)
+                    or type(error.get("code")) is not int
+                    or not isinstance(error.get("message"), str)):
+                raise MCPError("MCP server returned an invalid JSON-RPC error object.")
             raise MCPRemoteError("MCP server returned a JSON-RPC error.")
-        return result.get("result")
+        return result["result"]
 
     def initialize(self):
         result = self._rpc("initialize", {
