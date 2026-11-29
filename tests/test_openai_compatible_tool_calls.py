@@ -261,6 +261,30 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
             ), self.assertRaisesRegex(RuntimeError, message):
                 self.provider.generate_with_tools("Find", self.tools, tool_choice=choice)
 
+    def test_deeply_nested_tool_arguments_are_rejected_as_provider_errors(self):
+        nested = '{"value":' + '[' * 1200 + '0' + ']' * 1200 + '}'
+        body = self.response([{
+            "id": "call_deep",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": nested},
+        }])
+        with self.assertRaisesRegex(RuntimeError, "malformed tool-call data"):
+            self.invoke_with(body)
+
+        stream_lines = [
+            "data: " + json.dumps({"choices": [{"delta": {
+                "tool_calls": [{"index": 0, "id": "call_deep",
+                    "function": {"name": "lookup", "arguments": nested}}]
+            }, "finish_reason": None}]}) + "\\n",
+            "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}) + "\\n",
+            "data: [DONE]\\n",
+        ]
+        opener = FakeStreamOpener(stream_lines, self.requests)
+        with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
+            with self.assertRaisesRegex(RuntimeError, "malformed streamed tool-call data"):
+                list(self.provider.generate_chat_stream(
+                    messages=[{"role": "user", "content": "Find"}], tools=self.tools))
+
     def test_native_sse_stream_emits_text_and_final_response(self):
         chunks = [
             {"choices": [{"delta": {"content": "Hello "}, "finish_reason": None}]},
