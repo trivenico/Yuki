@@ -41,8 +41,8 @@ class StoredOAuthCredential:
     scopes: tuple[str, ...]
     version: int
     connected_at: int
-    refresh_token: str | None = field(default=None, repr=False)
     credential_generation: str
+    refresh_token: str | None = field(default=None, repr=False)
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
