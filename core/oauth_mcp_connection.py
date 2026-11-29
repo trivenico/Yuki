@@ -1,6 +1,7 @@
 """Owner-scoped OAuth-backed MCP client construction."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import re
 import time
 from typing import Callable
@@ -110,8 +111,21 @@ class OAuthMCPConnectionManager:
                 if remaining_lifetime <= 0:
                     raise OAuthMCPConnectionError("credential_not_available")
                 # MCPHTTPClient consumes a monotonic deadline, not wall-clock time.
+                generation = credential.lifecycle_generation
                 principal_id = owner_id + ":" + self._provider_id + ":" + account_id
-                return (token, time.monotonic() + remaining_lifetime, principal_id)
+
+                @contextmanager
+                def dispatch_lease():
+                    lease_id = self._vault.acquire_dispatch_lease(
+                        owner_id=owner_id, provider_id=self._provider_id,
+                        account_id=account_id, generation=generation,
+                    )
+                    try:
+                        yield
+                    finally:
+                        self._vault.release_dispatch_lease(lease_id)
+
+                return (token, time.monotonic() + remaining_lifetime, principal_id, dispatch_lease)
             except OAuthMCPConnectionError:
                 raise
             except Exception:
