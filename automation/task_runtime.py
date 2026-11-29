@@ -116,7 +116,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:claim", ""):
             raise PermissionError("task claiming is not authorized.")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         claim = self.store.claim_next_with_credential(
             worker_id=worker_id.strip(), lease_seconds=lease_seconds,
