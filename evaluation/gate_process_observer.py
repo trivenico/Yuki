@@ -9,8 +9,6 @@ make the observation atomic with a later exec.
 from __future__ import annotations
 
 import os
-import stat
-
 from core.gate_process_identity import ObservedGateProcessIdentity
 from evaluation.cgroup_v2_fd import open_pinned_cgroup_directory, pinned_cgroup_contains_pid
 from evaluation.cgroup_v2_membership import verify_process_cgroup_membership_pinned
