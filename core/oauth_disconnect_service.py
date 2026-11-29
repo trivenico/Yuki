@@ -89,6 +89,7 @@ class OAuthDisconnectService:
             disconnected = self._vault.disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
                 expected_version=expected_version,
+                credential_generation=expected_credential_generation,
             )
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None
