@@ -123,7 +123,13 @@ class OAuthMCPConnectionManager:
                     try:
                         yield
                     finally:
-                        self._vault.release_dispatch_lease(lease_id)
+                        # A failed release intentionally leaves a durable lease
+                        # behind. Disconnect then times out safely rather than
+                        # assuming an in-flight request has drained.
+                        try:
+                            self._vault.release_dispatch_lease(lease_id)
+                        except Exception:
+                            pass
 
                 return (token, time.monotonic() + remaining_lifetime, principal_id, dispatch_lease)
             except OAuthMCPConnectionError:
