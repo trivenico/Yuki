@@ -10,7 +10,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 
 
 class AllowNothing:
-    def authorize_tool(self, name):
+    def authorize_action(self, action):
         return False
 
 
