@@ -114,7 +114,10 @@ def test_confirmed_removal_is_idempotent_for_monitor_and_executor(tmp_path):
 
     assert docker.remove(container=CreatedGateContainer(name, "c" * 64)) is True
     assert docker.remove(container=CreatedGateContainer(name, "c" * 64)) is True
-    assert seen == [[docker.docker_binary, "rm", "-f", "c" * 64]]
+    assert seen == [
+        [docker.docker_binary, "rm", "-f", "c" * 64],
+        [docker.docker_binary, "ps", "-a", "--no-trunc", "--filter", "id=" + "c" * 64, "--format", "{{.ID}}"],
+    ]
 
 def _inspect_payload(container, *, pid=4321, running=True, labels=None, image="gate@sha256:" + "a" * 64):
     import json
