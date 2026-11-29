@@ -25,7 +25,7 @@ _RULES = (
     (re.compile(r"^/v1/devices/pair$"), "device-pair", 10, 900),
     (re.compile(r"^/v1/devices/pairing-challenges$"), "device-challenge", 5, 900),
     (re.compile(r"^/v1/inference/jobs$"), "inference-submit", 30, 60),
-    (re.compile(r"^/v1/mcp(?:/|$)"), "mcp-management", 60, 60),
+    (re.compile(r"^/v1/integrations/mcp(?:/|$)"), "mcp-management", 60, 60),
 )
 
 
