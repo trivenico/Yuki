@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,40 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             access_token="access.token-1", refresh_token="refresh.token-1",
             expires_at=2000, scopes=["profile:read", "jobs:read"],
         )
+
+    def test_legacy_schema_migrates_refresh_state_and_generation(self):
+        legacy = sqlite3.connect(self.path)
+        try:
+            legacy.execute("""CREATE TABLE oauth_credentials (
+                owner_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                access_key_id TEXT NOT NULL, access_ciphertext BLOB NOT NULL,
+                refresh_key_id TEXT, refresh_ciphertext BLOB, refresh_digest TEXT,
+                expires_at INTEGER NOT NULL, scopes_json TEXT NOT NULL,
+                version INTEGER NOT NULL, connected_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            legacy.execute("""INSERT INTO oauth_credentials
+                VALUES ('owner-a','upwork','acct-1','key',X'00',NULL,NULL,NULL,2000,'[]',1,900,900)""")
+            legacy.commit()
+        finally:
+            legacy.close()
+        migrated = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        with migrated._connect() as db:
+            columns = {row[1]: row for row in db.execute("PRAGMA table_info(oauth_credentials)")}
+            row = db.execute("""SELECT credential_generation,refresh_state
+                FROM oauth_credentials WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()
+        self.assertIn("refresh_state", columns)
+        self.assertIn("credential_generation", columns)
+        self.assertRegex(row[0], r"^[0-9a-f]{64}$")
+        self.assertEqual(row[1], "ready")
+        # Reopening is idempotent and preserves the generated grant identity.
+        reopened = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        with reopened._connect() as db:
+            self.assertEqual(db.execute("SELECT credential_generation FROM oauth_credentials").fetchone()[0], row[0])
 
     def test_persists_encrypted_tokens_and_round_trips_after_restart(self):
         self.store()
