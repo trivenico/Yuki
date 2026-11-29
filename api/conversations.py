@@ -269,17 +269,26 @@ class YukiConversationAPI:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 if not self._generation_slot.acquire(blocking=False):
                     return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+                worker = asyncio.create_task(asyncio.to_thread(
+                    self.conversations.reply,
+                    owner_id=user.user_id,
+                    conversation_id=match.group(1),
+                    user_text=payload["content"],
+                    request_id=payload["request_id"],
+                    expected_version=payload["expected_version"],
+                    tools=tools,
+                ))
                 try:
-                    result = await asyncio.to_thread(
-                        self.conversations.reply,
-                        owner_id=user.user_id,
-                        conversation_id=match.group(1),
-                        user_text=payload["content"],
-                        request_id=payload["request_id"],
-                        expected_version=payload["expected_version"],
-                        tools=tools,
-                    )
+                    result = await asyncio.shield(worker)
                     return await self._respond(send, 200, result)
+                except asyncio.CancelledError:
+                    # Cancelling an ASGI task cannot stop its executor thread.
+                    # Keep the admission slot until the underlying generation ends.
+                    try:
+                        await asyncio.shield(worker)
+                    except Exception:
+                        pass
+                    raise
                 finally:
                     self._generation_slot.release()
 
@@ -392,6 +401,15 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            cancellation.set()
+            # Task cancellation does not terminate asyncio.to_thread's thread.
+            # Wait for it before _stream_reply releases the generation slot.
+            try:
+                await asyncio.shield(worker)
+            except Exception:
+                pass
+            raise
         except Exception:
             cancellation.set()
             # A disconnected client must not turn the worker into an unobserved task.
