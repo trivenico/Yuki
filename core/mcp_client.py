@@ -216,13 +216,41 @@ class MCPHTTPClient:
             raise MCPError("MCP tool is not explicitly allow-listed.")
         if not isinstance(arguments, dict):
             raise MCPError("MCP tool arguments must be an object.")
+
+        def validate_json_value(value):
+            if value is None or type(value) in (str, bool, int):
+                return
+            if type(value) is float:
+                if not math.isfinite(value):
+                    raise MCPError("MCP tool arguments must be finite JSON numbers.")
+                return
+            if type(value) is list:
+                for item in value:
+                    validate_json_value(item)
+                return
+            if type(value) is dict:
+                if any(not isinstance(key, str) for key in value):
+                    raise MCPError("MCP tool argument object keys must be strings.")
+                for item in value.values():
+                    validate_json_value(item)
+                return
+            raise MCPError("MCP tool arguments must contain only JSON values.")
+
+        validate_json_value(arguments)
         try:
-            encoded_arguments = json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            encoded_arguments = json.dumps(
+                arguments, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode("utf-8")
         except (TypeError, ValueError, UnicodeEncodeError):
             raise MCPError("MCP tool arguments must be JSON-serializable.") from None
         if len(encoded_arguments) > 64000:
             raise MCPError("MCP tool arguments exceed the 64 KB limit.")
-        if self.approver is None or self.approver(name, arguments) is not True:
+
+        # Keep a private immutable-in-practice snapshot across approval and dispatch.
+        # The approver receives a separate copy and cannot alter the dispatched payload.
+        dispatch_arguments = json.loads(encoded_arguments.decode("utf-8"))
+        approval_arguments = json.loads(encoded_arguments.decode("utf-8"))
+        if self.approver is None or self.approver(name, approval_arguments) is not True:
             raise MCPError("MCP tool call was not explicitly approved.")
 
         invocation_id = uuid.uuid4().hex
@@ -232,7 +260,7 @@ class MCPHTTPClient:
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
         try:
-            result = self._rpc("tools/call", {"name": name, "arguments": arguments})
+            result = self._rpc("tools/call", {"name": name, "arguments": dispatch_arguments})
         except MCPRemoteError:
             try:
                 self._record_execution("execution_failed", invocation_id, name)
