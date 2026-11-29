@@ -60,11 +60,26 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
             revocation_endpoint="https://auth.example.com/revoke",
         )
-        result = service.disconnect(owner_id="owner", account_id="account")
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
         self.assertEqual(len(transport.calls), 1)
         self.assertTrue(vault.deleted)
         self.assertFalse(result["remote_revoked"])
         self.assertTrue(result["disconnected"])
+
+    def test_newer_credential_is_never_revoked_by_stale_registry_version(self):
+        vault, transport = Vault(self.credential()), Transport()
+        service = OAuthDisconnectService(
+            credential_vault=vault, transport=transport,
+            provider_id="provider", client_id="client",
+            revocation_endpoint="https://auth.example.com/revoke",
+        )
+        result = service.disconnect(
+            owner_id="owner", account_id="account", expected_credential_version=6
+        )
+        self.assertFalse(result["disconnected"])
+        self.assertFalse(result["revocation_attempted"])
+        self.assertEqual(transport.calls, [])
+        self.assertFalse(vault.deleted)
 
     def test_without_revocation_endpoint_still_disconnects_locally(self):
         vault = Vault(self.credential())
@@ -72,7 +87,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             credential_vault=vault, transport=object(),
             provider_id="provider", client_id="client",
         )
-        result = service.disconnect(owner_id="owner", account_id="account")
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
         self.assertTrue(result["disconnected"])
         self.assertFalse(result["revocation_attempted"])
         self.assertFalse(result["remote_revoked"])
@@ -83,7 +98,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             credential_vault=vault, transport=object(),
             provider_id="provider", client_id="client",
         )
-        result = service.disconnect(owner_id="owner", account_id="account")
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
         self.assertTrue(result["disconnected"])
 
     def test_local_delete_failure_is_sanitized(self):
@@ -93,7 +108,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
         )
         with self.assertRaises(OAuthDisconnectError) as caught:
-            service.disconnect(owner_id="owner", account_id="account")
+            service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
         self.assertNotIn("secret", str(caught.exception))
 
 
