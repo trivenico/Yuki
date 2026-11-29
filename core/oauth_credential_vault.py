@@ -43,6 +43,7 @@ class StoredOAuthCredential:
     connected_at: int
     credential_generation: str
     refresh_token: str | None = field(default=None, repr=False)
+    refresh_state: str = "ready"
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
@@ -95,11 +96,14 @@ class SQLiteOAuthCredentialVault:
                 connected_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 credential_generation TEXT,
+                refresh_state TEXT NOT NULL DEFAULT 'ready' CHECK(refresh_state IN ('ready','in_progress','uncertain')),
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
             if "credential_generation" not in columns:
                 db.execute("ALTER TABLE oauth_credentials ADD COLUMN credential_generation TEXT")
+            if "refresh_state" not in columns:
+                db.execute("ALTER TABLE oauth_credentials ADD COLUMN refresh_state TEXT NOT NULL DEFAULT 'ready'")
             legacy = db.execute(
                 "SELECT owner_id, provider_id, account_id FROM oauth_credentials WHERE credential_generation IS NULL"
             ).fetchall()
@@ -229,7 +233,7 @@ class SQLiteOAuthCredentialVault:
         account = self._identifier(account_id, "account_id")
         with self._connect() as db:
             row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
-                refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation
+                refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation,refresh_state
                 FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
                 (owner, provider, account)).fetchone()
         if row is None:
@@ -246,8 +250,42 @@ class SQLiteOAuthCredentialVault:
             owner_id=owner, provider_id=provider, account_id=account,
             access_token=access, expires_at=row[4], scopes=scopes,
             version=row[6], connected_at=row[7], refresh_token=refresh,
-            credential_generation=row[8],
+            credential_generation=row[8], refresh_state=row[9],
         )
+
+    def begin_refresh(self, *, owner_id: str, provider_id: str, account_id: str,
+                      expected_version: int, expected_refresh_token: str) -> bool:
+        """Claim the refresh attempt durably before making a provider request."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        token = self._token(expected_refresh_token, "expected_refresh_token", required=True)
+        digest = self._refresh_digest(token)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_credentials SET refresh_state='in_progress',updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                  AND refresh_digest=? AND refresh_state='ready'""",
+                (int(self._clock()), owner, provider, account, expected_version, digest))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    def mark_refresh_uncertain(self, *, owner_id: str, provider_id: str, account_id: str,
+                               expected_version: int) -> bool:
+        """Fence an ambiguous provider outcome pending explicit reauthorization."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_credentials SET refresh_state='uncertain',updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                  AND refresh_state='in_progress'""",
+                (int(self._clock()), owner, provider, account, expected_version))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
 
     def rotate(
         self, *, owner_id: str, provider_id: str, account_id: str,
@@ -292,7 +330,7 @@ class SQLiteOAuthCredentialVault:
                 next_version = expected_version + 1
                 db.execute("""UPDATE oauth_credentials SET access_key_id=?,access_ciphertext=?,
                     refresh_key_id=?,refresh_ciphertext=?,refresh_digest=?,expires_at=?,scopes_json=?,
-                    version=?,updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?""",
+                    version=?,updated_at=?,refresh_state='ready' WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?""",
                     (access_key, sqlite3.Binary(access_cipher),
                      refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
                      self._refresh_digest(refresh), expires_at,
