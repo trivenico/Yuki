@@ -207,6 +207,27 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_cancellation_during_model_call_is_persisted_as_cancelled(self):
+        cancelled = []
+        def model(**kwargs):
+            cancelled.append(True)
+            return {"text": "Late provider answer", "tool_calls": {"tool_calls": []}}
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Stop while waiting", request_id="cancel-during-model",
+            expected_version=0, tools=[], cancellation_requested=lambda: bool(cancelled),
+        )
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "Generation was stopped at your request.")
+        history = service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        )
+        self.assertEqual(history[-1]["content"], "Generation was stopped at your request.")
+
     def test_cancelled_generation_persists_explicit_stopped_status(self):
         result = self.service.reply(
             owner_id="owner-a",
