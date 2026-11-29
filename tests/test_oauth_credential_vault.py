@@ -190,6 +190,33 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
         ).access_token, "new.access")
 
+
+    def test_old_refresh_cannot_overwrite_reauthorized_credential(self):
+        self.store()
+        old = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(old.lifecycle_generation, 1)
+        self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 2)
+        self.vault.store(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            access_token="new.access", refresh_token="refresh.token-1",
+            expires_at=2000, scopes=[], expected_generation=generation,
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                expected_generation=old.lifecycle_generation,
+                access_token="stale.access", refresh_token="stale.refresh",
+                expires_at=3000, scopes=[],
+            )
+        current = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(current.access_token, "new.access")
+        self.assertEqual(current.lifecycle_generation, 2)
+
     def test_rejects_expired_tokens_and_invalid_scopes(self):
         with self.assertRaisesRegex(OAuthCredentialError, "invalid_token_expiry"):
             self.vault.store(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
