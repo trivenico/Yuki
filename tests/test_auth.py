@@ -50,6 +50,22 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.auth.authenticate("alice.user", "A sufficiently long password 3!")
 
+    def test_unknown_disabled_and_locked_accounts_all_run_password_hash(self):
+        self.auth.create_account("disabled.user", "A sufficiently long password 3!")
+        self.auth.create_account("locked.user", "A sufficiently long password 4!")
+        disabled = next(u for u in self.auth.list_users() if u.username == "disabled.user")
+        self.auth.disable_user(disabled.user_id)
+        for _ in range(self.auth.max_failed_logins):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("locked.user", "wrong password")
+
+        real_hash = __import__("hashlib").pbkdf2_hmac
+        for username in ("missing.user", "disabled.user", "locked.user"):
+            with patch("core.auth.hashlib.pbkdf2_hmac", wraps=real_hash) as hashed:
+                with self.assertRaises(AuthenticationError):
+                    self.auth.authenticate(username, "A sufficiently long password 9!")
+                self.assertEqual(hashed.call_count, 1, username)
+
     def test_lockout_expiry_starts_a_fresh_failed_login_window(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
