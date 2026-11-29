@@ -257,6 +257,52 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertEqual(callback_observation, [True])
         self.assertEqual(len(transport.calls), 1)
 
+    def test_audit_callback_can_wait_for_worker_that_acquires_state_lock(self):
+        import threading
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}')
+        ])
+        worker_done = threading.Event()
+        observations = []
+        client = None
+        def audit(_event, _invocation, _name):
+            def worker_task():
+                with client._state_lock:
+                    worker_done.set()
+            worker = threading.Thread(target=worker_task)
+            worker.start()
+            observations.append(worker_done.wait(timeout=1))
+            worker.join(timeout=1)
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            execution_audit=audit, http_transport=transport,
+        )
+        client._initialized = True
+        client.call_tool("write_file", {})
+        self.assertEqual(observations, [True, True])
+
+    def test_initialization_change_after_approval_blocks_dispatch(self):
+        events = []
+        transport = FakeTransport([])
+        client = None
+        def approver(_name, _args):
+            with client._state_lock:
+                client._initialized = False
+            return True
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=approver,
+            execution_audit=lambda event, _invocation, _name: events.append(event),
+            http_transport=transport,
+        )
+        client._initialized = True
+        with self.assertRaisesRegex(MCPError, "changed before dispatch"):
+            client.call_tool("write_file", {})
+        self.assertEqual(events, ["execution_started", "execution_blocked"])
+        self.assertEqual(transport.calls, [])
+
     def test_surfaces_audit_failure_after_remote_tool_error(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json"},
