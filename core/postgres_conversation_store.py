@@ -53,8 +53,15 @@ class PostgresConversationStore(ConversationStore):
         try:
             self.pool.wait(timeout=float(pool_timeout))
             self._initialize_schema()
-        except Exception:
-            self.pool.close()
+        except BaseException:
+            # Pool startup owns background workers even before construction
+            # completes. Also release them when startup is interrupted by
+            # KeyboardInterrupt/SystemExit, while preserving the original
+            # failure if pool cleanup itself raises.
+            try:
+                self.pool.close()
+            except BaseException:
+                pass
             raise
 
     @staticmethod
