@@ -669,6 +669,10 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if to_state in {"succeeded", "failed"} and row["lease_token_hash"] is not None:
+                raise WorkflowTransitionError(
+                    "credential-backed worker transitions must use transition_with_event and present the lease token."
+                )
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
