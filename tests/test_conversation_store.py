@@ -97,6 +97,23 @@ class ConversationStoreTests(unittest.TestCase):
         with self.assertRaises(ConversationConflict):
             self.append("user", "Different payload", "request-1", 1)
 
+    def test_get_message_by_id_is_not_limited_to_recent_history(self):
+        original = self.append("user", "Original", "original", 0)
+        for index in range(205):
+            self.append("user", f"later {index}", f"later-{index}", index + 1)
+        found = self.store.get_message(
+            owner_id=self.owner,
+            conversation_id=self.conversation["conversation_id"],
+            message_id=original["message"]["message_id"],
+        )
+        self.assertEqual(found["content"], "Original")
+        with self.assertRaises(ConversationNotFound):
+            self.store.get_message(
+                owner_id=self.other_owner,
+                conversation_id=self.conversation["conversation_id"],
+                message_id=original["message"]["message_id"],
+            )
+
     def test_conversation_history_is_paginated(self):
         for i in range(5):
             self.append("user", f"message {i}", f"key-{i}", i)
