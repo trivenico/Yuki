@@ -337,6 +337,30 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(sent[0]["status"], 400)
         self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
 
+    def test_generation_admission_rejects_work_before_executor_submission(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        try:
+            payload = {
+                "content": "Please respond", "request_id": "capacity-test",
+                "expected_version": 0,
+            }
+            status, data, _ = self.request(
+                "POST", f"/v1/conversations/{cid}/messages", payload, self.issued.token
+            )
+            self.assertEqual(status, 429)
+            self.assertEqual(data, {"error": "generation_capacity_exhausted"})
+
+            status, data, _ = self.request(
+                "POST", f"/v1/conversations/{cid}/messages/stream",
+                payload, self.issued.token,
+            )
+            self.assertEqual(status, 429)
+            self.assertEqual(data, {"error": "generation_capacity_exhausted"})
+        finally:
+            self.app._generation_slot.release()
+
     def test_oversized_body_is_rejected(self):
         async def run():
             events = [
