@@ -35,7 +35,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
     def credential(self):
         return SimpleNamespace(
             access_token="secret-access-token",
-            refresh_token="secret-refresh-token", version=7,
+            refresh_token="secret-refresh-token", version=7, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         )
 
     def test_revokes_refresh_token_then_deletes_local_credentials(self):
@@ -45,7 +45,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
             revocation_endpoint="https://auth.example.com/revoke",
         )
-        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertEqual(transport.calls[0][1]["token"], "secret-refresh-token")
         self.assertTrue(vault.deleted)
         self.assertTrue(result["remote_revoked"])
@@ -60,7 +60,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
             revocation_endpoint="https://auth.example.com/revoke",
         )
-        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertEqual(len(transport.calls), 1)
         self.assertTrue(vault.deleted)
         self.assertFalse(result["remote_revoked"])
@@ -74,7 +74,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             revocation_endpoint="https://auth.example.com/revoke",
         )
         result = service.disconnect(
-            owner_id="owner", account_id="account", expected_credential_version=6
+            owner_id="owner", account_id="account", expected_credential_generation="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         )
         self.assertFalse(result["disconnected"])
         self.assertFalse(result["revocation_attempted"])
@@ -87,7 +87,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             credential_vault=vault, transport=object(),
             provider_id="provider", client_id="client",
         )
-        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertTrue(result["disconnected"])
         self.assertFalse(result["revocation_attempted"])
         self.assertFalse(result["remote_revoked"])
@@ -98,7 +98,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             credential_vault=vault, transport=object(),
             provider_id="provider", client_id="client",
         )
-        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertTrue(result["disconnected"])
 
     def test_local_delete_failure_is_sanitized(self):
@@ -108,7 +108,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
         )
         with self.assertRaises(OAuthDisconnectError) as caught:
-            service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
+            service.disconnect(owner_id="owner", account_id="account", expected_credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertNotIn("secret", str(caught.exception))
 
 
