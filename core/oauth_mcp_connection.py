@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Callable
 
 from core.mcp_client import MCPHTTPClient
@@ -101,9 +102,16 @@ class OAuthMCPConnectionManager:
                         or credential.account_id != account_id or not scopes.issubset(set(credential.scopes))):
                     raise OAuthMCPConnectionError("credential_not_available")
                 token = credential.access_token
-                if not isinstance(token, str) or not token:
+                expires_at = credential.expires_at
+                if (not isinstance(token, str) or not token
+                        or type(expires_at) is not int):
                     raise OAuthMCPConnectionError("credential_not_available")
-                return token
+                remaining_lifetime = expires_at - time.time()
+                if remaining_lifetime <= 0:
+                    raise OAuthMCPConnectionError("credential_not_available")
+                # MCPHTTPClient consumes a monotonic deadline, not wall-clock time.
+                principal_id = owner_id + ":" + self._provider_id + ":" + account_id
+                return (token, time.monotonic() + remaining_lifetime, principal_id)
             except OAuthMCPConnectionError:
                 raise
             except Exception:
@@ -112,7 +120,8 @@ class OAuthMCPConnectionManager:
         try:
             return self._client_factory(endpoint, allowed_hosts=allowed_hosts, allowed_tools=allowed_tools,
                 approver=approver, access_token_provider=access_token_provider,
-                execution_audit=execution_audit, timeout=timeout)
+                execution_audit=execution_audit, require_principal_binding=True,
+                timeout=timeout)
         except OAuthMCPConnectionError:
             raise
         except Exception:
