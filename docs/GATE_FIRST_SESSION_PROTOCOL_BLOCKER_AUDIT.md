@@ -1,0 +1,89 @@
+# Gate-first sandbox session and protocol blocker audit
+
+**Review date:** 2026-11-29  
+**Scope:** PR #1346 gate-first Docker execution path  
+**Disposition:** implementation blocked; no execution protocol has been invented.
+
+## CI evidence
+
+At the PR head observed during this review, the Python 3.11 Linux and macOS test jobs failed during pytest collection. Both logs identify:
+
+```
+ModuleNotFoundError: No module named 'core.execution_gate_session'
+```
+
+The failing import is at module scope in `tests/test_gate_first_sandbox_executor.py`. Python compilation and dependency installation completed before collection. This is not a platform-specific runtime failure.
+
+## Repository evidence
+
+The recursive PR tree contains:
+- `core/gate_first_sandbox_executor.py`
+- `core/execution_gate_docker_lifecycle.py`
+- `core/gate_first_post_exec_monitor.py`
+- `core/sandbox_executor.py`
+- `tests/test_gate_first_sandbox_executor.py`
+
+It does not contain:
+- `core/execution_gate_session.py`
+- `core/execution_gate_docker.py`
+- an executable gate artifact or source
+- a versioned gate wire-protocol specification
+- tests for the session's message framing, peer authentication, replay handling, or authorization release state machine
+
+Repository code search and commit history for `core/execution_gate_session.py`, `ExecutionGateAuthorizationSession`, `build_gate_container_create_argv`, and `gate_identity_binder` did not find an authoritative implementation in this repository. Related architecture documents require host-observed evidence bound to the exact container/runtime identity and explicitly reject caller-supplied booleans or daemon self-report as attestation.
+
+## Existing executor contract
+
+The current caller requires an `ExecutionGateAuthorizationSession` constructed with:
+- private gate directory
+- task ID, worker ID, immutable execution-spec ID and image
+- expected host UID and trusted UID resolver
+- trusted exec observer
+- bounded listener and exec-observation timeouts
+
+The session surface consumed by the executor is:
+- `private_gate_directory`
+- `gate_arguments`
+- `open()`
+- `bind_gate_identity(...)`
+- `release(...)`
+- `close()`
+
+The collector factory receives `session.bind_gate_identity` and `session.release`. It is expected to return only after the exact approved argv has been observed in the same gate PID whose identity was bound. The executor then publishes the started event and begins post-exec monitoring.
+
+The missing Docker argv builder must create a gate-only container. It must not launch the workload command directly. There is no acceptable direct-command fallback.
+
+## Why a compatibility stub is unsafe
+
+A module that merely exposes the expected class and methods would make test imports pass while leaving the security boundary undefined. In particular, it would not establish:
+- mutual identity binding between host supervisor, gate process, container ID, task, worker, and execution-spec digest
+- authenticated and integrity-protected protocol messages
+- freshness, nonce/replay protection, bounded framing, and strict parsing
+- a one-shot release state machine that cannot release before authorization
+- proof that the observed exec event belongs to the bound gate PID and exact immutable argv
+- safe behavior on timeout, cancellation, disconnect, malformed messages, PID reuse, and partial release
+- teardown and reconciliation semantics when session close or container cleanup is uncertain
+
+The existing fake session in the executor unit test is a test double only; it is not a protocol specification or evidence of a real implementation.
+
+## Required next engineering sequence
+
+1. Define a versioned gate protocol and threat model, including the gate executable's source, build provenance, immutable digest, and deployment ownership.
+2. Define host-side peer authentication and container/process identity binding, including PID start-time and namespace/cgroup evidence where applicable.
+3. Define canonical authorization payload and one-shot release transitions. The release must bind task, worker, owner, execution-spec digest, image digest, policy digest, exact argv, workspace snapshot, container ID, and a fresh nonce.
+4. Specify bounded message framing, maximum sizes, deadlines, replay rejection, malformed-input behavior, and cancellation semantics.
+5. Implement the gate executable and host session together; neither half alone is sufficient.
+6. Implement `core/execution_gate_docker.py` as a gate-only OCI/Docker create contract with no workload argv or secret mounts.
+7. Add adversarial protocol tests: forged peer, wrong container, PID reuse, changed argv/spec/image/policy, replayed release, duplicate release, truncated/oversized frames, disconnect at every state, observer timeout, cancellation, and failed teardown.
+8. Add disposable Linux host acceptance tests for the actual namespace, cgroup, mount, network, seccomp, LSM, and cleanup controls. Host capability declarations and Docker self-report remain diagnostic.
+9. Keep the execution path disabled until independent security review and acceptance evidence exist.
+
+## Current status and limitations
+
+- The executor remains gate-first and has no direct execution fallback.
+- The gate session and Docker argv builder remain absent.
+- No gate executable was built or launched.
+- No Docker daemon was contacted and no workload was executed.
+- The audit is source/test/CI evidence only; it does not claim an exploit or a runtime compromise.
+
+**Decision:** preserve fail-closed behavior. Implement the protocol and executable as one reviewed vertical slice rather than adding import-only stubs.
