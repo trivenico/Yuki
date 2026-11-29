@@ -217,8 +217,9 @@ class PinnedMCPHTTPTransport:
                            "Content-Type": "application/json",
                            "User-Agent": "Yuki-MCP/1.0"}
         request_headers.update(self._headers(headers))
-        connection = self._factory(host, pinned_ip, timeout=self.timeout, context=self._ssl_context)
+        connection = None
         try:
+            connection = self._factory(host, pinned_ip, timeout=self.timeout, context=self._ssl_context)
             connection.request("POST", target, body=body, headers=request_headers)
             response = connection.getresponse()
             response_headers = {key.lower(): value for key, value in response.getheaders()}
@@ -256,5 +257,15 @@ class PinnedMCPHTTPTransport:
             raise
         except (OSError, http.client.HTTPException, ssl.SSLError, TimeoutError):
             raise MCPPinnedTransportError("mcp_endpoint_unavailable") from None
+        except Exception:
+            # Connection factories and close hooks are transport boundaries too;
+            # never leak implementation details to callers.
+            raise MCPPinnedTransportError("mcp_endpoint_unavailable") from None
         finally:
-            connection.close()
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    # Cleanup is best-effort and must not replace a valid response
+                    # or the primary transport failure.
+                    pass
