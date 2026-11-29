@@ -62,3 +62,22 @@ The same generic handler can also classify a local pre-dispatch failure as unkno
 - Keep the callback-boundary refactor staged: approval and audit callbacks must run without the protocol-state lock; the RPC serialization lock must still protect request IDs, session headers, and lifecycle transitions.
 
 No production code change was made for this additional finding in this audit pass; changing callback and lock ordering without a complete state-transition design could weaken the existing single-session invariants.
+
+
+## Remediation progress — callback boundaries and pre-dispatch outcomes
+
+The first staged implementation is now committed:
+
+- `call_tool()` checks initialization under the state lock before approval, then invokes the approver outside the lock.
+- The durable `execution_started` audit callback runs outside the state lock.
+- The client reacquires the state lock and revalidates initialization immediately before the RPC, keeping the final lifecycle check atomic with request dispatch and preserving serialized request IDs/session correlation.
+- Completion, remote-failure, blocked, and unknown-outcome audit callbacks run after the RPC lock scope has exited.
+- A dedicated `MCPPreDispatchError` distinguishes credential-provider rejection and a failed final initialization recheck from transport/remote ambiguity.
+- Pre-dispatch failures after the start event are closed with `execution_blocked`; the `MCPExecutionAudit` adapter now accepts that event. They are no longer mislabeled `outcome_unknown`.
+- Added deterministic cross-thread regression coverage: the approver starts a worker that must acquire the client's state lock before the callback can return. Added credential-provider failure coverage asserting the transport is never called and the lifecycle ends as blocked.
+
+### Remaining boundary
+
+The injected access-token provider is still invoked inside `_rpc_locked()`, and therefore still runs under the protocol-state lock. That issue is intentionally not marked fixed in this commit. Moving token acquisition outside the lock requires carrying a per-request authorization snapshot through every RPC path, including both phases of initialization, while ensuring each request obtains exactly one fresh credential and the header/session snapshot remains consistent. It remains a separate remediation item.
+
+The final state recheck is deliberately adjacent to the serialized RPC dispatch. No request retry was added, and transport failures after entering the transport continue to be classified as potentially ambiguous.
