@@ -406,7 +406,6 @@ int yuki_linux_runner_child_abort(struct yuki_linux_runner_child *child,
     int status = 0;
     int ready = 0;
     int reaped;
-    unsigned long long observed_start_time;
     struct timespec deadline;
     int remaining;
     enum yuki_protocol_result protocol_result;
