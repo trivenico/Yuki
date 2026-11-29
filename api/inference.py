@@ -8,6 +8,7 @@ from typing import Any
 
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.http_auth import bearer_token_from_scope
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -189,13 +190,7 @@ class AuthenticatedInferenceAPI:
 
     @staticmethod
     def _bearer(scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope)
 
     @staticmethod
     def _job_summary(job):
