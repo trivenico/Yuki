@@ -54,6 +54,31 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual([item.call_id for item in results], ["first", "second"])
         self.assertEqual(self.calls, [{"n": 1}, {"n": 2}])
 
+    def test_cancellation_after_first_tool_prevents_later_batch_calls(self):
+        def first_handler(argument):
+            self.calls.append(json.loads(argument))
+            self.cancelled = True
+            return "first completed"
+        runtime = GuardedToolRuntime(
+            {"echo": first_handler}, self.policy,
+            audit=lambda action, outcome: self.audit.append((action, outcome)),
+        )
+        protocol = StructuredToolProtocol(runtime)
+        self.cancelled = False
+        with self.assertRaises(Exception) as raised:
+            protocol.dispatch(
+                self.envelope([
+                    self.call("first", arguments={"n": 1}),
+                    self.call("second", arguments={"n": 2}),
+                ]),
+                cancellation_requested=lambda: self.cancelled,
+            )
+        from core.structured_tool_protocol import ToolDispatchCancelled
+        self.assertIsInstance(raised.exception, ToolDispatchCancelled)
+        self.assertEqual(raised.exception.completed_calls, 1)
+        self.assertEqual(self.calls, [{"n": 1}])
+        self.assertEqual(self.policy.requests, ["echo"])
+
     def test_malformed_later_call_prevents_partial_execution(self):
         payload = self.envelope([
             self.call("valid"),
