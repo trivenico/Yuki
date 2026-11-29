@@ -6,6 +6,8 @@ local bearer token available to Yuki.
 """
 from __future__ import annotations
 
+import re
+
 
 class OAuthDisconnectError(RuntimeError):
     """Stable, non-sensitive disconnect failure."""
@@ -39,9 +41,9 @@ class OAuthDisconnectService:
         self._revocation_endpoint = revocation_endpoint
 
     def disconnect(self, *, owner_id: str, account_id: str,
-                   expected_credential_version: int) -> dict:
-        if type(expected_credential_version) is not int or expected_credential_version < 1:
-            raise OAuthDisconnectError("credential_version_required")
+                   expected_credential_generation: str) -> dict:
+        if not isinstance(expected_credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_credential_generation):
+            raise OAuthDisconnectError("credential_generation_required")
         try:
             credential = self._vault.get(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
@@ -57,13 +59,13 @@ class OAuthDisconnectService:
                 "disconnected": True, "revocation_attempted": False,
                 "remote_revoked": False,
             }
-        if credential.version != expected_credential_version:
+        if credential.credential_generation != expected_credential_generation:
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
                 "disconnected": False, "revocation_attempted": False,
                 "remote_revoked": False,
             }
-        expected_version = expected_credential_version
+        expected_version = credential.version
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
