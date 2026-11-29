@@ -68,7 +68,10 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
     if len(response) > _MAX_RESPONSE_CHARS or "\x00" in response:
         raise ToolProtocolError("tool response exceeds the protocol size limit.")
     try:
-        payload = json.loads(\n            response, object_pairs_hook=_unique_object,\n            parse_constant=_reject_non_finite,\n        )
+        payload = json.loads(
+            response, object_pairs_hook=_unique_object,
+            parse_constant=_reject_non_finite,
+        )
     except (json.JSONDecodeError, ToolProtocolError, ValueError) as exc:
         raise ToolProtocolError("tool response must be valid JSON.") from exc
     if not isinstance(payload, dict) or set(payload) != {"tool_calls"}:
