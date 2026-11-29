@@ -22,7 +22,7 @@ MIGRATION_FILES = tuple(f"{i:04d}_{n}.sql" for i,n in enumerate((
     "message_foreign_keys","conversation_checks","generation_run_checks"),1))
 _DIR=Path(__file__).with_name("postgres_migrations")
 _LOCK=0x59554B494D494752
-_ROLE=re.compile(r"[a-z_][a-z0-9_]{0,62}\\Z")
+_ROLE=re.compile(r"[a-z_][a-z0-9_]{0,62}\Z")
 
 def load_migrations():
     try: actual=tuple(sorted(p.name for p in _DIR.iterdir() if p.is_file() and p.suffix==".sql"))
@@ -74,11 +74,13 @@ def _read_history(cursor):
     cursor.execute('SELECT version,name,checksum FROM public.yuki_schema_migrations ORDER BY version')
     return {int(v):(str(n),str(c)) for v,n,c in cursor.fetchall()}
 
-def migrate(connection,*,apply=False,owner_role="yuki_schema_owner"):
+def migrate(connection,*,apply=False,owner_role=None):
     if type(apply) is not bool: raise ValueError("apply must be boolean")
     migrations=load_migrations(); cursor=connection.cursor(); locked=False; primary=None
     try:
-        _validate_executor_role(cursor); _validate_owner_role(cursor,owner_role)
+        if apply or owner_role is not None:
+            _validate_executor_role(cursor)
+            _validate_owner_role(cursor,owner_role or "yuki_schema_owner")
         cursor.execute("SELECT pg_advisory_lock(%s)",(_LOCK,)); locked=True
         _ensure_safe_initialization(cursor)
         cursor.execute("SELECT to_regclass('public.yuki_schema_migrations')"); row=cursor.fetchone()
@@ -86,7 +88,7 @@ def migrate(connection,*,apply=False,owner_role="yuki_schema_owner"):
         _validate_history(applied,migrations)
         pending=tuple(m.version for m in migrations if m.version not in applied)
         if not apply or not pending: return pending
-        cursor.execute(f'SET ROLE "{owner_role}"')
+        cursor.execute(f'SET ROLE "{owner_role or "yuki_schema_owner"}"')
         with connection.transaction():
             with connection.cursor() as ledger_cursor:
                 ledger_cursor.execute("""CREATE TABLE IF NOT EXISTS public.yuki_schema_migrations (
@@ -125,7 +127,10 @@ def main(argv=None):
     group.add_argument("--plan",action="store_true"); group.add_argument("--apply",action="store_true")
     parser.add_argument("--owner-role",default="yuki_schema_owner"); args=parser.parse_args(argv)
     try:
-        dsn=_credential_dsn()
+        try:
+            dsn=_credential_dsn()
+        except MigrationError as exc:
+            parser.error(str(exc))
         import psycopg
         conn=psycopg.connect(dsn,autocommit=True)
         try: pending=migrate(conn,apply=args.apply,owner_role=args.owner_role)
