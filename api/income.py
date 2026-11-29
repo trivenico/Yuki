@@ -8,6 +8,7 @@ import re
 from urllib.parse import parse_qs
 
 from core.income_opportunities import SQLiteIncomeOpportunityStore
+from core.http_auth import bearer_token_from_scope
 
 
 _MAX_BODY = 12_000
@@ -127,13 +128,8 @@ class AuthenticatedIncomeOpportunityAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
