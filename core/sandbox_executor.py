@@ -6,6 +6,7 @@ do not launch processes or claim that a runtime provides isolation.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import re
 from typing import Callable
 
@@ -67,6 +68,7 @@ class SandboxExecutionResult:
         if (
             isinstance(self.duration_seconds, bool)
             or not isinstance(self.duration_seconds, (int, float))
+            or not math.isfinite(self.duration_seconds)
             or self.duration_seconds < 0
         ):
             raise ValueError("duration_seconds must be a non-negative number")
