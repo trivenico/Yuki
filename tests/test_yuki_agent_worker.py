@@ -50,14 +50,23 @@ class AgentWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task["id"])["attempts"], 1)
         self.assertNotIn("secret", repr(self.store.events(task["id"])))
 
-    def test_handler_can_cooperatively_detect_cancellation(self):
+    def test_running_handler_cannot_cancel_itself_and_invalidate_its_lease(self):
         task = self.submit()
-        def cancelling_handler(payload, context):
-            self.store.cancel(task["id"], requested_by="test")
+        def cancellation_attempt_handler(payload, context):
+            with self.assertRaisesRegex(ValueError, "cannot be cancelled safely"):
+                self.store.cancel(task["id"], requested_by="test")
             context.check_cancelled()
-        worker = AgentWorker(self.store, worker_id="worker-1", handlers={"echo": cancelling_handler})
+            return {"continued": True}
+        worker = AgentWorker(self.store, worker_id="worker-1", handlers={
+            "echo": cancellation_attempt_handler
+        })
         outcome = worker.run_once()
-        self.assertEqual(outcome.status, "cancelled")
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertEqual(self.store.get(task["id"])["result"], {"continued": True})
+        self.assertEqual(
+            [event["event"] for event in self.store.events(task["id"])],
+            ["submitted", "claimed", "succeeded"],
+        )
 
     def test_invalid_worker_configuration_is_rejected(self):
         with self.assertRaises(ValueError):
