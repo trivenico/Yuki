@@ -82,6 +82,24 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
             self.provider.current_key()
         self.assertIsNone(self.backend.values.get((self.provider._service, self.provider._USERNAME_ACTIVE)))
 
+    def test_initialize_rejects_ready_marker_with_missing_or_unindexed_active_key(self):
+        self.provider.initialize()
+        active = self.backend.values[(self.provider._service, self.provider._USERNAME_ACTIVE)]
+        self.backend.values.pop((self.provider._service, self.provider._KEY_PREFIX + active))
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "historical_key_unavailable"):
+            self.provider.initialize()
+        self.assertEqual(
+            self.backend.values[(self.provider._service, self.provider._USERNAME_MARKER)],
+            "ready",
+        )
+
+        # Restore the key but corrupt the index so the active pointer is no longer
+        # authorized by the provider's published key inventory.
+        self.backend.values[(self.provider._service, self.provider._KEY_PREFIX + active)] = base64.b64encode(b"k" * 32).decode()
+        self.backend.values[(self.provider._service, self.provider._USERNAME_INDEX)] = "[]"
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "integrity_failure"):
+            self.provider.initialize()
+
     def test_interrupted_bootstrap_is_not_silently_reinitialized(self):
         self.backend.values[(self.provider._service, self.provider._USERNAME_MARKER)] = "initializing"
         with self.assertRaisesRegex(OAuthOSKeyStoreError, "initialization_incomplete"):
