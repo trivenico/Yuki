@@ -91,7 +91,9 @@ class MCPHTTPClient:
         except MCPPinnedTransportError:
             raise MCPError("MCP server was unreachable or rejected the request.") from None
         self.session_id = response_headers.get("mcp-session-id", self.session_id)
-        if not body and notification and status in (202, 204):
+        if notification:
+            if status not in (202, 204) or body:
+                raise MCPError("MCP server returned an invalid notification response.")
             return None
         content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json" and not content_type.endswith("+json"):
