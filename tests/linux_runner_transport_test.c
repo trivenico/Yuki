@@ -84,10 +84,9 @@ int main(void)
            YUKI_PROTOCOL_OK);
     {
         int source_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        struct {
-            struct cmsghdr header;
-            int descriptor;
-        } ancillary;
+        _Alignas(struct cmsghdr)
+        unsigned char ancillary[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr *header;
         struct iovec vector;
         struct msghdr message;
         uint8_t packet[YUKI_PROTOCOL_PACKET_SIZE] = {
@@ -96,17 +95,18 @@ int main(void)
             0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66
         };
         assert(source_fd >= 0);
-        memset(&ancillary, 0, sizeof(ancillary));
-        ancillary.header.cmsg_len = CMSG_LEN(sizeof(int));
-        ancillary.header.cmsg_level = SOL_SOCKET;
-        ancillary.header.cmsg_type = SCM_RIGHTS;
-        ancillary.descriptor = source_fd;
+        memset(ancillary, 0, sizeof(ancillary));
+        header = (struct cmsghdr *)(void *)ancillary;
+        header->cmsg_len = CMSG_LEN(sizeof(int));
+        header->cmsg_level = SOL_SOCKET;
+        header->cmsg_type = SCM_RIGHTS;
+        memcpy(CMSG_DATA(header), &source_fd, sizeof(source_fd));
         memset(&message, 0, sizeof(message));
         vector.iov_base = packet;
         vector.iov_len = sizeof(packet);
         message.msg_iov = &vector;
         message.msg_iovlen = 1;
-        message.msg_control = &ancillary;
+        message.msg_control = ancillary;
         message.msg_controllen = sizeof(ancillary);
         assert(sendmsg(sockets[1], &message, 0) == (ssize_t)sizeof(packet));
         assert(yuki_protocol_init(&supervisor, YUKI_ROLE_SUPERVISOR, nonce) ==
