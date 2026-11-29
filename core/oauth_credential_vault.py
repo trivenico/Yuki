@@ -313,12 +313,12 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
+                row = db.execute("""SELECT version,refresh_digest,refresh_state FROM oauth_credentials
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
                 if row is None:
                     raise OAuthCredentialError("credential_not_found")
-                if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
+                if row[0] != expected_version or row[1] is None or row[2] != "in_progress" or not hmac.compare_digest(row[1], expected_digest):
                     raise OAuthCredentialError("stale_refresh_generation")
                 # OAuth refresh responses may omit refresh_token. Retain the
                 # current token rather than accidentally disabling future refresh.
@@ -330,7 +330,7 @@ class SQLiteOAuthCredentialVault:
                 next_version = expected_version + 1
                 db.execute("""UPDATE oauth_credentials SET access_key_id=?,access_ciphertext=?,
                     refresh_key_id=?,refresh_ciphertext=?,refresh_digest=?,expires_at=?,scopes_json=?,
-                    version=?,updated_at=?,refresh_state='ready' WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?""",
+                    version=?,updated_at=?,refresh_state='ready' WHERE owner_id=? AND provider_id=? AND account_id=? AND version=? AND refresh_state='in_progress'""",
                     (access_key, sqlite3.Binary(access_cipher),
                      refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
                      self._refresh_digest(refresh), expires_at,
