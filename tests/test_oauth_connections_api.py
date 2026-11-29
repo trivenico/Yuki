@@ -15,7 +15,7 @@ class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
             provider_id="provider", account_id="account", scopes=("read",), connected_at=100,
-            generation=1, credential_generation="a".repeat(64)
+            generation=1, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
