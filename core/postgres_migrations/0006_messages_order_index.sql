@@ -1,0 +1,1 @@
+CREATE INDEX idx_conversation_messages_order ON public.conversation_messages(conversation_id, sequence);
