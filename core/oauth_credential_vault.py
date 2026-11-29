@@ -496,15 +496,18 @@ class SQLiteOAuthCredentialVault:
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
                 if row is None:
+                    generation = 1
                     db.execute("""INSERT INTO oauth_credential_lifecycle
                         (owner_id,provider_id,account_id,generation,state,updated_at)
-                        VALUES (?,?,?,1,'disconnected',?)""",
+                        VALUES (?,?,?,1,'revoking',?)""",
                         (owner, provider, account, int(self._clock())))
-                    generation = 1
                 elif row[1] == "revoking":
                     generation = row[0]
                 elif row[1] == "disconnected":
                     generation = row[0]
+                    db.execute("""UPDATE oauth_credential_lifecycle SET state='revoking',updated_at=?
+                        WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (int(self._clock()), owner, provider, account))
                 else:
                     generation = row[0] + 1
                     db.execute("""UPDATE oauth_credential_lifecycle SET generation=?,
