@@ -215,16 +215,6 @@ class ConversationStore:
                 ).fetchone()
                 if conversation is None:
                     raise ConversationNotFound("conversation not found.")
-                if conversation["archived"]:
-                    raise ConversationConflict("conversation is archived.")
-                if lease_token is not None:
-                    lease = db.execute(
-                        """SELECT 1 FROM conversation_generation_leases
-                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
-                        (conversation_id, owner, lease_token.strip(), time.time()),
-                    ).fetchone()
-                    if lease is None:
-                        raise ConversationConflict("generation lease is no longer owned; assistant message was not persisted.")
                 previous = db.execute(
                     """SELECT * FROM conversation_messages
                        WHERE conversation_id=? AND idempotency_key=?""",
@@ -239,6 +229,19 @@ class ConversationStore:
                         "version": conversation["version"],
                         "created": False,
                     }
+                # An exact replay is already committed. Resolve it before
+                # checking mutable conversation/lease state so a lost commit
+                # acknowledgement remains safely retryable after lease expiry.
+                if conversation["archived"]:
+                    raise ConversationConflict("conversation is archived.")
+                if lease_token is not None:
+                    lease = db.execute(
+                        """SELECT 1 FROM conversation_generation_leases
+                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                        (conversation_id, owner, lease_token.strip(), time.time()),
+                    ).fetchone()
+                    if lease is None:
+                        raise ConversationConflict("generation lease is no longer owned; assistant message was not persisted.")
                 if expected_version is not None and conversation["version"] != expected_version:
                     raise ConversationConflict("conversation version changed; reload before retrying.")
                 if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
