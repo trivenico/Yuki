@@ -4,15 +4,14 @@
 
 **Finding remediated on the PR branch:** the ordinary `POST /v1/conversations/{id}/messages` endpoint previously invoked `ConversationService.reply()` through `asyncio.to_thread()` without a cancellation callback or a disconnect watcher. The streaming endpoint already had that lifecycle. The non-streaming endpoint now registers the same owner/conversation/request-scoped cancellation event, watches ASGI `http.disconnect`, and passes the event predicate into the service.
 
-Consequently, disconnecting a client from the non-streaming endpoint does not signal the synchronous generation worker to stop. Cancelling the ASGI coroutine also does not stop a function already executing in a worker thread. Generation may continue consuming provider resources and may persist an assistant response after the client has gone away.
+Before remediation, disconnecting a client from the non-streaming endpoint did not signal the synchronous generation worker. The code now signals cooperative cancellation and waits for the worker to exit before releasing generation admission. A provider call blocked in non-cooperative synchronous I/O can still take time to return.
 
 ## Source evidence
 
 - `api/conversations.py`
-  - The non-streaming message route awaits `asyncio.to_thread(self.conversations.reply, ...)` and does not pass `cancellation_requested`.
-  - The streaming route delegates to `_stream_reply()`.
-  - `_stream_reply()` creates a per-request `threading.Event`, registers it in `_active_generations`, watches ASGI `http.disconnect`, and sets the event when the client disconnects.
-  - The streaming worker passes `cancellation_requested=cancellation.is_set` to `ConversationService.reply()`.
+  - The non-streaming message route now creates a per-request `threading.Event`, registers it under the authenticated owner/conversation/request key, and passes `cancellation_requested=event.is_set` to `ConversationService.reply()`.
+  - Both streaming and non-streaming routes watch ASGI `http.disconnect` and signal cooperative cancellation.
+  - The non-streaming route retains its generation admission slot until the synchronous worker exits and removes only its own registry entry.
   - The explicit `/messages/cancel` endpoint looks up only entries in `_active_generations`; the non-streaming route does not register an entry there.
 - `core/conversation_service.py`
   - The service combines its caller-provided cancellation predicate with lease-loss state and passes it to the agent loop.
