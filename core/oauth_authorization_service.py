@@ -187,6 +187,7 @@ class OAuthAuthorizationService:
             # Bind this authorization grant to the provider account selected by
             # trusted host configuration before persisting any credential.
             self._identity_verifier.verify(access_token=grant.access_token)
+            credential_generation = secrets.token_hex(32)
             version = self._vault.store(
                 owner_id=owner_id,
                 provider_id=self._provider_id,
@@ -195,6 +196,7 @@ class OAuthAuthorizationService:
                 refresh_token=grant.refresh_token,
                 expires_at=grant.expires_at,
                 scopes=grant.granted_scopes,
+                credential_generation=credential_generation,
             )
         except Exception:
             raise OAuthAuthorizationServiceError("authorization_exchange_failed") from None
@@ -205,6 +207,7 @@ class OAuthAuthorizationService:
             "expires_at": grant.expires_at,
             "scopes": grant.granted_scopes,
             "credential_version": version,
+            "credential_generation": credential_generation,
         }
 
     def discard_unregistered_grant(
