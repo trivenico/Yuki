@@ -45,7 +45,7 @@ class SQLiteOAuthConnectionRegistry:
                     scopes_json TEXT NOT NULL,
                     connected_at INTEGER NOT NULL,
                     generation INTEGER NOT NULL DEFAULT 1,
-                    credential_generation INTEGER,
+                    credential_generation TEXT,
                     PRIMARY KEY(owner_id, provider_id, account_id)
                 )
             """)
