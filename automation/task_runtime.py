@@ -218,7 +218,9 @@ class TaskRuntime:
         )
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
-                        message: str, percent: int | None = None) -> TaskRecord:
+                        message: str, percent: int | None = None,
+                        worker_id: str | None = None, lease_generation: int | None = None,
+                        lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:progress", task_id):
             raise PermissionError("task progress update is not authorized.")
@@ -233,7 +235,8 @@ class TaskRuntime:
             raise WorkflowTransitionError("progress can only be recorded for a running task.")
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version, worker_id=worker_id,
+                                     lease_generation=lease_generation, lease_token=lease_token)
         return self._record(self.store.get(task_id))
 
     def renew_lease(
@@ -263,7 +266,9 @@ class TaskRuntime:
         return self._record(renewed)
 
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
-                        artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
+                        artifact_type: str, reference: str, metadata: dict[str, Any] | None = None,
+                        worker_id: str | None = None, lease_generation: int | None = None,
+                        lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:artifact", task_id):
             raise PermissionError("task artifact update is not authorized.")
@@ -283,7 +288,8 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version, worker_id=worker_id,
+                                     lease_generation=lease_generation, lease_token=lease_token)
         return self._record(self.store.get(task_id))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
