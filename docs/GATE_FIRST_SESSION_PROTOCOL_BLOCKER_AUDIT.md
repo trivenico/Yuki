@@ -286,3 +286,13 @@ Additional bypass closure:
 - The transition table now rejects `running -> cancelled`. Queued and waiting-approval tasks can still be cancelled; active tasks must finish or reach the explicit expired-lease recovery path.
 - Added a regression test proving a running credential-backed task remains running and its lease credential remains valid when cancellation is attempted.
 - This is deliberately conservative. Re-enable active cancellation only after a real cooperative cancellation protocol can interrupt or terminate the execution boundary and reconcile side effects atomically. A database status flip alone is insufficient.
+
+
+## Agent TaskStore running-cancellation fence (2026-11-29)
+
+- A second lifecycle implementation, `yuki_agent_runtime.TaskStore`, allowed `cancel()` to transition a running task to cancelled and clear its worker identity and lease expiry while the handler could still be executing.
+- `AgentWorker` has cooperative status checks, but those checks cannot guarantee interruption of a synchronous provider/tool side effect or eliminate the race between a check and a side effect.
+- `TaskStore.cancel()` now rejects running tasks and only updates queued tasks. The queued update includes an explicit `status='queued'` predicate inside the transaction.
+- Added a store-level regression test asserting a rejected running-task cancellation preserves state, worker ownership, lease expiry, and the event ledger.
+- Updated the worker-level test to attempt cancellation from inside a running handler, verify it is rejected, then verify the handler can complete under its still-valid lease.
+- This closes the database lease-invalidation bypass; it does not make synchronous handlers forcibly cancellable. A future active-cancellation feature needs a real cooperative/interruptible execution contract and side-effect reconciliation.
