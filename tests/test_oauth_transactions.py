@@ -60,6 +60,7 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_transactions)")}
         self.assertIn("oidc_nonce_ciphertext", columns)
+        self.assertIn("lifecycle_generation", columns)
         migrated.create(
             state="legacy-schema-state-123", code_verifier="verifier",
             owner_id="owner", session_id="session",
@@ -132,6 +133,7 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             state="state-random-123", owner_id="owner-123", session_id="session-456"
         )
         self.assertIsNone(result.oidc_nonce)
+        self.assertIsNone(result.lifecycle_generation)
 
     def test_sensitive_values_are_not_stored_in_plaintext(self):
         self._create()
