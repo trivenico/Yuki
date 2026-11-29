@@ -146,7 +146,9 @@ class DockerGatePostExecMonitor:
                 cancelled = True
             elif stop_reason == "timeout":
                 timed_out = True
-            elif stop_reason not in (None, "output_limit"):
+            elif stop_reason is True and (cancelled or timed_out):
+                pass
+            elif stop_reason not in (None, False, "output_limit"):
                 raise ExecutionGateDockerLifecycleError("Docker log stream stopped for an unknown reason")
             if output_truncated or timed_out or cancelled:
                 self.docker_client.remove(container_name=container.name)
