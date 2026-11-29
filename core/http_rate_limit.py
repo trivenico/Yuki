@@ -6,12 +6,14 @@ normalized the ASGI scope. Raw client addresses are never persisted.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
 import re
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -50,11 +52,16 @@ class SQLiteSlidingWindowLimiter:
                 CREATE INDEX IF NOT EXISTS idx_http_rate_limit_bucket_time
                 ON http_rate_limit_events(bucket_hash, occurred_at)
             """)
+            db.commit()
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
-        db.execute("PRAGMA busy_timeout=5000")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=5000")
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _bucket(identity: str, policy: str) -> str:
@@ -127,7 +134,7 @@ class SensitiveEndpointRateLimitMiddleware:
                 identity = candidate
         _, policy, limit, window = rule
         try:
-            allowed, retry_after = await __import__("asyncio").to_thread(
+            allowed, retry_after = await asyncio.to_thread(
                 self.limiter.consume, identity, policy,
                 limit=limit, window_seconds=window,
             )
