@@ -385,6 +385,59 @@ class ConversationAPITests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_cancelled_generation_retains_admission_until_worker_finishes(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocked_reply(**kwargs):
+            started.set()
+            release.wait(timeout=2)
+            return {"status": "completed", "answer": "done"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Wait", "request_id": "cancelled-generation",
+                "expected_version": 0,
+            }).encode()
+            received = False
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                pass
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocked_reply):
+                task = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                for _ in range(100):
+                    if started.is_set():
+                        break
+                    await asyncio.sleep(0.001)
+                self.assertTrue(started.is_set())
+                task.cancel()
+                await asyncio.sleep(0.01)
+                self.assertFalse(task.done())
+                self.assertFalse(self.app._generation_slot.acquire(blocking=False))
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+                self.app._generation_slot.release()
+
+        asyncio.run(run())
+
     def test_generation_admission_rejects_work_before_executor_submission(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
