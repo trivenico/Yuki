@@ -72,6 +72,44 @@ class ProviderRuntimeManager:
                 else:
                     self._active_leases.pop(identity, None)
 
+    def create_selected_adapter(self):
+        """Return the currently selected provider for a request-scoped lease."""
+        with self._lock:
+            if self._closed or self._closing:
+                raise RuntimeError("provider runtime manager is closed or shutting down")
+            provider = self.adapter.provider
+            if provider is None:
+                raise RuntimeError("no active provider is configured")
+            return provider
+
+    @contextmanager
+    def lease_adapter(self, provider):
+        """Pin a specific current or retired provider for one specialist operation.
+
+        A selection change may retire a provider between adapter selection and
+        handler invocation. Retired providers remain valid while the manager is
+        open; the lease prevents close() from disposing them mid-operation.
+        """
+        with self._lock:
+            if self._closed or self._closing:
+                raise RuntimeError("provider runtime manager is closed or shutting down")
+            known = provider is self.adapter.provider or any(
+                provider is retired for retired in self._retired_providers
+            )
+            if not known:
+                raise RuntimeError("provider adapter is not owned by this runtime manager")
+            identity = id(provider)
+            self._active_leases[identity] = self._active_leases.get(identity, 0) + 1
+        try:
+            yield provider
+        finally:
+            with self._lock:
+                remaining = self._active_leases.get(identity, 0) - 1
+                if remaining > 0:
+                    self._active_leases[identity] = remaining
+                else:
+                    self._active_leases.pop(identity, None)
+
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._closed or self._closing:
