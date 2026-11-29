@@ -102,7 +102,7 @@ class MCPHTTPClient:
             raise MCPError("MCP server returned invalid JSON.") from None
         if not isinstance(result, dict) or result.get("jsonrpc") != "2.0":
             raise MCPError("MCP server returned an invalid JSON-RPC envelope.")
-        if not notification and result.get("id") != self._request_id:
+        if not notification and (type(result.get("id")) is not type(self._request_id) or result.get("id") != self._request_id):
             raise MCPError("MCP server returned a mismatched response identifier.")
         if "error" in result:
             raise MCPRemoteError("MCP server returned a JSON-RPC error.")
