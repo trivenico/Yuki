@@ -176,3 +176,22 @@ Implemented on the PR branch:
 Important boundary: this is a monotonic fencing epoch, not a secret lease credential, owner identity, or proof of a live lease. It does not by itself authorize gate release. The future authorization session must obtain the generation from the trusted store, bind it to the exact task/worker/owner/spec/workspace context, and revalidate it atomically at the release boundary. The generic `transition` API still relies on its existing caller authorization and is not a substitute for the gate-specific claim authority.
 
 CI was triggered for these commits; results must be checked before treating the implementation as verified. No gate session or workload execution was enabled.
+
+
+## Per-claim lease credential implementation (2026-11-29)
+
+Added a separate credential-bearing workflow claim API:
+
+- `claim_next_with_credential` performs selection, claim, generation increment, expiry assignment, and token-hash persistence inside one `BEGIN IMMEDIATE` transaction.
+- It returns a `WorkflowLeaseClaim` containing the claimed `WorkflowRun` and a fresh 256-bit URL-safe bearer token exactly once. The database stores only SHA-256(token), never the plaintext token.
+- `verify_lease_credential` checks running state, worker ID, generation, unexpired lease, and token digest; it returns only a boolean.
+- `renew_lease_with_credential` rechecks those same fields inside a write transaction and preserves both generation and token while extending expiry.
+- A transition away from running and expired-lease recovery clear the persisted token digest. A subsequent credential-bearing claim mints a different token and increments generation.
+- Added tests for digest-only persistence, valid renewal, expiry rejection, and stale token rejection after the same worker ID reclaims the task.
+
+Security boundary and migration plan:
+- This credential API is additive. Existing `claim_next` and `renew_lease` remain compatibility APIs and are not suitable as authorization for gate release. The gate-first executor must use only the credential-bearing path and token-checked operations.
+- Existing rows migrate with a nullable `lease_token_hash`; legacy active leases have no credential and cannot be upgraded into a gate authorization without a fresh claim.
+- The token is a bearer secret: callers must keep it in process memory, never put it in task events/logs, and never expose it to UI or model context.
+- Token hash plus generation is still not a complete authorization context. Owner identity, canonical execution-spec digest, workspace snapshot, policy/command binding, and atomic final release-time revalidation remain outstanding.
+- CI is required to validate the implementation; no local execution or passing-test claim is made here.
