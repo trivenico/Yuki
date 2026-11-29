@@ -245,7 +245,7 @@ def test_default_subprocess_path_captures_small_output_with_bounded_pipes(tmp_pa
     import sys
     binary = tmp_path / "docker-test"
     binary.write_text(
-        "#!" + sys.executable + "\\nimport os; os.write(1, b'ok')\\n",
+        "#!" + sys.executable + "\nimport os; os.write(1, b'ok')\n",
         encoding="utf-8",
     )
     binary.chmod(0o700)
@@ -262,7 +262,7 @@ def test_default_subprocess_path_kills_command_that_exceeds_output_ceiling(tmp_p
     import sys
     binary = tmp_path / "docker-test"
     binary.write_text(
-        "#!" + sys.executable + "\\nimport os; os.write(1, b'x' * 300000)\\n",
+        "#!" + sys.executable + "\nimport os; os.write(1, b'x' * 300000)\n",
         encoding="utf-8",
     )
     binary.chmod(0o700)
@@ -277,9 +277,9 @@ def test_default_subprocess_path_kills_descendant_holding_pipe_after_parent_exit
     import sys
     binary = tmp_path / "docker-test"
     binary.write_text(
-        "#!" + sys.executable + "\\n"
-        "import subprocess,sys\\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\\n",
+        "#!" + sys.executable + "\n"
+        "import subprocess,sys\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n",
         encoding="utf-8",
     )
     binary.chmod(0o700)
