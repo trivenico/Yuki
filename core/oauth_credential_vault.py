@@ -503,12 +503,10 @@ class SQLiteOAuthCredentialVault:
                         (owner, provider, account, int(self._clock())))
                 elif row[1] == "revoking":
                     generation = row[0]
-                elif row[1] == "disconnected":
-                    generation = row[0]
-                    db.execute("""UPDATE oauth_credential_lifecycle SET state='revoking',updated_at=?
-                        WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                        (int(self._clock()), owner, provider, account))
                 else:
+                    # Every new disconnect is a lifecycle boundary, including an
+                    # already-disconnected account. This invalidates authorization
+                    # transactions captured before the disconnect began.
                     generation = row[0] + 1
                     db.execute("""UPDATE oauth_credential_lifecycle SET generation=?,
                         state='revoking',updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=?""",
