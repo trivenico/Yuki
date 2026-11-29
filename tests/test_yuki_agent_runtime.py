@@ -63,6 +63,29 @@ class TaskStoreTests(unittest.TestCase):
             "approval_digest_mismatch",
         )
 
+    def test_approved_envelope_mutation_during_execution_blocks_completion(self):
+        task = self.store.submit("coding", {"goal": "review tests"})
+        self.store.approve(task["id"], approved_by="owner")
+        claimed = self.store.claim_next("worker-a")
+        self.assertEqual(claimed["status"], "running")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET budget_tokens=budget_tokens+1 WHERE id=?",
+                (task["id"],),
+            )
+        result = self.store.complete(
+            task["id"], "worker-a", {"ok": True},
+            lease_generation=claimed["attempts"],
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIsNone(result["result"])
+        self.assertIn("outcome unknown", result["error"])
+        self.assertIsNone(result["worker_id"])
+        self.assertEqual(
+            self.store.events(task["id"])[-1]["event"],
+            "approval_digest_mismatch_during_execution",
+        )
+
     def test_legacy_unbound_approval_is_invalidated_during_migration(self):
         task = self.store.submit("coding", {"goal": "review"})
         self.store.approve(task["id"], approved_by="owner")
