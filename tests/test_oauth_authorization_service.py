@@ -23,6 +23,7 @@ class Transactions:
             redirect_uri=item["redirect_uri"], issuer=item["issuer"],
             resource=item["resource"], expires_at=123456,
             oidc_nonce=item.get("oidc_nonce"),
+            lifecycle_generation=item.get("lifecycle_generation"),
         )
 
 
@@ -33,6 +34,8 @@ class Vault:
     def authorization_generation(self, **kwargs):
         return self.generation
     def store(self, **kwargs):
+        if kwargs.get("expected_generation") != self.generation:
+            raise ValueError("stale generation")
         self.grants.append(kwargs)
         return 1
 
@@ -164,6 +167,16 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
         self.assertEqual(self.vault.grants[0]["expected_generation"], 1)
         self.assertEqual(self.transport.calls[0][1]["code"], "one-time-code")
         self.assertNotIn("access-token-123", repr(result))
+
+
+    def test_disconnect_generation_change_blocks_in_flight_authorization_grant(self):
+        started = self.service.begin(owner_id="owner-1", session_id="session-1")
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        callback = "https://yuki.example/oauth/callback?code=code&state=" + state
+        self.vault.generation += 1
+        with self.assertRaisesRegex(OAuthAuthorizationServiceError, "authorization_exchange_failed"):
+            self.service.complete(owner_id="owner-1", session_id="session-1", callback_url=callback)
+        self.assertEqual(self.vault.grants, [])
 
     def test_callback_origin_and_extra_parameters_rejected_before_consume(self):
         started = self.service.begin(owner_id="owner-1", session_id="session-1")
