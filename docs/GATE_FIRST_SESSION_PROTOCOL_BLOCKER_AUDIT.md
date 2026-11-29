@@ -354,3 +354,21 @@ Security boundary and remaining work:
 - All external/custom consumers of `DurableTaskEngine` must be migrated to retain the claim result's `attempts` value and pass it as `lease_generation`. Omitting it is now an API error; no compatibility bypass remains.
 - This change applies only to `DurableTaskEngine`. The independent `yuki_agent_runtime.TaskStore` still requires its own attempt-fencing implementation and production-call-site migration.
 - CI is required to verify the complete repository because no local checkout/test execution was available during this edit.
+
+
+## TaskStore per-attempt mutation fencing (2026-11-29)
+
+Implemented the analogous fencing contract in the independent agent-runtime queue:
+
+- `TaskStore.claim_next` already increments the persisted `attempts` counter atomically with the queued-to-running claim. That persisted monotonic value is now the mandatory `lease_generation` for worker mutations.
+- `heartbeat`, `complete`, and `fail` require the exact generation captured from the claim result. The transactional ownership checks now validate generation, running state, worker identity, and lease expiry before applying a mutation or event.
+- A heartbeat can no longer revive an expired lease. It records `lease_expired_outcome_unknown`, terminally fails the task, clears worker ownership, and never replays the uncertain operation.
+- `AgentWorker` passes the captured generation to all completion/failure paths. Its cooperative `TaskContext` also checks that the current attempt still matches the claimed attempt and that the lease has not expired before continuing handler work.
+- Added deterministic same-worker retry coverage: attempt one is failed/requeued, the same worker claims attempt two, stale heartbeat/completion/failure are rejected, and the current attempt can heartbeat and complete.
+- Added an expired-heartbeat regression to ensure an expired claim cannot be renewed after the fact.
+- No schema migration was needed: the existing `attempts` column is persisted and increments on every successful claim.
+
+Boundaries:
+- This generation is a fencing token, not a secret bearer credential. It prevents delayed prior attempts from mutating a later attempt, but does not defend against a malicious local process that can read the current row and impersonate its worker.
+- Cooperative checks cannot forcibly interrupt a handler blocked inside a provider/tool call. A handler must continue to enforce its own bounded operation deadlines and cancellation semantics; a lease expiring does not prove that an external side effect stopped.
+- This change does not provide hard cancellation, provider idempotency, or a gate-first execution boundary.
