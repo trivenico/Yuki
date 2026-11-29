@@ -46,6 +46,8 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
+        # Fence deletion to the generation observed before remote revocation.
+        expected_version = credential.version if credential is not None else None
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
@@ -68,6 +70,7 @@ class OAuthDisconnectService:
         try:
             disconnected = self._vault.disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                expected_version=expected_version,
             )
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None
