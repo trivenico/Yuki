@@ -64,7 +64,7 @@ class ConversationStoreFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "require an explicit TLS"):
             validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=disable")
         with self.assertRaisesRegex(ValueError, "duplicate sslmode"):
-            validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=verify-full&sslmode=disable")
+            validate("postgresql://yuki:secret@db.example.test/yuki?SSLMODE=verify-full&sslmode=disable")
         validate("postgresql://yuki:secret@db.example.test/yuki?sslmode=verify-full")
         validate("postgresql://yuki:secret@localhost/yuki")
         validate("postgresql://yuki:secret@[::1]/yuki")
