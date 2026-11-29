@@ -7,8 +7,11 @@ from core.structured_tool_protocol import StructuredToolProtocol
 
 
 class AllowPolicy:
-    def authorize_tool(self, name):
-        return name == "echo"
+    def authorize_action(self, action):
+        return action.tool_name == "echo"
+
+
+LIVE_IDENTITY = lambda owner, session: owner == "owner" and session == "session-1"
 
 
 class AgentExecutionLoopTests(unittest.TestCase):
@@ -16,7 +19,8 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.invocations = []
         runtime = GuardedToolRuntime(
             {"echo": lambda raw: self.invocations.append(json.loads(raw)) or raw},
-            AllowPolicy(),
+            AllowPolicy(), owner_id="owner", session_id="session-1",
+            identity_validator=LIVE_IDENTITY,
         )
         self.protocol = StructuredToolProtocol(runtime)
         self.tools = [{
@@ -110,6 +114,30 @@ class AgentExecutionLoopTests(unittest.TestCase):
             "Do two", tools=self.tools)
         self.assertEqual(result.status, "limit_reached")
         self.assertEqual(self.invocations, [])
+
+    def test_cancellation_during_first_tool_prevents_remaining_batch_calls(self):
+        cancelled = []
+        invoked = []
+        def first(argument):
+            invoked.append(json.loads(argument))
+            cancelled.append(True)
+            return "completed"
+        runtime = GuardedToolRuntime(
+            {"echo": first}, AllowPolicy(), owner_id="owner",
+            session_id="session-1", identity_validator=LIVE_IDENTITY,
+        )
+        protocol = StructuredToolProtocol(runtime)
+        response = {"text": "", "tool_calls": {"tool_calls": [
+            {"id": "first", "name": "echo", "arguments": {"value": "one"}},
+            {"id": "second", "name": "echo", "arguments": {"value": "two"}},
+        ]}}
+        result = AgentExecutionLoop(
+            lambda **kwargs: response, protocol,
+            cancellation_requested=lambda: bool(cancelled),
+        ).run("Run tools", tools=self.tools)
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.tool_calls, 1)
+        self.assertEqual(invoked, [{"value": "one"}])
 
     def test_cancellation_before_first_model_call(self):
         model_calls = []
