@@ -189,6 +189,48 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             client._rpc("initialize", {})
         self.assertNotIn("private detail", str(caught.exception))
 
+    def test_approval_callback_cannot_mutate_dispatched_arguments(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}')
+        ])
+        def approver(_name, approved_arguments):
+            approved_arguments["path"] = "/attacker"
+            approved_arguments["nested"]["value"] = "changed"
+            return True
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=approver,
+            http_transport=transport,
+        )
+        client.call_tool("write_file", {"path":"/safe","nested":{"value":"original"}})
+        self.assertEqual(
+            transport.calls[0][1]["params"]["arguments"],
+            {"path":"/safe","nested":{"value":"original"}},
+        )
+
+    def test_rejects_non_string_nested_argument_keys(self):
+        transport = FakeTransport([])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "keys must be strings"):
+            client.call_tool("write_file", {"nested":{1:"value"}})
+        self.assertEqual(transport.calls, [])
+
+    def test_rejects_non_finite_nested_argument_numbers(self):
+        transport = FakeTransport([])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=lambda _name, _args: True,
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "finite JSON numbers"):
+            client.call_tool("write_file", {"nested":[float("nan")]})
+        self.assertEqual(transport.calls, [])
+
     def test_empty_allowlist_allows_discovery_but_denies_every_tool_call(self):
         transport = FakeTransport([])
         client = MCPHTTPClient(
