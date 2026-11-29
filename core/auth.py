@@ -166,11 +166,13 @@ class BuiltInAuthService:
         invalid = False
         issued = None
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
             if row is None:
                 hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
                 invalid = True
             elif row["disabled"]:
+                self._password_digest(password, row["password_salt"])
                 invalid = True
             else:
                 locked = False
@@ -181,6 +183,7 @@ class BuiltInAuthService:
                     except ValueError:
                         locked = False
                 if locked:
+                    self._password_digest(password, row["password_salt"])
                     invalid = True
                 else:
                     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
