@@ -254,3 +254,10 @@ Additional bypass closure:
 - `WorkflowRunStore.append_task_event` now rejects `task.completed`, `task.failed`, `task.cancelled`, and `task.interrupted` unconditionally.
 - Terminal events must be committed by `transition_with_event`, which validates the resulting state and lease credential in the same transaction.
 - Added a regression test showing a credential-backed running task cannot receive a standalone terminal event or have its version advanced through that path.
+
+
+## Legacy terminal-state transition fence (2026-11-29)
+
+- The generic `WorkflowRunStore.transition` now rejects every terminal-state mutation (`succeeded`, `failed`, `cancelled`, `interrupted`) while a credential-backed lease hash is present.
+- Credential-backed terminal lifecycle changes must use an atomic, explicitly authorized lifecycle path; worker success/failure additionally require the lease token and generation.
+- Expanded regression coverage to all four terminal states. This prevents a stale or uncredentialed caller from cancelling/interruption-marking a live credential-backed claim through the legacy generic mutator.
