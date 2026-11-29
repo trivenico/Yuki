@@ -102,3 +102,10 @@ The implementation has been pushed, but the GitHub CI matrix must validate the e
 ## Additional lifecycle hardening — explicit reinitialization
 
 Review of the callback refactor found that an explicit second `initialize()` transition cleared `_initialized` but retained the previous `session_id`. The next initialize request could therefore carry a stale `Mcp-Session-Id` header. The transition now clears the prior session identifier atomically when it marks initialization in progress. A regression test performs two successful initialization handshakes and asserts that the second initialize request has no stale session header and adopts the new session identifier.
+
+
+## Audit adapter allowlist correction and concurrent-write coverage
+
+A follow-up integration review found a mismatch: `SQLiteApprovalAuditLog` accepted `execution_blocked`, and `MCPHTTPClient` emitted it for pre-dispatch credential failures, but `MCPExecutionAudit._EVENTS` did not include it. The adapter therefore rejected the terminal event, leaving a started execution unresolved even though the remote call had never been dispatched. The adapter allowlist now includes `execution_blocked`.
+
+Regression coverage now exercises a real `MCPExecutionAudit` backed by SQLite: a token-provider failure must persist `execution_started` followed by `execution_blocked`, preserve the hash chain, and make zero transport calls. A separate concurrent-writer test interleaves two invocation lifecycles through the same adapter and verifies distinct invocation hashes, complete terminal events, and a valid hash chain. These tests have been committed; CI results are still required before claiming they pass.
