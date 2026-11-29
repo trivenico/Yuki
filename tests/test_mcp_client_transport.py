@@ -149,6 +149,36 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(MCPError, "error object"):
             client._rpc("tools/list", {})
 
+    def test_rejects_deep_remote_tool_schema(self):
+        schema = {}
+        current = schema
+        for _ in range(18):
+            current["nested"] = {}
+            current = current["nested"]
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             ('{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"deep","inputSchema":'
+              + __import__("json").dumps(schema) + '}]}}').encode())
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "structural limits"):
+            client.list_tools()
+
+    def test_rejects_non_object_remote_tool_schema(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"bad","inputSchema":[]}]}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "must be an object"):
+            client.list_tools()
+
     def test_sanitizes_transport_failure(self):
         transport = FakeTransport([MCPPinnedTransportError("private detail")])
         client = MCPHTTPClient(
