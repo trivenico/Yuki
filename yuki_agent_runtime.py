@@ -6,6 +6,7 @@ own tool permissions and sandbox boundaries.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -103,6 +104,23 @@ class TaskStore:
                     details_json TEXT NOT NULL
                 );
             """)
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(agent_tasks)")
+            }
+            if "approved_digest" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN approved_digest TEXT")
+                # Existing boolean approvals cannot prove which exact payload was
+                # reviewed. Fail closed and require a fresh approval for them.
+                stale = db.execute(
+                    "SELECT id FROM agent_tasks WHERE approval_required=1 AND approved=1"
+                ).fetchall()
+                db.execute(
+                    "UPDATE agent_tasks SET approved=0 WHERE approval_required=1 AND approved=1"
+                )
+                for item in stale:
+                    self._event(db, item["id"], "approval_invalidated_legacy", {
+                        "reason": "approval_not_bound_to_execution_envelope",
+                    })
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
@@ -110,6 +128,25 @@ class TaskStore:
             "INSERT INTO agent_task_events(task_id, at, event, details_json) VALUES(?,?,?,?)",
             (task_id, _stamp(), event, json.dumps(details or {}, ensure_ascii=False, sort_keys=True)),
         )
+
+    @staticmethod
+    def _approval_digest(row) -> str:
+        """Bind approval to the immutable execution-relevant task envelope."""
+        envelope = {
+            "task_id": row["id"],
+            "task_type": row["task_type"],
+            "payload_json": row["payload_json"],
+            "deadline_at": row["deadline_at"],
+            "max_attempts": row["max_attempts"],
+            "budget_tokens": row["budget_tokens"],
+            "budget_seconds": row["budget_seconds"],
+            "approval_required": bool(row["approval_required"]),
+        }
+        canonical = json.dumps(
+            envelope, ensure_ascii=False, allow_nan=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
 
     @staticmethod
     def _decode(row):
@@ -194,8 +231,14 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "queued":
                 raise ValueError("only queued tasks can be approved")
-            db.execute("UPDATE agent_tasks SET approved=1,updated_at=? WHERE id=?", (_stamp(), task_id))
-            self._event(db, task_id, "approved", {"approved_by": approved_by.strip()})
+            digest = self._approval_digest(row)
+            db.execute(
+                "UPDATE agent_tasks SET approved=1,approved_digest=?,updated_at=? WHERE id=?",
+                (digest, _stamp(), task_id),
+            )
+            self._event(db, task_id, "approved", {
+                "approved_by": approved_by.strip(), "approval_digest": digest,
+            })
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
     def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
@@ -236,13 +279,32 @@ class TaskStore:
                     (now_text, "task deadline expired before execution", row["id"]),
                 )
                 self._event(db, row["id"], "deadline_expired")
-            row = db.execute("""
+            candidates = db.execute("""
                 SELECT * FROM agent_tasks
                 WHERE status='queued' AND approved=1
                   AND (deadline_at IS NULL OR deadline_at > ?)
                   AND attempts < max_attempts
-                ORDER BY created_at, id LIMIT 1
-            """, (now_text,)).fetchone()
+                ORDER BY created_at, id
+            """, (now_text,)).fetchall()
+            row = None
+            for candidate in candidates:
+                if candidate["approval_required"]:
+                    expected_digest = self._approval_digest(candidate)
+                    if (
+                        not candidate["approved_digest"]
+                        or not hashlib.compare_digest(candidate["approved_digest"], expected_digest)
+                    ):
+                        db.execute(
+                            "UPDATE agent_tasks SET status='failed',approved=0,approved_digest=NULL,"
+                            "worker_id=NULL,lease_expires_at=NULL,updated_at=?,error=? WHERE id=?",
+                            (now_text, "approved task changed after approval; execution blocked", candidate["id"]),
+                        )
+                        self._event(db, candidate["id"], "approval_digest_mismatch", {
+                            "automatic_replay": False,
+                        })
+                        continue
+                row = candidate
+                break
             if row is None:
                 return None
             db.execute("""
