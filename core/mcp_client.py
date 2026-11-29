@@ -187,7 +187,12 @@ class MCPHTTPClient:
             raise MCPError("MCP tool input schema must be an object.")
         return visit(value, 0)
 
+    def _require_initialized(self):
+        if not self._initialized:
+            raise MCPError("MCP client must be initialized before protocol operations.")
+
     def list_tools(self):
+        self._require_initialized()
         result = self._rpc("tools/list", {})
         tools = result.get("tools", []) if isinstance(result, dict) else None
         if not isinstance(tools, list):
@@ -245,6 +250,7 @@ class MCPHTTPClient:
             raise MCPError("MCP tool arguments must be JSON-serializable.") from None
         if len(encoded_arguments) > 64000:
             raise MCPError("MCP tool arguments exceed the 64 KB limit.")
+        self._require_initialized()
 
         # Keep a private immutable-in-practice snapshot across approval and dispatch.
         # The approver receives a separate copy and cannot alter the dispatched payload.
