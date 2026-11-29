@@ -176,6 +176,26 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(recovered["result"])
         self.assertIn("outcome unknown", recovered["error"])
 
+    def test_heartbeat_cannot_extend_task_past_deadline(self):
+        from datetime import timedelta
+        task = self.store.submit(
+            "test", {}, approval_required=False,
+            deadline_at=(__import__("yuki_agent_runtime")._now() + timedelta(seconds=5)),
+        )
+        claimed = self.store.claim_next("worker-a", lease_seconds=30)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (task["id"],),
+            )
+        result = self.store.heartbeat(
+            task["id"], "worker-a", lease_generation=claimed["attempts"]
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"], "task deadline expired")
+        self.assertIsNone(result["lease_expires_at"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "deadline_expired")
+
     def test_expired_lease_cannot_be_revived_by_heartbeat(self):
         task = self.store.submit("test", {}, approval_required=False)
         claimed = self.store.claim_next("worker-a", lease_seconds=5)
