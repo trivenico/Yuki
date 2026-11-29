@@ -14,6 +14,7 @@ from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 import re
+import secrets
 import sqlite3
 import time
 from typing import Callable, Protocol
@@ -41,6 +42,7 @@ class StoredOAuthCredential:
     version: int
     connected_at: int
     refresh_token: str | None = field(default=None, repr=False)
+    credential_generation: str
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
@@ -92,8 +94,20 @@ class SQLiteOAuthCredentialVault:
                 version INTEGER NOT NULL CHECK(version > 0),
                 connected_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
+                credential_generation TEXT,
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
+            if "credential_generation" not in columns:
+                db.execute("ALTER TABLE oauth_credentials ADD COLUMN credential_generation TEXT")
+            legacy = db.execute(
+                "SELECT owner_id, provider_id, account_id FROM oauth_credentials WHERE credential_generation IS NULL"
+            ).fetchall()
+            for owner, provider, account in legacy:
+                db.execute(
+                    "UPDATE oauth_credentials SET credential_generation=? WHERE owner_id=? AND provider_id=? AND account_id=?",
+                    (secrets.token_hex(32), owner, provider, account),
+                )
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
 
     @contextmanager
@@ -166,7 +180,7 @@ class SQLiteOAuthCredentialVault:
     def store(
         self, *, owner_id: str, provider_id: str, account_id: str,
         access_token: str, refresh_token: str | None, expires_at: int,
-        scopes,
+        scopes, credential_generation: str | None = None,
     ) -> int:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
@@ -176,6 +190,9 @@ class SQLiteOAuthCredentialVault:
         if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
             raise OAuthCredentialError("invalid_token_expiry")
         normalized_scopes = self._scopes(scopes)
+        generation = credential_generation or secrets.token_hex(32)
+        if not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{64}", generation):
+            raise OAuthCredentialError("invalid_credential_generation")
         access_key, access_cipher = self._encrypt(access, self._aad(owner, provider, account, "access"))
         refresh_key, refresh_cipher = (None, None)
         if refresh is not None:
@@ -193,12 +210,12 @@ class SQLiteOAuthCredentialVault:
                 db.execute("""INSERT INTO oauth_credentials
                     (owner_id,provider_id,account_id,access_key_id,access_ciphertext,
                      refresh_key_id,refresh_ciphertext,refresh_digest,expires_at,scopes_json,
-                     version,connected_at,updated_at)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)""",
+                     version,connected_at,updated_at,credential_generation)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?)""",
                     (owner, provider, account, access_key, sqlite3.Binary(access_cipher),
                      refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
                      self._refresh_digest(refresh), expires_at,
-                     json.dumps(normalized_scopes, separators=(",", ":")), now, now))
+                     json.dumps(normalized_scopes, separators=(",", ":")), now, now, generation))
                 db.execute("COMMIT")
                 return 1
             except Exception:
@@ -212,7 +229,7 @@ class SQLiteOAuthCredentialVault:
         account = self._identifier(account_id, "account_id")
         with self._connect() as db:
             row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
-                refresh_ciphertext,expires_at,scopes_json,version,connected_at
+                refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation
                 FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
                 (owner, provider, account)).fetchone()
         if row is None:
@@ -229,6 +246,7 @@ class SQLiteOAuthCredentialVault:
             owner_id=owner, provider_id=provider, account_id=account,
             access_token=access, expires_at=row[4], scopes=scopes,
             version=row[6], connected_at=row[7], refresh_token=refresh,
+            credential_generation=row[8],
         )
 
     def rotate(
