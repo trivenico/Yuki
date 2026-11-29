@@ -29,6 +29,9 @@ class Transactions:
 class Vault:
     def __init__(self):
         self.grants = []
+        self.generation = 1
+    def authorization_generation(self, **kwargs):
+        return self.generation
     def store(self, **kwargs):
         self.grants.append(kwargs)
         return 1
@@ -158,6 +161,7 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
         self.assertEqual(result["credential_version"], 1)
         self.assertEqual(self.vault.grants[0]["owner_id"], "owner-1")
         self.assertEqual(self.vault.grants[0]["access_token"], "access-token-123")
+        self.assertEqual(self.vault.grants[0]["expected_generation"], 1)
         self.assertEqual(self.transport.calls[0][1]["code"], "one-time-code")
         self.assertNotIn("access-token-123", repr(result))
 
