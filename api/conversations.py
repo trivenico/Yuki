@@ -22,6 +22,12 @@ from core.conversation_store import (
 )
 
 _MAX_BODY_BYTES = 24_000
+_BODY_READ_TIMEOUT_SECONDS = 30.0
+
+
+class RequestBodyTimeout(TimeoutError):
+    """Raised when an HTTP request body is not completed within its deadline."""
+
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
 
 
@@ -267,6 +273,8 @@ class YukiConversationAPI:
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationConflict:
             return await self._respond(send, 409, {"error": "conversation_conflict"})
+        except RequestBodyTimeout:
+            return await self._respond(send, 408, {"error": "request_body_timeout"})
         except (ValueError, ConversationError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
@@ -390,8 +398,16 @@ class YukiConversationAPI:
     @staticmethod
     async def _body(receive):
         chunks = bytearray()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _BODY_READ_TIMEOUT_SECONDS
         while True:
-            event = await receive()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise RequestBodyTimeout("request body read deadline exceeded")
+            try:
+                event = await asyncio.wait_for(receive(), timeout=remaining)
+            except asyncio.TimeoutError:
+                raise RequestBodyTimeout("request body read deadline exceeded") from None
             if event["type"] == "http.disconnect":
                 raise ValueError("client disconnected")
             if event["type"] != "http.request":
