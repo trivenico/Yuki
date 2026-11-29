@@ -342,7 +342,8 @@ class OpenAICompatibleProvider:
                         current["arguments"] += fragment
                     terminal_reason = choice.get("finish_reason")
                     if terminal_reason is not None:
-                        if terminal_reason not in {"stop", "length", "tool_calls", "content_filter", "function_call"}:
+                        if (not isinstance(terminal_reason, str)
+                                or terminal_reason not in {"stop", "length", "tool_calls", "content_filter", "function_call"}):
                             raise RuntimeError("Cloud provider returned an unsupported stream finish reason.")
                         if finish_reason is not None:
                             raise RuntimeError("Cloud provider returned multiple stream finish reasons.")
