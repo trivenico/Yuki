@@ -35,12 +35,14 @@ class GateContainerRuntimeIdentity:
             raise ValueError("runtime container name is invalid")
         if type(self.host_pid) is not int or self.host_pid <= 0:
             raise ValueError("runtime host PID is invalid")
-        if type(self.image) is not str or not self.image or "\x00" in self.image:
-            raise ValueError("runtime image is invalid")
+        if type(self.image) is not str or not re.fullmatch(
+            r".+@sha256:[0-9a-f]{64}", self.image
+        ):
+            raise ValueError("runtime image must be pinned by a SHA-256 digest")
         if type(self.labels) is not tuple or any(
             type(pair) is not tuple or len(pair) != 2
             or any(
-                type(item) is not str or not item or "\\x00" in item or len(item) > 4096
+                type(item) is not str or not item or "\x00" in item or len(item) > 4096
                 for item in pair
             )
             for pair in self.labels
@@ -221,8 +223,8 @@ class DockerGateContainerClient:
             or type(config) is not dict or config.get("Image") != expected_image
             or type(labels) is not dict
             or any(
-                type(key) is not str or not key or "\\x00" in key or len(key) > 256
-                or type(value) is not str or "\\x00" in value or len(value) > 4096
+                type(key) is not str or not key or "\x00" in key or len(key) > 256
+                or type(value) is not str or "\x00" in value or len(value) > 4096
                 for key, value in labels.items()
             )
             or any(labels.get(key) != expected for key, expected in expected_labels.items())
