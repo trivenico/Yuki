@@ -105,8 +105,6 @@ class MCPHTTPClient:
             raise MCPPreDispatchError("MCP authorization credentials are invalid.")
         if dispatch_lease_factory is not None and not callable(dispatch_lease_factory):
             raise MCPPreDispatchError("MCP dispatch lease provider is invalid.")
-        if self._require_principal_binding and dispatch_lease_factory is None:
-            raise MCPPreDispatchError("MCP credentials require a durable dispatch lease.")
         if principal_id is not None and (
                 not isinstance(principal_id, str) or not principal_id
                 or len(principal_id) > 256
