@@ -1,3 +1,4 @@
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -50,6 +51,7 @@ class OAuthMCPConnectionTests(unittest.TestCase):
         self.credential = SimpleNamespace(
             owner_id="owner", provider_id="provider", account_id="account",
             access_token="secret-access-token", scopes=("read",),
+            expires_at=int(time.time()) + 3600,
         )
         self.vault = FakeVault(self.credential)
         self.refresh = FakeRefresh()
@@ -129,7 +131,11 @@ class OAuthMCPConnectionTests(unittest.TestCase):
         client = self.client()
         self.assertEqual(self.refresh.calls, [])
         provider = client.kwargs["access_token_provider"]
-        self.assertEqual(provider(), "secret-access-token")
+        token, expires_at, principal_id = provider()
+        self.assertEqual(token, "secret-access-token")
+        self.assertGreater(expires_at, time.monotonic())
+        self.assertEqual(principal_id, "owner:provider:account")
+        self.assertTrue(client.kwargs["require_principal_binding"])
         self.assertEqual(self.refresh.calls, [("owner", "account")])
         self.assertEqual(self.vault.calls, [("owner", "provider", "account")])
 
