@@ -10,6 +10,19 @@ class Vault:
         self.disconnect_result = disconnect_result
         self.disconnect_error = disconnect_error
         self.deleted = False
+        self.fenced = False
+        self.active_leases = 0
+    def begin_disconnect(self, **kwargs):
+        self.fenced = True
+    def active_dispatch_count(self, **kwargs):
+        return self.active_leases
+    def finalize_disconnect(self, **kwargs):
+        if self.disconnect_error:
+            raise self.disconnect_error
+        if self.active_leases:
+            raise RuntimeError("leases remain")
+        self.deleted = True
+        return self.disconnect_result
     def get(self, **kwargs):
         return self.credential
     def disconnect(self, **kwargs):
@@ -49,6 +62,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertTrue(vault.deleted)
         self.assertTrue(result["remote_revoked"])
         self.assertTrue(result["disconnected"])
+        self.assertTrue(vault.fenced)
         self.assertNotIn("secret-refresh-token", repr(result))
 
     def test_remote_failure_still_deletes_local_credentials_without_retry(self):
@@ -83,6 +97,23 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         )
         result = service.disconnect(owner_id="owner", account_id="account")
         self.assertFalse(result["disconnected"])
+
+
+    def test_active_dispatch_timeout_keeps_credential_and_skips_revocation(self):
+        vault, transport = Vault(self.credential()), Transport()
+        vault.active_leases = 1
+        service = OAuthDisconnectService(
+            credential_vault=vault, transport=transport,
+            provider_id="provider", client_id="client",
+            revocation_endpoint="https://auth.example.com/revoke",
+            drain_timeout=0,
+        )
+        result = service.disconnect(owner_id="owner", account_id="account")
+        self.assertFalse(result["disconnected"])
+        self.assertTrue(result["drain_timed_out"])
+        self.assertTrue(vault.fenced)
+        self.assertFalse(vault.deleted)
+        self.assertEqual(transport.calls, [])
 
     def test_local_delete_failure_is_sanitized(self):
         vault = Vault(self.credential(), disconnect_error=RuntimeError("secret"))
