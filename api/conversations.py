@@ -269,6 +269,13 @@ class YukiConversationAPI:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 if not self._generation_slot.acquire(blocking=False):
                     return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+                active_key = (user.user_id, match.group(1), payload["request_id"])
+                cancellation = threading.Event()
+                with self._active_lock:
+                    if active_key in self._active_generations:
+                        self._generation_slot.release()
+                        return await self._respond(send, 409, {"error": "generation_already_active"})
+                    self._active_generations[active_key] = cancellation
                 worker = asyncio.create_task(asyncio.to_thread(
                     self.conversations.reply,
                     owner_id=user.user_id,
@@ -277,19 +284,49 @@ class YukiConversationAPI:
                     request_id=payload["request_id"],
                     expected_version=payload["expected_version"],
                     tools=tools,
+                    cancellation_requested=cancellation.is_set,
                 ))
+
+                async def watch_disconnect():
+                    while True:
+                        incoming = await receive()
+                        if incoming.get("type") == "http.disconnect":
+                            cancellation.set()
+                            return
+
+                disconnect_watcher = asyncio.create_task(watch_disconnect())
                 try:
+                    done, _ = await asyncio.wait(
+                        {worker, disconnect_watcher},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if disconnect_watcher in done and not worker.done():
+                        cancellation.set()
+                        # The synchronous worker must finish before releasing
+                        # generation admission; cancelling its await cannot stop it.
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
+                        return
                     result = await asyncio.shield(worker)
                     return await self._respond(send, 200, result)
                 except asyncio.CancelledError:
-                    # Cancelling an ASGI task cannot stop its executor thread.
-                    # Keep the admission slot until the underlying generation ends.
+                    cancellation.set()
                     try:
                         await asyncio.shield(worker)
                     except Exception:
                         pass
                     raise
                 finally:
+                    disconnect_watcher.cancel()
+                    try:
+                        await disconnect_watcher
+                    except asyncio.CancelledError:
+                        pass
+                    with self._active_lock:
+                        if self._active_generations.get(active_key) is cancellation:
+                            self._active_generations.pop(active_key, None)
                     self._generation_slot.release()
 
             return await self._respond(send, 404, {"error": "not_found"})
