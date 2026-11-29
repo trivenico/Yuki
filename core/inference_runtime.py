@@ -17,6 +17,9 @@ def build_inference_job_service(database_path: str, pairing: DevicePairingServic
     creates or repairs key material implicitly.
     """
     provider = key_provider or OSKeyringOAuthKeyProvider()
+    # Fail during application startup, not on the first inference request, if
+    # the OS credential store is locked, missing, or only partially initialized.
+    provider.current_key()
     cipher = AESGCMCredentialCipher(provider, max_plaintext_bytes=300_000)
     return InferenceJobService(
         database_path, pairing, lease_seconds=lease_seconds,
