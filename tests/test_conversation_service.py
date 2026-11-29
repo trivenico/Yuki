@@ -377,6 +377,29 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(len(self.observed), 1)
 
 
+    def test_recovery_preserves_interrupted_status_for_legacy_notice(self):
+        user = self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="user", content="Interrupted legacy run", idempotency_key="legacy-interrupt",
+            expected_version=0, generation_request_id="legacy-interrupt",
+        )
+        from core.conversation_store import INTERRUPTION_MESSAGE
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="assistant", content=INTERRUPTION_MESSAGE,
+            idempotency_key="assistant:legacy-interrupt", expected_version=user["version"],
+        )
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Interrupted legacy run", request_id="legacy-interrupt",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], INTERRUPTION_MESSAGE)
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+
     def test_recovery_marks_run_completed_if_assistant_was_already_persisted(self):
         user = self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
