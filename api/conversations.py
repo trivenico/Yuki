@@ -367,11 +367,17 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                # Queue saturation must never strand the response handler waiting
-                # for a sentinel that could not be inserted with put_nowait().
-                loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(events.put(sentinel))
-                )
+                # The response consumer may already have exited after an ASGI
+                # send failure. Never schedule a blocking Queue.put() task here:
+                # a full queue with no consumer would leak that task forever.
+                def finish_stream():
+                    while events.full():
+                        try:
+                            events.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    events.put_nowait(sentinel)
+                loop.call_soon_threadsafe(finish_stream)
 
         try:
             await send({
