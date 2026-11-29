@@ -53,7 +53,7 @@ class SQLiteOAuthConnectionRegistry:
             if "generation" not in columns:
                 db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
             if "credential_generation" not in columns:
-                db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_generation INTEGER")
+                db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_generation TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
 
     def _connect(self):
