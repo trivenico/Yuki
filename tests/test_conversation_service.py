@@ -329,6 +329,17 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
         self.assertEqual(self.observed, [])
 
+    def test_completed_and_cancelled_responses_commit_terminal_status(self):
+        completed = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Finish normally", request_id="atomic-service-complete",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+
     def test_interrupted_generation_is_reconciled_without_replaying_model(self):
         self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
