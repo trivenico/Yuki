@@ -197,12 +197,9 @@ class ConversationService:
                 conversation_now = self.store.get_conversation(
                     owner_id=owner_id, conversation_id=conversation_id
                 )
-                messages_now = self.store.list_messages(
-                    owner_id=owner_id, conversation_id=conversation_id, limit=200
-                )
-                user_message = next(
-                    (item for item in messages_now if item["message_id"] == generation["user_message_id"]),
-                    None,
+                user_message = self.store.get_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    message_id=generation["user_message_id"],
                 )
                 following = self.store.list_messages(
                     owner_id=owner_id, conversation_id=conversation_id,
