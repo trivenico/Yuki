@@ -38,3 +38,7 @@ The verifier can accept an ID-token signing algorithm that the issuer did not ad
 ## Scope and confidence
 
 The source-level policy propagation gap is confirmed. The example requires a valid issuer signing key/token using an algorithm outside the issuer's advertised set; no unauthenticated remote control of trusted host configuration was identified. No runtime tests were executed as part of this review.
+
+## Remediation committed
+
+`OIDCIdentityTokenVerifier` now exposes a one-time `bind_discovery_policy()` boundary that requires exact issuer, JWKS URI, and registered client ID matches, and accepts only a non-empty subset of the verifier's cryptographic algorithm allow-list. Verification rejects algorithms outside that bound discovery set. Provider bootstrap now requires and applies this binding whenever an OIDC verifier is configured; missing JWKS/algorithm metadata or a verifier mismatch fails closed before the authorization service is returned. Unit and bootstrap regression tests were added. These tests have been added but were not executed as part of this GitHub edit pass.
