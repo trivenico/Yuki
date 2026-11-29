@@ -130,6 +130,7 @@ class AuthenticatedOAuthAuthorizationAPI:
                     self.registry.register, owner_id=user.user_id,
                     provider_id=result["provider_id"], account_id=result["account_id"],
                     scopes=tuple(result["scopes"]),
+                    credential_version=result["credential_version"],
                 )
             except Exception:
                 compensate = getattr(service, "discard_unregistered_grant", None)
