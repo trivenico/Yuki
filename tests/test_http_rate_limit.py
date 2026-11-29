@@ -80,6 +80,32 @@ class SQLiteSlidingWindowLimiterTests(unittest.TestCase):
         asyncio.run(run())
         self.assertEqual(len(calls), 10)
 
+    def test_mcp_policy_mutations_are_rate_limited_for_put_and_delete(self):
+        calls = []
+        async def app(scope, receive, send):
+            calls.append(scope["method"])
+        middleware = SensitiveEndpointRateLimitMiddleware(
+            app, self.path, clock=lambda: self.now[0]
+        )
+        async def request(method):
+            sent = []
+            async def send(message):
+                sent.append(message)
+            await middleware({
+                "type": "http", "method": method,
+                "path": "/v1/integrations/mcp/provider/account/policies/tool",
+                "headers": [], "client": ("203.0.113.33", 1234),
+            }, None, send)
+            return sent
+        import asyncio
+        async def run():
+            for _ in range(60):
+                await request("PUT")
+            blocked = await request("DELETE")
+            self.assertEqual(blocked[0]["status"], 429)
+        asyncio.run(run())
+        self.assertEqual(calls, ["PUT"] * 60)
+
     def test_non_sensitive_routes_are_not_limited(self):
         calls = []
         async def app(scope, receive, send):
