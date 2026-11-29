@@ -450,6 +450,28 @@ class WorkflowRunStoreTests(unittest.TestCase):
             lease_generation=renewed.lease_generation, lease_token=claim.lease_token,
         ))
 
+
+    def test_standalone_terminal_event_cannot_bypass_atomic_transition(self):
+        run = self.store.create(
+            idempotency_key="terminal-event-bypass",
+            workflow_name="terminal-event-bypass",
+            definition=[{"name": "step", "action": "emit", "argument": "x",
+                         "requires_approval": False}],
+        )
+        claim = self.store.claim_next_with_credential(worker_id="worker-terminal")
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.append_task_event(
+                run.run_id, kind="task.completed", actor_id="worker-terminal",
+                payload={"state_version": claim.run.version + 1},
+                expected_version=claim.run.version,
+                worker_id="worker-terminal",
+                lease_generation=claim.run.lease_generation,
+                lease_token=claim.lease_token,
+            )
+        self.assertEqual(self.store.get(run.run_id).state, "running")
+        self.assertEqual(self.store.get(run.run_id).version, claim.run.version)
+
+
     def test_stale_credential_rejected_after_same_worker_reclaims(self):
         run = self.store.create(
             idempotency_key="credential-reclaim",
