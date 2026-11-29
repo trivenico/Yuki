@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import ssl
+import time
 from urllib.parse import urlsplit
 
 
@@ -106,8 +107,18 @@ class PinnedMCPHTTPTransport:
             result[key] = value
         return result
 
-    @staticmethod
-    def _read_sse_response(response, expected_id):
+    @classmethod
+    def _set_response_timeout(cls, response, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise MCPPinnedTransportError("mcp_response_deadline_exceeded")
+        raw = getattr(getattr(response, "fp", None), "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            sock.settimeout(remaining)
+
+    @classmethod
+    def _read_sse_response(cls, response, expected_id, *, deadline):
         """Read SSE incrementally and stop at the matching JSON-RPC response."""
         if type(expected_id) not in (str, int) or isinstance(expected_id, bool):
             raise MCPPinnedTransportError("mcp_sse_request_id_invalid")
@@ -169,7 +180,10 @@ class PinnedMCPHTTPTransport:
 
         while True:
             try:
+                cls._set_response_timeout(response, deadline)
                 chunk = response.read1(4096)
+            except MCPPinnedTransportError:
+                raise
             except (AttributeError, OSError, http.client.HTTPException, TimeoutError):
                 raise MCPPinnedTransportError("mcp_sse_stream_failed") from None
             if not chunk:
@@ -215,15 +229,26 @@ class PinnedMCPHTTPTransport:
             if response.status in (202, 204):
                 return response.status, response_headers, b""
             content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            # Bound the complete response-body phase, including SSE keepalives.
+            deadline = time.monotonic() + self.timeout
             if content_type == "text/event-stream":
                 if not isinstance(payload, dict) or "id" not in payload:
                     raise MCPPinnedTransportError("mcp_sse_notification_not_supported")
-                raw = self._read_sse_response(response, payload["id"])
+                raw = self._read_sse_response(response, payload["id"], deadline=deadline)
                 response_headers["content-type"] = "application/json"
                 return response.status, response_headers, raw
             if content_type != "application/json" and not content_type.endswith("+json"):
                 raise MCPPinnedTransportError("mcp_response_content_type_invalid")
-            raw = response.read(self.MAX_RESPONSE_BYTES + 1)
+            chunks = bytearray()
+            while True:
+                self._set_response_timeout(response, deadline)
+                chunk = response.read1(min(65_536, self.MAX_RESPONSE_BYTES + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > self.MAX_RESPONSE_BYTES:
+                    raise MCPPinnedTransportError("mcp_response_too_large")
+            raw = bytes(chunks)
             if len(raw) > self.MAX_RESPONSE_BYTES:
                 raise MCPPinnedTransportError("mcp_response_too_large")
             return response.status, response_headers, raw
