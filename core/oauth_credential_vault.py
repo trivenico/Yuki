@@ -16,6 +16,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 import re
 import sqlite3
 import time
+import uuid
 from typing import Callable, Protocol
 
 
@@ -109,6 +110,16 @@ class SQLiteOAuthCredentialVault:
                 (owner_id, provider_id, account_id, generation, state, updated_at)
                 SELECT owner_id, provider_id, account_id, 1, 'connected', updated_at
                 FROM oauth_credentials""")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_dispatch_leases (
+                lease_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation > 0),
+                acquired_at INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_oauth_dispatch_leases_account
+                ON oauth_dispatch_leases(owner_id, provider_id, account_id)""")
 
     @contextmanager
     def _connect(self):
@@ -394,6 +405,111 @@ class SQLiteOAuthCredentialVault:
                         (owner, provider, account, int(self._clock())))
                 db.execute("COMMIT")
                 return cursor.rowcount == 1
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def acquire_dispatch_lease(self, *, owner_id: str, provider_id: str,
+                               account_id: str, generation: int) -> str:
+        """Atomically authorize one outbound request while the credential is connected."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(generation) is not int or generation < 1:
+            raise OAuthCredentialError("invalid_lifecycle_generation")
+        lease_id = uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None or row[0] != generation or row[1] != "connected":
+                    raise OAuthCredentialError("credential_lifecycle_not_dispatchable")
+                db.execute("""INSERT INTO oauth_dispatch_leases
+                    (lease_id,owner_id,provider_id,account_id,generation,acquired_at)
+                    VALUES (?,?,?,?,?,?)""",
+                    (lease_id, owner, provider, account, generation, int(self._clock())))
+                db.execute("COMMIT")
+                return lease_id
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def release_dispatch_lease(self, lease_id: str) -> bool:
+        if not isinstance(lease_id, str) or not re.fullmatch(r"[0-9a-f]{32}", lease_id):
+            raise OAuthCredentialError("invalid_dispatch_lease")
+        with self._connect() as db:
+            cursor = db.execute("DELETE FROM oauth_dispatch_leases WHERE lease_id=?", (lease_id,))
+            return cursor.rowcount == 1
+
+    def begin_disconnect(self, *, owner_id: str, provider_id: str, account_id: str) -> int:
+        """Fence new dispatches and grants while allowing existing leases to drain."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None:
+                    db.execute("""INSERT INTO oauth_credential_lifecycle
+                        (owner_id,provider_id,account_id,generation,state,updated_at)
+                        VALUES (?,?,?,1,'disconnected',?)""",
+                        (owner, provider, account, int(self._clock())))
+                    generation = 1
+                elif row[1] == "revoking":
+                    generation = row[0]
+                elif row[1] == "disconnected":
+                    generation = row[0]
+                else:
+                    generation = row[0] + 1
+                    db.execute("""UPDATE oauth_credential_lifecycle SET generation=?,
+                        state='revoking',updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (generation, int(self._clock()), owner, provider, account))
+                db.execute("COMMIT")
+                return int(generation)
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def active_dispatch_count(self, *, owner_id: str, provider_id: str, account_id: str) -> int:
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            row = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                (owner, provider, account)).fetchone()
+        return int(row[0])
+
+    def finalize_disconnect(self, *, owner_id: str, provider_id: str, account_id: str) -> bool:
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                count = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()[0]
+                if row is None or row[0] != "revoking" or count:
+                    raise OAuthCredentialError("credential_dispatches_not_drained")
+                db.execute("DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
+                           (owner, provider, account))
+                db.execute("""UPDATE oauth_credential_lifecycle SET state='disconnected',updated_at=?
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (int(self._clock()), owner, provider, account))
+                db.execute("COMMIT")
+                return True
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
