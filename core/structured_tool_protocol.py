@@ -25,6 +25,14 @@ class ToolProtocolError(ValueError):
     """Raised when a provider response is not a valid structured tool envelope."""
 
 
+class ToolDispatchCancelled(RuntimeError):
+    """Raised when cancellation prevents the next tool in a batch from starting."""
+
+    def __init__(self, completed_calls: int):
+        super().__init__("tool dispatch cancelled before the next invocation.")
+        self.completed_calls = completed_calls
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Reject duplicate keys at every JSON object depth."""
     result: dict[str, Any] = {}
@@ -101,12 +109,16 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
+    def dispatch(self, response: str, *, cancellation_requested=None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
+        if cancellation_requested is not None and not callable(cancellation_requested):
+            raise TypeError("cancellation_requested must be callable.")
         results = []
         for call in calls:
+            if cancellation_requested is not None and cancellation_requested():
+                raise ToolDispatchCancelled(len(results))
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             output = self._runtime.invoke(call.name, argument)
             results.append(StructuredToolResult(call.call_id, call.name, output))
