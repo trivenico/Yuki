@@ -10,7 +10,7 @@ from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
 )
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 
 
 class FakeProvider:
@@ -118,7 +118,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
 
-    def test_cancellation_during_handler_prevents_late_completion(self):
+    def test_running_handler_cannot_be_cancelled_without_interrupting_execution(self):
         task_id = self.create_task()
         started = Event()
         release = Event()
@@ -128,24 +128,31 @@ class SpecialistWorkerTests(unittest.TestCase):
             started.set()
             if not release.wait(timeout=5):
                 raise TimeoutError("test handler timed out")
-            return "late provider response"
+            return "provider response"
 
         worker = self.worker({"code-review": slow_handler})
         thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
         thread.start()
-        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
-        running = self.store.get(task_id)
-        cancelled = self.runtime.cancel(
-            actor_id="alice", task_id=task_id, expected_version=running.version,
-        )
-        self.assertEqual(cancelled.state, "cancelled")
-        release.set()
-        thread.join(timeout=5)
+        try:
+            self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+            running = self.store.get(task_id)
+            with self.assertRaises(WorkflowTransitionError):
+                self.runtime.cancel(
+                    actor_id="alice", task_id=task_id, expected_version=running.version,
+                )
+            # A rejected cancellation must leave the live worker lease intact.
+            still_running = self.store.get(task_id)
+            self.assertEqual(still_running.state, "running")
+            self.assertEqual(still_running.lease_owner, "worker-a")
+        finally:
+            # Always release/join the test worker, including on assertion failure.
+            release.set()
+            thread.join(timeout=5)
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
-        self.assertEqual(outcome["result"].state, "cancelled")
-        self.assertEqual(self.store.get(task_id).state, "cancelled")
+        self.assertEqual(outcome["result"].state, "succeeded")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
-        self.assertEqual(events[-1].kind, "task.cancelled")
+        self.assertEqual(events[-1].kind, "task.completed")
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
