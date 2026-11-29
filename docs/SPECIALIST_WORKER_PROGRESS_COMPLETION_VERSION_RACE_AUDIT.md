@@ -35,4 +35,11 @@ Concurrent progress reporting or artifact journaling can turn successful special
 - `SpecialistTaskWorker.run_once()` completes with the original `claimed.version`; its exception path subsequently fails any task still running under the same worker ID.
 - `WorkflowRunStore.transition_with_event()` rejects a stale `expected_version`.
 
-Source-only finding at PR #1346 head `57199f6e8bcf61fef7403d8c58c360989f69e514`. No tests, CI, or runtime experiments were executed for this audit pass.
+
+## Additional affected operation: explicit lease renewal
+
+The same stale-version path is also triggered by the supported lease-renewal API. `WorkflowRunStore.renew_lease()` correctly checks the current owner, unexpired lease, and expected version, then extends the lease and increments the run version. `TaskRuntime.renew_lease()` exposes this operation to an authorized worker actor. The specialist worker does not refresh its captured claim version after a renewal; if a caller renews the lease while the handler is active, the eventual completion uses the old version and enters the failure path described above.
+
+This is not a separate root cause: renewal is another legitimate same-owner version increment that the worker currently treats as a handler failure. The remediation and regression coverage above should include a blocked handler with a successful concurrent lease renewal, followed by successful completion. This case is especially important because lease renewal is the intended mitigation for handlers that may exceed the original lease duration.
+
+Source-only finding at PR #1346 head `3496be2f97f25ef982cd75bc3f99174c274651b1`. No tests, CI, or runtime experiments were executed for this audit pass.
