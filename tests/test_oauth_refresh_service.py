@@ -9,6 +9,7 @@ class Vault:
         self.credential = credential
         self.rotations = []
         self.refresh_state = "ready"
+        self.rotation_error = None
     def get(self, **kwargs):
         self.credential.refresh_state = self.refresh_state
         return self.credential
@@ -24,6 +25,8 @@ class Vault:
         return False
     def rotate(self, **kwargs):
         self.rotations.append(kwargs)
+        if self.rotation_error is not None:
+            raise self.rotation_error
         self.refresh_state = "ready"
         return self.credential.version + 1
 
@@ -88,6 +91,17 @@ class OAuthTokenRefreshServiceTests(unittest.TestCase):
             self.service.refresh_if_needed(owner_id="owner-1", account_id="account-1")
         self.assertEqual(len(self.transport.calls), 1)
         self.assertEqual(self.vault.rotations, [])
+        self.assertEqual(self.vault.refresh_state, "uncertain")
+        with self.assertRaisesRegex(OAuthRefreshError, "reauthorization"):
+            self.service.refresh_if_needed(owner_id="owner-1", account_id="account-1")
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_vault_rotation_failure_marks_refresh_uncertain_and_prevents_retry(self):
+        self.vault.rotation_error = RuntimeError("database commit outcome unknown")
+        with self.assertRaisesRegex(OAuthRefreshError, "credential_refresh_failed"):
+            self.service.refresh_if_needed(owner_id="owner-1", account_id="account-1")
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(len(self.vault.rotations), 1)
         self.assertEqual(self.vault.refresh_state, "uncertain")
         with self.assertRaisesRegex(OAuthRefreshError, "reauthorization"):
             self.service.refresh_if_needed(owner_id="owner-1", account_id="account-1")
