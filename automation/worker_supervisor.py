@@ -118,8 +118,9 @@ class WorkerSupervisor:
             report = self._run_cycle()
             terminal_phase = (
                 "paused" if report.resource_paused
-                else "idle" if report.idle
-                else "completed"
+                else "idle" if report.processed_count == 0 and report.idle
+                else "completed" if report.processed_count > 0
+                else "idle"
             )
             terminal_details = {
                 "processed_count": report.processed_count,
