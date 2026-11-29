@@ -32,7 +32,7 @@ def load_migrations():
     for version,name in enumerate(MIGRATION_FILES,1):
         try: sql=(_DIR/name).read_text(encoding="utf-8")
         except (OSError,UnicodeError) as e: raise MigrationError(f"cannot read migration {name}") from e
-        if not sql.strip() or "\\x00" in sql: raise MigrationError(f"invalid migration {name}")
+        if not sql.strip() or "\x00" in sql: raise MigrationError(f"invalid migration {name}")
         result.append(Migration(version,name,sql,hashlib.sha256(sql.encode()).hexdigest()))
     return tuple(result)
 
@@ -124,7 +124,7 @@ def _credential_dsn():
         try: value=(Path(directory)/"database-url").read_text(encoding="utf-8").strip()
         except (OSError,UnicodeError) as e: raise MigrationError("systemd database credential unavailable") from e
     else: value=env
-    if not isinstance(value,str) or not value.strip() or len(value)>4096 or "\\n" in value or "\\r" in value: raise MigrationError("database credential missing or invalid")
+    if not isinstance(value,str) or not value.strip() or len(value)>4096 or "\n" in value or "\r" in value: raise MigrationError("database credential missing or invalid")
     return value.strip()
 
 def main(argv=None):
