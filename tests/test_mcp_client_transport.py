@@ -46,6 +46,30 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(MCPError, "mismatched"):
             client._rpc("tools/list", {})
 
+    def test_rejects_boolean_id_that_compares_equal_to_integer_request_id(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":true,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "mismatched"):
+            client._rpc("tools/list", {})
+
+    def test_rejects_float_id_that_compares_equal_to_integer_request_id(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1.0,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "mismatched"):
+            client._rpc("tools/list", {})
+
     def test_sanitizes_transport_failure(self):
         transport = FakeTransport([MCPPinnedTransportError("private detail")])
         client = MCPHTTPClient(
