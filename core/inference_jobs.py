@@ -16,6 +16,7 @@ class InferenceJob:
  def public_dict(self):
   d=asdict(self); d.pop("input_text"); d.pop("lease_token", None); return d
 class InferenceJobService:
+ MAX_ATTEMPTS=5
  def __init__(self,database_path,pairing,*,lease_seconds=120,max_jobs_per_owner=1000,cipher=None):
   if not isinstance(pairing,DevicePairingService): raise TypeError("pairing must be a DevicePairingService")
   if type(lease_seconds)!=int or not 15<=lease_seconds<=3600: raise ValueError("invalid_lease_seconds")
@@ -29,7 +30,7 @@ class InferenceJobService:
    db.execute("PRAGMA journal_mode=WAL")
    db.execute("""CREATE TABLE IF NOT EXISTS inference_jobs(job_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,model_id TEXT NOT NULL,device_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),input_text TEXT NOT NULL,result_text TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,lease_expires_at TEXT,lease_token_hash TEXT)""")
    columns={row[1] for row in db.execute("PRAGMA table_info(inference_jobs)")}
-   for name, declaration in (("lease_token_hash","TEXT"),("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB")):
+   for name, declaration in (("lease_token_hash","TEXT"),("attempt_count","INTEGER NOT NULL DEFAULT 0"),("input_key_id","TEXT"),("input_ciphertext","BLOB"),("result_key_id","TEXT"),("result_ciphertext","BLOB")):
     if name not in columns: db.execute("ALTER TABLE inference_jobs ADD COLUMN " + name + " " + declaration)
    if self._cipher is not None: self._migrate_plaintext_rows(db)
    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON inference_jobs(owner_id,created_at)")
@@ -112,11 +113,12 @@ class InferenceJobService:
    db.execute("BEGIN IMMEDIATE")
    device=self.pairing.authenticate_device_in_transaction(db, device_token)
    if device is None: raise PermissionError("invalid_device_credential")
-   db.execute("UPDATE inference_jobs SET status='queued',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=?",(stamp,device.device_id,stamp))
+   db.execute("UPDATE inference_jobs SET status='failed',error_code='worker_lease_attempts_exhausted',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=? AND attempt_count>=?",(stamp,device.device_id,stamp,self.MAX_ATTEMPTS))
+  db.execute("UPDATE inference_jobs SET status='queued',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=? AND attempt_count<?",(stamp,device.device_id,stamp,self.MAX_ATTEMPTS))
    row=db.execute("SELECT * FROM inference_jobs WHERE device_id=? AND status='queued' ORDER BY created_at,job_id LIMIT 1",(device.device_id,)).fetchone()
    if row is None: return None
    lease_token=secrets.token_urlsafe(32); lease_token_hash=hashlib.sha256(lease_token.encode("ascii")).hexdigest()
-   if db.execute("UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=? WHERE job_id=? AND status='queued'",(expiry,lease_token_hash,stamp,row["job_id"])).rowcount!=1: return None
+   if db.execute("UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=?,attempt_count=attempt_count+1 WHERE job_id=? AND status='queued'",(expiry,lease_token_hash,stamp,row["job_id"])).rowcount!=1: return None
    claimed=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(row["job_id"],)).fetchone()
   return self._job(claimed, lease_token=lease_token)
  def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None):
