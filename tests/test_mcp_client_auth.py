@@ -81,6 +81,22 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
                     access_token_provider="plaintext-token",
                 )
 
+    def test_expiring_token_metadata_is_preserved_and_sent(self):
+        import time
+        client = self._client(lambda: ("short-lived-token", time.monotonic() + 30))
+        self.assertEqual(client._rpc("tools/list", {}), {"ok": True})
+        self.assertEqual(
+            client._test_transport.requests[0][2]["Authorization"],
+            "Bearer short-lived-token",
+        )
+
+    def test_expired_token_is_rejected_before_transport_dispatch(self):
+        import time
+        client = self._client(lambda: ("expired-token", time.monotonic() - 1))
+        with self.assertRaisesRegex(MCPError, "credentials have expired"):
+            client._rpc("tools/list", {})
+        self.assertEqual(client._test_transport.requests, [])
+
 
 if __name__ == "__main__":
     unittest.main()
