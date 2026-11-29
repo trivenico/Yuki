@@ -297,6 +297,38 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
         self.assertEqual(self.observed, [])
 
+    def test_recovery_drains_more_than_one_hundred_running_generations(self):
+        version = 0
+        first_user_message = None
+        for index in range(101):
+            request_id = f"backlog-{index}"
+            user = self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="user", content=f"Request {index}", idempotency_key=request_id,
+                expected_version=version, generation_request_id=request_id,
+            )
+            if index == 0:
+                first_user_message = user["message"]
+            version = user["version"]
+            assistant = self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="assistant", content=f"Answer {index}",
+                idempotency_key=f"assistant:{request_id}", expected_version=version,
+            )
+            version = assistant["version"]
+
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Request 0", request_id="backlog-0",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], "Answer 0")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+        self.assertEqual(self.observed, [])
+
     def test_interrupted_generation_is_reconciled_without_replaying_model(self):
         self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
