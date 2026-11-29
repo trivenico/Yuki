@@ -97,3 +97,8 @@ The follow-up implementation moves access-token acquisition out of the protocol-
 ### Remaining verification
 
 The implementation has been pushed, but the GitHub CI matrix must validate the existing concurrent RPC correlation and initialization-transition tests along with the new callback regression. No local test execution is claimed. If CI exposes a lifecycle regression, fix it before considering this finding closed.
+
+
+## Additional lifecycle hardening — explicit reinitialization
+
+Review of the callback refactor found that an explicit second `initialize()` transition cleared `_initialized` but retained the previous `session_id`. The next initialize request could therefore carry a stale `Mcp-Session-Id` header. The transition now clears the prior session identifier atomically when it marks initialization in progress. A regression test performs two successful initialization handshakes and asserts that the second initialize request has no stale session header and adopts the new session identifier.
