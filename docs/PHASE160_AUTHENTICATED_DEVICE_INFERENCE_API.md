@@ -12,7 +12,7 @@
 - Compatibility aliases for the explicit worker route namespace:
   - `POST /v1/inference/worker/jobs/claim`
   - `POST /v1/inference/worker/jobs/{job_id}/complete`
-- Runtime wiring in `scripts/run_web.py`; device pairing and inference jobs share `inference.sqlite3`.
+- Runtime wiring in `scripts/run_web.py`; device pairing and encrypted inference jobs share `inference.sqlite3`.
 
 ## API trust boundaries
 
@@ -35,9 +35,16 @@ Owner IDs are derived from the authenticated session. Device credentials cannot 
 
 The pairing and job services must use the same SQLite database. Job creation, worker claim, and worker completion begin an immediate transaction and check the current device credential/ownership inside that transaction. Device revocation writes to the same database. SQLite write serialization therefore establishes a clear ordering: a claim/completion committed before revocation is valid; once revocation commits, subsequent claims/completions with that credential are rejected. Lease fencing continues to reject stale worker completions after reclaim or cancellation.
 
-## Local use
+## Local use and key provisioning
 
-The web launcher creates `inference.sqlite3` in the configured workspace automatically. Existing authenticated web chat setup from [Phase 159](PHASE159_AUTHENTICATED_WEB_CHAT.md) is unchanged.
+The web launcher creates `inference.sqlite3` in the configured workspace automatically. Before its first startup, explicitly initialize the native OS credential store under the same OS account used by the web service:
+
+```sh
+python scripts/initialize_oauth_keys.py
+python scripts/run_web.py
+```
+
+The initialization command creates the shared AES-GCM key set and independent refresh-token HMAC key in the native OS credential store. It must not be run under a different Windows user, macOS login, or Linux service account. The web launcher verifies that the key store is ready and fails startup if it is unavailable; it never generates replacement keys implicitly. Existing authenticated web chat setup from [Phase 159](PHASE159_AUTHENTICATED_WEB_CHAT.md) is unchanged.
 
 Pair a worker by creating a challenge from the authenticated owner session, then submit the code and a device name from the worker. Store the returned device token in the worker's local secret store; it is never shown again by the API.
 
