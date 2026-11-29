@@ -219,6 +219,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_gate_process_observer.py \
+            tests/test_execution_gate_docker_lifecycle.py \
             tests/test_gate_process_identity.py \
             tests/test_gate_protocol.py \
             tests/test_linux_process_identity.py \
