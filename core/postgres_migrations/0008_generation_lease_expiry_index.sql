@@ -1,0 +1,1 @@
+CREATE INDEX idx_generation_leases_expiry ON public.conversation_generation_leases(expires_at);
