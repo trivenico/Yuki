@@ -94,8 +94,17 @@ class MCPHTTPClient:
         return "Bearer " + token, expires_at
 
     def _rpc(self, method, params=None, *, notification=False):
+        # Bind credentials to the session generation observed before invoking
+        # the external provider. Never send an old credential snapshot to a
+        # session established while the provider was running.
+        with self._state_lock:
+            request_generation = self._session_generation
         authorization, authorization_expires_at = self._authorization_header()
         with self._state_lock:
+            if self._session_generation != request_generation:
+                raise MCPPreDispatchError(
+                    "MCP session changed while acquiring credentials; request was not dispatched."
+                )
             return self._rpc_locked(method, params, notification=notification,
                                     authorization_header=authorization,
                                     authorization_expires_at=authorization_expires_at)
@@ -240,9 +249,14 @@ class MCPHTTPClient:
     def list_tools(self):
         with self._state_lock:
             self._require_initialized()
+            request_generation = self._session_generation
         authorization, authorization_expires_at = self._authorization_header()
         with self._state_lock:
             self._require_initialized()
+            if self._session_generation != request_generation:
+                raise MCPPreDispatchError(
+                    "MCP session changed while acquiring credentials; request was not dispatched."
+                )
             result = self._rpc_locked(
                 "tools/list", {}, authorization_header=authorization,
                 authorization_expires_at=authorization_expires_at,
