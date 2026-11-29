@@ -7,9 +7,15 @@ fallbacks. Bootstrap is an explicit one-time operation by the trusted host.
 from __future__ import annotations
 
 import base64
+import contextlib
+import hashlib
 import json
+import os
+from pathlib import Path
 import secrets
+import stat
 import sys
+import tempfile
 import threading
 from typing import Protocol
 
@@ -29,8 +35,9 @@ class OSKeyringOAuthKeyProvider:
 
     The backend is selected explicitly for the current OS. A host may inject a
     trusted backend for tests or a separately reviewed native integration.
-    Initialization and rotation must be serialized by the owning Yuki process.
-    Historical AES keys are retained; deletion is intentionally not implemented.
+    Initialization and rotation are serialized across threads and processes using
+    a private, service-scoped advisory lock file. Historical AES keys are retained;
+    deletion is intentionally not implemented.
     """
 
     _FORMAT = 1
@@ -77,6 +84,66 @@ class OSKeyringOAuthKeyProvider:
         except Exception:
             raise OAuthOSKeyStoreError("os_credential_store_unavailable") from None
 
+    @contextlib.contextmanager
+    def _process_lock(self):
+        """Serialize key-store mutations across processes on the same host.
+
+        The lock file contains no secrets. It is owner-only on POSIX, opened
+        without following symlinks, and validated before acquiring the OS lock.
+        The OS releases the advisory lock automatically if a process crashes.
+        """
+        lock_name = "yuki-oauth-" + hashlib.sha256(
+            self._service.encode("utf-8")
+        ).hexdigest() + ".lock"
+        lock_path = Path(tempfile.gettempdir()) / lock_name
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
+        if os.name == "posix":
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = None
+        locked = False
+        try:
+            if os.name != "posix" and lock_path.is_symlink():
+                raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+            descriptor = os.open(lock_path, flags, 0o600)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+            if os.name == "posix":
+                if info.st_uid != os.getuid():
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+                os.fchmod(descriptor, 0o600)
+                import fcntl
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                locked = True
+            elif sys.platform == "win32":
+                import msvcrt
+                if info.st_size == 0:
+                    os.write(descriptor, b"0")
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+                locked = True
+            else:
+                raise OAuthOSKeyStoreError("unsupported_os_credential_store")
+            yield
+        except OAuthOSKeyStoreError:
+            raise
+        except Exception:
+            raise OAuthOSKeyStoreError("os_key_provider_lock_failed") from None
+        finally:
+            if descriptor is not None:
+                if locked:
+                    try:
+                        if os.name == "posix":
+                            import fcntl
+                            fcntl.flock(descriptor, fcntl.LOCK_UN)
+                        elif sys.platform == "win32":
+                            import msvcrt
+                            os.lseek(descriptor, 0, os.SEEK_SET)
+                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                    except Exception:
+                        pass
+                os.close(descriptor)
+
     def _get(self, username: str) -> str | None:
         try:
             return self._backend.get_password(self._service, username)
@@ -97,7 +164,7 @@ class OSKeyringOAuthKeyProvider:
 
     def initialize(self) -> None:
         """Explicit first-run bootstrap; never silently repairs missing key state."""
-        with self._LOCK:
+        with self._LOCK, self._process_lock():
             marker = self._get(self._USERNAME_MARKER)
             if marker is not None:
                 if marker != "ready":
@@ -171,7 +238,7 @@ class OSKeyringOAuthKeyProvider:
 
     def rotate(self) -> str:
         """Create a new active AES key while retaining all historical decrypt keys."""
-        with self._LOCK:
+        with self._LOCK, self._process_lock():
             index = list(self._key_index())
             if len(index) >= 128:
                 raise OAuthOSKeyStoreError("historical_key_capacity_reached")
