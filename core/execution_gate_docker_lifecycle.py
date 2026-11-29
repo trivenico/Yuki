@@ -164,8 +164,13 @@ class DockerGateContainerClient:
             raise ValueError("expected container labels are invalid")
         if type(expected_image) is not str or not expected_image:
             raise ValueError("expected image is invalid")
+        inspect_template = (
+            '{"Id":{{json .Id}},"Name":{{json .Name}},'
+            '"State":{"Running":{{json .State.Running}},"Pid":{{json .State.Pid}}},'
+            '"Config":{"Image":{{json .Config.Image}},"Labels":{{json .Config.Labels}}}}'
+        )
         result = self._run([
-            self.docker_binary, "inspect", "--format", "{{json .}}", container.container_id,
+            self.docker_binary, "inspect", "--format", inspect_template, container.container_id,
         ])
         if result.returncode != 0:
             raise ExecutionGateDockerLifecycleError("Docker could not inspect the gate container")
