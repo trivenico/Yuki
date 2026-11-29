@@ -41,7 +41,6 @@ class PinnedLinuxProcessTests(unittest.TestCase):
         os.close(write_fd)
         try:
             with PinnedLinuxProcess.open(child.pid) as process:
-                expected = (0, 1, 2, write_fd)
                 observed = process.open_file_descriptors()
                 self.assertIn(write_fd, observed)
                 self.assertTrue(process.verify_descriptor_allowlist(observed))
