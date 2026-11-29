@@ -156,6 +156,7 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
         )
         self.assertEqual(result["provider_id"], "upwork")
         self.assertEqual(result["credential_version"], 1)
+        self.assertEqual(result["credential_generation"], self.vault.grants[0]["credential_generation"])
         self.assertEqual(self.vault.grants[0]["owner_id"], "owner-1")
         self.assertEqual(self.vault.grants[0]["access_token"], "access-token-123")
         self.assertEqual(self.transport.calls[0][1]["code"], "one-time-code")
