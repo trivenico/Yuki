@@ -299,6 +299,44 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
         self.assertEqual(events[-1]["response"]["text"], "Hello Yuki")
         self.assertTrue(json.loads(self.requests[0][0].data)["stream"])
 
+    def test_native_sse_stream_rejects_invalid_or_post_terminal_events(self):
+        invalid_streams = [
+            # A non-string/object terminal reason must not escape normalization.
+            [
+                {"choices": [{"delta": {}, "finish_reason": {"unexpected": True}}]},
+            ],
+            # Unknown terminal reasons are not part of the supported protocol.
+            [
+                {"choices": [{"delta": {}, "finish_reason": "provider_private_state"}]},
+            ],
+            # A provider must not append content after declaring completion.
+            [
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+                {"choices": [{"delta": {"content": "late"}, "finish_reason": None}]},
+            ],
+            # A second terminal reason is contradictory, even if it is recognized.
+            [
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+                {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+            ],
+        ]
+        for chunks in invalid_streams:
+            lines = [("data: " + json.dumps(item) + "\\n") for item in chunks]
+            lines.append("data: [DONE]\\n")
+            opener = FakeStreamOpener(lines, self.requests)
+            with self.subTest(chunks=chunks), patch(
+                "providers.openai_compatible.urllib.request.build_opener", return_value=opener
+            ), self.assertRaises(RuntimeError):
+                list(self.provider.generate_chat_stream(
+                    messages=[{"role": "user", "content": "Find"}], tools=self.tools))
+
+    def test_native_sse_stream_rejects_done_without_finish_reason(self):
+        opener = FakeStreamOpener(["data: [DONE]\\n"], self.requests)
+        with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
+            with self.assertRaisesRegex(RuntimeError, "complete terminal sequence"):
+                list(self.provider.generate_chat_stream(
+                    messages=[{"role": "user", "content": "Find"}], tools=self.tools))
+
     def test_native_sse_stream_reassembles_tool_call_fragments(self):
         chunks = [
             {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_stream", "function": {"name": "lookup", "arguments": "{\"key\":"}}]}, "finish_reason": None}]},
