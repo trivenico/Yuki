@@ -31,7 +31,7 @@ class OAuthTokenRefreshServiceTests(unittest.TestCase):
         self.credential = SimpleNamespace(
             owner_id="owner-1", provider_id="provider-1", account_id="account-1",
             access_token="old-access", refresh_token="old-refresh",
-            expires_at=1_800_000_010, scopes=("read",), version=4,
+            expires_at=1_800_000_010, scopes=("read",), version=4, lifecycle_generation=3,
         )
         self.vault = Vault(self.credential)
         self.transport = Transport({
@@ -59,6 +59,7 @@ class OAuthTokenRefreshServiceTests(unittest.TestCase):
         self.assertTrue(result["refreshed"])
         self.assertEqual(result["credential_version"], 5)
         self.assertEqual(self.vault.rotations[0]["expected_refresh_token"], "old-refresh")
+        self.assertEqual(self.vault.rotations[0]["expected_generation"], 3)
         self.assertIsNone(self.vault.rotations[0]["refresh_token"])
         self.assertEqual(self.transport.calls[0][1]["grant_type"], "refresh_token")
         self.assertNotIn("new-access", repr(result))
