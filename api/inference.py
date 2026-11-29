@@ -14,6 +14,15 @@ _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
+
 
 class AuthenticatedInferenceAPI:
     """Route inference/device operations while delegating all other traffic.
@@ -220,7 +229,7 @@ class AuthenticatedInferenceAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        value = json.loads(chunks.decode("utf-8") or "{}", object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
