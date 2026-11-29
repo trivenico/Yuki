@@ -323,3 +323,15 @@ This is an audit finding and remediation requirement, not a claim that these two
 - Replaced it with a regression test asserting that cancellation of a running handler raises `WorkflowTransitionError`, leaves the running lease owner intact, and allows the worker to finish normally after the test releases the handler.
 - The test now releases and joins the worker in a `finally` block so an assertion failure cannot leave a blocked thread accessing a temporary SQLite database after cleanup.
 - This is a test correction only; no active cancellation protocol or forced interruption capability is claimed.
+
+
+## Durable queue retry-fencing reachability refinement (2026-11-29)
+
+A follow-up call-site audit narrows the immediate production exposure of the stale-attempt finding:
+
+- The inspected production `core.durable_skill_worker.DurableSkillWorker` claims from `DurableTaskEngine`, but rejects any `skill.invoke` task whose `max_attempts` is not exactly one before invoking the skill. Its exception path calls `fail` on that single-attempt claim, so it does not intentionally requeue a side-effecting skill invocation.
+- The inspected production `yuki_agent_worker.AgentWorker` calls `TaskStore.fail(..., retryable=False)` for handler failures and missing handlers. It does not request retryable requeue from its worker exception path. `TaskContext` also uses cooperative state checks, not a hard interruption primitive.
+- The generic storage APIs still expose retryable transitions (`DurableTaskEngine.fail` requeues while attempts remain; `TaskStore.fail` defaults `retryable=True`). Those public APIs do not currently require an attempt-specific credential/generation, so a future or external caller that opts into retries can recreate the stale-same-worker-ID mutation risk.
+- Therefore, this is a real lifecycle API hardening requirement, but the reviewed built-in worker paths currently constrain side-effecting execution to non-retryable attempts. Do not describe the built-in workers as presently auto-replaying side effects based on this finding alone.
+- Before enabling retryable execution in either worker, or adding another consumer of these APIs, make claim generation mandatory for every worker mutation and add the paused-attempt/same-worker-ID regression scenario. Keep the conservative one-attempt policy until then.
+- This review did not run the test suite locally. CI remains the authoritative verification path.
