@@ -219,6 +219,15 @@ class AgentExecutionLoop:
             except Exception as exc:
                 self._event("agent.model_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("model adapter request failed.") from exc
+            # Cancellation may arrive while a non-streaming provider call is
+            # blocked, or after the final stream event but before response
+            # acceptance. Re-check at the provider-return boundary.
+            stop_reason = self._stop_reason(started, cancel_check)
+            if stop_reason:
+                self._event("agent.stopped", reason=stop_reason,
+                            model_turns=turns, tool_calls=calls_total)
+                return AgentExecutionResult(stop_reason, "", turns, calls_total,
+                                            max(0.0, self.clock() - started))
             turns += 1
             if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
                 raise AgentExecutionError("model response must contain only text, tool_calls, and optional finish_reason.")
