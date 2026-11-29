@@ -40,6 +40,23 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(updated.scopes, ("write",))
         self.assertEqual(len(self.registry.list_for_owner(owner_id="o")), 1)
 
+    def test_generation_increments_and_fences_stale_removal(self):
+        first = self.registry.register(
+            owner_id="o", provider_id="p", account_id="a", scopes=("read",)
+        )
+        second = self.registry.register(
+            owner_id="o", provider_id="p", account_id="a", scopes=("write",)
+        )
+        self.assertEqual(second.generation, first.generation + 1)
+        self.assertFalse(self.registry.remove(
+            owner_id="o", provider_id="p", account_id="a",
+            expected_generation=first.generation,
+        ))
+        self.assertEqual(
+            self.registry.get(owner_id="o", provider_id="p", account_id="a"),
+            second,
+        )
+
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
         registry = SQLiteOAuthConnectionRegistry(nested, clock=lambda: 1234)
