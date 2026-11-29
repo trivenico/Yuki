@@ -51,3 +51,8 @@ Pair a worker by creating a challenge from the authenticated owner session, then
 ## Remaining production work
 
 This phase exposes the authenticated job transport; it does not by itself provide a hardened public deployment or complete remote-worker operations. Before internet-facing production, add deployment-specific request rate limits, trusted-host/origin controls, structured security telemetry, backup/restore verification, and operational monitoring. The worker process still needs supervised lifecycle management, bounded concurrency, health reporting, and end-to-end tests against a real local/remote model runtime. HTTPS is mandatory for non-loopback access.
+
+
+## Worker lease retry bound
+
+A job may be claimed at most five times. Expired leases are returned to the queue while attempts remain; once the fifth lease expires, the next claim transaction marks the job failed with `worker_lease_attempts_exhausted` instead of requeueing it indefinitely. Operators can inspect the terminal job status and create a new job after resolving the worker issue.
