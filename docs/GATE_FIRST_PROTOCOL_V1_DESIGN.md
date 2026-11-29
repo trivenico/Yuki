@@ -159,3 +159,11 @@ membership-change windows but does not close a malicious process race. The gate
 must remain blocked until the supervisor has completed binding, and the
 independent exec observer must correlate the later exec event to this exact
 identity tuple. Mocked unit tests are not Linux runtime acceptance tests.
+
+## Docker runtime PID correlation slice
+
+The Docker lifecycle client now has a narrow inspect operation that accepts the exact CreatedGateContainer record and checks the daemon response against its full container ID, generated name, running state, positive host PID, immutable image reference, and expected task/worker labels. The response is bounded, strictly decoded, and duplicate JSON object keys are rejected. Its result is a validated GateContainerRuntimeIdentity value object.
+
+observe_gate_container_process_identity consumes that value object directly, so callers cannot substitute a separate numeric PID or container ID between Docker inspect and the host procfs/cgroup observer. The observer still requires a trusted cgroup mount-root descriptor and expected relative cgroup path.
+
+This closes only the daemon-record-to-PID input substitution gap. Docker inspect is still a daemon assertion, not kernel proof. The cgroup path/root descriptor must be provisioned by a trusted host supervisor, and independent kernel observation plus later exec-event correlation remain mandatory. No gate authorization is released by this slice.
