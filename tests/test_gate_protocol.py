@@ -77,7 +77,7 @@ def test_frame_round_trip_and_exact_length_validation():
     assert decode_frame(frame) == value
     with pytest.raises(GateProtocolError, match="truncated"):
         decode_frame(frame[:-1])
-    with pytest.raises(GateProtocolError, match="length"):
+    with pytest.raises(GateProtocolError, match="trailing bytes"):
         decode_frame(frame + b"extra")
     with pytest.raises(GateProtocolError, match="length"):
         decode_frame(struct.pack("!I", MAX_FRAME_BYTES + 1) + b"x")
