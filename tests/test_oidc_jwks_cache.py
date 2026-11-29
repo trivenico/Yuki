@@ -42,6 +42,28 @@ class OIDCJWKSCacheTests(unittest.TestCase):
         self.assertEqual(refreshed["keys"][0]["kid"], "rotated")
         self.assertEqual(len(self.calls), 2)
 
+    def test_failed_forced_refreshes_are_throttled(self):
+        uri = "https://issuer.example/jwks"
+        self.cache.get(uri)
+        self.cache._fetcher = lambda _uri: (_ for _ in ()).throw(OSError("offline"))
+        with self.assertRaisesRegex(OIDCJWKSCacheError, "jwks_unavailable"):
+            self.cache.get(uri, force_refresh=True)
+        self.assertEqual(self.cache.get(uri, force_refresh=True)["keys"][0]["kid"], "old")
+        self.assertEqual(len(self.calls), 1)
+        self.now += 5
+        with self.assertRaisesRegex(OIDCJWKSCacheError, "jwks_unavailable"):
+            self.cache.get(uri, force_refresh=True)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_malformed_forced_refreshes_are_throttled(self):
+        uri = "https://issuer.example/jwks"
+        self.cache.get(uri)
+        self.document = {"keys": []}
+        with self.assertRaisesRegex(OIDCJWKSCacheError, "jwks_invalid"):
+            self.cache.get(uri, force_refresh=True)
+        self.assertEqual(self.cache.get(uri, force_refresh=True)["keys"][0]["kid"], "old")
+        self.assertEqual(len(self.calls), 2)
+
     def test_uri_entries_are_bounded_with_lru_eviction(self):
         self.cache.get("https://issuer.example/one")
         self.cache.get("https://issuer.example/two")
