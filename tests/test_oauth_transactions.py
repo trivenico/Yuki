@@ -87,6 +87,21 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._store(database_path=link)
 
+
+    def test_lifecycle_generation_round_trips_with_transaction(self):
+        self._create(lifecycle_generation=7)
+        result = self.store.consume(
+            state="state-random-123", owner_id="owner-123", session_id="session-456"
+        )
+        self.assertEqual(result.lifecycle_generation, 7)
+
+    def test_invalid_lifecycle_generation_is_rejected(self):
+        for generation in (0, -1, True):
+            with self.subTest(generation=generation), self.assertRaisesRegex(
+                OAuthTransactionError, "invalid_lifecycle_generation"
+            ):
+                self._create(state="generation-" + str(generation), lifecycle_generation=generation)
+
     def test_round_trip_and_persistence_across_restart(self):
         expires = self._create()
         restarted = self._store()
