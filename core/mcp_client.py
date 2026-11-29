@@ -169,17 +169,22 @@ class MCPHTTPClient:
                     self.endpoint, payload=payload, headers=headers
                 )
             else:
+                lease_context = dispatch_lease_factory()
                 try:
-                    with dispatch_lease_factory():
-                        status, response_headers, body = self._http.post_json(
-                            self.endpoint, payload=payload, headers=headers
-                        )
-                except MCPPreDispatchError:
-                    raise
+                    lease_context.__enter__()
                 except Exception:
                     raise MCPPreDispatchError(
                         "MCP dispatch lease could not be acquired; request was not sent."
                     ) from None
+                try:
+                    status, response_headers, body = self._http.post_json(
+                        self.endpoint, payload=payload, headers=headers
+                    )
+                except BaseException as error:
+                    lease_context.__exit__(type(error), error, error.__traceback__)
+                    raise
+                else:
+                    lease_context.__exit__(None, None, None)
         except MCPPreDispatchError:
             raise
         except MCPPinnedTransportError:
