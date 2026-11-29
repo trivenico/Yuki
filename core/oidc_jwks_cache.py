@@ -60,23 +60,23 @@ class OIDCJWKSCache:
         with self._lock:
             entry = self._entries.get(jwks_uri)
             fresh = entry is not None and now < entry[0]
-            if force_refresh:
-                last_fetch = self._last_fetch.get(jwks_uri, float("-inf"))
-                if now - last_fetch < self._refresh_interval:
-                    if fresh:
-                        return deepcopy(entry[1])
-                    # A throttled refresh must never resurrect expired keys.
-                    raise OIDCJWKSCacheError("oidc_jwks_unavailable")
-                fresh = False
-            if fresh:
+            if fresh and not force_refresh:
                 self._entries.move_to_end(jwks_uri)
                 return deepcopy(entry[1])
 
+            # Throttle every network attempt, including failed cold/expired
+            # cache fills, not only successful unknown-kid rotation probes.
+            last_fetch = self._last_fetch.get(jwks_uri, float("-inf"))
+            if now - last_fetch < self._refresh_interval:
+                if fresh:
+                    return deepcopy(entry[1])
+                # Never resurrect expired keys merely to satisfy backoff.
+                raise OIDCJWKSCacheError("oidc_jwks_unavailable")
+
             # Fetch while holding the lock: one refresh per URI at a time.
-            # Record forced attempts before I/O so failures and malformed
-            # responses are throttled just like successful rotation probes.
-            if force_refresh:
-                self._last_fetch[jwks_uri] = now
+            # Record attempts before I/O so failures and malformed documents
+            # cannot be used to amplify upstream requests.
+            self._last_fetch[jwks_uri] = now
             try:
                 document = self._fetcher(jwks_uri)
             except Exception:
