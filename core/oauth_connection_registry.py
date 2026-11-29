@@ -49,12 +49,22 @@ class SQLiteOAuthConnectionRegistry:
                     PRIMARY KEY(owner_id, provider_id, account_id)
                 )
             """)
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(oauth_connections)")}
-            if "generation" not in columns:
-                db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
-            if "credential_generation" not in columns:
-                db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_generation TEXT")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
+            # Serialize schema inspection and ALTER TABLE across workers. Without
+            # this write lock, two first-start processes can both observe a missing
+            # column and race to add it.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(oauth_connections)")}
+                if "generation" not in columns:
+                    db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
+                if "credential_generation" not in columns:
+                    db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_generation TEXT")
+                db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
