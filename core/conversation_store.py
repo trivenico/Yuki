@@ -555,6 +555,104 @@ class ConversationStore:
                 db.rollback()
                 raise
 
+    def append_assistant_and_finish_generation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        content: str, expected_version: int, lease_token: str | None = None,
+        status: str = "completed",
+    ) -> dict[str, Any]:
+        """Atomically persist an assistant response and its terminal run status."""
+        owner = self._owner(owner_id)
+        if status not in {"completed", "failed", "cancelled"}:
+            raise ValueError("status must be completed, failed, or cancelled.")
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
+            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_ASSISTANT_CHARS:
+            raise ValueError(f"content must be non-empty text of at most {MAX_ASSISTANT_CHARS} characters.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if lease_token is not None and (not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200):
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
+        now = self._now()
+        key = "assistant:" + request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                conversation = db.execute(
+                    "SELECT * FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if conversation is None:
+                    raise ConversationNotFound("conversation not found.")
+                run = db.execute(
+                    """SELECT status FROM conversation_generation_runs
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id.strip()),
+                ).fetchone()
+                if run is None or run["status"] != "running":
+                    raise ConversationConflict("generation is no longer running; response cannot be committed.")
+                previous = db.execute(
+                    """SELECT * FROM conversation_messages
+                       WHERE conversation_id=? AND idempotency_key=?""",
+                    (conversation_id, key),
+                ).fetchone()
+                if previous is not None:
+                    if previous["role"] != "assistant" or previous["content"] != content:
+                        raise ConversationConflict("assistant idempotency key conflicts with existing content.")
+                    message = self._message(previous)
+                    created = False
+                else:
+                    if conversation["archived"]:
+                        raise ConversationConflict("conversation is archived.")
+                    if lease_token is not None:
+                        lease = db.execute(
+                            """SELECT 1 FROM conversation_generation_leases
+                               WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                            (conversation_id, owner, lease_token.strip(), time.time()),
+                        ).fetchone()
+                        if lease is None:
+                            raise ConversationConflict("generation lease is no longer owned; response was not persisted.")
+                    if conversation["version"] != expected_version:
+                        raise ConversationConflict("conversation version changed; reload before retrying.")
+                    if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
+                        raise ConversationConflict("conversation message limit reached.")
+                    sequence = conversation["version"] + 1
+                    claimed = db.execute(
+                        """UPDATE conversations SET updated_at=?, version=?
+                           WHERE conversation_id=? AND owner_id=? AND version=?""",
+                        (now, sequence, conversation_id, owner, conversation["version"]),
+                    )
+                    if claimed.rowcount != 1:
+                        raise ConversationConflict("conversation version changed; retry response commit.")
+                    message_id = str(uuid.uuid4())
+                    db.execute(
+                        """INSERT INTO conversation_messages
+                           (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
+                           VALUES (?, ?, ?, 'assistant', ?, ?, ?)""",
+                        (message_id, conversation_id, sequence, content, key, now),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM conversation_messages WHERE message_id=?", (message_id,)
+                    ).fetchone()
+                    message = self._message(row)
+                    created = True
+                finished = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status=?, updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (status, now, now, owner, conversation_id, request_id.strip()),
+                )
+                if finished.rowcount != 1:
+                    raise ConversationConflict("generation status changed before response commit.")
+                latest = db.execute(
+                    "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                db.commit()
+                return {"message": message, "version": latest["version"], "created": created, "status": status}
+            except Exception:
+                db.rollback()
+                raise
+
     def finish_generation(
         self, *, owner_id: str, conversation_id: str, request_id: str,
         status: str,
