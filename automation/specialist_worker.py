@@ -281,43 +281,37 @@ class SpecialistTaskWorker:
         return tuple(results)
 
     def run_once(self, *, stop_event: Event | None = None, claim_guard=None) -> TaskRecord | None:
-        """Claim and execute one task unless a supervisor has begun draining.
-
-        `claim_guard` serializes the final stop check and database claim with the
-        supervisor's drain transition. It is an in-process lifecycle guard, not
-        a distributed worker fence or authorization boundary.
-        """
+        """Claim and execute one task using a one-time lease credential."""
         with claim_guard if claim_guard is not None else nullcontext():
             if stop_event is not None and stop_event.is_set():
                 return None
-            claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
-        if claimed is None:
+            claim = self.runtime.claim_next(
+                actor_id=self.service_actor_id, worker_id=self.worker_id,
+            )
+        if claim is None:
             return None
+        claimed = claim.task
 
-        agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        agent_id = self._agent_id(claimed.name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
         if handler is None:
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 error_code="unknown_specialist",
             )
 
         try:
-            if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
+            if len(claimed.steps) != 1 or claimed.steps[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
-            argument = claimed.definition[0].get("argument", "")
-            # Re-check the persisted approval/session and worker lease after
-            # claim, immediately before any provider receives task content.
+            argument = claimed.steps[0].get("argument", "")
             if not self.runtime.store.is_execution_authorized(
-                claimed.run_id, worker_id=self.worker_id,
+                claimed.task_id, worker_id=self.worker_id,
             ):
                 raise PermissionError("specialist task authorization is no longer valid.")
             output = handler(argument)
-            # A running handler may not be interruptible (for example, an in-flight
-            # provider request). If an operator cancels while it runs, do not try to
-            # complete the now-terminal task or turn cancellation into a pool error.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
@@ -329,19 +323,19 @@ class SpecialistTaskWorker:
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 result=envelope,
             )
         except Exception:
-            # Redact provider/handler details; never persist secrets or prompt contents
-            # from exception messages into task error state.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=current.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 error_code="specialist_handler_failed",
             )
 
