@@ -250,13 +250,12 @@ class DockerGateContainerClient:
             if container_id in self._removed_ids:
                 return True
             result = self._run([self.docker_binary, "rm", "-f", container_id])
-            if result.returncode == 0:
-                self._removed_ids.add(container_id)
-                return True
-
-            # A failed rm is ambiguous. Query all containers by the immutable
-            # full ID; a successful empty result is the only accepted absence
-            # proof. A daemon error or any matching output remains a hard fail.
+            # Even a successful rm exit is not the absence proof: verify via
+            # a separate successful daemon listing keyed by the full ID.
+            # Query all containers by the immutable full ID; a successful
+            # empty result is the only accepted absence proof. A daemon error
+            # or any matching output remains a hard fail. The rm exit status
+            # is intentionally not treated as proof of absence.
             inspect = self._run([
                 self.docker_binary, "ps", "-a", "--no-trunc",
                 "--filter", "id=" + container_id, "--format", "{{.ID}}",
