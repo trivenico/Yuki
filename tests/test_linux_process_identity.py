@@ -50,7 +50,7 @@ class PinnedLinuxProcessTests(unittest.TestCase):
                 # The real procfs snapshot is checked above. Pin the snapshot
                 # for the pure allowlist comparison so unrelated descriptor
                 # churn cannot make this assertion flaky.
-                with patch.object(process, "open_file_descriptors", return_value=observed):
+                with patch.object(PinnedLinuxProcess, "open_file_descriptors", return_value=observed):
                     self.assertTrue(process.verify_descriptor_allowlist(observed))
                     incorrect = tuple(fd for fd in observed if fd != write_fd)
                     self.assertFalse(process.verify_descriptor_allowlist(incorrect))
