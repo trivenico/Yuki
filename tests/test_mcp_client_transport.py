@@ -20,7 +20,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
     def test_uses_injected_transport_and_propagates_session_id(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json", "mcp-session-id":"session-1"},
-             b'{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"test"}}}'),
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"test"}}}'),
             (202, {"mcp-session-id":"session-1"}, b""),
         ])
         client = MCPHTTPClient(
@@ -204,6 +204,49 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         with self.assertRaises(MCPError):
             MCPHTTPClient("https://attacker.example/rpc", allowed_hosts={"mcp.example.com"})
 
+
+
+    def test_rejects_unsupported_server_protocol_version_before_initialized_notification(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{}}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "unsupported protocol version"):
+            client.initialize()
+        self.assertFalse(client._initialized)
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_rejects_missing_server_protocol_version(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"capabilities":{},"serverInfo":{}}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "initialize response"):
+            client.initialize()
+        self.assertFalse(client._initialized)
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_rejects_non_string_server_protocol_version(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":20250326,"capabilities":{},"serverInfo":{}}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "initialize response"):
+            client.initialize()
+        self.assertFalse(client._initialized)
+        self.assertEqual(len(transport.calls), 1)
 
 if __name__ == "__main__":
     unittest.main()
