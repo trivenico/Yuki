@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import re
 
 
-_CONTAINER_ID = re.compile(r"[0-9a-f]{64}\\Z")
+_CONTAINER_ID = re.compile(r"[0-9a-f]{64}\Z")
 
 
 @dataclass(frozen=True, slots=True)
