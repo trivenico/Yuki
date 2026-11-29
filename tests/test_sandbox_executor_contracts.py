@@ -1,5 +1,3 @@
-import math
-
 import pytest
 
 from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResult
