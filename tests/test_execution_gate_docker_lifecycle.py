@@ -271,3 +271,21 @@ def test_default_subprocess_path_kills_command_that_exceeds_output_ceiling(tmp_p
     )
     with pytest.raises(ExecutionGateDockerLifecycleError, match="output exceeds size limit"):
         docker._run([str(binary)])
+
+
+def test_default_subprocess_path_kills_descendant_holding_pipe_after_parent_exit(tmp_path):
+    import sys
+    binary = tmp_path / "docker-test"
+    binary.write_text(
+        "#!" + sys.executable + "\\n"
+        "import subprocess,sys\\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    docker = DockerGateContainerClient(
+        docker_binary=str(binary), docker_host="unix:///run/docker.sock",
+        operation_timeout_seconds=0.2,
+    )
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="timed out"):
+        docker._run([str(binary)])
