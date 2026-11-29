@@ -64,6 +64,17 @@ class OIDCJWKSCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.get(uri, force_refresh=True)["keys"][0]["kid"], "old")
         self.assertEqual(len(self.calls), 2)
 
+    def test_throttled_refresh_never_returns_expired_keys(self):
+        uri = "https://issuer.example/jwks"
+        self.cache.get(uri)
+        self.now += 31
+        self.cache._fetcher = lambda _uri: (_ for _ in ()).throw(OSError("offline"))
+        with self.assertRaisesRegex(OIDCJWKSCacheError, "jwks_unavailable"):
+            self.cache.get(uri, force_refresh=True)
+        with self.assertRaisesRegex(OIDCJWKSCacheError, "jwks_unavailable"):
+            self.cache.get(uri, force_refresh=True)
+        self.assertEqual(len(self.calls), 1)
+
     def test_uri_entries_are_bounded_with_lru_eviction(self):
         self.cache.get("https://issuer.example/one")
         self.cache.get("https://issuer.example/two")
