@@ -86,6 +86,7 @@ class WorkflowRun:
     attempts: int
     lease_owner: str | None
     lease_expires_at: str | None
+    lease_generation: int
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
@@ -121,6 +122,7 @@ class WorkflowRunStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     lease_owner TEXT,
                     lease_expires_at TEXT,
+                    lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
@@ -129,6 +131,8 @@ class WorkflowRunStore:
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
+            if "lease_generation" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0")
             for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "approved_expires_at"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
@@ -223,6 +227,7 @@ class WorkflowRunStore:
             attempts=row["attempts"],
             lease_owner=row["lease_owner"],
             lease_expires_at=row["lease_expires_at"],
+            lease_generation=row["lease_generation"],
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
@@ -390,7 +395,7 @@ class WorkflowRunStore:
             updated = db.execute("""
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
-                    lease_expires_at=?
+                    lease_expires_at=?, lease_generation=lease_generation+1
                 WHERE run_id=? AND version=? AND state='queued'
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
