@@ -337,6 +337,27 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(sent[0]["status"], 400)
         self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
 
+    def test_authenticated_request_fails_fast_when_sync_executor_admission_is_full(self):
+        acquired = 0
+        try:
+            while self.app._sync_work_slot.acquire(blocking=False):
+                acquired += 1
+            self.assertEqual(acquired, 8)
+            status, data, _ = self.request(
+                "GET", "/v1/auth/me", token=self.issued.token
+            )
+            self.assertEqual(status, 503)
+            self.assertEqual(data, {"error": "server_busy"})
+        finally:
+            for _ in range(acquired):
+                self.app._sync_work_slot.release()
+
+    def test_sync_executor_admission_slot_is_released_after_operation(self):
+        result = asyncio.run(self.app._run_sync(lambda value: value, "ok"))
+        self.assertEqual(result, "ok")
+        self.assertTrue(self.app._sync_work_slot.acquire(blocking=False))
+        self.app._sync_work_slot.release()
+
     def test_generation_admission_rejects_work_before_executor_submission(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
