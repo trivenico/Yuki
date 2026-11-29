@@ -66,6 +66,21 @@ class OAuthDisconnectService:
                 "remote_revoked": False,
             }
         expected_version = credential.version
+        try:
+            claimed = self._vault.begin_disconnect(
+                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                expected_version=expected_version,
+                credential_generation=expected_credential_generation,
+            )
+        except Exception:
+            raise OAuthDisconnectError("disconnect_coordination_failed") from None
+        if not claimed:
+            return {
+                "provider_id": self._provider_id, "account_id": account_id,
+                "disconnected": False, "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
@@ -86,7 +101,7 @@ class OAuthDisconnectService:
                 remote_revoked = False
 
         try:
-            disconnected = self._vault.disconnect(
+            disconnected = self._vault.finish_disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
                 expected_version=expected_version,
                 credential_generation=expected_credential_generation,
