@@ -182,6 +182,18 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthTransactionError, "transaction_already_consumed"):
             self.store.consume(**args)
 
+    def test_new_authorization_opportunistically_purges_old_expired_rows(self):
+        self._create(state="old-state-123456789")
+        self.now[0] += 86400 + 61
+        self._create(state="new-state-123456789")
+        with closing(sqlite3.connect(self.path)) as db:
+            states = db.execute("SELECT COUNT(*) FROM oauth_transactions").fetchone()[0]
+        self.assertEqual(states, 1)
+        with self.assertRaisesRegex(OAuthTransactionError, "transaction_not_found"):
+            self.store.consume(
+                state="old-state-123456789", owner_id="owner-123", session_id="session-456"
+            )
+
     def test_duplicate_state_and_ttl_bounds_are_rejected(self):
         self._create()
         with self.assertRaisesRegex(OAuthTransactionError, "duplicate_transaction_state"):
