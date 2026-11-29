@@ -696,5 +696,33 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(MCPError, "invalid HTTP response"):
             client._rpc("tools/list", {})
 
+    def test_tools_list_does_not_use_credentials_from_previous_session_generation(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"new-session"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{}}}'),
+            (202, {"mcp-session-id":"new-session"}, b""),
+        ])
+        client = None
+        refreshing = [False]
+        def token_provider():
+            if not refreshing[0]:
+                refreshing[0] = True
+                client.initialize()
+                return "old-session-token"
+            return "new-session-token"
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            access_token_provider=token_provider, http_transport=transport,
+        )
+        client._initialized = True
+        client.session_id = "old-session"
+        with self.assertRaisesRegex(MCPError, "session changed while acquiring credentials"):
+            client.list_tools()
+        self.assertEqual(
+            [call[1]["method"] for call in transport.calls],
+            ["initialize", "notifications/initialized"],
+        )
+        self.assertEqual(client.session_id, "new-session")
+
 if __name__ == "__main__":
     unittest.main()
