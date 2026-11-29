@@ -247,3 +247,10 @@ Additional bypass closure:
 - The session-revocation regression test now intercepts the credential-bearing claim path, preserving coverage of revocation between claim and provider dispatch.
 - The legacy `WorkflowRunStore.claim_next` API remains for compatibility and other callers. It is not a gate-authorized claim and must be removed or isolated after all production callers have migrated.
 - Remaining audit scope includes any other worker integrations and direct store mutation APIs; this migration alone does not establish exclusive credential enforcement across all Yuki task engines.
+
+
+## Terminal event append bypass closure (2026-11-29)
+
+- `WorkflowRunStore.append_task_event` now rejects `task.completed`, `task.failed`, `task.cancelled`, and `task.interrupted` unconditionally.
+- Terminal events must be committed by `transition_with_event`, which validates the resulting state and lease credential in the same transaction.
+- Added a regression test showing a credential-backed running task cannot receive a standalone terminal event or have its version advanced through that path.
