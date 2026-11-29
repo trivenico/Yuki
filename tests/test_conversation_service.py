@@ -267,6 +267,36 @@ class ConversationServiceTests(unittest.TestCase):
                          ["user", "assistant", "user", "assistant"])
         self.assertIn("interrupted", history[1]["content"])
 
+    def test_recovery_finds_original_user_message_beyond_recent_history_window(self):
+        original = self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="user", content="Original request", idempotency_key="old-request",
+            expected_version=0, generation_request_id="old-request",
+        )
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Original saved answer",
+            idempotency_key="assistant:old-request", expected_version=1,
+        )
+        for index in range(205):
+            self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="user", content=f"later message {index}",
+                idempotency_key=f"later-{index}", expected_version=index + 2,
+            )
+
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Original request", request_id="old-request",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], "Original saved answer")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+        self.assertEqual(self.observed, [])
+
     def test_interrupted_generation_is_reconciled_without_replaying_model(self):
         self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
