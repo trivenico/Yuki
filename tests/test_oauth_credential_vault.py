@@ -124,6 +124,13 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         )
         self.assertEqual(first.version, second.version)
         self.assertNotEqual(first.credential_generation, second.credential_generation)
+        self.assertFalse(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=first.version, credential_generation=first.credential_generation,
+        ))
+        self.assertEqual(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ).credential_generation, second.credential_generation)
 
     def test_refresh_token_is_retained_when_rotation_response_omits_it(self):
         self.store()
