@@ -47,7 +47,7 @@ class ConversationAPITests(unittest.TestCase):
             async def receive():
                 nonlocal sent
                 if sent:
-                    return {"type": "http.disconnect"}
+                    await asyncio.Future()
                 sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
             async def send(message):
@@ -642,6 +642,61 @@ class ConversationAPITests(unittest.TestCase):
         stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
         self.assertIn("stream_consumer_too_slow", stream)
 
+
+    def test_non_streaming_disconnect_signals_generation_cancellation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+        disconnected = asyncio.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Cancel after disconnect", "request_id": "disconnect-nonstream",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await disconnected.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                request = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+                disconnected.set()
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        self.assertEqual(sent, [])
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
