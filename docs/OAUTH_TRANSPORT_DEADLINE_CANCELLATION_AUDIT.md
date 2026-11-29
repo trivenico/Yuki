@@ -34,3 +34,19 @@ Introduce a shared request context with an absolute monotonic deadline and cance
 
 - Added deterministic tests for the response-body deadline and remaining-time propagation.
 - GitHub Actions checks were queued when this report was written; no local test run is claimed.
+
+
+## Resolver implementation decision
+
+The MCP and OAuth transports have the same fundamental resolver constraint: both default to synchronous `socket.getaddrinfo` and both need to validate every returned address before pinning one public IP. The repository currently has no asynchronous/cancellable DNS dependency or resolver service, and its base dependency set is intentionally small. A `ThreadPoolExecutor` plus `Future.result(timeout=...)` is not a cancellation implementation: the worker can remain blocked in the OS resolver after the caller times out, and repeated requests can exhaust the worker pool. A daemon thread has the same unbounded-resource problem.
+
+No dependency or subprocess-based resolver was introduced in this pass. A subprocess can be terminated, but adds process lifecycle, IPC, platform-specific behavior, and resolver-result validation requirements; it should be designed and tested as a dedicated component rather than hidden inside either HTTP transport. The safe next decision is to select a resolver with documented cancellation/deadline semantics or deploy a separately supervised resolver service, then share that resolver contract across MCP and OAuth.
+
+## Cross-transport comparison
+
+Both transports currently enforce bounded response sizes and response-body deadlines, and both pin validated public DNS answers while preserving the hostname for TLS verification. Their request deadlines are still phase-local: DNS, TCP/TLS setup, request writes, and response-header acquisition do not share one absolute budget. This report deliberately does not describe the body deadline as end-to-end cancellation. The next implementation should introduce one shared request-deadline abstraction only alongside phase-aware connection hooks and a cancellable resolver contract; extracting a helper around body reads alone would not close the material gap.
+
+## Latest regression coverage
+
+- Added explicit deadline-expiry tests for `request_form` and `request_form_status`, complementing the existing JSON-path tests.
+- These tests are committed; they have not been run locally in this session.
