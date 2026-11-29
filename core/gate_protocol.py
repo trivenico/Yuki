@@ -114,6 +114,8 @@ def decode_canonical_json(data: bytes) -> Any:
         raise
     except (UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise GateProtocolError("invalid JSON payload") from exc
+    if type(value) is not dict:
+        raise GateProtocolError("protocol JSON root must be an object")
     if canonical_json_bytes(value) != data:
         raise GateProtocolError("JSON payload is not in canonical encoding")
     return value
@@ -130,8 +132,12 @@ def decode_frame(frame: bytes) -> dict[str, Any]:
     if type(frame) is not bytes or len(frame) < 5:
         raise GateProtocolError("truncated protocol frame")
     size = struct.unpack("!I", frame[:4])[0]
-    if size == 0 or size > MAX_FRAME_BYTES or len(frame) != size + 4:
+    if size == 0 or size > MAX_FRAME_BYTES:
         raise GateProtocolError("invalid protocol frame length")
+    if len(frame) < size + 4:
+        raise GateProtocolError("truncated protocol frame payload")
+    if len(frame) > size + 4:
+        raise GateProtocolError("protocol frame contains trailing bytes")
     value = decode_canonical_json(frame[4:])
     if type(value) is not dict:
         raise GateProtocolError("protocol frame root must be an object")
