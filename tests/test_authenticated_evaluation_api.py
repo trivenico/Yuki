@@ -131,6 +131,19 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
         self.assertEqual(sent[0]["status"], 400)
 
 
+    def test_duplicate_or_non_ascii_idempotency_headers_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "must_be_unique"):
+            AuthenticatedEvaluationAPI._idempotency_key({
+                "headers": [
+                    (b"idempotency-key", b"first"),
+                    (b"Idempotency-Key", b"second"),
+                ],
+            })
+        with self.assertRaisesRegex(ValueError, "must_be_ascii"):
+            AuthenticatedEvaluationAPI._idempotency_key({
+                "headers": [(b"idempotency-key", b"\xff")],
+            })
+
     def test_active_idempotency_claim_returns_conflict(self):
         payload = {
             "benchmark_id": "api-smoke", "benchmark_version": 1,
