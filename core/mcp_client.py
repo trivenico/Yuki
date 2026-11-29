@@ -5,6 +5,7 @@ import json
 import math
 import re
 import threading
+import time
 import uuid
 from urllib.parse import urlsplit
 
@@ -76,19 +77,31 @@ class MCPHTTPClient:
         if self._access_token_provider is None:
             return None
         try:
-            token = self._access_token_provider()
+            credential = self._access_token_provider()
         except Exception:
             raise MCPPreDispatchError("MCP authorization credentials are unavailable.") from None
+        expires_at = None
+        if isinstance(credential, tuple) and len(credential) == 2:
+            token, expires_at = credential
+            if type(expires_at) not in (int, float) or not math.isfinite(expires_at):
+                raise MCPPreDispatchError("MCP authorization credentials are invalid.")
+        else:
+            token = credential
         if not isinstance(token, str) or not token or len(token) > 8192 or not self._BEARER_TOKEN.fullmatch(token):
             raise MCPPreDispatchError("MCP authorization credentials are invalid.")
-        return "Bearer " + token
+        if expires_at is not None and expires_at <= time.monotonic():
+            raise MCPPreDispatchError("MCP authorization credentials have expired.")
+        return "Bearer " + token, expires_at
 
     def _rpc(self, method, params=None, *, notification=False):
-        authorization = self._authorization_header()
+        authorization, authorization_expires_at = self._authorization_header()
         with self._state_lock:
-            return self._rpc_locked(method, params, notification=notification, authorization_header=authorization)
+            return self._rpc_locked(method, params, notification=notification,
+                                    authorization_header=authorization,
+                                    authorization_expires_at=authorization_expires_at)
 
-    def _rpc_locked(self, method, params=None, *, notification=False, authorization_header=None):
+    def _rpc_locked(self, method, params=None, *, notification=False, authorization_header=None,
+                    authorization_expires_at=None):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
@@ -102,6 +115,8 @@ class MCPHTTPClient:
             headers["Mcp-Session-Id"] = self.session_id
         if self._initialized:
             headers["MCP-Protocol-Version"] = self.PROTOCOL_VERSION
+        if authorization_expires_at is not None and time.monotonic() >= authorization_expires_at:
+            raise MCPPreDispatchError("MCP authorization credentials expired before dispatch.")
         try:
             status, response_headers, body = self._http.post_json(self.endpoint, payload=payload, headers=headers)
         except MCPPinnedTransportError:
@@ -225,10 +240,13 @@ class MCPHTTPClient:
     def list_tools(self):
         with self._state_lock:
             self._require_initialized()
-        authorization = self._authorization_header()
+        authorization, authorization_expires_at = self._authorization_header()
         with self._state_lock:
             self._require_initialized()
-            result = self._rpc_locked("tools/list", {}, authorization_header=authorization)
+            result = self._rpc_locked(
+                "tools/list", {}, authorization_header=authorization,
+                authorization_expires_at=authorization_expires_at,
+            )
         tools = result.get("tools", []) if isinstance(result, dict) else None
         if not isinstance(tools, list):
             raise MCPError("MCP tools/list response is invalid.")
@@ -303,7 +321,7 @@ class MCPHTTPClient:
 
         try:
             # Resolve credentials before acquiring the protocol-state lock.
-            authorization = self._authorization_header()
+            authorization, authorization_expires_at = self._authorization_header()
             with self._state_lock:
                 try:
                     self._require_initialized()
@@ -320,6 +338,7 @@ class MCPHTTPClient:
                 result = self._rpc_locked(
                     "tools/call", {"name": name, "arguments": dispatch_arguments},
                     authorization_header=authorization,
+                    authorization_expires_at=authorization_expires_at,
                 )
         except MCPPreDispatchError:
             try:
