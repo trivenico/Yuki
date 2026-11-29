@@ -24,7 +24,9 @@ _RULES = (
     (re.compile(r"^/v1/integrations/oauth/"), "oauth", 20, 60),
     (re.compile(r"^/v1/devices/pair$"), "device-pair", 10, 900),
     (re.compile(r"^/v1/devices/pairing-challenges$"), "device-challenge", 5, 900),
+    (re.compile(r"^/v1/devices/[^/]+$"), "device-revoke", 20, 60),
     (re.compile(r"^/v1/inference/jobs$"), "inference-submit", 30, 60),
+    (re.compile(r"^/v1/inference/jobs/[0-9a-f]{32}/cancel$"), "inference-cancel", 30, 60),
     (re.compile(r"^/v1/integrations/mcp(?:/|$)"), "mcp-management", 60, 60),
 )
 
@@ -118,7 +120,9 @@ class SensitiveEndpointRateLimitMiddleware:
         self.limiter = SQLiteSlidingWindowLimiter(database_path, clock=clock)
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or scope.get("method", "GET").upper() != "POST":
+        if scope.get("type") != "http" or scope.get("method", "GET").upper() not in {
+            "POST", "PUT", "PATCH", "DELETE",
+        }:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "/")
