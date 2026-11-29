@@ -17,6 +17,8 @@ The failing import is at module scope in `tests/test_gate_first_sandbox_executor
 ## Repository evidence
 
 The recursive PR tree contains:
+- `core/gate_protocol.py` and `tests/test_gate_protocol.py` (bounded canonical framing, envelope validation, HKDF, and HMAC primitives)
+- `core/gate_process_identity.py` and `evaluation/gate_process_observer.py` (validated identity value object and a composed pidfd/procfs/namespace/pinned-cgroup observer)
 - `core/gate_first_sandbox_executor.py`
 - `core/execution_gate_docker_lifecycle.py`
 - `core/gate_first_post_exec_monitor.py`
@@ -27,8 +29,8 @@ It does not contain:
 - `core/execution_gate_session.py`
 - `core/execution_gate_docker.py`
 - an executable gate artifact or source
-- a versioned gate wire-protocol specification
-- tests for the session's message framing, peer authentication, replay handling, or authorization release state machine
+- an implemented/versioned gate wire-protocol contract; `docs/GATE_FIRST_PROTOCOL_V1_DESIGN.md` is a proposal, not an executable protocol specification
+- a production session implementation with peer authentication, replay handling, and authorization release state machine
 
 Repository code search and commit history for `core/execution_gate_session.py`, `ExecutionGateAuthorizationSession`, `build_gate_container_create_argv`, and `gate_identity_binder` did not find an authoritative implementation in this repository. Related architecture documents require host-observed evidence bound to the exact container/runtime identity and explicitly reject caller-supplied booleans or daemon self-report as attestation.
 
@@ -82,6 +84,8 @@ The existing fake session in the executor unit test is a test double only; it is
 
 - The executor remains gate-first and has no direct execution fallback.
 - The gate session and Docker argv builder remain absent.
+- Protocol framing/crypto primitives and a host-side process identity observer now exist, but neither implements peer authentication, container-runtime PID correlation, one-shot authorization release, or exact exec-event proof.
+- A focused Linux CI job now runs the observer/protocol regression suites independently of the full-suite collection blocker.
 - No gate executable was built or launched.
 - No Docker daemon was contacted and no workload was executed.
 - The audit is source/test/CI evidence only; it does not claim an exploit or a runtime compromise.
