@@ -53,6 +53,33 @@ class ConversationStoreTests(unittest.TestCase):
                 role="user", content="intrude", idempotency_key="x",
             )
 
+    def test_concurrent_same_version_writers_return_store_conflict(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        barrier = Barrier(2)
+        conversation_id = self.conversation["conversation_id"]
+
+        def append(content, key):
+            barrier.wait(timeout=5)
+            try:
+                return self.store.append_message(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    role="user", content=content, idempotency_key=key,
+                    expected_version=0,
+                )["created"]
+            except ConversationConflict:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(
+                lambda item: append(*item),
+                (("first contender", "race-a"), ("second contender", "race-b")),
+            ))
+        self.assertCountEqual(outcomes, [True, False])
+        messages = self.store.list_messages(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertEqual(len(messages), 1)
+
     def test_optimistic_version_rejects_stale_writer(self):
         self.append("user", "First", "first", 0)
         with self.assertRaises(ConversationConflict):
