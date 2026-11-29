@@ -699,6 +699,58 @@ class ConversationAPITests(unittest.TestCase):
         self.assertTrue(self.app._generation_slot.acquire(blocking=False))
         self.app._generation_slot.release()
 
+    def test_non_streaming_receive_failure_still_cleans_generation_state(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Receive failure", "request_id": "receive-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                raise OSError("simulated ASGI receive failure")
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                request = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        self.assertEqual(sent, [])
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
