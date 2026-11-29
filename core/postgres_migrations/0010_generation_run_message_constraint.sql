@@ -1,0 +1,1 @@
+ALTER TABLE public.conversation_generation_runs ADD CONSTRAINT uq_generation_user_message UNIQUE(user_message_id);
