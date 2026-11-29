@@ -439,6 +439,20 @@ int yuki_linux_runner_child_abort(struct yuki_linux_runner_child *child,
     if (ready != 1) {
         if (child->pidfd >= 0) {
             if (pidfd_kill(child->pidfd) != 0 && errno != ESRCH) return -1;
+            /*
+             * The graceful phase may have consumed its entire budget while
+             * the helper was stopped or unresponsive. Once SIGKILL has been
+             * sent through the stable pidfd, grant a fresh bounded reap
+             * window; otherwise a zero-time poll can report failure before
+             * the kernel has scheduled process exit.
+             */
+            if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return -1;
+            deadline.tv_sec += timeout_ms / 1000;
+            deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+            if (deadline.tv_nsec >= 1000000000L) {
+                ++deadline.tv_sec;
+                deadline.tv_nsec -= 1000000000L;
+            }
             remaining = remaining_timeout_ms(&deadline);
             if (remaining < 0) return -1;
             ready = pidfd_wait_readable(child->pidfd, remaining);
