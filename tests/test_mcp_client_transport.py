@@ -70,6 +70,26 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(MCPError, "mismatched"):
             client._rpc("tools/list", {})
 
+    def test_rejects_jsonrpc_response_to_notification(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json"},
+             b'{"jsonrpc":"2.0","id":2,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "notification response"):
+            client._rpc("notifications/initialized", notification=True)
+
+    def test_accepts_empty_202_notification_response(self):
+        transport = FakeTransport([(202, {}, b"")])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        self.assertIsNone(client._rpc("notifications/initialized", notification=True))
+
     def test_rejects_response_with_neither_result_nor_error(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json"}, b'{"jsonrpc":"2.0","id":1}')
