@@ -28,6 +28,10 @@ _BODY_READ_TIMEOUT_SECONDS = 30.0
 class RequestBodyTimeout(TimeoutError):
     """Raised when an HTTP request body is not completed within its deadline."""
 
+
+class SyncWorkCapacityExhausted(RuntimeError):
+    """Raised instead of adding more work to the shared executor queue."""
+
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
 
 
@@ -73,6 +77,8 @@ class YukiConversationAPI:
         # instance. Reject excess API work before submitting it to asyncio's
         # shared executor, rather than queueing unbounded worker/heartbeat tasks.
         self._generation_slot = threading.BoundedSemaphore(1)
+        # Bound ordinary synchronous API offloads before they enter the pool.
+        self._sync_work_slot = threading.BoundedSemaphore(8)
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
     async def __call__(self, scope, receive, send):
@@ -86,7 +92,7 @@ class YukiConversationAPI:
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
-                    issued = await asyncio.to_thread(
+                    issued = await self._run_sync(
                         self.auth.authenticate, payload["username"], payload["password"]
                     )
                 except (AuthenticationError, ValueError):
@@ -106,7 +112,7 @@ class YukiConversationAPI:
                 user, token = await self._principal(scope)
                 if user is None:
                     return await self._respond(send, 401, {"error": "authentication_required"})
-                await asyncio.to_thread(self.auth.revoke_session, token)
+                await self._run_sync(self.auth.revoke_session, token)
                 return await self._respond(send, 200, {"logged_out": True})
 
             user, _ = await self._principal(scope)
@@ -174,7 +180,7 @@ class YukiConversationAPI:
                     return await self._respond(send, 500, {"error": "provider_catalog_unavailable"})
 
             if method == "GET" and path == "/v1/conversations":
-                items = await asyncio.to_thread(
+                items = await self._run_sync(
                     self.conversations.list, owner_id=user.user_id, limit=50
                 )
                 return await self._respond(send, 200, {"conversations": items})
@@ -183,7 +189,7 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) - {"title"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                conversation = await asyncio.to_thread(
+                conversation = await self._run_sync(
                     self.conversations.create,
                     owner_id=user.user_id,
                     title=payload.get("title", "New conversation"),
@@ -201,7 +207,7 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 # Ownership is checked before cancellation; callers cannot cancel
                 # another user's generation by guessing a conversation or request ID.
-                await asyncio.to_thread(
+                await self._run_sync(
                     self.conversations.store.get_conversation,
                     owner_id=user.user_id, conversation_id=conversation_id,
                 )
@@ -240,7 +246,7 @@ class YukiConversationAPI:
                     after_sequence = int(after) if after is not None else None
                 except (TypeError, ValueError):
                     return await self._respond(send, 400, {"error": "invalid_pagination"})
-                messages = await asyncio.to_thread(
+                messages = await self._run_sync(
                     self.conversations.history,
                     owner_id=user.user_id,
                     conversation_id=match.group(1),
@@ -284,6 +290,8 @@ class YukiConversationAPI:
             return await self._respond(send, 409, {"error": "conversation_conflict"})
         except RequestBodyTimeout:
             return await self._respond(send, 408, {"error": "request_body_timeout"})
+        except SyncWorkCapacityExhausted:
+            return await self._respond(send, 503, {"error": "server_busy"})
         except (ValueError, ConversationError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
@@ -396,6 +404,15 @@ class YukiConversationAPI:
             except asyncio.CancelledError:
                 pass
 
+    async def _run_sync(self, function, /, *args, **kwargs):
+        """Run bounded synchronous API work without growing executor backlog."""
+        if not self._sync_work_slot.acquire(blocking=False):
+            raise SyncWorkCapacityExhausted("synchronous API work capacity exhausted")
+        try:
+            return await asyncio.to_thread(function, *args, **kwargs)
+        finally:
+            self._sync_work_slot.release()
+
     async def _principal(self, scope):
         authorization_values = [
             value for key, value in scope.get("headers", [])
@@ -413,7 +430,7 @@ class YukiConversationAPI:
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None
-        user = await asyncio.to_thread(self.auth.resolve_session, token)
+        user = await self._run_sync(self.auth.resolve_session, token)
         return user, token if user is not None else None
 
     @staticmethod
