@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import os
 from core.gate_process_identity import ObservedGateProcessIdentity
-from core.execution_gate_docker_lifecycle import GateContainerRuntimeIdentity
+from core.execution_gate_docker_lifecycle import (
+    CreatedGateContainer,
+    DockerGateContainerClient,
+)
 from evaluation.cgroup_v2_fd import open_pinned_cgroup_directory, pinned_cgroup_contains_pid
 from evaluation.cgroup_v2_membership import verify_process_cgroup_membership_pinned
 from evaluation.linux_namespace_isolation import inspect_linux_process_isolation
@@ -123,23 +126,32 @@ def observe_gate_process_identity(
 
 
 def observe_gate_container_process_identity(
-    runtime_identity: GateContainerRuntimeIdentity,
+    docker_client: DockerGateContainerClient,
+    container: CreatedGateContainer,
     *,
+    expected_labels: dict[str, str],
+    expected_image: str,
     expected_relative_cgroup_path: str,
     trusted_cgroup_mount_root_fd: int,
     expected_uid: int,
     expected_gid: int,
 ) -> ObservedGateProcessIdentity:
-    """Bind kernel observations to the PID resolved from exact Docker inspect.
+    """Inspect the exact created container, then bind its PID to kernel checks.
 
-    runtime_identity must be freshly obtained by
-    DockerGateContainerClient.inspect_running_identity using the exact created
-    container record, expected image digest, and task/worker labels. This
-    wrapper prevents a separate caller-provided PID from being substituted
-    between Docker's runtime record and the procfs observer.
+    The Docker client must be constructed by the trusted host supervisor and
+    bound to its configured local daemon socket. Do not accept a caller-built
+    GateContainerRuntimeIdentity as proof of provenance: it is an ordinary
+    Python value and can be fabricated by any code in this process.
     """
-    if not isinstance(runtime_identity, GateContainerRuntimeIdentity):
-        raise TypeError("trusted Docker runtime identity is required")
+    if not isinstance(docker_client, DockerGateContainerClient):
+        raise TypeError("trusted Docker lifecycle client is required")
+    if not isinstance(container, CreatedGateContainer):
+        raise TypeError("created gate container record is required")
+    runtime_identity = docker_client.inspect_running_identity(
+        container,
+        expected_labels=expected_labels,
+        expected_image=expected_image,
+    )
     return observe_gate_process_identity(
         container_id=runtime_identity.container_id,
         host_pid=runtime_identity.host_pid,
