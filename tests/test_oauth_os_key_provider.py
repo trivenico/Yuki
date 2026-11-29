@@ -2,7 +2,6 @@ import base64
 import hashlib
 import multiprocessing
 import os
-import queue
 import time
 import stat
 import tempfile
@@ -16,6 +15,7 @@ class MemoryCredentialBackend:
         self.values = {}
         self.fail_reads = False
         self.fail_writes = False
+        self.fail_username = None
 
     def get_password(self, service, username):
         if self.fail_reads:
@@ -23,7 +23,7 @@ class MemoryCredentialBackend:
         return self.values.get((service, username))
 
     def set_password(self, service, username, password):
-        if self.fail_writes:
+        if self.fail_writes or username == self.fail_username:
             raise RuntimeError("backend detail")
         self.values[(service, username)] = password
 
@@ -143,6 +143,22 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
             self.assertEqual(process.exitcode, 0)
         self.assertEqual(error_count.value, 0, "child process failed while acquiring lock")
         self.assertEqual(maximum.value, 1, "critical sections overlapped across processes")
+
+    def test_interrupted_rotation_keeps_previous_active_key_usable(self):
+        self.provider.initialize()
+        old_id, old_key = self.provider.current_key()
+        self.backend.fail_username = self.provider._USERNAME_ACTIVE
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "write_failed"):
+            self.provider.rotate()
+        current_id, current_key = self.provider.current_key()
+        self.assertEqual(current_id, old_id)
+        self.assertEqual(current_key, old_key)
+        # Index publication precedes active-pointer publication. The newly
+        # indexed historical key remains readable, while the old key stays active.
+        ids = self.provider.key_ids()
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(ids[0], old_id)
+        self.assertEqual(len(self.provider.get_key(ids[1])), 32)
 
     def test_backend_write_failure_does_not_publish_ready_state(self):
         self.backend.fail_writes = True
