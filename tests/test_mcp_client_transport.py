@@ -34,6 +34,24 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertEqual(transport.calls[1][2]["Mcp-Session-Id"], "session-1")
         self.assertEqual(transport.calls[1][2]["MCP-Protocol-Version"], client.PROTOCOL_VERSION)
 
+    def test_explicit_reinitialization_does_not_send_stale_session_id(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"session-old"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"old"}}}'),
+            (202, {"mcp-session-id":"session-old"}, b""),
+            (200, {"content-type":"application/json", "mcp-session-id":"session-new"},
+             b'{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"new"}}}'),
+            (202, {"mcp-session-id":"session-new"}, b""),
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        client.initialize()
+        client.initialize()
+        self.assertNotIn("Mcp-Session-Id", transport.calls[2][2])
+        self.assertEqual(client.session_id, "session-new")
+
     def test_rejects_control_characters_in_session_identifier(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json", "mcp-session-id":"bad\r\nvalue"},
