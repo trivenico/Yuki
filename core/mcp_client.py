@@ -32,8 +32,8 @@ class MCPHTTPClient:
     _BEARER_TOKEN = re.compile(r"^[A-Za-z0-9._~+/-]+=*$")
 
     def __init__(self, endpoint, *, allowed_hosts=(), allowed_tools=(), approver=None,
-                 access_token_provider=None, timeout=10, http_transport=None,
-                 execution_audit=None):
+                 access_token_provider=None, require_principal_binding=False,
+                 timeout=10, http_transport=None, execution_audit=None):
         self.allowed_hosts = frozenset(str(host).lower().rstrip(".") for host in allowed_hosts)
         self.endpoint = self._validate_endpoint(endpoint, self.allowed_hosts)
         self.allowed_tools = frozenset(allowed_tools)
@@ -41,6 +41,12 @@ class MCPHTTPClient:
         if access_token_provider is not None and not callable(access_token_provider):
             raise TypeError("MCP access token provider must be callable.")
         self._access_token_provider = access_token_provider
+        if type(require_principal_binding) is not bool:
+            raise TypeError("MCP principal-binding requirement must be a boolean.")
+        if require_principal_binding and access_token_provider is None:
+            raise ValueError("MCP principal binding requires an access-token provider.")
+        self._require_principal_binding = require_principal_binding
+        self._session_principal_id = None
         if execution_audit is not None and not callable(execution_audit):
             raise TypeError("MCP execution audit must be callable.")
         self._execution_audit = execution_audit
@@ -81,17 +87,41 @@ class MCPHTTPClient:
         except Exception:
             raise MCPPreDispatchError("MCP authorization credentials are unavailable.") from None
         expires_at = None
-        if isinstance(credential, tuple) and len(credential) == 2:
-            token, expires_at = credential
+        principal_id = None
+        if isinstance(credential, tuple) and len(credential) in (2, 3):
+            if len(credential) == 3:
+                token, expires_at, principal_id = credential
+            else:
+                token, expires_at = credential
             if type(expires_at) not in (int, float) or not math.isfinite(expires_at):
                 raise MCPPreDispatchError("MCP authorization credentials are invalid.")
         else:
             token = credential
-        if not isinstance(token, str) or not token or len(token) > 8192 or not self._BEARER_TOKEN.fullmatch(token):
+        if (not isinstance(token, str) or not token or len(token) > 8192
+                or not self._BEARER_TOKEN.fullmatch(token)):
             raise MCPPreDispatchError("MCP authorization credentials are invalid.")
+        if principal_id is not None and (
+                not isinstance(principal_id, str) or not principal_id
+                or len(principal_id) > 256
+                or any(ord(char) < 0x21 or ord(char) > 0x7e for char in principal_id)):
+            raise MCPPreDispatchError("MCP authorization credentials are invalid.")
+        if self._require_principal_binding and principal_id is None:
+            raise MCPPreDispatchError("MCP credentials require a stable principal identifier.")
         if expires_at is not None and expires_at <= time.monotonic():
             raise MCPPreDispatchError("MCP authorization credentials have expired.")
-        return "Bearer " + token, expires_at
+        return "Bearer " + token, expires_at, principal_id
+
+    def _validate_session_principal(self, principal_id, *, initializing=False):
+        if self._require_principal_binding and principal_id is None:
+            raise MCPPreDispatchError("MCP credentials require a stable principal identifier.")
+        if initializing:
+            if principal_id is not None:
+                self._session_principal_id = principal_id
+            return
+        if self._session_principal_id is not None and principal_id != self._session_principal_id:
+            raise MCPPreDispatchError(
+                "MCP authenticated principal changed during the session; request was not dispatched."
+            )
 
     def _rpc(self, method, params=None, *, notification=False):
         # Bind credentials to the session generation observed before invoking
@@ -99,12 +129,13 @@ class MCPHTTPClient:
         # session established while the provider was running.
         with self._state_lock:
             request_generation = self._session_generation
-        authorization, authorization_expires_at = self._authorization_header()
+        authorization, authorization_expires_at, principal_id = self._authorization_header()
         with self._state_lock:
             if self._session_generation != request_generation:
                 raise MCPPreDispatchError(
                     "MCP session changed while acquiring credentials; request was not dispatched."
                 )
+            self._validate_session_principal(principal_id, initializing=(method == "initialize"))
             return self._rpc_locked(method, params, notification=notification,
                                     authorization_header=authorization,
                                     authorization_expires_at=authorization_expires_at)
@@ -185,6 +216,7 @@ class MCPHTTPClient:
             self._initialized = False
             self._session_generation += 1
             self.session_id = None
+            self._session_principal_id = None
         try:
             result = self._rpc("initialize", {
                 "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
@@ -205,6 +237,7 @@ class MCPHTTPClient:
             with self._state_lock:
                 self._initialized = False
                 self.session_id = None
+                self._session_principal_id = None
             raise
         finally:
             with self._state_changed:
@@ -250,13 +283,14 @@ class MCPHTTPClient:
         with self._state_lock:
             self._require_initialized()
             request_generation = self._session_generation
-        authorization, authorization_expires_at = self._authorization_header()
+        authorization, authorization_expires_at, principal_id = self._authorization_header()
         with self._state_lock:
             self._require_initialized()
             if self._session_generation != request_generation:
                 raise MCPPreDispatchError(
                     "MCP session changed while acquiring credentials; request was not dispatched."
                 )
+            self._validate_session_principal(principal_id)
             result = self._rpc_locked(
                 "tools/list", {}, authorization_header=authorization,
                 authorization_expires_at=authorization_expires_at,
@@ -335,7 +369,7 @@ class MCPHTTPClient:
 
         try:
             # Resolve credentials before acquiring the protocol-state lock.
-            authorization, authorization_expires_at = self._authorization_header()
+            authorization, authorization_expires_at, principal_id = self._authorization_header()
             with self._state_lock:
                 try:
                     self._require_initialized()
@@ -343,6 +377,7 @@ class MCPHTTPClient:
                         raise MCPPreDispatchError(
                             "MCP session changed after approval; call was not dispatched."
                         )
+                    self._validate_session_principal(principal_id)
                 except MCPPreDispatchError:
                     raise
                 except MCPError:
