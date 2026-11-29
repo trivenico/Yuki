@@ -458,9 +458,13 @@ class WorkflowRunStoreTests(unittest.TestCase):
                          "requires_approval": False}],
         )
         first = self.store.claim_next_with_credential(worker_id="same-worker")
-        failed = self.store.transition(
+        failed = self.store.transition_with_event(
             run.run_id, expected_version=first.run.version,
             to_state="failed", error_code="test_failure",
+            event_kind="task.failed", actor_id="test-worker",
+            event_payload={"error_code": "test_failure"},
+            worker_id="same-worker", lease_generation=first.run.lease_generation,
+            lease_token=first.lease_token,
         )
         queued = self.store.transition(
             failed.run_id, expected_version=failed.version, to_state="queued",
