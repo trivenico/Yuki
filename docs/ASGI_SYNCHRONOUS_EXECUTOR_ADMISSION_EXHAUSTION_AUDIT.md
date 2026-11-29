@@ -15,12 +15,13 @@ A burst of authenticated requests can therefore enqueue more synchronous API ope
 - Added a process-local bounded semaphore for ordinary synchronous API offloads, with a capacity of eight in-flight submissions.
 - Routed login, session resolution, logout, conversation list/create/history, and cancellation ownership checks through a common `_run_sync` helper.
 - Admission is non-blocking and happens before `asyncio.to_thread`; when full, the request receives HTTP `503` with the generic `server_busy` error.
-- The helper releases its slot in `finally`, including when the synchronous function raises or the awaiting request is cancelled. The underlying thread may continue after caller cancellation, but the semaphore remains held until the `to_thread` await completes/cancels; this limitation is noted below.
+- The helper shields the executor task and, if the HTTP task is cancelled, waits for the underlying thread to finish before releasing its slot. This is necessary because cancelling an asyncio task does not stop a running worker thread.
+- Added a cancellation regression test proving that the slot remains occupied until the blocked worker exits.
 - Added regression tests for fail-fast behavior when all slots are occupied and slot release after a successful operation.
 
 ## Residual risks
 
-The semaphore is local to one `YukiConversationAPI` instance. Multiple ASGI workers each have their own capacity. This bounds per-instance API submissions, not all work sharing the process executor: embedding code and other application components may submit directly to the same executor. Production deployments should use server/gateway request concurrency limits, per-user login throttling, and process-wide metrics for executor queue delay and saturation. A dedicated executor for API database/auth work may provide stronger isolation from unrelated event-loop consumers.
+The semaphore is local to one `YukiConversationAPI` instance. Multiple ASGI workers each have their own capacity. This bounds per-instance API submissions, not all work sharing the process executor: embedding code and other application components may submit directly to the same executor. Production deployments should use server/gateway request concurrency limits, per-user login throttling, and process-wide metrics for executor queue delay and saturation. A dedicated executor for API database/auth work may provide stronger isolation from unrelated event-loop consumers. If the ASGI server repeatedly cancels request tasks during shutdown, shielded synchronous operations can delay task cancellation until their bounded worker operation returns; keep database and authentication calls themselves bounded.
 
 The capacity of eight is an initial conservative bound, not a measured throughput optimum. Tune it against the deployed executor size, database connection limits, authentication KDF cost, and workload latency. The provider catalog/selection callbacks are synchronous and currently execute directly on the event loop; they should be bounded or explicitly documented as fast, non-blocking callbacks in a separate review.
 
