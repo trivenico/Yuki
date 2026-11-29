@@ -158,3 +158,21 @@ Required design work before session implementation:
 5. Make the executor consume a typed record/context from this authority and add race tests for lease renewal, same-worker reclaim, owner/spec mutation, stale task version, and workspace replacement between initial validation and release.
 
 This finding is a missing contract/provenance issue, not evidence of an exploit. No runtime behavior was changed and no workload execution was enabled.
+
+
+## Dedicated workflow lease-generation implementation (2026-11-29)
+
+Implemented on the PR branch:
+
+- Added `workflow_runs.lease_generation INTEGER NOT NULL DEFAULT 0` with a non-negative CHECK constraint for newly created databases; legacy databases receive the additive column with default 0.
+- `WorkflowRun` exposes the dedicated generation.
+- `claim_next` increments the generation in the same atomic update that changes queued to running.
+- The generic `transition(..., to_state="running")` path also increments it, so a second supported acquisition path cannot bypass fencing.
+- `renew_lease` intentionally preserves the generation while extending expiry.
+- Terminal/interruption transitions retain the last generation for audit; a later transition back to queued and subsequent acquisition increments it.
+- `TaskRecord` and `TaskSummary` expose the generation to trusted runtime consumers.
+- Added store tests for generation 1 on claim, stability across renewal, and generation 2 when the same worker ID reclaims after a failed task is requeued.
+
+Important boundary: this is a monotonic fencing epoch, not a secret lease credential, owner identity, or proof of a live lease. It does not by itself authorize gate release. The future authorization session must obtain the generation from the trusted store, bind it to the exact task/worker/owner/spec/workspace context, and revalidate it atomically at the release boundary. The generic `transition` API still relies on its existing caller authorization and is not a substitute for the gate-specific claim authority.
+
+CI was triggered for these commits; results must be checked before treating the implementation as verified. No gate session or workload execution was enabled.
