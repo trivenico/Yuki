@@ -228,11 +228,28 @@ class DevicePairingService:
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = _stamp(_now())
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
-            """, (_stamp(_now()), owner_id, device_id)).rowcount
-            return changed == 1
+            """, (now, owner_id, device_id)).rowcount
+            if changed != 1:
+                return False
+            # Jobs and pairing credentials share this SQLite database. Revoke
+            # all pending work and clear leases in the same transaction so a
+            # revoked worker cannot strand running jobs indefinitely.
+            has_jobs = db.execute("""
+                SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'
+            """).fetchone()
+            if has_jobs:
+                db.execute("""
+                    UPDATE inference_jobs
+                    SET status='cancelled', error_code='device_revoked',
+                        lease_expires_at=NULL, lease_token_hash=NULL, updated_at=?
+                    WHERE owner_id=? AND device_id=? AND status IN ('queued','running')
+                """, (now, owner_id, device_id))
+            return True
 
 
 class _Connection:
