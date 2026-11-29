@@ -277,3 +277,12 @@ Additional bypass closure:
 - That test pattern bypassed the invariant that terminal state and terminal journal event commit in one transaction. The test now uses `transition_with_event`, supplying the legacy worker identity for its deliberately tokenless compatibility lease.
 - This change is limited to the test's lifecycle simulation; production specialist workers continue to use credential-backed claims and terminal transitions.
 - The public standalone terminal-event rejection remains in place. Do not weaken it to preserve a test helper pattern.
+
+
+## Running-task cancellation safety fence (2026-11-29)
+
+- Review found the lifecycle transition table allowed `running -> cancelled`. The public runtime cancellation API could therefore mark a task terminal and clear its lease while a synchronous handler was still executing.
+- This is not a safe cancellation protocol: changing the database state does not stop an in-flight provider/tool side effect. The worker could finish the side effect after the task had been marked cancelled, leaving an ambiguous outcome and no valid completion lease.
+- The transition table now rejects `running -> cancelled`. Queued and waiting-approval tasks can still be cancelled; active tasks must finish or reach the explicit expired-lease recovery path.
+- Added a regression test proving a running credential-backed task remains running and its lease credential remains valid when cancellation is attempted.
+- This is deliberately conservative. Re-enable active cancellation only after a real cooperative cancellation protocol can interrupt or terminate the execution boundary and reconcile side effects atomically. A database status flip alone is insufficient.
