@@ -2,7 +2,7 @@
 
 Date: 2026-11-29
 Reviewed revision: `48b033be0a53216c4e3604a3ae4b02a7a8165605`
-Wake-word test correction: `52965af5a15bed53e9ab03db7cf3a0e76a6247b0`
+Wake-word test corrections: `52965af5a15bed53e9ab03db7cf3a0e76a6247b0`, `b1c060088998899d6b9f9e3f4015bedc5d9a68c2`, `ce119590837cb308d8999e208b02f0705db872f6`
 
 ## CI regression fixed
 
@@ -11,6 +11,10 @@ The `Desktop wake-word integration` GitHub job failed in `tests/test_wakeword_se
 The test started a worker with an immediately available invalid frame, then read the private `session._thread` field and unconditionally called `join()`. The worker can validly process the frame, report the error, finish its callbacks, and clear `_thread` before the caller reads it. This is a test synchronization race, not evidence of a production session lifecycle defect.
 
 The test now waits on a `threading.Event` set by the error callback, then asserts the failed state and resource cleanup. It no longer relies on a transient private thread reference.
+
+## Follow-up CI timing race
+
+The later CI run on revision `0a562c5d0c0f086b1af3a71043eb0fca5f8be4ce` exposed the same test pattern in three more cases: invalid-frame, invalid-detector-result, and oversized-frame handling. The worker may finish and clear `session._thread` before the test reads it. These assertions now wait on a `threading.Event` set by the error callback instead of joining a transient private thread reference. This is test synchronization only; no production wake-word behavior was changed.
 
 ## Isolation enforcement review
 
@@ -45,5 +49,6 @@ Keep untrusted workload execution disabled unless a production adapter is implem
 
 - The failing GitHub job log showed 36 tests passed and one test failed before the test-only synchronization correction.
 - The correction is pushed in `52965af5a15bed53e9ab03db7cf3a0e76a6247b0`.
+- The follow-up corrections use callback events for all three affected worker-failure assertions.
 - No local test execution was performed during this pass.
 - GitHub CI on the updated head is required to validate the correction.
