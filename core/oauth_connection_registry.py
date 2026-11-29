@@ -115,7 +115,7 @@ class SQLiteOAuthConnectionRegistry:
                 ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
                     scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
                     generation=oauth_connections.generation+1,
-                    credential_generation=excluded.credential_generation
+                    credential_generation=COALESCE(excluded.credential_generation, oauth_connections.credential_generation)
             """, (owner_id, provider_id, account_id, json.dumps(scopes),
                   connected_at, credential_generation))
             row = db.execute(
