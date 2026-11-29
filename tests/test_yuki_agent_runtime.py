@@ -17,6 +17,18 @@ class TaskStoreTests(unittest.TestCase):
             pass
         self.temp.cleanup()
 
+    def complete(self, task_id, worker_id, result):
+        return self.store.complete(
+            task_id, worker_id, result,
+            lease_generation=self.store.get(task_id)["attempts"],
+        )
+
+    def fail(self, task_id, worker_id, error, **kwargs):
+        return self.store.fail(
+            task_id, worker_id, error,
+            lease_generation=self.store.get(task_id)["attempts"], **kwargs,
+        )
+
     def test_approval_is_required_by_default(self):
         task = self.store.submit("coding", {"goal": "review tests"})
         self.assertEqual(task["status"], "queued")
@@ -55,6 +67,55 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not owned"):
             self.store.complete(task["id"], "worker-b", {"ok": True})
         self.assertEqual(self.store.get(task["id"])["status"], "running")
+
+    def test_stale_generation_cannot_mutate_retry_claimed_by_same_worker(self):
+        task = self.store.submit(
+            "test", {}, approval_required=False, max_attempts=2
+        )
+        first = self.store.claim_next("same-worker")
+        self.assertEqual(first["id"], task["id"])
+        first_generation = first["attempts"]
+        self.store.fail(
+            task["id"], "same-worker", "retry",
+            lease_generation=first_generation, retryable=True,
+        )
+
+        second = self.store.claim_next("same-worker")
+        self.assertEqual(second["id"], task["id"])
+        second_generation = second["attempts"]
+        self.assertEqual(second_generation, first_generation + 1)
+
+        operations = (
+            lambda: self.store.heartbeat(
+                task["id"], "same-worker", lease_generation=first_generation
+            ),
+            lambda: self.store.complete(
+                task["id"], "same-worker", {"stale": True},
+                lease_generation=first_generation,
+            ),
+            lambda: self.store.fail(
+                task["id"], "same-worker", "stale",
+                lease_generation=first_generation, retryable=False,
+            ),
+        )
+        for operation in operations:
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(ValueError, "current worker attempt"):
+                    operation()
+
+        current = self.store.get(task["id"])
+        self.assertEqual(current["status"], "running")
+        self.assertEqual(current["worker_id"], "same-worker")
+        self.assertEqual(current["attempts"], second_generation)
+        self.store.heartbeat(
+            task["id"], "same-worker", lease_generation=second_generation
+        )
+        finished = self.store.complete(
+            task["id"], "same-worker", {"fresh": True},
+            lease_generation=second_generation,
+        )
+        self.assertEqual(finished["status"], "succeeded")
+        self.assertEqual(finished["result"], {"fresh": True})
 
     def test_retry_respects_attempt_budget(self):
         task = self.store.submit("test", {}, approval_required=False, max_attempts=2)
