@@ -22,25 +22,25 @@ class DurableTaskEngineTests(unittest.TestCase):
         return engine.get_task(task_id)["attempts"]
 
     def complete(self, engine, task_id, worker_id, result=None):
-        return self.complete(engine,
+        return engine.complete(
             task_id, worker_id, result,
             lease_generation=self._generation(engine, task_id),
         )
 
     def fail(self, engine, task_id, worker_id, error, **kwargs):
-        return self.fail(engine,
+        return engine.fail(
             task_id, worker_id, error,
             lease_generation=self._generation(engine, task_id), **kwargs,
         )
 
     def heartbeat(self, engine, task_id, worker_id, **kwargs):
-        return self.heartbeat(engine,
+        return engine.heartbeat(
             task_id, worker_id,
             lease_generation=self._generation(engine, task_id), **kwargs,
         )
 
     def reject(self, engine, task_id, worker_id, reason):
-        return self.reject(engine,
+        return engine.reject(
             task_id, worker_id, reason,
             lease_generation=self._generation(engine, task_id),
         )
@@ -68,7 +68,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         )
         claimed = engine.claim("memory-worker")
         self.assertEqual(claimed["id"], task["id"])
-        completed = engine.complete(task["id"], "memory-worker", {"done": True})
+        completed = self.complete(engine, task["id"], "memory-worker", {"done": True})
         self.assertEqual(completed["state"], "succeeded")
         self.assertEqual(engine.get_task(task["id"])["result"], {"done": True})
 
@@ -157,7 +157,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         for invalid_retry_delay in (float("inf"), float("nan"), 10 ** 1000, True):
             with self.subTest(retry_delay_type=type(invalid_retry_delay).__name__):
                 with self.assertRaises(ValueError):
-                    self.engine.fail(
+                    self.fail(self.engine, 
                         task["id"], "worker", "error",
                         retry_delay_seconds=invalid_retry_delay,
                     )
@@ -167,23 +167,23 @@ class DurableTaskEngineTests(unittest.TestCase):
         second = self.engine.submit(self.goal, "analyze", {}, idempotency_key="b", dependencies=[first["id"]])
         self.assertEqual(self.engine.claim("worker")["id"], first["id"])
         self.assertIsNone(self.engine.claim("worker"))
-        self.engine.complete(first["id"], "worker", {"ok": True})
+        self.complete(self.engine, first["id"], "worker", {"ok": True})
         self.assertEqual(self.engine.claim("worker")["id"], second["id"])
 
     def test_failure_retries_only_to_configured_attempt_limit(self):
         task = self.engine.submit(self.goal, "transient", {}, idempotency_key="retry", max_attempts=2)
         claimed = self.engine.claim("worker")
         self.assertEqual(claimed["id"], task["id"])
-        self.assertEqual(self.engine.fail(task["id"], "worker", "temporary")["state"], "queued")
+        self.assertEqual(self.fail(self.engine, task["id"], "worker", "temporary")["state"], "queued")
         claimed = self.engine.claim("worker")
         self.assertEqual(claimed["attempts"], 2)
-        self.assertEqual(self.engine.fail(task["id"], "worker", "permanent")["state"], "failed")
+        self.assertEqual(self.fail(self.engine, task["id"], "worker", "permanent")["state"], "failed")
 
     def test_failed_dependency_marks_descendant_failed_instead_of_stranding_it(self):
         parent = self.engine.submit(self.goal, "parent", {}, idempotency_key="parent", max_attempts=1)
         child = self.engine.submit(self.goal, "child", {}, idempotency_key="child", dependencies=[parent["id"]])
         self.engine.claim("worker")
-        self.engine.fail(parent["id"], "worker", "permanent failure")
+        self.fail(self.engine, parent["id"], "worker", "permanent failure")
         self.assertEqual(self.engine.get_task(child["id"])["state"], "failed")
         self.assertIsNone(self.engine.claim("worker"))
 
@@ -203,7 +203,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertIsNone(recovered["lease_until"])
         self.assertIn("outcome unknown", recovered["last_error"])
         with self.assertRaises(TaskConflict):
-            engine.complete(task["id"], "worker-a", {})
+            self.complete(engine, task["id"], "worker-a", {})
         self.assertIsNone(engine.claim("worker-b"))
 
         events = engine.list_events(goal)
@@ -302,7 +302,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         )
         self.engine.claim("resume-worker")
         self.engine.set_goal_state(self.goal, "paused")
-        self.engine.complete(task["id"], "resume-worker", {"done": True})
+        self.complete(self.engine, task["id"], "resume-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "paused")
         resumed = self.engine.set_goal_state(self.goal, "active")
         self.assertEqual(resumed["state"], "completed")
@@ -314,7 +314,7 @@ class DurableTaskEngineTests(unittest.TestCase):
             self.goal, "work", {}, idempotency_key="completed-goal-terminal"
         )
         self.engine.claim("terminal-worker")
-        self.engine.complete(task["id"], "terminal-worker", {"done": True})
+        self.complete(self.engine, task["id"], "terminal-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "completed")
         with self.assertRaises(TaskConflict):
             self.engine.set_goal_state(self.goal, "cancelled")
@@ -352,7 +352,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         def complete():
             try:
                 barrier.wait(timeout=5)
-                self.engine.complete(task["id"], "race-worker", {"done": True})
+                self.complete(self.engine, task["id"], "race-worker", {"done": True})
             except TaskConflict:
                 # Expected if goal cancellation invalidates the lease first.
                 pass
@@ -425,7 +425,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "active")
         # The worker retains ownership and can report its real outcome.
         self.assertEqual(
-            self.engine.complete(task["id"], "active-worker", {"done": True})["state"],
+            self.complete(self.engine, task["id"], "active-worker", {"done": True})["state"],
             "succeeded",
         )
 
