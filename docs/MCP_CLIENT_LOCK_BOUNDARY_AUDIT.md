@@ -121,3 +121,15 @@ A regression test reinitializes the client inside the approval callback and veri
 
 
 Session-generation invalidation also covers server-issued session identifier rotation: whenever a response changes the active session ID, the generation advances under the protocol lock. Thus an operation approved before another serialized request rotates the session cannot dispatch using the replacement session context.
+
+
+## Credential freshness at the serialized dispatch boundary
+
+The access-token provider now supports two return forms:
+
+- A legacy bearer-token string. This preserves existing integrations but carries no verifiable expiry metadata; the client cannot infer expiry from an opaque token.
+- A pair `(token, expires_at)`, where `expires_at` is an absolute `time.monotonic()` deadline. Invalid expiry metadata is rejected.
+
+For expiry-aware credentials, the client checks the deadline when credentials are acquired and checks it again under the protocol-state lock immediately before entering `post_json()`. If the token expires while waiting to acquire the serialized dispatch lock, the request is rejected locally with `MCPPreDispatchError`; for an approved tool invocation, the durable audit lifecycle closes with `execution_blocked` and the transport is not called. No automatic refresh/retry is attempted at this boundary because refreshing while holding the state lock would reintroduce the callback deadlock risk.
+
+Regression tests cover accepted expiry metadata, already-expired credentials, and a token that is valid when acquired but expired by the final pre-transport check. The expiry-aware tuple is an additive provider contract; integrations returning only strings remain responsible for ensuring their tokens have sufficient lifetime. CI verification is still required; no local test execution is claimed.
