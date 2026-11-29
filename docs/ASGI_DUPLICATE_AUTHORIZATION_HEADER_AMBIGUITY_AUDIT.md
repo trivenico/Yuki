@@ -3,7 +3,7 @@
 **Severity:** Low (P3)  
 **Area:** ASGI bearer authentication parsing  
 **Affected code:** `api/conversations.py::YukiConversationAPI._principal`  
-**Status:** Source-confirmed parser ambiguity; no proxy bypass demonstrated.
+**Status:** Fixed on the PR branch; no proxy bypass was demonstrated.
 
 ## Summary
 
@@ -35,3 +35,10 @@ No direct authentication bypass is established from the application code alone. 
 ## Scope and confidence
 
 The last-value-wins behavior is directly visible in the resolver. The cross-component differential is a plausible deployment risk, not a demonstrated bypass. No tests or CI were run in this audit pass.
+
+
+## Remediation applied
+
+`YukiConversationAPI._principal` now counts case-insensitive ASGI Authorization fields and rejects requests containing more than one, before bearer parsing. Requests with no Authorization field continue to fail authentication on protected routes and remain usable by public routes.
+
+Regression coverage sends duplicate fields in both credential orders and with mixed header casing; both requests must return HTTP 401. This closes the application-side last-value-wins behavior. Deployment proxy behavior still needs to be validated independently.
