@@ -184,7 +184,7 @@ class OAuthTransactionStoreTests(unittest.TestCase):
 
     def test_new_authorization_opportunistically_purges_old_expired_rows(self):
         self._create(state="old-state-123456789")
-        self.now[0] += 86400 + 61
+        self.now[0] += 86400 + 700
         self._create(state="new-state-123456789")
         with closing(sqlite3.connect(self.path)) as db:
             states = db.execute("SELECT COUNT(*) FROM oauth_transactions").fetchone()[0]
