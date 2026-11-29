@@ -166,11 +166,16 @@ class BuiltInAuthService:
         invalid = False
         issued = None
         with self._connect() as db:
+            # Serialize the read/modify/write lockout decision. Without this,
+            # concurrent failed attempts can race on a stale failure counter.
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
             if row is None:
-                hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
+                hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
                 invalid = True
             elif row["disabled"]:
+                # Match the expensive password-verification path for disabled users.
+                hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                 invalid = True
             else:
                 locked = False
@@ -181,14 +186,15 @@ class BuiltInAuthService:
                     except ValueError:
                         locked = False
                 if locked:
+                    # Keep locked and unknown account failures on a comparable
+                    # PBKDF2 path; the public error remains deliberately generic.
+                    hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                     invalid = True
                 else:
                     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
                     if not hmac.compare_digest(candidate, row["password_hash"]):
-                        # A completed lockout starts a fresh failure window.
                         failures = (0 if lockout_expired else row["failed_logins"]) + 1
                         locked_until = _timestamp(now + timedelta(seconds=self.lockout_seconds)) if failures >= self.max_failed_logins else None
-                        # Do not raise inside this transaction: that would roll back the lockout counter.
                         db.execute("UPDATE auth_users SET failed_logins=?,locked_until=? WHERE user_id=?", (failures, locked_until, row["user_id"]))
                         invalid = True
                     else:
