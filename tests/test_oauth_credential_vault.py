@@ -258,6 +258,19 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(record.refresh_state, "uncertain")
         self.assertFalse(restarted.begin_refresh(**kwargs))
 
+    def test_process_restart_preserves_in_progress_refresh_claim(self):
+        self.store()
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=1, expected_refresh_token="refresh.token-1")
+        self.assertTrue(self.vault.begin_refresh(**kwargs))
+        restarted = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        record = restarted.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(record.refresh_state, "in_progress")
+        self.assertFalse(restarted.begin_refresh(**kwargs))
+        self.assertEqual(record.refresh_token, "refresh.token-1")
+
     def test_refresh_token_is_retained_when_rotation_response_omits_it(self):
         self.store()
         self.assertTrue(self.vault.begin_refresh(
