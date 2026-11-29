@@ -19,6 +19,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
+_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 
 
 def _now():
@@ -124,7 +125,6 @@ class DevicePairingService:
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
             )
-            # Bound abandoned challenges per owner; expired rows are not credentials.
             db.execute("""
                 DELETE FROM device_pairing_challenges
                 WHERE owner_id=? AND (expires_at<=? OR code_hash IN (
@@ -136,7 +136,7 @@ class DevicePairingService:
 
     def pair_device(self, code: str, name: str) -> DeviceCredential:
         """Consume a challenge exactly once and return a bearer token only once."""
-        if not isinstance(code, str) or not 20 <= len(code) <= 128:
+        if not isinstance(code, str) or not _SECRET_RE.fullmatch(code):
             raise DevicePairingError("Invalid or expired pairing challenge.")
         name = self._name(name)
         now = _now()
@@ -167,12 +167,8 @@ class DevicePairingService:
         return DeviceCredential(token=token, device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
-        """Resolve and touch a device using the caller's active SQLite transaction.
-
-        Inference job claims/completions use this against the same database as
-        revocation so credential validation and the state transition serialize.
-        """
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        """Resolve and touch a device using the caller's active SQLite transaction."""
+        if not isinstance(token, str) or not _SECRET_RE.fullmatch(token):
             return None
         row = db.execute("""
             SELECT * FROM paired_devices
@@ -236,9 +232,6 @@ class DevicePairingService:
             """, (now, owner_id, device_id)).rowcount
             if changed != 1:
                 return False
-            # Jobs and pairing credentials share this SQLite database. Revoke
-            # all pending work and clear leases in the same transaction so a
-            # revoked worker cannot strand running jobs indefinitely.
             has_jobs = db.execute("""
                 SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'
             """).fetchone()
