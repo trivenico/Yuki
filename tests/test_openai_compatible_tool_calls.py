@@ -321,8 +321,8 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
             ],
         ]
         for chunks in invalid_streams:
-            lines = [("data: " + json.dumps(item) + "\\n") for item in chunks]
-            lines.append("data: [DONE]\\n")
+            lines = [("data: " + json.dumps(item) + "\n") for item in chunks]
+            lines.append("data: [DONE]\n")
             opener = FakeStreamOpener(lines, self.requests)
             with self.subTest(chunks=chunks), patch(
                 "providers.openai_compatible.urllib.request.build_opener", return_value=opener
@@ -331,7 +331,7 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
                     messages=[{"role": "user", "content": "Find"}], tools=self.tools))
 
     def test_native_sse_stream_rejects_done_without_finish_reason(self):
-        opener = FakeStreamOpener(["data: [DONE]\\n"], self.requests)
+        opener = FakeStreamOpener(["data: [DONE]\n"], self.requests)
         with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
             with self.assertRaisesRegex(RuntimeError, "complete terminal sequence"):
                 list(self.provider.generate_chat_stream(
