@@ -180,6 +180,17 @@ class OllamaAgentChatTests(unittest.TestCase):
 
 
 
+    def test_deeply_nested_provider_json_is_rejected_cleanly(self):
+        nested = 0
+        for _ in range(1200):
+            nested = [nested]
+        fake = FakeOpener({"message": {"content": "", "tool_calls": [{
+            "function": {"name": "lookup", "arguments": nested}
+        }]}}, self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=fake):
+            with self.assertRaisesRegex(RuntimeError, "unsupported chat response"):
+                self.provider.generate_chat(messages=self.messages, tools=self.tools)
+
     def test_native_ndjson_stream_emits_text_deltas_and_completion(self):
         chunks = [
             {"message": {"content": "Hello "}, "done": False},
