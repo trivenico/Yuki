@@ -90,6 +90,49 @@ class ConversationStoreFactoryTests(unittest.TestCase):
         self.assertTrue(connection.transaction.called)
         self.assertGreater(connection.execute.call_count, 1)
 
+    def test_postgres_schema_validation_rejects_missing_and_wrong_type_columns(self):
+        from unittest.mock import MagicMock
+
+        connection = MagicMock()
+        connection.execute.return_value.fetchall.return_value = [
+            {"table_name": "conversations", "column_name": "conversation_id", "data_type": "uuid"},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "schema is incompatible"):
+            PostgresConversationStore._validate_schema(connection)
+
+    def test_postgres_schema_validation_accepts_expected_columns(self):
+        from unittest.mock import MagicMock
+
+        connection = MagicMock()
+        expected = {
+            "conversations": {
+                "conversation_id": "text", "owner_id": "text", "title": "text",
+                "created_at": "text", "updated_at": "text", "version": "integer",
+                "archived": "boolean",
+            },
+            "conversation_messages": {
+                "message_id": "text", "conversation_id": "text", "sequence": "integer",
+                "role": "text", "content": "text", "idempotency_key": "text",
+                "created_at": "text",
+            },
+            "conversation_generation_leases": {
+                "conversation_id": "text", "owner_id": "text", "lease_token": "text",
+                "expires_at": "double precision",
+            },
+            "conversation_generation_runs": {
+                "generation_id": "text", "conversation_id": "text", "owner_id": "text",
+                "request_id": "text", "user_message_id": "text", "status": "text",
+                "checkpoint": "text", "started_at": "text", "updated_at": "text",
+                "finished_at": "text",
+            },
+        }
+        connection.execute.return_value.fetchall.return_value = [
+            {"table_name": table, "column_name": column, "data_type": data_type}
+            for table, columns in expected.items()
+            for column, data_type in columns.items()
+        ]
+        PostgresConversationStore._validate_schema(connection)
+
     def test_postgres_sql_translates_transaction_and_placeholders(self):
         self.assertEqual(
             PostgresConversationStore._postgres_sql("BEGIN IMMEDIATE"),
