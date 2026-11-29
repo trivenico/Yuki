@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import os
 import re
 import selectors
+import signal
 import subprocess
 import threading
 import time
@@ -127,6 +128,7 @@ class DockerGateContainerClient:
             return result
 
         process = None
+        completed = False
         selector = selectors.DefaultSelector()
         stdout = bytearray()
         stderr = bytearray()
@@ -135,6 +137,7 @@ class DockerGateContainerClient:
             process = self.popen(
                 list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, env=env, close_fds=True,
+                start_new_session=True,
             )
             if process.stdout is None or process.stderr is None:
                 raise ExecutionGateDockerLifecycleError("Docker command pipes are unavailable")
@@ -160,6 +163,7 @@ class DockerGateContainerClient:
                         )
                     key.data.extend(chunk)
             returncode = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            completed = True
             return subprocess.CompletedProcess(
                 list(argv), returncode, bytes(stdout), bytes(stderr)
             )
@@ -172,8 +176,13 @@ class DockerGateContainerClient:
         finally:
             selector.close()
             if process is not None:
-                if process.poll() is None:
-                    process.kill()
+                if not completed:
+                    # Docker CLI descendants must not survive a timeout or
+                    # output-limit failure while holding inherited pipe FDs.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     try:
                         process.wait(timeout=1)
                     except subprocess.TimeoutExpired:
