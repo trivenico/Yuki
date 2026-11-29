@@ -326,6 +326,10 @@ class YukiConversationAPI:
                         await disconnect_watcher
                     except asyncio.CancelledError:
                         pass
+                    except Exception:
+                        # A transport receive failure is also a disconnect
+                        # boundary; it must not bypass registry/slot cleanup.
+                        pass
                     with self._active_lock:
                         if self._active_generations.get(active_key) is cancellation:
                             self._active_generations.pop(active_key, None)
