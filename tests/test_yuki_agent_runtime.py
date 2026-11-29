@@ -72,6 +72,18 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker"))
         self.assertEqual(self.store.get(task["id"])["status"], "cancelled")
 
+    def test_running_task_cannot_be_cancelled_or_have_its_lease_invalidated(self):
+        task = self.store.submit("test", {}, approval_required=False)
+        claimed = self.store.claim_next("worker-a")
+        self.assertEqual(claimed["id"], task["id"])
+        with self.assertRaisesRegex(ValueError, "cannot be cancelled safely"):
+            self.store.cancel(task["id"], requested_by="owner")
+        current = self.store.get(task["id"])
+        self.assertEqual(current["status"], "running")
+        self.assertEqual(current["worker_id"], "worker-a")
+        self.assertIsNotNone(current["lease_expires_at"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "claimed")
+
     def test_expired_running_lease_is_not_automatically_replayed(self):
         task = self.store.submit("test", {}, approval_required=False, max_attempts=3)
         self.store.claim_next("worker-a", lease_seconds=1)
