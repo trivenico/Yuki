@@ -8,7 +8,7 @@ from providers.ollama import OllamaProvider
 
 class FakeResponse:
     def __init__(self, payload):
-        self.payload = json.dumps(payload).encode()
+        self.payload = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
 
     def __enter__(self):
         return self
@@ -181,12 +181,10 @@ class OllamaAgentChatTests(unittest.TestCase):
 
 
     def test_deeply_nested_provider_json_is_rejected_cleanly(self):
-        nested = 0
-        for _ in range(1200):
-            nested = [nested]
-        fake = FakeOpener({"message": {"content": "", "tool_calls": [{
-            "function": {"name": "lookup", "arguments": nested}
-        }]}}, self.requests)
+        nested = b"[" * 1200 + b"0" + b"]" * 1200
+        raw = (b'{"message":{"content":"","tool_calls":[{"function":'
+               b'{"name":"lookup","arguments":' + nested + b'}}]}}')
+        fake = FakeOpener(raw, self.requests)
         with patch("providers.ollama.urllib.request.build_opener", return_value=fake):
             with self.assertRaisesRegex(RuntimeError, "unsupported chat response"):
                 self.provider.generate_chat(messages=self.messages, tools=self.tools)
