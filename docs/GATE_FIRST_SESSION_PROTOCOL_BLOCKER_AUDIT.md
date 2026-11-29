@@ -6,13 +6,15 @@
 
 ## CI evidence
 
-At the PR head observed during this review, the Python 3.11 Linux and macOS test jobs failed during pytest collection. Both logs identify:
+At PR head `2668f7c41e51059885fa25056b4411dff532c55c`, the focused **Gate process observer / Linux** job completed successfully (job `141330690022`). This verifies that focused observer/protocol regression job only; it is not a full executor or disposable-container acceptance test.
+
+The full Python 3.11 test jobs on Ubuntu, macOS, and Windows failed during pytest collection. The Linux/macOS/Windows logs identify:
 
 ```
 ModuleNotFoundError: No module named 'core.execution_gate_session'
 ```
 
-The failing import is at module scope in `tests/test_gate_first_sandbox_executor.py`. Python compilation and dependency installation completed before collection. This is not a platform-specific runtime failure.
+The failing import is at module scope in `tests/test_gate_first_sandbox_executor.py`. Dependency installation and Python compilation completed before collection. The failure is a repository-wide missing-module blocker, not a platform-specific runtime failure. The installed-CLI jobs and several other focused workflow jobs completed successfully, but they do not replace the full-suite gate.
 
 ## Repository evidence
 
