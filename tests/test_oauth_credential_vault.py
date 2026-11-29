@@ -134,6 +134,19 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
         ).credential_generation, second.credential_generation)
 
+    def test_rotation_without_durable_refresh_claim_is_rejected(self):
+        self.store()
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_refresh_generation"):
+            self.vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                access_token="access.token-2", refresh_token="refresh.token-2",
+                expires_at=3000, scopes=["jobs:read"],
+            )
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(record.version, 1)
+        self.assertEqual(record.refresh_state, "ready")
+
     def test_refresh_claim_is_single_use_and_uncertainty_survives_restart(self):
         self.store()
         kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
