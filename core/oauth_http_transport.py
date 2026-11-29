@@ -167,7 +167,12 @@ class PinnedOAuthHTTPTransport:
         except (OSError, http.client.HTTPException, ssl.SSLError, TimeoutError):
             raise OAuthHTTPError("oauth_endpoint_unavailable") from None
         finally:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                # Cleanup must not replace a valid OAuth response or the primary
+                # transport error. The connection is already outside its use scope.
+                pass
 
     def request_form_status(self, endpoint, *, fields, headers=None):
         """POST a bounded form and return the HTTP status without parsing a body.
@@ -219,7 +224,12 @@ class PinnedOAuthHTTPTransport:
         except (OSError, http.client.HTTPException, ssl.SSLError, TimeoutError):
             raise OAuthHTTPError("oauth_endpoint_unavailable") from None
         finally:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                # Cleanup must not replace a valid OAuth response or the primary
+                # transport error. The connection is already outside its use scope.
+                pass
 
     def request_form(self, endpoint, *, fields, headers=None):
         """POST standard application/x-www-form-urlencoded OAuth fields."""
@@ -278,5 +288,10 @@ class PinnedOAuthHTTPTransport:
         except (OSError, http.client.HTTPException, ssl.SSLError, TimeoutError):
             raise OAuthHTTPError("oauth_endpoint_unavailable") from None
         finally:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                # Cleanup must not replace a valid OAuth response or the primary
+                # transport error. The connection is already outside its use scope.
+                pass
 
