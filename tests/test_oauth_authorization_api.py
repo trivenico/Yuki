@@ -28,7 +28,7 @@ class FakeRegistry(SQLiteOAuthConnectionRegistry):
         return SimpleNamespace(
             provider_id=kwargs["provider_id"], account_id=kwargs["account_id"],
             scopes=tuple(kwargs["scopes"]), connected_at=123,
-            credential_version=kwargs.get("credential_version"),
+            credential_generation=kwargs.get("credential_version"),
         )
 
 
@@ -39,7 +39,7 @@ class FakeAuthorization:
         self.discard_calls = []
         self.result = {
             "provider_id": "provider", "account_id": "account",
-            "scopes": ("read",), "credential_version": 1,
+            "scopes": ("read",), "credential_version": 1, "credential_generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         }
     def begin(self, **kwargs):
         self.begin_calls.append(kwargs)
@@ -135,7 +135,7 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(self.service.complete_calls[0]["owner_id"], "owner")
         self.assertEqual(self.service.complete_calls[0]["session_id"], "valid-session-token-1234567890")
         self.assertEqual(self.registry.records[0]["scopes"], ("read",))
-        self.assertEqual(self.registry.records[0]["credential_version"], 1)
+        self.assertEqual(self.registry.records[0]["credential_generation"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
     def test_duplicate_authorization_headers_are_rejected(self):
         status, _ = self.request(
