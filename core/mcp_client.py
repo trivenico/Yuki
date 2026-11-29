@@ -298,7 +298,12 @@ class MCPHTTPClient:
             # Resolve credentials before acquiring the protocol-state lock.
             authorization = self._authorization_header()
             with self._state_lock:
-                self._require_initialized()
+                try:
+                    self._require_initialized()
+                except MCPError:
+                    raise MCPPreDispatchError(
+                        "MCP client initialization changed before dispatch."
+                    ) from None
                 result = self._rpc_locked(
                     "tools/call", {"name": name, "arguments": dispatch_arguments},
                     authorization_header=authorization,
