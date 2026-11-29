@@ -382,3 +382,22 @@ A final lifecycle review found that a valid running attempt could still renew it
 - An elapsed task deadline transitions the task to failed, clears worker/lease ownership, clears any result, and appends `deadline_expired`; it does not extend the lease.
 - Added a deterministic regression that moves the persisted deadline into the past and verifies heartbeat cannot extend the task.
 - This is separate from lease expiry: lease expiry records `lease_expired_outcome_unknown` because external side effects may have occurred; deadline expiry records `deadline_expired`.
+
+
+### Follow-up: legacy TaskStore approval binding (2026-11-29)
+
+The approval-boundary review found that the separate `TaskStore` used by `AgentWorker` represented approval as a mutable boolean. Its `approve()` method wrote an actor label to the event journal, but did not bind that approval to the execution payload or task policy envelope.
+
+Implemented on the PR branch:
+
+- Added a SHA-256 approval digest over task ID, task type, canonical stored payload JSON, deadline, attempt limit, token/time budgets, and approval-required flag.
+- Approval stores that digest and records it in the approval event.
+- Before claiming approval-required work, the store recomputes the digest in the same write transaction. A mismatch fails the task closed, clears approval/lease ownership, records `approval_digest_mismatch`, and does not dispatch it.
+- Added a backward-compatible SQLite column migration. Existing approval-required rows whose old boolean approval cannot prove which payload was reviewed are invalidated and receive `approval_invalidated_legacy`; they must be approved again.
+- Added regression coverage for post-approval payload mutation and invalidation of pre-migration approvals.
+
+Limitations retained explicitly:
+
+- This closes approval reuse after mutation of the persisted execution envelope; it does not make a local SQLite database tamper-proof against an attacker who can rewrite both the task and its digest.
+- `TaskStore.approve(approved_by=...)` remains a low-level local API. The actor label is not an authenticated identity, and this legacy store does not yet provide session-bound approval expiry/revocation equivalent to `WorkflowRunStore`.
+- The primary workflow runtime retains its stronger actor authorization, session revocation, expiry, request-digest and version checks. Do not treat the legacy TaskStore as a substitute for that control plane.
