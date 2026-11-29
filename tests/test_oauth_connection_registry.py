@@ -19,10 +19,11 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
     def test_register_list_and_get_non_secret_metadata(self):
         record = self.registry.register(
             owner_id="owner-a", provider_id="provider-a", account_id="account-a",
-            scopes=("read", "profile"),
+            scopes=("read", "profile"), credential_version=4,
         )
         self.assertEqual(record.connected_at, 1234)
         self.assertEqual(record.generation, 1)
+        self.assertEqual(record.credential_version, 4)
         self.assertEqual(record.scopes, ("profile", "read"))
         self.assertEqual(self.registry.get(
             owner_id="owner-a", provider_id="provider-a", account_id="account-a"
@@ -37,9 +38,13 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
 
     def test_re_registration_updates_metadata_without_duplicate(self):
         self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("read",))
-        updated = self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("write",))
+        updated = self.registry.register(
+            owner_id="o", provider_id="p", account_id="a", scopes=("write",),
+            credential_version=2,
+        )
         self.assertEqual(updated.scopes, ("write",))
         self.assertEqual(updated.generation, 2)
+        self.assertEqual(updated.credential_version, 2)
         self.assertEqual(len(self.registry.list_for_owner(owner_id="o")), 1)
         self.assertFalse(self.registry.remove(
             owner_id="o", provider_id="p", account_id="a", expected_generation=1
