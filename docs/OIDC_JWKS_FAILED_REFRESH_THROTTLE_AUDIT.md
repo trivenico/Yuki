@@ -54,3 +54,7 @@ Reviewed at PR #1346 head `2a59a75eb8483f9918cb39203d42fc0b26feadb4`:
 - `docs/PHASE186_OIDC_JWKS_CACHE_ROTATION.md`
 
 Source inspection only. No runtime test, outbound request measurement, API rate-limit analysis, or CI run was performed.
+
+## Remediation committed
+
+The cache now records every per-URI network refresh attempt before I/O, including forced unknown-`kid` refreshes and cold/expired cache fills. Failed and malformed responses therefore enter the same refresh backoff as successful responses. During backoff, a fresh cached key set may be reused; an expired key set is never returned. Regression tests were added for fetch exceptions, malformed responses, and expired-key behavior during backoff. These tests have been added but were not executed as part of this GitHub edit pass.
