@@ -383,5 +383,22 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
         self.assertTrue(opener.response.closed)
         self.assertEqual(self.requests[0][1], self.provider.timeout)
 
+    def test_sse_stream_requires_finish_reason_and_done_sentinel(self):
+        incomplete_streams = [
+            # [DONE] without a terminal finish_reason.
+            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\\n",
+             "data: [DONE]\\n"],
+            # A terminal finish_reason without the protocol [DONE] sentinel.
+            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\\n",
+             "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + "\\n"],
+        ]
+        for lines in incomplete_streams:
+            opener = FakeStreamOpener(lines, self.requests)
+            with self.subTest(lines=lines), patch(
+                "providers.openai_compatible.urllib.request.build_opener", return_value=opener
+            ), self.assertRaisesRegex(RuntimeError, "complete terminal sequence"):
+                list(self.provider.generate_chat_stream(
+                    messages=[{"role": "user", "content": "Hi"}], tools=self.tools))
+
 if __name__ == "__main__":
     unittest.main()
