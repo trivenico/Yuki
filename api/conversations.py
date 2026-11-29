@@ -311,7 +311,11 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                # Queue saturation must never strand the response handler waiting
+                # for a sentinel that could not be inserted with put_nowait().
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(events.put(sentinel))
+                )
 
         await send({
             "type": "http.response.start",
