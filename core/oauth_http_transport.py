@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import ssl
+import time
 from urllib.parse import urlencode, urlsplit
 
 
@@ -116,6 +117,31 @@ class PinnedOAuthHTTPTransport:
             result[key] = value
         return result
 
+    @staticmethod
+    def _set_response_timeout(response, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OAuthHTTPError("oauth_response_deadline_exceeded")
+        raw = getattr(getattr(response, "fp", None), "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            sock.settimeout(remaining)
+
+    @classmethod
+    def _read_bounded_response(cls, response, limit, *, deadline):
+        chunks = bytearray()
+        while True:
+            cls._set_response_timeout(response, deadline)
+            read = getattr(response, "read1", None)
+            if not callable(read):
+                read = response.read
+            chunk = read(min(65_536, limit + 1 - len(chunks)))
+            if not chunk:
+                return bytes(chunks)
+            chunks.extend(chunk)
+            if len(chunks) > limit:
+                raise OAuthHTTPError("oauth_response_too_large")
+
     def request_json(self, method, endpoint, *, payload=None, headers=None):
         if method not in {"GET", "POST"}:
             raise OAuthHTTPError("oauth_http_method_not_allowed")
@@ -152,9 +178,8 @@ class PinnedOAuthHTTPTransport:
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json" and not content_type.endswith("+json"):
                 raise OAuthHTTPError("oauth_response_content_type_invalid")
-            raw = response.read(self.MAX_RESPONSE_BYTES + 1)
-            if len(raw) > self.MAX_RESPONSE_BYTES:
-                raise OAuthHTTPError("oauth_response_too_large")
+            deadline = time.monotonic() + self.timeout
+            raw = self._read_bounded_response(response, self.MAX_RESPONSE_BYTES, deadline=deadline)
             try:
                 value = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -215,7 +240,8 @@ class PinnedOAuthHTTPTransport:
             if 300 <= response.status < 400:
                 raise OAuthHTTPError("oauth_redirect_rejected")
             # Read only a small bounded diagnostic body; never return it.
-            response.read(min(self.MAX_RESPONSE_BYTES, 16_384) + 1)
+            deadline = time.monotonic() + self.timeout
+            self._read_bounded_response(response, 16_384, deadline=deadline)
             if response.status < 200 or response.status >= 300:
                 raise OAuthHTTPError("oauth_revocation_rejected")
             return response.status
@@ -273,9 +299,8 @@ class PinnedOAuthHTTPTransport:
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json" and not content_type.endswith("+json"):
                 raise OAuthHTTPError("oauth_response_content_type_invalid")
-            raw = response.read(self.MAX_RESPONSE_BYTES + 1)
-            if len(raw) > self.MAX_RESPONSE_BYTES:
-                raise OAuthHTTPError("oauth_response_too_large")
+            deadline = time.monotonic() + self.timeout
+            raw = self._read_bounded_response(response, self.MAX_RESPONSE_BYTES, deadline=deadline)
             try:
                 value = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
