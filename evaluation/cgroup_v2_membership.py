@@ -84,12 +84,12 @@ def _read_bounded_at(directory_fd: int, name: str) -> str:
 
 
 def _unescape_mount_field(value: str) -> str:
-    allowed = {"040": " ", "011": "\\t", "012": "\\n", "134": "\\\\"}
+    allowed = {"040": " ", "011": "\t", "012": "\n", "134": "\\"}
     parts: list[str] = []
     cursor = 0
     for match in _MOUNT_ESCAPE.finditer(value):
         literal = value[cursor:match.start()]
-        if "\\\\" in literal:
+        if "\\" in literal:
             raise ValueError("malformed mountinfo escape")
         escaped = match.group(1)
         if escaped not in allowed:
@@ -97,7 +97,7 @@ def _unescape_mount_field(value: str) -> str:
         parts.extend((literal, allowed[escaped]))
         cursor = match.end()
     tail = value[cursor:]
-    if "\\\\" in tail or "\\x00" in value:
+    if "\\" in tail or "\\x00" in value:
         raise ValueError("malformed mountinfo escape")
     parts.append(tail)
     return "".join(parts)
