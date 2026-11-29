@@ -194,3 +194,31 @@ def test_inspect_running_identity_rejects_mutable_image_reference(tmp_path):
             expected_labels={"yuki.task_id": "task-1", "yuki.worker_id": "worker-1"},
             expected_image="gate:latest",
         )
+
+
+def test_remove_verifies_absence_by_full_immutable_id(tmp_path):
+    seen = []
+    def runner(argv, **kwargs):
+        seen.append(argv)
+        if argv[1] == "rm":
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"already removed")
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+    docker = client(tmp_path, runner)
+    container = CreatedGateContainer("yuki-" + "e" * 32, "f" * 64)
+    assert docker.remove(container=container) is True
+    assert docker.remove(container=container) is True
+    assert seen == [
+        [docker.docker_binary, "rm", "-f", "f" * 64],
+        [docker.docker_binary, "ps", "-a", "--no-trunc", "--filter", "id=" + "f" * 64, "--format", "{{.ID}}"],
+    ]
+
+
+def test_remove_rejects_container_still_present_after_failed_rm(tmp_path):
+    def runner(argv, **kwargs):
+        if argv[1] == "rm":
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"busy")
+        return SimpleNamespace(returncode=0, stdout=("f" * 64).encode(), stderr=b"")
+    docker = client(tmp_path, runner)
+    container = CreatedGateContainer("yuki-" + "e" * 32, "f" * 64)
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="still exists"):
+        docker.remove(container=container)
