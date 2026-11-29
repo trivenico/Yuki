@@ -138,6 +138,36 @@ class MCPHTTPClient:
         return {"server_info": result.get("serverInfo", {}),
                 "protocol_version": result.get("protocolVersion", self.PROTOCOL_VERSION)}
 
+    @staticmethod
+    def _sanitize_tool_schema(value, *, max_nodes=5000, max_depth=16):
+        nodes = [0]
+
+        def visit(item, depth):
+            nodes[0] += 1
+            if nodes[0] > max_nodes or depth > max_depth:
+                raise MCPError("MCP tool input schema exceeds structural limits.")
+            if item is None or isinstance(item, (bool, int, float)):
+                if isinstance(item, float) and not __import__("math").isfinite(item):
+                    raise MCPError("MCP tool input schema contains an invalid number.")
+                return item
+            if isinstance(item, str):
+                if len(item) > 8192:
+                    raise MCPError("MCP tool input schema contains an oversized string.")
+                return item
+            if isinstance(item, list):
+                if len(item) > 500:
+                    raise MCPError("MCP tool input schema contains too many array entries.")
+                return [visit(child, depth + 1) for child in item]
+            if isinstance(item, dict):
+                if len(item) > 500 or any(not isinstance(key, str) or len(key) > 256 for key in item):
+                    raise MCPError("MCP tool input schema contains invalid object keys.")
+                return {key: visit(child, depth + 1) for key, child in item.items()}
+            raise MCPError("MCP tool input schema contains an unsupported value.")
+
+        if not isinstance(value, dict):
+            raise MCPError("MCP tool input schema must be an object.")
+        return visit(value, 0)
+
     def list_tools(self):
         result = self._rpc("tools/list", {})
         tools = result.get("tools", []) if isinstance(result, dict) else None
@@ -147,8 +177,15 @@ class MCPHTTPClient:
         for tool in tools[:200]:
             if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
                 continue
-            safe.append({"name": tool["name"][:128], "description": str(tool.get("description", ""))[:500],
-                         "input_schema": tool.get("inputSchema", {})})
+            name = tool["name"]
+            if not name or len(name) > 128:
+                continue
+            description = tool.get("description", "")
+            if not isinstance(description, str):
+                description = ""
+            schema = self._sanitize_tool_schema(tool.get("inputSchema", {}))
+            safe.append({"name": name, "description": description[:500],
+                         "input_schema": schema})
         return safe
 
     def _record_execution(self, event, invocation_id, tool_name):
