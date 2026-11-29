@@ -140,3 +140,22 @@ Linux integration tests must use a disposable host and real kernel/runtime contr
 7. Keep the executor unavailable by default until host acceptance and independent security review pass.
 
 **Non-goal:** making the existing fake-session executor unit test pass is not a security milestone. The goal is a real gate binary, real authenticated protocol, and independently observed exact exec.
+
+## Current observer implementation boundary
+
+The host-side identity observer composes the repository's pidfd-backed process
+snapshot, namespace read-back, and descriptor-pinned cgroup v2 membership
+verification. Its result is a point-in-time identity record, not an attestation
+and not a race-free binding to a later exec event. The caller must obtain the
+container ID, host PID, expected UID/GID, cgroup-relative path, and trusted
+cgroup mount-root descriptor from one authenticated runtime lifecycle record.
+The observer does not independently prove that a supplied container ID owns a
+supplied PID or cgroup path. That correlation remains a required lifecycle
+adapter responsibility and must be tested against the actual container runtime.
+
+The observer rechecks PID start time, pidfd liveness, namespace inode, and
+cgroup membership around its reads. This reduces ordinary PID-reuse and
+membership-change windows but does not close a malicious process race. The gate
+must remain blocked until the supervisor has completed binding, and the
+independent exec observer must correlate the later exec event to this exact
+identity tuple. Mocked unit tests are not Linux runtime acceptance tests.
