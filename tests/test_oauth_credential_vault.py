@@ -298,6 +298,26 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
         ))
 
+    def test_disconnect_from_disconnected_state_invalidates_old_authorization(self):
+        self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        stale_generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="late.access", refresh_token=None, expires_at=2000,
+                scopes=[], expected_generation=stale_generation,
+            )
+
     def test_authorization_store_is_blocked_while_disconnect_is_draining(self):
         generation = self.vault.authorization_generation(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
