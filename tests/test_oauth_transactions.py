@@ -101,6 +101,23 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         )
         self.assertEqual(result.oidc_nonce, nonce)
 
+    def test_ciphertext_cannot_be_swapped_between_transactions(self):
+        self._create(state="state-random-123")
+        self._create(state="second-state-random-456")
+        with closing(sqlite3.connect(self.path)) as db:
+            first, second = db.execute(
+                "SELECT state_digest, verifier_ciphertext FROM oauth_transactions ORDER BY rowid"
+            ).fetchall()
+            db.execute(
+                "UPDATE oauth_transactions SET verifier_ciphertext=? WHERE state_digest=?",
+                (second[1], first[0]),
+            )
+            db.commit()
+        with self.assertRaisesRegex(OAuthTransactionError, "verifier_decryption_failed"):
+            self.store.consume(
+                state="state-random-123", owner_id="owner-123", session_id="session-456"
+            )
+
     def test_legacy_transaction_without_oidc_nonce_remains_compatible(self):
         self._create()
         result = self.store.consume(
