@@ -965,8 +965,14 @@ class WorkflowRunStore:
     def append_task_event(
         self, task_id: str, *, kind: str, actor_id: str,
         payload: dict[str, Any], expected_version: int,
+        worker_id: str | None = None, lease_generation: int | None = None,
+        lease_token: str | None = None,
     ):
-        """Atomically append a bounded task event and increment the task version."""
+        """Atomically append a bounded task event and increment the task version.
+
+        Progress/artifact writes on credential-backed leases must prove the
+        current lease epoch and bearer credential in this transaction.
+        """
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
         if kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
@@ -985,6 +991,22 @@ class WorkflowRunStore:
                 raise KeyError("task not found.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("task version changed; reload before appending an event.")
+            if kind in {"task.progress", "task.artifact"} and row["lease_token_hash"] is not None:
+                if worker_id is None or lease_generation is None or lease_token is None:
+                    raise WorkflowTransitionError("credential-backed worker event requires lease credentials.")
+                self._validate_lease_credential(worker_id, lease_generation, lease_token)
+                digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+                if not (
+                    row["state"] == "running" and row["lease_owner"] == worker_id
+                    and row["lease_generation"] == lease_generation
+                    and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                    and secrets.compare_digest(row["lease_token_hash"], digest)
+                ):
+                    raise WorkflowTransitionError("lease credential is stale, invalid, or no longer active.")
+            elif kind in {"task.progress", "task.artifact"} and any(
+                value is not None for value in (lease_generation, lease_token)
+            ):
+                raise WorkflowTransitionError("legacy lease cannot accept a credential.")
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",
