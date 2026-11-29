@@ -212,3 +212,9 @@ Extended the lease credential boundary into task lifecycle writes:
 Compatibility limitation:
 - Legacy `claim_next` still creates leases without a credential for existing callers and tests. Those leases remain outside the gate authorization trust boundary. Gate-first execution must exclusively use `claim_next_with_credential`, `renew_lease_with_credential`, and credential-bearing terminal transitions. A later cleanup should migrate remaining trusted worker callers and remove legacy worker mutation paths rather than silently treating worker ID as a secret.
 - Generic non-gate workflow transition APIs remain broader than the future gate release contract. They must not be treated as proof of gate authorization.
+
+
+Additional bypass closure:
+- The generic `WorkflowRunStore.transition` API now refuses success/failure transitions for rows carrying a lease-token digest. Those credential-backed transitions must go through `transition_with_event`, which checks the token and generation inside the atomic state-plus-audit transaction.
+- Added a regression test proving a caller cannot complete a credential-backed task through the generic transition API.
+- This does not remove legacy ID-only lease flows; those remain explicitly outside the gate-first trust boundary and still need migration/removal.
