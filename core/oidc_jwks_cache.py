@@ -40,7 +40,7 @@ class OIDCJWKSCache:
         self._maximum_entries = maximum_entries
         self._refresh_interval = minimum_refresh_interval_seconds
         self._entries = OrderedDict()
-        self._last_fetch = {}
+        self._last_fetch = OrderedDict()
         self._lock = threading.RLock()
 
     def invalidate(self, jwks_uri: str | None = None) -> None:
@@ -77,6 +77,9 @@ class OIDCJWKSCache:
             # Record attempts before I/O so failures and malformed documents
             # cannot be used to amplify upstream requests.
             self._last_fetch[jwks_uri] = now
+            self._last_fetch.move_to_end(jwks_uri)
+            while len(self._last_fetch) > self._maximum_entries:
+                self._last_fetch.popitem(last=False)
             try:
                 document = self._fetcher(jwks_uri)
             except Exception:
