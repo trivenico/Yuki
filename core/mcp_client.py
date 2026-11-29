@@ -54,6 +54,7 @@ class MCPHTTPClient:
         self._state_lock = threading.RLock()
         self._state_changed = threading.Condition(self._state_lock)
         self._initializing = False
+        self._session_generation = 0
 
     @staticmethod
     def _validate_endpoint(endpoint, allowed_hosts):
@@ -112,6 +113,7 @@ class MCPHTTPClient:
             # replay the request: a failed tool call may have had side effects.
             self.session_id = None
             self._initialized = False
+            self._session_generation += 1
             raise MCPError("MCP session was not found; initialize a new session explicitly.")
         if (status not in (202, 204) if notification else status != 200):
             raise MCPError("MCP server returned an unexpected HTTP status.")
@@ -155,6 +157,7 @@ class MCPHTTPClient:
                 raise MCPError("MCP initialization is already in progress.")
             self._initializing = True
             self._initialized = False
+            self._session_generation += 1
             self.session_id = None
         try:
             result = self._rpc("initialize", {
@@ -284,6 +287,7 @@ class MCPHTTPClient:
         # Check initialization before approval, then run callbacks outside the lock.
         with self._state_lock:
             self._require_initialized()
+            approval_generation = self._session_generation
         dispatch_arguments = json.loads(encoded_arguments.decode("utf-8"))
         approval_arguments = json.loads(encoded_arguments.decode("utf-8"))
         if self.approver is None or self.approver(name, approval_arguments) is not True:
@@ -301,6 +305,12 @@ class MCPHTTPClient:
             with self._state_lock:
                 try:
                     self._require_initialized()
+                    if self._session_generation != approval_generation:
+                        raise MCPPreDispatchError(
+                            "MCP session changed after approval; call was not dispatched."
+                        )
+                except MCPPreDispatchError:
+                    raise
                 except MCPError:
                     raise MCPPreDispatchError(
                         "MCP client initialization changed before dispatch."
