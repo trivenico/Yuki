@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,7 +111,7 @@ class ConversationStoreTests(unittest.TestCase):
                    WHEN NEW.status='interrupted'
                    BEGIN SELECT RAISE(ABORT, 'injected status failure'); END"""
             )
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             self.store.append_interruption_and_finish_generation(
                 owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
                 request_id="atomic-interrupt", expected_version=user["version"],
@@ -128,7 +129,7 @@ class ConversationStoreTests(unittest.TestCase):
             request_id="atomic-interrupt", expected_version=user["version"],
         )
         self.assertEqual(result["message"]["role"], "assistant")
-        self.assertFalse(result["created"])
+        self.assertTrue(result["created"])
         self.assertEqual(self.store.list_interrupted_generations(
             owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
         ), [])
