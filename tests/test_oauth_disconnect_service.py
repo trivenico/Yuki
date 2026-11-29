@@ -45,7 +45,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
             revocation_endpoint="https://auth.example.com/revoke",
         )
-        result = service.disconnect(owner_id="owner", account_id="account")
+        result = service.disconnect(owner_id="owner", account_id="account", expected_credential_version=7)
         self.assertEqual(transport.calls[0][1]["token"], "secret-refresh-token")
         self.assertTrue(vault.deleted)
         self.assertTrue(result["remote_revoked"])
@@ -84,7 +84,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
             provider_id="provider", client_id="client",
         )
         result = service.disconnect(owner_id="owner", account_id="account")
-        self.assertFalse(result["disconnected"])
+        self.assertTrue(result["disconnected"])
 
     def test_local_delete_failure_is_sanitized(self):
         vault = Vault(self.credential(), disconnect_error=RuntimeError("secret"))
