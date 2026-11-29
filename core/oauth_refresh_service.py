@@ -98,7 +98,7 @@ class OAuthTokenRefreshService:
                 account_id=account_id,
                 expected_version=current.version,
                 expected_refresh_token=current.refresh_token,
-                expected_generation=getattr(current, "lifecycle_generation", None),
+                expected_generation=current.lifecycle_generation,
                 access_token=grant.access_token,
                 # None means the vault retains the current refresh token.
                 refresh_token=grant.refresh_token,
