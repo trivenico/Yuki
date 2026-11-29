@@ -57,6 +57,36 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Expected an integer"):
                 load_config(config_path)
 
+    def test_postgres_constructor_closes_pool_when_startup_is_interrupted(self):
+        from unittest.mock import MagicMock, patch
+
+        pool = MagicMock()
+        with patch("core.postgres_conversation_store.ConnectionPool", return_value=pool), \
+             patch.object(PostgresConversationStore, "_initialize_schema",
+                          side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                PostgresConversationStore(
+                    "postgresql://yuki:secret@localhost/yuki"
+                )
+        pool.wait.assert_called_once()
+        pool.close.assert_called_once()
+
+    def test_postgres_constructor_preserves_startup_error_if_pool_close_fails(self):
+        from unittest.mock import MagicMock, patch
+
+        pool = MagicMock()
+        pool.close.side_effect = RuntimeError("cleanup failed")
+        startup_error = RuntimeError("schema initialization failed")
+        with patch("core.postgres_conversation_store.ConnectionPool", return_value=pool), \
+             patch.object(PostgresConversationStore, "_initialize_schema",
+                          side_effect=startup_error):
+            with self.assertRaises(RuntimeError) as raised:
+                PostgresConversationStore(
+                    "postgresql://yuki:secret@localhost/yuki"
+                )
+        self.assertIs(raised.exception, startup_error)
+        pool.close.assert_called_once()
+
     def test_postgres_store_constructor_transport_policy_cannot_be_bypassed(self):
         validate = PostgresConversationStore._validate_database_url
         with self.assertRaisesRegex(ValueError, "require an explicit TLS"):
