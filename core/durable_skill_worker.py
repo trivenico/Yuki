@@ -40,7 +40,7 @@ class DurableSkillWorker:
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
-    def _invoke_with_lease_heartbeat(self, task_id: str, skill_name: str, argument: str):
+    def _invoke_with_lease_heartbeat(self, task_id: str, skill_name: str, argument: str, lease_generation: int):
         stop = threading.Event()
         heartbeat_errors: list[Exception] = []
 
@@ -50,7 +50,7 @@ class DurableSkillWorker:
                     self.engine.heartbeat(
                         task_id,
                         self.worker_id,
-                        lease_generation=task["attempts"],
+                        lease_generation=lease_generation,
                         lease_seconds=self.lease_seconds,
                     )
                 except Exception as error:
@@ -125,7 +125,7 @@ class DurableSkillWorker:
         skill_name = payload["skill_name"]
         argument = payload["argument"]
         try:
-            result = self._invoke_with_lease_heartbeat(task_id, skill_name, argument)
+            result = self._invoke_with_lease_heartbeat(task_id, skill_name, argument, task["attempts"])
             if result.ok:
                 # Persist only status metadata, never skill output which may
                 # contain private data or credentials.
