@@ -101,3 +101,8 @@ The existing descriptor-pinned cgroup helpers require the supervisor to supply a
 A production adapter must therefore be tied to the configured Docker/runtime deployment, not infer paths from labels or assume a universal `docker/<id>` layout. It must establish, from host-owned configuration and kernel/runtime metadata, the cgroup v2 mount namespace/root descriptor, the exact container's cgroup directory, and the process-to-container relationship; it must fail closed for unsupported cgroup drivers, rootless mode, private cgroup namespaces, or ambiguous mount mappings. It also needs descriptor ownership and cleanup semantics, including closing every duplicated FD on failure and after observation.
 
 Until that adapter has real Linux integration coverage on supported Docker configurations, `observe_gate_container_process_identity` remains a composition helper requiring trusted cgroup inputs. No authorization release or workload execution is enabled by this work.
+
+
+## Immutable-ID cleanup hardening
+
+The Docker lifecycle cleanup API now accepts the original CreatedGateContainer record and removes by its full immutable container ID, not by its reusable generated name. After every rm attempt—including a zero exit status—it requires a successful daemon-side container listing filtered by that exact full ID and empty output before reporting cleanup success. Ambiguous daemon state, malformed output, or a remaining matching container is a hard failure. Duplicate monitor/executor cleanup is idempotent only for IDs whose absence was confirmed. This improves cleanup correlation but does not solve daemon compromise, host supervisor provenance, cgroup-root authentication, or runtime acceptance.
