@@ -185,6 +185,7 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(body["error"], "connection_registration_failed")
         self.assertEqual(self.service.discard_calls, [{
             "owner_id": "owner", "account_id": "account", "credential_version": 1,
+            "credential_generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         }])
         self.assertEqual(self.registry.records, [])
 
