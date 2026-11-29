@@ -10,7 +10,7 @@ import uuid
 from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
-from core.conversation_store import ConversationConflict, ConversationStore
+from core.conversation_store import ConversationConflict, INTERRUPTION_MESSAGE, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 
@@ -210,26 +210,27 @@ class ConversationService:
                         after_sequence=user_message["sequence"], limit=1,
                     )
                     if following and following[0]["role"] == "assistant":
-                        terminal_status = "completed"
+                        terminal_status = (
+                            "interrupted"
+                            if following[0]["content"] == INTERRUPTION_MESSAGE
+                            else "completed"
+                        )
+                        finished = self.store.finish_generation(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            request_id=generation["request_id"], status=terminal_status,
+                        )
+                        if not finished:
+                            raise ConversationConflict(
+                                "generation recovery could not finalize a running record; retry after inspecting the stored state."
+                            )
                     else:
                         conversation_now = self.store.get_conversation(
                             owner_id=owner_id, conversation_id=conversation_id
                         )
-                        self.store.append_message(
+                        self.store.append_interruption_and_finish_generation(
                             owner_id=owner_id, conversation_id=conversation_id,
-                            role="assistant",
-                            content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
-                            idempotency_key="assistant:" + generation["request_id"],
+                            request_id=generation["request_id"],
                             expected_version=conversation_now["version"],
-                        )
-                        terminal_status = "interrupted"
-                    finished = self.store.finish_generation(
-                        owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status=terminal_status,
-                    )
-                    if not finished:
-                        raise ConversationConflict(
-                            "generation recovery could not finalize a running record; retry after inspecting the stored state."
                         )
             # Check ownership and stale versions before invoking a model.
             conversation = self.store.get_conversation(
