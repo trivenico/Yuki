@@ -52,6 +52,33 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertNotIn("Mcp-Session-Id", transport.calls[2][2])
         self.assertEqual(client.session_id, "session-new")
 
+    def test_reinitialization_during_approval_blocks_dispatch_to_new_session(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"new-session"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{}}}'),
+            (202, {"mcp-session-id":"new-session"}, b""),
+        ])
+        events = []
+        client = None
+        def approve(_name, _arguments):
+            client.initialize()
+            return True
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            allowed_tools={"write_file"}, approver=approve,
+            execution_audit=lambda event, _invocation, _name: events.append(event),
+            http_transport=transport,
+        )
+        client._initialized = True
+        client.session_id = "old-session"
+        with self.assertRaisesRegex(MCPError, "session changed after approval"):
+            client.call_tool("write_file", {"path":"/safe"})
+        self.assertEqual([call[1]["method"] for call in transport.calls],
+                         ["initialize", "notifications/initialized"])
+        self.assertEqual(events, ["execution_started", "execution_blocked"])
+        self.assertEqual(client.session_id, "new-session")
+        self.assertTrue(client._initialized)
+
     def test_rejects_control_characters_in_session_identifier(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json", "mcp-session-id":"bad\r\nvalue"},
