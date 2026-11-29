@@ -177,11 +177,23 @@ class DockerGateContainerClient:
                 raw = raw.decode("utf-8", errors="strict")
             except UnicodeDecodeError as exc:
                 raise ExecutionGateDockerLifecycleError("Docker inspect response is not UTF-8") from exc
-        if type(raw) is not str or len(raw.encode("utf-8")) > 262_144:
+        if type(raw) is not str:
             raise ExecutionGateDockerLifecycleError("Docker inspect response is invalid or oversized")
-        import json
         try:
-            value = json.loads(raw)
+            if len(raw.encode("utf-8", errors="strict")) > 262_144:
+                raise ExecutionGateDockerLifecycleError("Docker inspect response exceeds size limit")
+        except UnicodeEncodeError as exc:
+            raise ExecutionGateDockerLifecycleError("Docker inspect response contains invalid Unicode") from exc
+        import json
+        def reject_duplicate_keys(pairs):
+            result = {}
+            for key, item in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON object key")
+                result[key] = item
+            return result
+        try:
+            value = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
         except (ValueError, TypeError) as exc:
             raise ExecutionGateDockerLifecycleError("Docker inspect response is malformed") from exc
         if type(value) is not dict:
@@ -198,6 +210,7 @@ class DockerGateContainerClient:
             or type(pid) is not int or pid <= 0
             or type(config) is not dict or config.get("Image") != expected_image
             or type(labels) is not dict
+            or any(type(key) is not str or type(value) is not str for key, value in labels.items())
             or any(labels.get(key) != expected for key, expected in expected_labels.items())
         ):
             raise ExecutionGateDockerLifecycleError("Docker inspect identity does not match the authorized gate run")
