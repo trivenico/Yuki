@@ -77,6 +77,24 @@ class MCPExecutionAuditTests(unittest.TestCase):
             client.call_tool("publish", {})
         self.assertEqual(transport.calls, 0)
 
+    def test_credential_failure_is_durably_recorded_as_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            transport = FakeTransport()
+            events = MCPExecutionAudit(log, owner_id="owner", provider_id="provider",
+                                       account_id="account")
+            client = MCPHTTPClient("https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                allowed_tools=("publish",), approver=lambda _n, _a: True,
+                access_token_provider=lambda: (_ for _ in ()).throw(RuntimeError("token unavailable")),
+                execution_audit=events, http_transport=transport)
+            client._initialized = True
+            with self.assertRaisesRegex(MCPError, "credentials are unavailable"):
+                client.call_tool("publish", {})
+            self.assertEqual([e["event_type"] for e in reversed(log.list_events())],
+                             ["execution_started", "execution_blocked"])
+            self.assertTrue(log.verify_chain())
+            self.assertEqual(transport.calls, 0)
+
     def test_policy_decisions_use_shared_hash_chained_audit_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
