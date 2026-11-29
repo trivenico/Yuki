@@ -54,7 +54,7 @@ def test_create_rejects_unbound_or_malformed_identity(tmp_path):
     name = "yuki-" + "b" * 32
     with pytest.raises(ExecutionGateDockerLifecycleError, match="binds"):
         docker.create(
-            argv=[docker.docker_binary, "create", "image"],
+            argv=[docker.docker_binary, "create", "image", "unused"],
             container_name=name,
         )
     with pytest.raises(ExecutionGateDockerLifecycleError, match="invalid container identity"):
