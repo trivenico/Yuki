@@ -35,7 +35,7 @@ class GateContainerRuntimeIdentity:
             raise ValueError("runtime container name is invalid")
         if type(self.host_pid) is not int or self.host_pid <= 0:
             raise ValueError("runtime host PID is invalid")
-        if type(self.image) is not str or not self.image or "\\x00" in self.image:
+        if type(self.image) is not str or not self.image or "\x00" in self.image:
             raise ValueError("runtime image is invalid")
         if type(self.labels) is not tuple or any(
             type(pair) is not tuple or len(pair) != 2
