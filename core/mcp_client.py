@@ -91,8 +91,10 @@ class MCPHTTPClient:
             status, response_headers, body = self._http.post_json(self.endpoint, payload=payload, headers=headers)
         except MCPPinnedTransportError:
             raise MCPError("MCP server was unreachable or rejected the request.") from None
-        if not isinstance(response_headers, dict) or not isinstance(body, bytes):
+        if type(status) is not int or not isinstance(response_headers, dict) or not isinstance(body, bytes):
             raise MCPError("MCP server returned an invalid HTTP response.")
+        if (status not in (202, 204) if notification else status != 200):
+            raise MCPError("MCP server returned an unexpected HTTP status.")
         received_session_id = response_headers.get("mcp-session-id")
         if received_session_id is not None:
             if (not isinstance(received_session_id, str) or not 1 <= len(received_session_id) <= 1024
