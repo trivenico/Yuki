@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
+from unittest.mock import patch
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
@@ -279,6 +280,51 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
+
+
+    def test_stream_completion_is_not_lost_when_event_queue_is_full(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        original_queue = asyncio.Queue
+
+        def produce_many_deltas(**kwargs):
+            for index in range(100):
+                kwargs["on_text_delta"](f"delta-{index}")
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Queue saturation", "request_id": "stream-queue-full",
+                "expected_version": 0,
+            }).encode()
+            received = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+
+            async def receive():
+                if received:
+                    return received.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "http.response.body":
+                    await asyncio.sleep(0.01)
+
+            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)), \\
+                 patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
+                await asyncio.wait_for(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ), timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("stream_consumer_too_slow", stream)
 
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
