@@ -111,3 +111,12 @@ The Docker lifecycle cleanup API now accepts the original CreatedGateContainer r
 ## Docker CLI output resource bound
 
 The production Docker CLI execution path now uses nonblocking pipe draining with a combined 256 KiB stdout/stderr ceiling and a monotonic operation deadline. It kills the CLI and fails closed if output exceeds the ceiling or the deadline expires. The injected runner remains a test seam and is checked for output size after it returns; production must not configure an arbitrary runner. The Docker log path retains its separate 64 KiB stream ceiling. This bounds Yuki-side CLI buffering, not Docker daemon memory or the amount of work performed inside the daemon.
+
+
+The bounded Docker CLI runner also starts each production CLI in a dedicated process
+group/session. If its deadline or output ceiling is exceeded, cleanup sends SIGKILL
+to that process group rather than only killing the direct CLI PID; this prevents
+ordinary descendants that inherited stdout/stderr from keeping the pipes open.
+This is still client-side process cleanup: it does not prove that a request already
+accepted by the Docker daemon has been cancelled or rolled back. Daemon-side state
+must continue to be reconciled using immutable container IDs and verified absence.
