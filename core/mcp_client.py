@@ -75,7 +75,7 @@ class MCPHTTPClient:
 
     def _authorization_header(self):
         if self._access_token_provider is None:
-            return None
+            return None, None
         try:
             credential = self._access_token_provider()
         except Exception:
