@@ -52,6 +52,8 @@ class MCPHTTPClient:
         self._request_id = 0
         # Serialize protocol state transitions and request/response correlation.
         self._state_lock = threading.RLock()
+        self._state_changed = threading.Condition(self._state_lock)
+        self._initializing = False
 
     @staticmethod
     def _validate_endpoint(endpoint, allowed_hosts):
@@ -81,10 +83,11 @@ class MCPHTTPClient:
         return "Bearer " + token
 
     def _rpc(self, method, params=None, *, notification=False):
+        authorization = self._authorization_header()
         with self._state_lock:
-            return self._rpc_locked(method, params, notification=notification)
+            return self._rpc_locked(method, params, notification=notification, authorization_header=authorization)
 
-    def _rpc_locked(self, method, params=None, *, notification=False):
+    def _rpc_locked(self, method, params=None, *, notification=False, authorization_header=None):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
@@ -92,9 +95,8 @@ class MCPHTTPClient:
         if params is not None:
             payload["params"] = params
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        authorization = self._authorization_header()
-        if authorization is not None:
-            headers["Authorization"] = authorization
+        if authorization_header is not None:
+            headers["Authorization"] = authorization_header
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         if self._initialized:
@@ -148,31 +150,36 @@ class MCPHTTPClient:
         return result["result"]
 
     def initialize(self):
-        with self._state_lock:
-            return self._initialize_locked()
-
-    def _initialize_locked(self):
-        result = self._rpc("initialize", {
-            "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
-            "clientInfo": {"name": "Yuki", "version": "0.1"},
-        })
-        if (not isinstance(result, dict)
-                or not isinstance(result.get("protocolVersion"), str)
-                or result["protocolVersion"] != self.PROTOCOL_VERSION
-                or not isinstance(result.get("capabilities"), dict)
-                or not isinstance(result.get("serverInfo"), dict)):
-            raise MCPError("MCP initialize response is invalid or uses an unsupported protocol version.")
-        self._initialized = True
-        try:
-            self._rpc("notifications/initialized", notification=True)
-        except Exception:
-            # Do not leave a half-open session marked usable after a failed handshake.
+        with self._state_changed:
+            if self._initializing:
+                raise MCPError("MCP initialization is already in progress.")
+            self._initializing = True
             self._initialized = False
-            self.session_id = None
+        try:
+            result = self._rpc("initialize", {
+                "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
+                "clientInfo": {"name": "Yuki", "version": "0.1"},
+            })
+            if (not isinstance(result, dict)
+                    or not isinstance(result.get("protocolVersion"), str)
+                    or result["protocolVersion"] != self.PROTOCOL_VERSION
+                    or not isinstance(result.get("capabilities"), dict)
+                    or not isinstance(result.get("serverInfo"), dict)):
+                raise MCPError("MCP initialize response is invalid or uses an unsupported protocol version.")
+            with self._state_lock:
+                self._initialized = True
+            self._rpc("notifications/initialized", notification=True)
+            return {"server_info": result["serverInfo"],
+                    "protocol_version": result["protocolVersion"]}
+        except Exception:
+            with self._state_lock:
+                self._initialized = False
+                self.session_id = None
             raise
-        return {"server_info": result["serverInfo"],
-                "protocol_version": result["protocolVersion"]}
-
+        finally:
+            with self._state_changed:
+                self._initializing = False
+                self._state_changed.notify_all()
     @staticmethod
     def _sanitize_tool_schema(value, *, max_nodes=5000, max_depth=16):
         nodes = [0]
