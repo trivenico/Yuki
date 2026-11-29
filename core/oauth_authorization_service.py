@@ -45,8 +45,10 @@ class OAuthAuthorizationService:
             getattr(transaction_store, "consume", None)
         ):
             raise TypeError("a durable OAuth transaction store is required")
-        if not callable(getattr(credential_vault, "store", None)):
-            raise TypeError("an encrypted OAuth credential vault is required")
+        if not callable(getattr(credential_vault, "store", None)) or not callable(
+            getattr(credential_vault, "authorization_generation", None)
+        ):
+            raise TypeError("an encrypted OAuth credential vault with lifecycle fencing is required")
         if not callable(getattr(transport, "request_form", None)):
             raise TypeError("a pinned OAuth form transport is required")
         if not callable(getattr(identity_verifier, "verify", None)):
@@ -77,6 +79,12 @@ class OAuthAuthorizationService:
 
     def begin(self, *, owner_id: str, session_id: str) -> dict:
         """Create an owner/session-bound, short-lived S256 authorization request."""
+        try:
+            lifecycle_generation = self._vault.authorization_generation(
+                owner_id=owner_id, provider_id=self._provider_id, account_id=self._account_id,
+            )
+        except Exception:
+            raise OAuthAuthorizationServiceError("authorization_lifecycle_unavailable") from None
         oidc_nonce = secrets.token_urlsafe(32) if self._oidc_verifier is not None else None
         request = create_pkce_authorization_request(
             authorization_endpoint=self._authorization_endpoint,
@@ -98,6 +106,7 @@ class OAuthAuthorizationService:
                 resource=self._resource,
                 ttl_seconds=600,
                 oidc_nonce=oidc_nonce,
+                lifecycle_generation=lifecycle_generation,
             )
         except Exception:
             raise OAuthAuthorizationServiceError("authorization_transaction_creation_failed") from None
@@ -195,6 +204,7 @@ class OAuthAuthorizationService:
                 refresh_token=grant.refresh_token,
                 expires_at=grant.expires_at,
                 scopes=grant.granted_scopes,
+                expected_generation=transaction.lifecycle_generation,
             )
         except Exception:
             raise OAuthAuthorizationServiceError("authorization_exchange_failed") from None
