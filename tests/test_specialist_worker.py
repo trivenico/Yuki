@@ -38,7 +38,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:claim"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -98,7 +98,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             task_id, actor_id="reviewer", session_id="revoked-before-dispatch",
             expected_version=queued.version,
         )
-        original_claim = self.store.claim_next
+        original_claim = self.store.claim_next_with_credential
 
         def claim_then_revoke(*, worker_id, lease_seconds=60):
             claimed = original_claim(worker_id=worker_id, lease_seconds=lease_seconds)
@@ -108,7 +108,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 self.runtime.revoke_session_approvals("revoked-before-dispatch")
             return claimed
 
-        self.store.claim_next = claim_then_revoke
+        self.store.claim_next_with_credential = claim_then_revoke
         calls = []
         result = self.worker({
             "code-review": lambda argument: calls.append(argument) or "must not be sent",
