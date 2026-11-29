@@ -181,3 +181,16 @@ def test_inspect_running_identity_rejects_oversized_response(tmp_path):
         docker.inspect_running_identity(
             container, expected_labels={}, expected_image="gate@sha256:" + "a" * 64,
         )
+
+
+def test_inspect_running_identity_rejects_mutable_image_reference(tmp_path):
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    docker = client(tmp_path, lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout=_inspect_payload(container), stderr=b"",
+    ))
+    with pytest.raises(ValueError, match="SHA-256 digest"):
+        docker.inspect_running_identity(
+            container,
+            expected_labels={"yuki.task_id": "task-1", "yuki.worker_id": "worker-1"},
+            expected_image="gate:latest",
+        )
