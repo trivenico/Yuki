@@ -264,6 +264,22 @@ class TaskRuntimeTests(unittest.TestCase):
             )
 
 
+
+    def test_runtime_renews_credential_backed_lease_without_changing_epoch(self):
+        task = self.create("runtime-credential-renew")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        renewed = self.runtime.renew_lease(
+            actor_id="alice", task_id=task.task_id, worker_id="worker-a",
+            expected_version=claim.run.version,
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        )
+        self.assertEqual(renewed.lease_generation, claim.run.lease_generation)
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-a",
+            lease_generation=renewed.lease_generation, lease_token=claim.lease_token,
+        ))
+
+
     def test_credential_backed_claim_requires_token_for_completion_and_failure(self):
         task = self.create("credential-backed-terminal")
         claim = self.store.claim_next_with_credential(worker_id="worker-a")
