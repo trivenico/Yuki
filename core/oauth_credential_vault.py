@@ -389,6 +389,11 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                active_leases = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()[0]
+                if active_leases:
+                    raise OAuthCredentialError("credential_dispatches_not_drained")
                 if expected_version is None:
                     cursor = db.execute(
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
