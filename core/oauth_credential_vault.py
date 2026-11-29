@@ -321,17 +321,22 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                if expected_version is None:
+                if expected_version is None and credential_generation is None:
                     cursor = db.execute(
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                         (owner, provider, account),
                     )
-                elif credential_generation is not None:
+                elif expected_version is not None and credential_generation is not None:
                     cursor = db.execute(
                         """DELETE FROM oauth_credentials
                         WHERE owner_id=? AND provider_id=? AND account_id=?
                           AND version=? AND credential_generation=?""",
                         (owner, provider, account, expected_version, credential_generation),
+                    )
+                elif credential_generation is not None:
+                    cursor = db.execute(
+                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND credential_generation=?",
+                        (owner, provider, account, credential_generation),
                     )
                 else:
                     cursor = db.execute(
