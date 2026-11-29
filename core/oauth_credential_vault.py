@@ -238,6 +238,8 @@ class SQLiteOAuthCredentialVault:
                 lifecycle = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
+                if lifecycle is not None and lifecycle[1] == "revoking":
+                    raise OAuthCredentialError("credential_lifecycle_not_authorizable")
                 if expected_generation is not None and (
                     lifecycle is None or lifecycle[0] != expected_generation
                     or lifecycle[1] not in ("available", "disconnected")
