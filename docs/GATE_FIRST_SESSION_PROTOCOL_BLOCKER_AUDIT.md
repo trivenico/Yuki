@@ -218,3 +218,13 @@ Additional bypass closure:
 - The generic `WorkflowRunStore.transition` API now refuses success/failure transitions for rows carrying a lease-token digest. Those credential-backed transitions must go through `transition_with_event`, which checks the token and generation inside the atomic state-plus-audit transaction.
 - Added a regression test proving a caller cannot complete a credential-backed task through the generic transition API.
 - This does not remove legacy ID-only lease flows; those remain explicitly outside the gate-first trust boundary and still need migration/removal.
+
+
+## Credential-fenced progress and artifact events (2026-11-29)
+
+- `WorkflowRunStore.append_task_event` now accepts worker ID, lease generation, and bearer token.
+- For `task.progress` and `task.artifact` events on credential-backed leases, it validates running state, current lease owner, generation, unexpired lease, and SHA-256 token digest inside the same `BEGIN IMMEDIATE` transaction that increments task version and inserts the event.
+- `TaskRuntime.record_progress` and `record_artifact` pass those credentials through.
+- Added tests proving missing and incorrect credentials are rejected, while valid credentials can append both event types in order.
+- This protects credential-backed claims; legacy claims without a token digest still use compatibility behavior and are not accepted as gate authorization.
+- Event payloads contain progress/artifact metadata only; the bearer token is never inserted into event payloads or task records.
