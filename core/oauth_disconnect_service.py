@@ -46,8 +46,15 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
-        # Fence deletion to the generation observed before remote revocation.
-        expected_version = credential.version if credential is not None else None
+        # A missing snapshot must never trigger an unconditional delete: a new
+        # authorization could be created immediately after this lookup.
+        if credential is None:
+            return {
+                "provider_id": self._provider_id, "account_id": account_id,
+                "disconnected": False, "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+        expected_version = credential.version
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
