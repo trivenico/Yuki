@@ -978,3 +978,14 @@ Extended `docs/CODING_TASK_APPROVAL_SESSION_BINDING_AUDIT.md` after tracing the 
 ## Local worker approval-session shutdown lifecycle (2026-11-28)
 
 Added `docs/LOCAL_WORKER_APPROVAL_SESSION_SHUTDOWN_AUDIT.md`. `main.py` constructs a per-process `LocalWorkerRuntime`, whose explicit shutdown method durably revokes its ephemeral approval session before draining workers. The CLI normal exit paths do not call this method, and `ui/dashboard.py` exits on `/quit` without retiring the supplied runtime session. Since the task database persists and a later worker accepts unexpired approvals whose session hash is not revoked (without requiring it to match the new process session), an approval can survive application exit and remain eligible for a later explicit worker cycle. Require guaranteed lifecycle cleanup and restart integration tests. No runtime code changed, no local tests run, and no worker/provider operation executed.
+
+
+## Main-branch integration notes
+
+The launcher now:
+- accepts only `127.0.0.1`, `localhost`, or `::1` through a small validated bind-host function;
+- rejects wildcard, LAN, public-IP, and hostname listeners;
+- no longer recognizes `YUKI_WEB_ALLOW_PUBLIC_BIND`;
+- documents that remote owner access must terminate at a separately secured reverse proxy on the same host, exposed only on the owner's private network.
+
+The same trace confirms that `scripts/run_web.py:create_app()` still constructs `BuiltInAuthService` directly at `workspace/auth.sqlite3`, rather than using `build_control_plane_stores()`. It also creates inference, income and provider-selection state under the workspace. The web launcher does not currently wire the optional OAuth registry, OAuth vault, or MCP management services.

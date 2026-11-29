@@ -379,3 +379,12 @@ opaque C ABI preserves the same state inside its handle, so a failed spawn can
 still be followed by PID inspection and abort. This prevents cleanup errors
 from being silently converted into unreachable child processes or leaked
 descriptors.
+
+
+### Native protocol implementation status (main-branch integration)
+
+The C implementation is in `evaluation/native_runner_protocol.[ch]`. It provides bounded fixed-header decoding, nonce comparison, role-aware monotonic state and is deliberately transport-agnostic: callers must use a correctly configured `SOCK_SEQPACKET` socket, detect packet truncation, inspect and reject all unexpected control messages/file descriptors, authenticate the peer using kernel credentials, and enforce bounded I/O and deadlines.
+
+To compile and run the standalone C test in a disposable Linux build environment:
+
+This test has been authored but not run in this workflow. It is not a cross-language conformance test yet; Python/C golden-vector comparison and fuzzing remain required. The C parser/state machine is not a launcher and does not perform namespace, cgroup, mount, credential, seccomp, or exec operations. It must not be wired to candidate execution.
