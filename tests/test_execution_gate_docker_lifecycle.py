@@ -146,7 +146,10 @@ def test_inspect_running_identity_binds_exact_container_pid_image_and_labels(tmp
     assert identity.host_pid == 4321
     assert identity.image == "gate@sha256:" + "a" * 64
     assert dict(identity.labels)["yuki.task_id"] == "task-1"
-    assert seen == [[docker.docker_binary, "inspect", "--format", "{{json .}}", container.container_id]]
+    assert seen[0][:3] == [docker.docker_binary, "inspect", "--format"]
+    assert seen[0][-1] == container.container_id
+    assert '"State":{"Running":' in seen[0][3]
+    assert '"Labels":' in seen[0][3]
 
 
 @pytest.mark.parametrize("payload", [
