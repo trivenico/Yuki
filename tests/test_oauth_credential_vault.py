@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import tempfile
+import sqlite3
 import unittest
 from pathlib import Path
 
@@ -217,6 +218,35 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(current.access_token, "new.access")
         self.assertEqual(current.lifecycle_generation, 2)
 
+
+    def test_legacy_lifecycle_schema_migrates_to_allow_revoking(self):
+        # Recreate the pre-lease schema with existing lifecycle metadata.
+        with sqlite3.connect(self.path) as db:
+            db.execute("""CREATE TABLE oauth_credential_lifecycle (
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation > 0),
+                state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected')),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            db.execute("""INSERT INTO oauth_credential_lifecycle
+                VALUES ('owner-a', 'upwork', 'acct-1', 7, 'connected', 900)""")
+
+        migrated = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        self.assertEqual(migrated.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ), 7)
+        migrated.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        with migrated._connect() as db:
+            state = db.execute("""SELECT state FROM oauth_credential_lifecycle
+                WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()[0]
+        self.assertEqual(state, "revoking")
 
     def test_dispatch_lease_is_fenced_and_disconnect_waits_for_release(self):
         self.store()
