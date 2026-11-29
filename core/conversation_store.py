@@ -331,20 +331,21 @@ class ConversationStore:
                     raise ConversationNotFound("conversation not found.")
                 if conversation["archived"]:
                     raise ConversationConflict("conversation is archived.")
-                current = db.execute(
-                    "SELECT expires_at FROM conversation_generation_leases WHERE conversation_id=?",
-                    (conversation_id,),
-                ).fetchone()
-                if current is not None and current["expires_at"] > now:
-                    raise ConversationConflict("another generation is already active for this conversation.")
-                db.execute(
+                # The conflict predicate is evaluated atomically by the database.
+                # A preceding SELECT followed by an unconditional upsert is racy
+                # under PostgreSQL READ COMMITTED: two workers can both observe
+                # no/expired lease and then overwrite one another.
+                cursor = db.execute(
                     """INSERT INTO conversation_generation_leases
                        (conversation_id, owner_id, lease_token, expires_at) VALUES (?, ?, ?, ?)
                        ON CONFLICT(conversation_id) DO UPDATE SET
                          owner_id=excluded.owner_id, lease_token=excluded.lease_token,
-                         expires_at=excluded.expires_at""",
-                    (conversation_id, owner, lease_token.strip(), expires_at),
+                         expires_at=excluded.expires_at
+                       WHERE conversation_generation_leases.expires_at <= ?""",
+                    (conversation_id, owner, lease_token.strip(), expires_at, now),
                 )
+                if cursor.rowcount != 1:
+                    raise ConversationConflict("another generation is already active for this conversation.")
                 db.commit()
             except Exception:
                 db.rollback()
