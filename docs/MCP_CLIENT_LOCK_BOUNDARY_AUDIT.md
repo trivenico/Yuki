@@ -37,9 +37,9 @@ This is a reliability/availability and integration deadlock risk, not evidence o
 5. Preserve the current no-blind-retry rule and the distinction between explicit remote failure, pre-dispatch failure, and ambiguous post-dispatch outcome.
 6. Add deterministic tests where each injected callback waits for a second thread attempting a benign operation on the same client. Verify no callback is invoked while the state lock is held, and retain the existing concurrent correlation and initialization-race tests.
 
-## Decision in this pass
+## Initial audit decision
 
-No blanket lock removal was made. The current lock protects real protocol invariants, and a safe callback-boundary refactor must also handle lifecycle changes between approval, audit, and dispatch. This pass records the verified lock-coupling risk and a concrete staged remediation plan rather than weakening request/session serialization.
+No blanket lock removal was made. The current lock protects real protocol invariants, and a safe callback-boundary refactor must also handle lifecycle changes between approval, audit, and dispatch.
 
 ## Validation
 
@@ -81,3 +81,19 @@ The first staged implementation is now committed:
 The injected access-token provider is still invoked inside `_rpc_locked()`, and therefore still runs under the protocol-state lock. That issue is intentionally not marked fixed in this commit. Moving token acquisition outside the lock requires carrying a per-request authorization snapshot through every RPC path, including both phases of initialization, while ensuring each request obtains exactly one fresh credential and the header/session snapshot remains consistent. It remains a separate remediation item.
 
 The final state recheck is deliberately adjacent to the serialized RPC dispatch. No request retry was added, and transport failures after entering the transport continue to be classified as potentially ambiguous.
+
+
+## Remediation progress — credential callback moved outside state lock
+
+The follow-up implementation moves access-token acquisition out of the protocol-state lock for all supported request paths:
+
+- `_rpc()` obtains the authorization header before acquiring `_state_lock`, then passes the immutable per-request header snapshot into `_rpc_locked()`.
+- `call_tool()` obtains credentials after the durable start event and before its final state revalidation/serialized dispatch. Credential failure therefore closes the audit lifecycle as `execution_blocked` and cannot reach the transport.
+- `list_tools()` performs its initialization checks under the lock, obtains credentials outside it, and rechecks before dispatch.
+- Initialization now uses an explicit `_initializing` lifecycle flag and a condition variable. It releases the state lock while acquiring credentials and performing each handshake request. Public tool operations wait for the initialization transition to complete, preserving the existing guarantee that a tool operation cannot interleave between the initialize response and initialized notification.
+- The request ID, session ID, protocol header snapshot, transport call, and response correlation remain protected by the same serialized state-lock section.
+- Added a cross-thread test in which the token provider waits for a worker that acquires the state lock; this must complete before the provider returns.
+
+### Remaining verification
+
+The implementation has been pushed, but the GitHub CI matrix must validate the existing concurrent RPC correlation and initialization-transition tests along with the new callback regression. No local test execution is claimed. If CI exposes a lifecycle regression, fix it before considering this finding closed.
