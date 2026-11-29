@@ -66,8 +66,10 @@ class AuthenticatedEvaluationAPI:
                     or not isinstance(payload["candidate_id"], str)
                 ):
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                headers = self._headers(scope)
-                key = headers.get(b"idempotency-key", b"").decode("latin-1")
+                try:
+                    key = self._idempotency_key(scope)
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_idempotency_key"})
                 if not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", key):
                     return await self._respond(send, 400, {"error": "idempotency_key_required"})
                 run = await asyncio.to_thread(
@@ -130,11 +132,17 @@ class AuthenticatedEvaluationAPI:
         return value
 
     @staticmethod
-    def _headers(scope):
-        return {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
+    def _idempotency_key(scope):
+        values = [
+            value for key, value in scope.get("headers", ())
+            if isinstance(key, bytes) and key.lower() == b"idempotency-key"
+        ]
+        if len(values) != 1 or not isinstance(values[0], bytes):
+            raise ValueError("idempotency_key_must_be_unique")
+        try:
+            return values[0].decode("ascii")
+        except UnicodeDecodeError:
+            raise ValueError("idempotency_key_must_be_ascii") from None
 
     async def _user(self, scope):
         token = bearer_token_from_scope(scope)
