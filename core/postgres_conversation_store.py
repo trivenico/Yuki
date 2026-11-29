@@ -6,7 +6,8 @@ service can use either backend without backend-specific branching.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from urllib.parse import urlsplit
+import ipaddress
+from urllib.parse import parse_qsl, urlsplit
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -32,9 +33,7 @@ class PostgresConversationStore(ConversationStore):
     ):
         if not isinstance(database_url, str) or not database_url.strip() or len(database_url) > 4096:
             raise ValueError("database_url must be non-empty PostgreSQL connection text.")
-        parsed = urlsplit(database_url)
-        if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname:
-            raise ValueError("database_url must use postgres:// or postgresql://.")
+        self._validate_database_url(database_url)
         if type(min_pool_size) is not int or type(max_pool_size) is not int:
             raise ValueError("pool sizes must be integers.")
         if not 1 <= min_pool_size <= max_pool_size <= 50:
@@ -57,6 +56,30 @@ class PostgresConversationStore(ConversationStore):
         except Exception:
             self.pool.close()
             raise
+
+    @staticmethod
+    def _validate_database_url(database_url: str) -> None:
+        """Enforce the transport policy even when callers bypass load_config()."""
+        try:
+            parsed = urlsplit(database_url)
+            hostname = parsed.hostname
+            parsed.port  # Validate malformed and out-of-range ports.
+            query = parse_qsl(parsed.query, keep_blank_values=True)
+        except ValueError as exc:
+            raise ValueError("database_url must be a valid PostgreSQL URL.") from exc
+        if (parsed.scheme not in {"postgres", "postgresql"} or not hostname
+                or parsed.username is None or parsed.password is None):
+            raise ValueError("database_url must include PostgreSQL scheme, host, username, and password.")
+        sslmodes = [value for key, value in query if key == "sslmode"]
+        if len(sslmodes) > 1:
+            raise ValueError("database_url must not contain duplicate sslmode options.")
+        try:
+            local_host = hostname == "localhost" or ipaddress.ip_address(hostname).is_loopback
+        except ValueError:
+            local_host = hostname == "localhost"
+        if not local_host and (len(sslmodes) != 1
+                or sslmodes[0] not in {"require", "verify-ca", "verify-full"}):
+            raise ValueError("remote PostgreSQL connections require an explicit TLS sslmode.")
 
     @staticmethod
     def _postgres_sql(statement: str) -> str:
