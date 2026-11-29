@@ -933,6 +933,8 @@ class WorkflowRunStore:
                 if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                     raise WorkflowConflict("expired workflow lease cannot finish task.")
                 if row["lease_token_hash"] is not None:
+                    if lease_generation is None or lease_token is None:
+                        raise WorkflowTransitionError("credential-backed lease requires its generation and token.")
                     self._validate_lease_credential(worker_id, lease_generation, lease_token)
                     supplied_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
                     if (row["lease_generation"] != lease_generation
