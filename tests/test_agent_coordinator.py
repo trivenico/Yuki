@@ -43,7 +43,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("os").name == "posix", "private-profile fence test requires POSIX")
     def test_coordinator_holds_shared_profile_fence_for_plan_transactions(self):
-        profile = Path(self.tmp.name) / "private-profile"
+        profile = Path(self.tmp.name).resolve() / "private-profile"
         profile.mkdir(mode=0o700)
         fence = MaintenanceFence(profile)
         database = str(profile / "tasks.sqlite3")
@@ -62,7 +62,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("os").name == "posix", "private-profile fence test requires POSIX")
     def test_coordinator_rejects_database_outside_fenced_profile(self):
-        profile = Path(self.tmp.name) / "private-profile"
+        profile = Path(self.tmp.name).resolve() / "private-profile"
         profile.mkdir(mode=0o700)
         fence = MaintenanceFence(profile)
         with self.assertRaisesRegex(ValueError, "directly beneath"):
