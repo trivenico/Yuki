@@ -335,3 +335,22 @@ A follow-up call-site audit narrows the immediate production exposure of the sta
 - Therefore, this is a real lifecycle API hardening requirement, but the reviewed built-in worker paths currently constrain side-effecting execution to non-retryable attempts. Do not describe the built-in workers as presently auto-replaying side effects based on this finding alone.
 - Before enabling retryable execution in either worker, or adding another consumer of these APIs, make claim generation mandatory for every worker mutation and add the paused-attempt/same-worker-ID regression scenario. Keep the conservative one-attempt policy until then.
 - This review did not run the test suite locally. CI remains the authoritative verification path.
+
+
+## DurableTaskEngine per-attempt mutation fencing (2026-11-29)
+
+Implemented in the durable queue API and built-in durable skill worker:
+
+- Reused the existing persisted monotonic `tasks.attempts` counter as the lease generation. Each successful claim increments it atomically with the queued-to-running transition; it therefore changes on every retry claim without requiring a new schema migration or a separately synchronized counter.
+- Worker mutation APIs now require an explicit `lease_generation`: `heartbeat`, `complete`, `fail`, and `reject`.
+- The shared ownership check verifies the task is running, the worker identity matches, the lease is unexpired, and the supplied generation equals the current persisted attempt counter, all inside the same `BEGIN IMMEDIATE` transaction as the mutation/event write.
+- The durable skill worker captures the generation from its claim result and passes that immutable value through heartbeat, completion, failure, rejection, and exception handling. The heartbeat thread receives the captured generation explicitly; it does not reread a newer task generation.
+- Added a deterministic same-worker retry regression: attempt one fails and requeues; the same worker claims attempt two; stale heartbeat/completion/failure/rejection from attempt one are all rejected; attempt two remains owned and can heartbeat and complete.
+- Updated durable task engine tests to pass the generation from the claim result. Expired-lease completion is still rejected using the original generation.
+- No schema migration was needed because `attempts` was already persisted and monotonically incremented on each claim.
+
+Security boundary and remaining work:
+- Worker identity is still useful for attribution but is no longer sufficient authority to mutate a task. The per-attempt generation is a fencing token, not a secret bearer credential; it protects against stale attempts but not a malicious actor who can read the current task row and impersonate the worker.
+- All external/custom consumers of `DurableTaskEngine` must be migrated to retain the claim result's `attempts` value and pass it as `lease_generation`. Omitting it is now an API error; no compatibility bypass remains.
+- This change applies only to `DurableTaskEngine`. The independent `yuki_agent_runtime.TaskStore` still requires its own attempt-fencing implementation and production-call-site migration.
+- CI is required to verify the complete repository because no local checkout/test execution was available during this edit.
