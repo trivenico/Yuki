@@ -102,6 +102,10 @@ class SQLiteOAuthTransactionStore:
     def create(self, *, state: str, code_verifier: str, owner_id: str, session_id: str,
                redirect_uri: str, issuer: str, resource: str, ttl_seconds: int = 600,
                oidc_nonce: str | None = None) -> int:
+        # Opportunistic bounded retention cleanup: every new authorization
+        # removes transactions expired for at least the retention interval.
+        # This avoids relying on an optional external scheduler for hygiene.
+        self.purge_expired(retention_seconds=86400)
         state = self._bounded(state, label="state", maximum=256)
         verifier = self._bounded(code_verifier, label="code_verifier", maximum=128)
         owner = self._bounded(owner_id, label="owner", maximum=256)
