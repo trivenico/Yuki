@@ -282,6 +282,36 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_deeply_nested_json_is_rejected_as_invalid_request(self):
+        async def run():
+            body = (
+                b'{"username":' + b"[" * 1100 + b'0' + b"]" * 1100
+                + b',"password":"not-a-password"}'
+            )
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                 "headers": [], "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 400)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
+
     def test_oversized_body_is_rejected(self):
         async def run():
             events = [
