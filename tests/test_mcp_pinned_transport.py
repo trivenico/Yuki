@@ -172,6 +172,35 @@ class PinnedMCPHTTPTransportTests(unittest.TestCase):
                 "https://mcp.example.com/rpc", payload={"jsonrpc":"2.0","id":77}, headers={}
             )
 
+
+    def test_json_response_body_obeys_absolute_read_deadline(self):
+        from unittest.mock import patch
+        self.transport.timeout = 1
+        with patch("core.mcp_pinned_transport.time.monotonic", side_effect=[100.0, 102.0]):
+            with self.assertRaisesRegex(MCPPinnedTransportError, "deadline_exceeded"):
+                self.transport.post_json(
+                    "https://mcp.example.com/rpc", payload={"id": 1}, headers={}
+                )
+
+    def test_sse_response_obeys_absolute_read_deadline(self):
+        from unittest.mock import patch
+        self.transport.timeout = 1
+        class StreamingResponse(Response):
+            def __init__(self):
+                super().__init__([("Content-Type", "text/event-stream")], b"")
+                self.read_called = False
+            def read1(self, limit):
+                self.read_called = True
+                return b": keepalive\\n\\n"
+        response = StreamingResponse()
+        self.transport._factory = lambda *args, **kwargs: Connection(response=response)
+        with patch("core.mcp_pinned_transport.time.monotonic", side_effect=[100.0, 102.0]):
+            with self.assertRaisesRegex(MCPPinnedTransportError, "deadline_exceeded"):
+                self.transport.post_json(
+                    "https://mcp.example.com/rpc", payload={"id": 1}, headers={}
+                )
+        self.assertFalse(response.read_called)
+
     def test_bounds_response(self):
         self.transport.MAX_RESPONSE_BYTES = 4
         with self.assertRaisesRegex(MCPPinnedTransportError, "mcp_response_too_large"):
