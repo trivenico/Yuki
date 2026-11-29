@@ -399,7 +399,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
 
 
-    def test_generic_transition_cannot_bypass_credential_fenced_completion(self):
+    def test_generic_transition_cannot_bypass_credential_fenced_terminal_states(self):
         run = self.store.create(
             idempotency_key="credential-transition-bypass",
             workflow_name="credential-transition-bypass",
@@ -407,12 +407,13 @@ class WorkflowRunStoreTests(unittest.TestCase):
                          "requires_approval": False}],
         )
         claim = self.store.claim_next_with_credential(worker_id="worker-a")
-        with self.assertRaises(WorkflowTransitionError):
-            self.store.transition(
-                run.run_id, expected_version=claim.run.version,
-                to_state="succeeded", result={"ok": True},
-            )
-        self.assertEqual(self.store.get(run.run_id).state, "running")
+        for state in ("succeeded", "failed", "cancelled", "interrupted"):
+            with self.subTest(state=state), self.assertRaises(WorkflowTransitionError):
+                self.store.transition(
+                    run.run_id, expected_version=claim.run.version,
+                    to_state=state, result={"ok": True},
+                )
+            self.assertEqual(self.store.get(run.run_id).state, "running")
 
 
     def test_credential_claim_persists_only_hash_and_renews_same_lease(self):
