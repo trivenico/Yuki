@@ -161,6 +161,35 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             expected_version=1,
         ))
 
+
+    def test_disconnect_fences_authorization_started_in_previous_generation(self):
+        generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 1)
+        self.store()
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="late.access", refresh_token="late.refresh",
+                expires_at=2000, scopes=[], expected_generation=generation,
+            )
+        next_generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(next_generation, generation + 1)
+        self.vault.store(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            access_token="new.access", refresh_token=None, expires_at=2000,
+            scopes=[], expected_generation=next_generation,
+        )
+        self.assertEqual(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ).access_token, "new.access")
+
     def test_rejects_expired_tokens_and_invalid_scopes(self):
         with self.assertRaisesRegex(OAuthCredentialError, "invalid_token_expiry"):
             self.vault.store(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
