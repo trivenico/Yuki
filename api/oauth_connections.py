@@ -6,6 +6,7 @@ import json
 import re
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.http_auth import bearer_token_from_scope
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
 _ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
@@ -69,10 +70,13 @@ class AuthenticatedOAuthConnectionAPI:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
             if not isinstance(result, dict) or result.get("disconnected") is not True:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
-            await asyncio.to_thread(
+            removed = await asyncio.to_thread(
                 self.registry.remove, owner_id=user.user_id,
                 provider_id=provider_id, account_id=account_id,
+                expected_generation=getattr(record, "generation", 1),
             )
+            if not removed:
+                return await self._respond(send, 409, {"error": "connection_generation_changed"})
             return await self._respond(send, 200, {
                 "disconnected": True,
                 "revocation_attempted": result.get("revocation_attempted") is True,
@@ -82,13 +86,8 @@ class AuthenticatedOAuthConnectionAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
