@@ -557,6 +557,57 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_stream_receive_failure_signals_generation_cancellation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Stream receive failure", "request_id": "stream-receive-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                raise OSError("simulated streaming receive failure")
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                await asyncio.wait_for(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ), timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        stream = b"".join(message.get("body", b"") for message in sent).decode()
+        self.assertIn("event: cancelled", stream)
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
     def test_stream_send_failure_does_not_leak_blocked_sentinel_task(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
