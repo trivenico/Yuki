@@ -15,7 +15,7 @@ class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
             provider_id="provider", account_id="account", scopes=("read",), connected_at=100,
-            generation=1
+            generation=1, credential_version=7
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
@@ -33,8 +33,8 @@ class FakeDisconnect:
     def __init__(self, result=None):
         self.result = result or {"disconnected": True, "revocation_attempted": True, "remote_revoked": False}
         self.calls = []
-    def disconnect(self, *, owner_id, account_id):
-        self.calls.append((owner_id, account_id))
+    def disconnect(self, *, owner_id, account_id, expected_credential_version):
+        self.calls.append((owner_id, account_id, expected_credential_version))
         return self.result
 
 
@@ -80,6 +80,7 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertTrue(body["disconnected"])
         self.assertFalse(body["remote_revoked"])
         self.assertEqual(self.registry.records, {})
+        self.assertEqual(self.disconnect.calls, [("owner", "account", 7)])
 
     def test_duplicate_authorization_headers_are_rejected(self):
         status, _ = self.request(
@@ -101,6 +102,7 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "connection_generation_changed")
         self.assertTrue(self.registry.records)
+        self.assertEqual(self.disconnect.calls, [])
 
     def test_unknown_owner_connection_is_not_disconnected(self):
         status, body = self.request(
@@ -117,6 +119,14 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 502)
         self.assertTrue(self.registry.records)
 
+    def test_legacy_record_without_credential_version_requires_reauthorization(self):
+        self.registry.records[("owner", "provider", "account")].credential_version = None
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session"
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "connection_requires_reauthorization")
+        self.assertEqual(self.disconnect.calls, [])
 
 if __name__ == "__main__":
     unittest.main()
