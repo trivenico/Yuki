@@ -87,6 +87,9 @@ class OAuthCredentialVaultTests(unittest.TestCase):
 
     def test_refresh_rotation_is_compare_and_swap_and_one_time(self):
         self.store()
+        initial_generation = self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ).credential_generation
         version = self.vault.rotate(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             expected_version=1, expected_refresh_token="refresh.token-1",
@@ -97,9 +100,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
         self.assertEqual((record.access_token, record.refresh_token, record.scopes),
                          ("access.token-2", "refresh.token-2", ("jobs:read",)))
-        self.assertEqual(record.credential_generation, self.vault.get(
-            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
-        ).credential_generation)
+        self.assertEqual(record.credential_generation, initial_generation)
         with self.assertRaisesRegex(OAuthCredentialError, "stale_refresh_generation"):
             self.vault.rotate(
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1",
@@ -107,6 +108,22 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 access_token="access.token-3", refresh_token="refresh.token-3",
                 expires_at=3000, scopes=["jobs:read"],
             )
+
+    def test_reauthorization_gets_new_stable_generation_even_when_version_restarts(self):
+        self.store()
+        first = self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        )
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=first.version, credential_generation=first.credential_generation,
+        ))
+        self.store()
+        second = self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        )
+        self.assertEqual(first.version, second.version)
+        self.assertNotEqual(first.credential_generation, second.credential_generation)
 
     def test_refresh_token_is_retained_when_rotation_response_omits_it(self):
         self.store()
