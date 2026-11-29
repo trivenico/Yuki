@@ -195,3 +195,20 @@ Security boundary and migration plan:
 - The token is a bearer secret: callers must keep it in process memory, never put it in task events/logs, and never expose it to UI or model context.
 - Token hash plus generation is still not a complete authorization context. Owner identity, canonical execution-spec digest, workspace snapshot, policy/command binding, and atomic final release-time revalidation remain outstanding.
 - CI is required to validate the implementation; no local execution or passing-test claim is made here.
+
+
+## Credential-fenced task terminal operations (2026-11-29)
+
+Extended the lease credential boundary into task lifecycle writes:
+
+- `transition_with_event` now accepts lease generation and bearer token for credential-backed worker success/failure transitions and verifies both against the persisted digest inside the same `BEGIN IMMEDIATE` transaction that changes state and appends the terminal audit event.
+- Successful/failed terminal transitions clear the token digest atomically with lease owner and expiry.
+- `TaskRuntime.complete` and `TaskRuntime.fail` pass the optional credential pair through to that transaction. Credential-backed claims reject calls that omit the credential or provide a stale/wrong value.
+- `TaskRuntime.renew_lease` exposes the credential-aware store renewal path. The legacy store renewal API explicitly refuses credential-backed leases, preventing omission of the token from downgrading the check.
+- Expired lease recovery also clears the token digest, including the evented recovery transaction.
+- Added task-runtime tests for missing-token rejection, wrong-token rejection, valid completion/failure, and terminal digest clearing.
+- Added a backward-compatible schema migration for existing databases to add nullable `lease_token_hash`.
+
+Compatibility limitation:
+- Legacy `claim_next` still creates leases without a credential for existing callers and tests. Those leases remain outside the gate authorization trust boundary. Gate-first execution must exclusively use `claim_next_with_credential`, `renew_lease_with_credential`, and credential-bearing terminal transitions. A later cleanup should migrate remaining trusted worker callers and remove legacy worker mutation paths rather than silently treating worker ID as a secret.
+- Generic non-gate workflow transition APIs remain broader than the future gate release contract. They must not be treated as proof of gate authorization.
