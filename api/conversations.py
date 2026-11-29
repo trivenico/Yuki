@@ -69,6 +69,10 @@ class YukiConversationAPI:
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
         self._active_lock = threading.Lock()
+        # ConversationService serializes its generation critical section per
+        # instance. Reject excess API work before submitting it to asyncio's
+        # shared executor, rather than queueing unbounded worker/heartbeat tasks.
+        self._generation_slot = threading.BoundedSemaphore(1)
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
     async def __call__(self, scope, receive, send):
@@ -257,16 +261,21 @@ class YukiConversationAPI:
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
-                result = await asyncio.to_thread(
-                    self.conversations.reply,
-                    owner_id=user.user_id,
-                    conversation_id=match.group(1),
-                    user_text=payload["content"],
-                    request_id=payload["request_id"],
-                    expected_version=payload["expected_version"],
-                    tools=tools,
-                )
-                return await self._respond(send, 200, result)
+                if not self._generation_slot.acquire(blocking=False):
+                    return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.conversations.reply,
+                        owner_id=user.user_id,
+                        conversation_id=match.group(1),
+                        user_text=payload["content"],
+                        request_id=payload["request_id"],
+                        expected_version=payload["expected_version"],
+                        tools=tools,
+                    )
+                    return await self._respond(send, 200, result)
+                finally:
+                    self._generation_slot.release()
 
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationNotFound:
@@ -282,7 +291,19 @@ class YukiConversationAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
-        """Run synchronous generation off-loop and emit bounded SSE events."""
+        """Admit one generation before allocating executor/heartbeat work."""
+        if not self._generation_slot.acquire(blocking=False):
+            return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+        try:
+            return await self._stream_reply_admitted(
+                send, receive=receive, owner_id=owner_id,
+                conversation_id=conversation_id, payload=payload, tools=tools,
+            )
+        finally:
+            self._generation_slot.release()
+
+    async def _stream_reply_admitted(self, send, *, receive, owner_id, conversation_id, payload, tools):
+        """Run admitted synchronous generation off-loop and emit bounded SSE events."""
         loop = asyncio.get_running_loop()
         events = asyncio.Queue(maxsize=64)
         cancellation = threading.Event()
