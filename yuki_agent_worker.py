@@ -52,6 +52,11 @@ class TaskContext:
             raise TaskCancelled("task is no longer running")
         if current["attempts"] != self.task["attempts"]:
             raise TaskCancelled("task claim generation has changed")
+        lease_expiry = current.get("lease_expires_at")
+        if lease_expiry:
+            from datetime import datetime, timezone
+            if datetime.fromisoformat(lease_expiry) <= datetime.now(timezone.utc):
+                raise TaskDeadlineExceeded("task worker lease expired")
         budget = self.budget_seconds
         if budget is not None and time.monotonic() - self._monotonic_start >= budget:
             raise TaskDeadlineExceeded("task execution budget exceeded")
