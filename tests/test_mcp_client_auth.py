@@ -147,7 +147,24 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
 
     def test_reinitialization_can_bind_a_new_principal(self):
         import time
-        transport = _Transport({"protocolVersion": "2025-03-26", "capabilities": {}, "serverInfo": {}})
+
+        class _HandshakeTransport:
+            def __init__(self):
+                self.methods = []
+
+            def post_json(self, endpoint, *, payload, headers):
+                self.methods.append(payload["method"])
+                if payload["method"] == "initialize":
+                    body = json.dumps({
+                        "jsonrpc": "2.0", "id": payload["id"],
+                        "result": {"protocolVersion": "2025-03-26",
+                                   "capabilities": {}, "serverInfo": {}},
+                    }).encode()
+                    return 200, {"content-type": "application/json",
+                                 "mcp-session-id": "session-B"}, body
+                return 202, {"mcp-session-id": "session-B"}, b""
+
+        transport = _HandshakeTransport()
         principals = iter(["account-B", "account-B"])
         with patch.object(MCPHTTPClient, "_validate_endpoint",
                           return_value="https://mcp.example.com/mcp"):
@@ -158,6 +175,7 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
             )
         client.initialize()
         self.assertEqual(client._session_principal_id, "account-B")
+        self.assertEqual(transport.methods, ["initialize", "notifications/initialized"])
 
 
 if __name__ == "__main__":
