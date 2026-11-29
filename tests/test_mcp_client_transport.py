@@ -206,6 +206,23 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
 
 
 
+    def test_invalidates_expired_session_without_retrying_request(self):
+        transport = FakeTransport([
+            (404, {}, b""),
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        client.session_id = "expired-session"
+        client._initialized = True
+        with self.assertRaisesRegex(MCPError, "initialize a new session explicitly"):
+            client._rpc("tools/call", {"name":"write_file","arguments":{}})
+        self.assertIsNone(client.session_id)
+        self.assertFalse(client._initialized)
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(transport.calls[0][1]["method"], "tools/call")
+
     def test_clears_initialization_state_when_initialized_notification_fails(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json", "mcp-session-id":"session-1"},
