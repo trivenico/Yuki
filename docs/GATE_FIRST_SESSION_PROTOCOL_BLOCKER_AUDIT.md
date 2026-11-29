@@ -296,3 +296,30 @@ Additional bypass closure:
 - Added a store-level regression test asserting a rejected running-task cancellation preserves state, worker ownership, lease expiry, and the event ledger.
 - Updated the worker-level test to attempt cancellation from inside a running handler, verify it is rejected, then verify the handler can complete under its still-valid lease.
 - This closes the database lease-invalidation bypass; it does not make synchronous handlers forcibly cancellable. A future active-cancellation feature needs a real cooperative/interruptible execution contract and side-effect reconciliation.
+
+
+## Cross-engine lease fencing review (2026-11-29)
+
+A review of the two independent durable queue implementations found a stale-attempt ownership gap that is separate from the already-fixed running-task cancellation issue:
+
+- `core.durable_task_engine.DurableTaskEngine` identifies a live claim by task state, `lease_owner`, and expiry. Its `fail()` path can requeue a task for retry and clears the owner/expiry. If the same worker ID claims the retry, a delayed handler from the previous attempt can satisfy the new attempt's owner check and call `complete()` or `fail()` against the newer claim. The attempt count is recorded but is not supplied to or checked by the mutation methods.
+- `yuki_agent_runtime.TaskStore` has the analogous shape: retryable `fail()` returns a task to queued and clears worker ownership; `claim_next()` increments `attempts`; `_finish()` checks only running status and worker ID (plus lease expiry), not the attempt that originally claimed the task. A stale handler can therefore be confused with a later claim by the same worker ID.
+- Worker IDs are identities, not per-claim credentials. Reusing the same worker process identity must not let an old execution mutate a later attempt.
+- The separate `automation.WorkflowRunStore` credential path already demonstrates the required stronger model: a unique per-claim bearer credential plus a monotonically increasing lease generation, checked atomically for renewal, progress/artifact writes, and terminal transitions.
+
+Required remediation before treating either queue as safe for retried concurrent execution:
+1. Add a monotonically increasing per-claim generation or unguessable per-claim credential to each engine's persisted task row.
+2. Return the generation/credential only in the claim result and require it for heartbeat, completion, failure, rejection, and every other worker mutation.
+3. Check state, owner, generation/credential, and expiry in the same write transaction as the mutation and event insertion.
+4. Invalidate the prior claim on retry, cancellation, expiry recovery, and every owner/state change.
+5. Add deterministic regression tests where attempt one pauses, is failed/requeued, the same worker ID claims attempt two, and attempt one's stale completion/failure/heartbeat is rejected while attempt two remains valid.
+6. Inventory and migrate every production caller before removing any compatibility mutation path. Do not treat an optional omitted generation as safe legacy behavior for production execution.
+
+This is an audit finding and remediation requirement, not a claim that these two engines are already fixed. Their retry and worker call sites need to be migrated together; a partial generation column without mandatory mutation checks would not close the gap.
+
+## Specialist worker cancellation test correction (2026-11-29)
+
+- CI on head `322c021e18ef21676c19bc55c2012d06e411e97b` showed the old specialist-worker test still expected a running task to be cancelled by changing its database state. That expectation contradicted the newly enforced safety invariant.
+- Replaced it with a regression test asserting that cancellation of a running handler raises `WorkflowTransitionError`, leaves the running lease owner intact, and allows the worker to finish normally after the test releases the handler.
+- The test now releases and joins the worker in a `finally` block so an assertion failure cannot leave a blocked thread accessing a temporary SQLite database after cleanup.
+- This is a test correction only; no active cancellation protocol or forced interruption capability is claimed.
