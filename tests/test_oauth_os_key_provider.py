@@ -1,6 +1,8 @@
 import base64
 import hashlib
+import multiprocessing
 import os
+import time
 import stat
 import tempfile
 import unittest
@@ -23,6 +25,24 @@ class MemoryCredentialBackend:
         if self.fail_writes:
             raise RuntimeError("backend detail")
         self.values[(service, username)] = password
+
+
+def _exercise_process_lock(start, active, maximum, errors):
+    try:
+        provider = OSKeyringOAuthKeyProvider(
+            service_name="test-yuki-multiprocess",
+            backend=MemoryCredentialBackend(),
+        )
+        start.wait(10)
+        with provider._process_lock():
+            with active.get_lock():
+                active.value += 1
+                maximum.value = max(maximum.value, active.value)
+            time.sleep(0.15)
+            with active.get_lock():
+                active.value -= 1
+    except Exception as exc:
+        errors.put(type(exc).__name__)
 
 
 class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
@@ -96,6 +116,31 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         # A second acquisition proves the OS lock was released normally.
         with self.provider._process_lock():
             self.assertTrue(os.path.exists(lock_path))
+
+    @unittest.skipUnless(os.name in {"posix", "nt"}, "advisory process locks require POSIX or Windows")
+    def test_process_lock_serializes_separate_processes(self):
+        context = multiprocessing.get_context("spawn")
+        start = context.Event()
+        active = context.Value("i", 0)
+        maximum = context.Value("i", 0)
+        errors = context.Queue()
+        processes = [
+            context.Process(target=_exercise_process_lock, args=(start, active, maximum, errors))
+            for _ in range(2)
+        ]
+        for process in processes:
+            process.start()
+        start.set()
+        for process in processes:
+            process.join(10)
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+                self.fail("process lock test child did not finish")
+            self.assertEqual(process.exitcode, 0)
+        self.assertTrue(errors.empty(), "child process failed while acquiring lock")
+        self.assertEqual(maximum.value, 1, "critical sections overlapped across processes")
 
     def test_backend_write_failure_does_not_publish_ready_state(self):
         self.backend.fail_writes = True
