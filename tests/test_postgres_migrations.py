@@ -256,7 +256,12 @@ class MigrationExecutionTests(unittest.TestCase):
     def test_apply_failure_stops_before_later_migrations(self) -> None:
         connection = MagicMock()
         cursor = connection.cursor.return_value
-        cursor.fetchone.side_effect = [(None,), (None,)]
+        cursor.fetchone.side_effect = [
+            (True, False, False, False, False, False),
+            (False, False, False, False, False, False),
+            (None,),
+            (None,),
+        ]
         cursor.fetchall.return_value = []
         tx_cursor = connection.cursor.return_value.__enter__.return_value
         tx_cursor.execute.side_effect = [None, None, RuntimeError("ddl failed")]
