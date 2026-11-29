@@ -118,3 +118,26 @@ def test_observer_rejects_unverified_or_mismatched_cgroup_identity():
                     expected_uid=1000,
                     expected_gid=1001,
                 )
+
+def test_observer_rejects_pid_namespace_change_during_observation():
+    isolation = SimpleNamespace(uid=(1000,) * 4, gid=(1001,) * 4)
+    membership = SimpleNamespace(verified=True, process_start_time=987654)
+    with (
+        patch("evaluation.gate_process_observer.PinnedLinuxProcess.open", return_value=FakeProcess()),
+        patch("evaluation.gate_process_observer.inspect_linux_process_isolation", return_value=isolation),
+        patch("evaluation.gate_process_observer.verify_process_cgroup_membership_pinned", return_value=membership),
+        patch("evaluation.gate_process_observer.open_pinned_cgroup_directory", side_effect=lambda *_: FakeCgroup()),
+        patch("evaluation.gate_process_observer.pinned_cgroup_contains_pid", return_value=True),
+        patch("evaluation.gate_process_observer.os.fstat", return_value=SimpleNamespace(st_ino=7788)),
+        patch("evaluation.gate_process_observer._read_pid_namespace_inode", side_effect=(8899, 9900)),
+    ):
+        with pytest.raises(ProcessLookupError, match="PID namespace changed"):
+            observe_gate_process_identity(
+                container_id="a" * 64,
+                host_pid=321,
+                expected_host_pid=321,
+                expected_relative_cgroup_path="yuki/run-1",
+                trusted_cgroup_mount_root_fd=44,
+                expected_uid=1000,
+                expected_gid=1001,
+            )
