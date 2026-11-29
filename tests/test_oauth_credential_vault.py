@@ -316,6 +316,35 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthCredentialError, "access_token_decryption_failed"):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-2")
 
+    def test_disconnect_claim_blocks_refresh_and_finishes_fenced_delete(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=record.version,
+                      credential_generation=record.credential_generation)
+        self.assertTrue(self.vault.begin_disconnect(**kwargs))
+        self.assertFalse(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version, expected_refresh_token="refresh.token-1",
+        ))
+        self.assertTrue(self.vault.finish_disconnect(**kwargs))
+        self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
+
+    def test_disconnect_claim_cannot_race_an_in_progress_refresh(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version, expected_refresh_token="refresh.token-1",
+        ))
+        self.assertFalse(self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version, credential_generation=record.credential_generation,
+        ))
+        self.assertEqual(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ).refresh_state, "in_progress")
+
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()
         self.assertTrue(self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
