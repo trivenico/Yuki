@@ -132,6 +132,47 @@ class PinnedOAuthHTTPTransportTests(unittest.TestCase):
             )
 
 
+
+    def test_json_body_read_uses_absolute_deadline(self):
+        from unittest.mock import patch
+        class Socket:
+            def __init__(self): self.timeouts = []
+            def settimeout(self, value): self.timeouts.append(value)
+        class Raw:
+            def __init__(self): self._sock = Socket()
+        class File:
+            def __init__(self): self.raw = Raw()
+        class SlowResponse(FakeResponse):
+            def __init__(self):
+                super().__init__(body=b'{"ok":true}')
+                self.fp = File()
+                self.reads = 0
+            def read1(self, amount):
+                self.reads += 1
+                return b'{"ok":true}' if self.reads == 1 else b''
+        response = SlowResponse()
+        self.connections_factory_response(response=response)
+        with patch("core.oauth_http_transport.time.monotonic", side_effect=[10.0, 10.0, 10.25]):
+            result = self.transport.request_json("GET", "https://oauth.example.com/metadata")
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(response.fp.raw._sock.timeouts, [10.0, 9.75])
+
+    def test_json_body_read_rejects_deadline_expiry(self):
+        from unittest.mock import patch
+        class Socket:
+            def settimeout(self, value): pass
+        class Raw:
+            _sock = Socket()
+        class File:
+            raw = Raw()
+        class SlowResponse(FakeResponse):
+            fp = File()
+            def read1(self, amount): return b'{"ok":true}'
+        self.connections_factory_response(response=SlowResponse())
+        with patch("core.oauth_http_transport.time.monotonic", side_effect=[10.0, 10.0, 11.1]):
+            with self.assertRaisesRegex(OAuthHTTPError, "oauth_response_deadline_exceeded"):
+                self.transport.request_json("GET", "https://oauth.example.com/metadata")
+
     def test_cleanup_failure_does_not_mask_successful_oauth_response(self):
         self.connections_factory_response()
         original = self.transport._connection_factory
