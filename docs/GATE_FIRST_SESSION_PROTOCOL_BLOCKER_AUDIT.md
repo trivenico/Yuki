@@ -430,3 +430,31 @@ Security disposition:
 2. Treat `TaskStore` / `AgentWorker` as legacy compatibility/test infrastructure, not an approved production execution path. Any future production composition that wires them must be blocked pending a separate authenticated approval and lifecycle review; do not infer authorization from `approved_by` labels.
 3. The production desktop composition currently has a worker-wiring gap: it can propose, dispatch, approve, and manage durable workflow tasks, but this composition trace did not find a worker supervisor lifecycle. A future worker integration must use the credential-bearing `TaskRuntime.claim_next` path, enforce the task/session approval at dispatch, and bind the execution spec, handler/provider identity and sandbox policy to the reviewed task before enabling execution.
 4. This is a targeted composition trace of the named entrypoints, not proof that no other optional script, plugin, or downstream consumer imports the legacy module. Re-run a repository-wide import/reachability audit before any legacy worker deployment.
+
+
+## Specialist worker lifecycle audit (2026-11-29)
+
+The current specialist worker implementation was traced from SpecialistAgentCoordinator.advance through TaskRuntime.claim_next, SpecialistTaskWorker.run_once, WorkflowRunStore.transition_with_event, and WorkerSupervisor.
+
+### What is actually executable today
+
+- The coordinator only dispatches the registered emit action. Its workflow definition contains a bounded text argument and approval flag; unsupported actions are rejected by specialist registry validation and again by the worker.
+- build_provider_specialist_handlers accepts only bounded text, selects a role-specific prompt, calls a provider text-generation method, and caps returned text. Its stated contract forbids shell commands, generated-code execution, implicit network access, and workspace modification.
+- build_handlers_from_provider_manager holds the provider manager's adapter lease for the synchronous provider call and does not silently fall back when an explicit provider route fails.
+- SpecialistTaskWorker claims through the credential-bearing TaskRuntime.claim_next facade, checks current lease/approval/session revocation immediately before handler invocation, and completes/fails with the exact claim generation and bearer token.
+- The store checks approval-required task definitions against the persisted request digest, approval expiry, and session revocation during claim. The worker performs a second read-only authorization check immediately before dispatch.
+- Terminal success/failure is committed with the terminal event in one transaction and requires the live claim credential. Expired claims are recovered as interrupted with automatic_replay: false; no implicit side-effect replay occurs.
+- WorkerSupervisor is explicitly finite-cycle and does not create a background scheduler. Shutdown prevents new claims and waits for active synchronous handlers to return.
+
+### Lifecycle limits and remaining security gaps
+
+1. No lease renewal in the specialist worker. Claims default to a 60-second lease. A provider call that outlives it cannot complete under the expired credential; recovery may mark the run interrupted while the provider call is still active. This is fail-closed for task state, but the external provider outcome may be unknown. Do not lengthen leases as a substitute for a bounded provider transport.
+2. No hard provider-call cancellation/deadline. The handler calls the provider synchronously. The supervisor's stop event is checked before another claim, not injected into or used to terminate the provider call. Shutdown timeout returns false and explicitly requires dependencies to remain alive until the handler unwinds.
+3. Approval/revocation check is not atomic with a remote provider invocation. The worker's is_execution_authorized check narrows the dispatch race, but logout/revocation immediately after that read cannot retract an already-starting or in-flight provider request. This limitation is documented by the store API itself.
+4. The approved task digest does not pin the deployed handler/provider implementation. The task definition binds workflow name and step payload/action/approval fields. It does not bind a digest/version for the handler code, provider adapter, selected provider route/model, or policy bundle. The coordinator persists agent ID and action in plan metadata, while the actual agent-ID-to-role handler mapping is supplied separately at worker construction. Do not treat user approval as approval of a particular provider/model or handler build until this execution identity is added to the immutable approved envelope.
+5. The current worker is not the gate-first coding executor. It accepts only emit and returns text artifacts. It has no workspace mount, command execution, patch application, test runner, or gate-session integration. Do not route coding tasks that require file changes or command execution through this worker or reinterpret text output as an applied patch.
+6. Desktop composition still does not start a supervisor. ui/desktop/launch.py::_build_services creates the authorized workflow runtime and coordinator, but does not compose handlers, SpecialistTaskWorker, or WorkerSupervisor into DesktopServiceLifecycle. The worker tests exercise the worker/supervisor in isolation; they are not evidence of production worker startup.
+
+### Wiring decision
+
+Keep production worker execution disabled in desktop composition for now. The text-only specialist path can become a separately approved first worker after the immutable task envelope binds the handler ID/version, provider route/model identity and policy digest; provider calls have bounded transport deadlines and an explicit cancellation/outcome-unknown contract; lease handling is designed for calls that can exceed the claim TTL; and the desktop lifecycle has startup rollback, health reporting, bounded cycles and dependency-safe shutdown tests. Any file-writing or command-executing coding agent remains behind the separate gate-first sandbox implementation and acceptance sequence above.
