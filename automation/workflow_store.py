@@ -141,6 +141,8 @@ class WorkflowRunStore:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
             if "lease_generation" not in columns:
                 db.execute("ALTER TABLE workflow_runs ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0")
+            if "lease_token_hash" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN lease_token_hash TEXT")
             for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "approved_expires_at"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
@@ -870,6 +872,8 @@ class WorkflowRunStore:
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
         worker_id: str | None = None,
+        lease_generation: int | None = None,
+        lease_token: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically.
 
@@ -921,13 +925,22 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError("only the current lease owner may finish a running task.")
                 if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                     raise WorkflowConflict("expired workflow lease cannot finish task.")
+                if row["lease_token_hash"] is not None:
+                    self._validate_lease_credential(worker_id, lease_generation, lease_token)
+                    supplied_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+                    if (row["lease_generation"] != lease_generation
+                            or not secrets.compare_digest(row["lease_token_hash"], supplied_hash)):
+                        raise WorkflowTransitionError("lease credential is stale or invalid.")
+                elif lease_generation is not None or lease_token is not None:
+                    raise WorkflowTransitionError("legacy lease cannot accept a credential.")
             elif worker_id is not None:
                 raise ValueError("worker_id is only valid for succeeded/failed transitions.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
-                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL,
+                    lease_token_hash=NULL
                 WHERE run_id=? AND version=?
             """, (to_state, result_json, error_code, now, run_id, expected_version))
             if updated.rowcount != 1:
