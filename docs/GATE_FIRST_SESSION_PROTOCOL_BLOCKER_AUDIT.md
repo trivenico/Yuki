@@ -261,3 +261,11 @@ Additional bypass closure:
 - The generic `WorkflowRunStore.transition` now rejects every terminal-state mutation (`succeeded`, `failed`, `cancelled`, `interrupted`) while a credential-backed lease hash is present.
 - Credential-backed terminal lifecycle changes must use an atomic, explicitly authorized lifecycle path; worker success/failure additionally require the lease token and generation.
 - Expanded regression coverage to all four terminal states. This prevents a stale or uncredentialed caller from cancelling/interruption-marking a live credential-backed claim through the legacy generic mutator.
+
+
+## Worker supervisor claim capability and CI finding (2026-11-29)
+
+- The specialist worker's runtime-level claim facade requires the explicit `task:claim` capability. The worker supervisor uses that same worker service actor, so its authorization fixture must include `task:claim`; the supervisor itself does not receive a bypass.
+- CI on the preceding head exposed missing `task:claim` grants in the worker-supervisor test fixture. The fixture has been updated to match the intended capability contract.
+- CI also continues to expose the pre-existing full-suite collection blocker: `core.execution_gate_session` is imported by tests but does not exist yet. This is a real implementation blocker, not a test to skip.
+- The store's legacy `claim_next` remains callable for compatibility and still produces tokenless legacy leases. Tests and any remaining legacy consumers must be migrated before removing that path. Credential-backed leases are protected by the new APIs, but the task system is not yet exclusively credential-fenced.
