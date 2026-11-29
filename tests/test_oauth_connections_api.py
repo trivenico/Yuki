@@ -14,14 +14,19 @@ class FakeAuth:
 class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
-            provider_id="provider", account_id="account", scopes=("read",), connected_at=100
+            provider_id="provider", account_id="account", scopes=("read",), connected_at=100, generation=4
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
     def get(self, *, owner_id, provider_id, account_id):
         return self.records.get((owner_id, provider_id, account_id))
-    def remove(self, *, owner_id, provider_id, account_id):
-        return self.records.pop((owner_id, provider_id, account_id), None) is not None
+    def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
+        key = (owner_id, provider_id, account_id)
+        current = self.records.get(key)
+        if current is None or (expected_generation is not None and current.generation != expected_generation):
+            return False
+        self.records.pop(key)
+        return True
 
 
 class FakeDisconnect:
@@ -82,6 +87,22 @@ class OAuthConnectionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(self.disconnect.calls, [])
+
+    def test_reauthorization_during_disconnect_is_not_removed(self):
+        class ReauthorizingDisconnect(FakeDisconnect):
+            def disconnect(inner_self, *, owner_id, account_id):
+                self.registry.records[("owner", "provider", "account")] = SimpleNamespace(
+                    provider_id="provider", account_id="account",
+                    scopes=("read", "write"), connected_at=101, generation=5
+                )
+                return {"disconnected": True}
+        self.disconnect = ReauthorizingDisconnect()
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session"
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(("owner", "provider", "account"), self.registry.records)
+        self.assertEqual(self.registry.records[("owner", "provider", "account")].generation, 5)
 
     def test_failed_disconnect_keeps_registry_entry(self):
         self.disconnect.result = {"disconnected": False}
