@@ -149,6 +149,25 @@ class TaskStore:
         ).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
 
+    def _fail_mutated_approved_attempt(self, db, row, now: str) -> dict[str, Any]:
+        """Fail closed if an approved execution envelope changes after dispatch.
+
+        Once a worker has been dispatched, mutation makes the external outcome
+        ambiguous. Do not permit a later completion or automatic retry.
+        """
+        db.execute(
+            """UPDATE agent_tasks SET status='failed',approved=0,approved_digest=NULL,
+               worker_id=NULL,lease_expires_at=NULL,result_json=NULL,updated_at=?,error=?
+               WHERE id=?""",
+            (now, "approved execution envelope changed during execution; outcome unknown", row["id"]),
+        )
+        self._event(db, row["id"], "approval_digest_mismatch_during_execution", {
+            "attempt": row["attempts"], "automatic_replay": False,
+        })
+        return self._decode(
+            db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone()
+        )
+
     @staticmethod
     def _decode(row):
         if row is None:
@@ -338,6 +357,13 @@ class TaskStore:
                 or row["worker_id"] != worker_id.strip()
             ):
                 raise ValueError("task is not owned by this current worker attempt")
+            if row["approval_required"] and (
+                not row["approved_digest"]
+                or not hmac.compare_digest(
+                    row["approved_digest"], self._approval_digest(row)
+                )
+            ):
+                return self._fail_mutated_approved_attempt(db, row, now)
             if row["deadline_at"] and row["deadline_at"] <= now:
                 db.execute(
                     """UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
@@ -423,6 +449,13 @@ class TaskStore:
                     "attempt": row["attempts"],
                 })
                 return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
+            if row["approval_required"] and (
+                not row["approved_digest"]
+                or not hmac.compare_digest(
+                    row["approved_digest"], self._approval_digest(row)
+                )
+            ):
+                return self._fail_mutated_approved_attempt(db, row, now)
             if row["deadline_at"] and row["deadline_at"] <= now:
                 status, error, result_json = "failed", "task deadline expired", None
                 retryable = False
