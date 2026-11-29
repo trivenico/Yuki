@@ -156,6 +156,64 @@ class PostgresConversationStore(ConversationStore):
                 )
                 for statement in statements:
                     connection.execute(statement)
+                self._validate_schema(connection)
+
+    @staticmethod
+    def _validate_schema(connection) -> None:
+        """Fail startup when pre-existing tables do not match the store contract."""
+        expected = {
+            "conversations": {
+                "conversation_id": "text", "owner_id": "text", "title": "text",
+                "created_at": "text", "updated_at": "text", "version": "integer",
+                "archived": "boolean",
+            },
+            "conversation_messages": {
+                "message_id": "text", "conversation_id": "text", "sequence": "integer",
+                "role": "text", "content": "text", "idempotency_key": "text",
+                "created_at": "text",
+            },
+            "conversation_generation_leases": {
+                "conversation_id": "text", "owner_id": "text", "lease_token": "text",
+                "expires_at": "double precision",
+            },
+            "conversation_generation_runs": {
+                "generation_id": "text", "conversation_id": "text", "owner_id": "text",
+                "request_id": "text", "user_message_id": "text", "status": "text",
+                "checkpoint": "text", "started_at": "text", "updated_at": "text",
+                "finished_at": "text",
+            },
+        }
+        rows = connection.execute(
+            """
+            SELECT table_name, column_name, data_type
+            FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = ANY(%s)
+            """,
+            (list(expected),),
+        ).fetchall()
+        actual = {
+            (row["table_name"], row["column_name"]): row["data_type"]
+            for row in rows
+        }
+        problems = []
+        for table, columns in expected.items():
+            for column, data_type in columns.items():
+                found = actual.get((table, column))
+                if found is None:
+                    problems.append(f"{table}.{column} is missing")
+                elif found != data_type:
+                    problems.append(
+                        f"{table}.{column} has type {found}, expected {data_type}"
+                    )
+        if problems:
+            detail = "; ".join(problems[:8])
+            if len(problems) > 8:
+                detail += f"; and {len(problems) - 8} more"
+            raise RuntimeError(
+                "PostgreSQL conversation schema is incompatible; refusing startup: "
+                + detail
+            )
 
     def close(self) -> None:
         """Close the pool during application shutdown."""
