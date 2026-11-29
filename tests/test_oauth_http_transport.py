@@ -131,6 +131,18 @@ class PinnedOAuthHTTPTransportTests(unittest.TestCase):
                 "POST", "https://oauth.example.com/token", payload={"data": "x" * 65000}
             )
 
+
+    def test_cleanup_failure_does_not_mask_successful_oauth_response(self):
+        self.connections_factory_response()
+        original = self.transport._connection_factory
+        def factory(*args, **kwargs):
+            connection = original(*args, **kwargs)
+            connection.close = lambda: (_ for _ in ()).throw(OSError("cleanup failed"))
+            return connection
+        self.transport._connection_factory = factory
+        result = self.transport.request_json("GET", "https://oauth.example.com/metadata")
+        self.assertEqual(result, {"ok": True})
+
     def test_rejects_unsafe_custom_headers_and_post_without_body(self):
         for headers in (
             {"Host": "attacker.example"},
