@@ -282,6 +282,31 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_request_body_read_deadline_returns_408(self):
+        from unittest.mock import patch
+
+        async def run():
+            sent = []
+
+            async def receive():
+                await asyncio.sleep(0.05)
+                return {"type": "http.request", "body": b"", "more_body": True}
+
+            async def send(message):
+                sent.append(message)
+
+            with patch("api.conversations._BODY_READ_TIMEOUT_SECONDS", 0.01):
+                await self.app(
+                    {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                     "headers": [], "query_string": b""},
+                    receive, send,
+                )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 408)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "request_body_timeout"})
+
     def test_deeply_nested_json_is_rejected_as_invalid_request(self):
         async def run():
             body = (
