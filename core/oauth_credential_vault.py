@@ -203,7 +203,7 @@ class SQLiteOAuthCredentialVault:
         if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
             raise OAuthCredentialError("invalid_token_expiry")
         normalized_scopes = self._scopes(scopes)
-        generation = credential_generation or secrets.token_hex(32)
+        generation = secrets.token_hex(32) if credential_generation is None else credential_generation
         if not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{64}", generation):
             raise OAuthCredentialError("invalid_credential_generation")
         access_key, access_cipher = self._encrypt(access, self._aad(owner, provider, account, "access"))
