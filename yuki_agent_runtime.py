@@ -335,9 +335,13 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] in TERMINAL:
                 return self._decode(row)
+            if row["status"] == "running":
+                raise ValueError(
+                    "running task cannot be cancelled safely; wait for the worker to finish"
+                )
             db.execute("""
                 UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,
-                    lease_expires_at=NULL,error=? WHERE id=?
+                    lease_expires_at=NULL,error=? WHERE id=? AND status='queued'
             """, (now, "cancelled by request", task_id))
             self._event(db, task_id, "cancelled", {"requested_by": requested_by.strip()[:200]})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
