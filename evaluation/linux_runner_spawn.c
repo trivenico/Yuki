@@ -466,14 +466,12 @@ int yuki_linux_runner_child_abort(struct yuki_linux_runner_child *child,
         }
     }
 
-    if (child->start_time_ticks != 0) {
-        if (read_proc_start_time(child->pid, &observed_start_time) != 0 ||
-            observed_start_time != child->start_time_ticks) {
-            errno = ESTALE;
-            return -1;
-        }
-    }
-
+    /*
+     * A pidfd is the stable identity for this child. Do not re-open
+     * /proc/<pid>/stat after pidfd readiness: the process has exited by then,
+     * so its proc entry may already be gone. The numeric PID is never used
+     * for signaling on this path; waitpid only reaps our unreaped child.
+     */
     if (child->pidfd >= 0) {
         do {
             reaped = (int)waitpid(child->pid, &status, WNOHANG);
