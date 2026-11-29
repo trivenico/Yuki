@@ -194,7 +194,7 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
                             messages=[{"role": "user", "content": "Find"}], tools=self.tools)
 
         event = {"choices": [[]]}
-        opener = FakeStreamOpener(["data: " + json.dumps(event) + "\n", "data: [DONE]\\n"], self.requests)
+        opener = FakeStreamOpener(["data: " + json.dumps(event) + "\n", "data: [DONE]\n"], self.requests)
         with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
             with self.assertRaisesRegex(RuntimeError, "malformed stream event"):
                 list(self.provider.generate_chat_stream(
@@ -275,9 +275,9 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
             "data: " + json.dumps({"choices": [{"delta": {
                 "tool_calls": [{"index": 0, "id": "call_deep",
                     "function": {"name": "lookup", "arguments": nested}}]
-            }, "finish_reason": None}]}) + "\\n",
-            "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}) + "\\n",
-            "data: [DONE]\\n",
+            }, "finish_reason": None}]}) + "\n",
+            "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}) + "\n",
+            "data: [DONE]\n",
         ]
         opener = FakeStreamOpener(stream_lines, self.requests)
         with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
@@ -343,7 +343,7 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
                 "name": ["lookup"], "arguments": "{}",
             },
         }]}, "finish_reason": "tool_calls"}]}
-        opener = FakeStreamOpener(["data: " + json.dumps(chunk) + "\n", "data: [DONE]\\n"], self.requests)
+        opener = FakeStreamOpener(["data: " + json.dumps(chunk) + "\n", "data: [DONE]\n"], self.requests)
         with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
             with self.assertRaisesRegex(RuntimeError, "invalid tool name"):
                 list(self.provider.generate_chat_stream(
@@ -386,11 +386,11 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
     def test_sse_stream_requires_finish_reason_and_done_sentinel(self):
         incomplete_streams = [
             # [DONE] without a terminal finish_reason.
-            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\\n",
-             "data: [DONE]\\n"],
+            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\n",
+             "data: [DONE]\n"],
             # A terminal finish_reason without the protocol [DONE] sentinel.
-            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\\n",
-             "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + "\\n"],
+            ["data: " + json.dumps({"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}) + "\n",
+             "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + "\n"],
         ]
         for lines in incomplete_streams:
             opener = FakeStreamOpener(lines, self.requests)
