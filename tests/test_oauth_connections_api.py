@@ -14,14 +14,19 @@ class FakeAuth:
 class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
-            provider_id="provider", account_id="account", scopes=("read",), connected_at=100
+            provider_id="provider", account_id="account", scopes=("read",), connected_at=100,
+            generation=1
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
     def get(self, *, owner_id, provider_id, account_id):
         return self.records.get((owner_id, provider_id, account_id))
-    def remove(self, *, owner_id, provider_id, account_id):
-        return self.records.pop((owner_id, provider_id, account_id), None) is not None
+    def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
+        record = self.records.get((owner_id, provider_id, account_id))
+        if record is None or (expected_generation is not None and record.generation != expected_generation):
+            return False
+        self.records.pop((owner_id, provider_id, account_id), None)
+        return True
 
 
 class FakeDisconnect:
@@ -42,14 +47,14 @@ class OAuthConnectionAPITests(unittest.TestCase):
             lambda provider: self.disconnect if provider == "provider" else None,
         )
 
-    def request(self, method, path, token=None):
+    def request(self, method, path, token=None, headers=None):
         sent = []
         async def receive():
             return {"type": "http.request", "body": b"", "more_body": False}
         async def send(message):
             sent.append(message)
         scope = {"type": "http", "method": method, "path": path, "headers":
-                 ([(b"authorization", f"Bearer {token}".encode())] if token else [])}
+                 (headers if headers is not None else ([(b"authorization", f"Bearer {token}".encode())] if token else []))}
         asyncio.run(self.app(scope, receive, send))
         start = sent[0]
         body = json.loads(sent[1]["body"])
@@ -75,6 +80,14 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertTrue(body["disconnected"])
         self.assertFalse(body["remote_revoked"])
         self.assertEqual(self.registry.records, {})
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, _ = self.request(
+            "GET", "/v1/integrations/oauth/connections",
+            headers=[(b"authorization", b"Bearer valid-session"),
+                     (b"authorization", b"Bearer valid-session")],
+        )
+        self.assertEqual(status, 401)
 
     def test_unknown_owner_connection_is_not_disconnected(self):
         status, body = self.request(
