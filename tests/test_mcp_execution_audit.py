@@ -111,6 +111,36 @@ class MCPExecutionAuditTests(unittest.TestCase):
             with open(log.database_path, "rb") as handle:
                 self.assertNotIn(b"never persist", handle.read())
 
+    def test_concurrent_invocation_events_preserve_hash_chain_and_identity(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit = MCPExecutionAudit(log, owner_id="owner", provider_id="provider",
+                                      account_id="account")
+            barrier = threading.Barrier(2)
+            failures = []
+            invocations = [("a" * 32), ("b" * 32)]
+            def record(invocation):
+                try:
+                    audit("execution_started", invocation, "publish")
+                    barrier.wait(timeout=2)
+                    audit("executed", invocation, "publish")
+                except Exception as exc:
+                    failures.append(exc)
+            threads = [threading.Thread(target=record, args=(value,)) for value in invocations]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=3)
+            self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertEqual(failures, [])
+            rows = list(reversed(log.list_events()))
+            self.assertEqual([row["event_type"] for row in rows],
+                             ["execution_started", "execution_started", "executed", "executed"])
+            self.assertEqual({row["pending_id_hash"] for row in rows[:2]},
+                             {log._digest(value) for value in invocations})
+            self.assertTrue(log.verify_chain())
+
     def test_approval_denial_does_not_create_execution_events(self):
         transport, events = FakeTransport(), []
         client = MCPHTTPClient("https://mcp.example/mcp", allowed_hosts=("mcp.example",),
