@@ -119,12 +119,12 @@ class SQLiteOAuthConnectionRegistry:
             """, (owner_id, provider_id, account_id, json.dumps(scopes),
                   connected_at, credential_generation))
             row = db.execute(
-                "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
+                "SELECT generation, credential_generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
                 (owner_id, provider_id, account_id),
             ).fetchone()
         return OAuthConnectionRecord(
             provider_id, account_id, scopes, connected_at,
-            row["generation"], credential_generation,
+            row["generation"], row["credential_generation"],
         )
 
     def list_for_owner(self, *, owner_id):
