@@ -1,4 +1,5 @@
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,15 @@ class SQLiteSlidingWindowLimiterTests(unittest.TestCase):
             self.limiter.consume("203.0.113.10", "auth-login", limit=2, window_seconds=60),
             (True, 0),
         )
+
+    def test_concurrent_requests_cannot_exceed_window_limit(self):
+        def consume(_):
+            return self.limiter.consume(
+                "198.51.100.20", "oauth", limit=5, window_seconds=60
+            )[0]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(consume, range(24)))
+        self.assertEqual(sum(results), 5)
 
     def test_clients_and_policy_buckets_are_isolated(self):
         self.assertEqual(self.limiter.consume("192.0.2.1", "auth-login", limit=1, window_seconds=60), (True, 0))
