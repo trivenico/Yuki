@@ -176,6 +176,22 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(recovered["result"])
         self.assertIn("outcome unknown", recovered["error"])
 
+    def test_expired_lease_cannot_be_revived_by_heartbeat(self):
+        task = self.store.submit("test", {}, approval_required=False)
+        claimed = self.store.claim_next("worker-a", lease_seconds=5)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (task["id"],),
+            )
+        result = self.store.heartbeat(
+            task["id"], "worker-a", lease_generation=claimed["attempts"]
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("outcome unknown", result["error"])
+        self.assertIsNone(result["lease_expires_at"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "lease_expired_outcome_unknown")
+
     def test_invalid_payload_and_budgets_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "JSON-compatible"):
             self.store.submit("test", {"not_json": object()})
