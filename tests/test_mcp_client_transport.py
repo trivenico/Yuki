@@ -34,6 +34,30 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
         self.assertEqual(transport.calls[1][2]["Mcp-Session-Id"], "session-1")
         self.assertEqual(transport.calls[1][2]["MCP-Protocol-Version"], client.PROTOCOL_VERSION)
 
+    def test_rejects_control_characters_in_session_identifier(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"bad\r\nvalue"},
+             b'{"jsonrpc":"2.0","id":1,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "session identifier"):
+            client._rpc("tools/list", {})
+
+    def test_rejects_oversized_session_identifier(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"s" * 1025},
+             b'{"jsonrpc":"2.0","id":1,"result":{}}')
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "session identifier"):
+            client._rpc("tools/list", {})
+
     def test_rejects_mismatched_jsonrpc_id(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json"},
