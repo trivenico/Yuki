@@ -229,7 +229,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             http_transport=transport, execution_audit=audit,
         )
         client._initialized = True
-        with self.assertRaises(MCPError, "reported tool failure.*audit confirmation failed"):
+        with self.assertRaisesRegex(MCPError, "reported tool failure.*audit confirmation failed"):
             client.call_tool("write_file", {})
         self.assertEqual(events, ["execution_started", "execution_failed"])
         self.assertEqual(len(transport.calls), 1)
@@ -247,7 +247,7 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
             http_transport=transport, execution_audit=audit,
         )
         client._initialized = True
-        with self.assertRaises(MCPError, "outcome is unknown.*audit confirmation failed") as caught:
+        with self.assertRaisesRegex(MCPError, "outcome is unknown.*audit confirmation failed") as caught:
             client.call_tool("write_file", {})
         self.assertNotIn("private", str(caught.exception))
         self.assertEqual(events, ["execution_started", "outcome_unknown"])
