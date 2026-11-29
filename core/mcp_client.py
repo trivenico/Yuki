@@ -211,16 +211,18 @@ class MCPHTTPClient:
         return visit(value, 0)
 
     def _require_initialized(self):
+        while self._initializing:
+            self._state_changed.wait()
         if not self._initialized:
             raise MCPError("MCP client must be initialized before protocol operations.")
 
     def list_tools(self):
         with self._state_lock:
-            return self._list_tools_locked()
-
-    def _list_tools_locked(self):
-        self._require_initialized()
-        result = self._rpc("tools/list", {})
+            self._require_initialized()
+        authorization = self._authorization_header()
+        with self._state_lock:
+            self._require_initialized()
+            result = self._rpc_locked("tools/list", {}, authorization_header=authorization)
         tools = result.get("tools", []) if isinstance(result, dict) else None
         if not isinstance(tools, list):
             raise MCPError("MCP tools/list response is invalid.")
@@ -293,12 +295,13 @@ class MCPHTTPClient:
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
         try:
-            # Revalidate and dispatch atomically against lifecycle transitions.
+            # Resolve credentials before acquiring the protocol-state lock.
+            authorization = self._authorization_header()
             with self._state_lock:
-                if not self._initialized:
-                    raise MCPPreDispatchError("MCP client initialization changed before dispatch.")
+                self._require_initialized()
                 result = self._rpc_locked(
-                    "tools/call", {"name": name, "arguments": dispatch_arguments}
+                    "tools/call", {"name": name, "arguments": dispatch_arguments},
+                    authorization_header=authorization,
                 )
         except MCPPreDispatchError:
             try:
