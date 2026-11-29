@@ -553,6 +553,8 @@ class WorkflowRunStore:
                 raise KeyError("workflow run not found.")
             if row["state"] != "running" or row["lease_owner"] != worker_id:
                 raise WorkflowTransitionError("only the current worker may renew a running lease.")
+            if row["lease_token_hash"] is not None:
+                raise WorkflowTransitionError("credential-backed lease requires its generation and token.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before renewing.")
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
@@ -848,7 +850,8 @@ class WorkflowRunStore:
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
-                    "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL "
+                    "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL "
                     "WHERE run_id=? AND version=? AND state='running'",
                     (now, row["run_id"], row["version"]),
                 )
