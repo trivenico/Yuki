@@ -1,79 +1,69 @@
-# MCP Transport Total Deadline and Cancellation Audit
+# MCP Transport Deadline and In-Flight Cancellation — Residual Findings
 
-## Finding
+## Current status
 
-**Severity: Medium — socket inactivity timeout does not bound total MCP request duration**
+**Severity: Medium — the response-body deadline is bounded, but the complete request and in-flight cancellation are not.**
 
-The pinned transport configures a socket timeout (1–30 seconds), but it does not enforce a monotonic end-to-end deadline for the complete DNS, connect, request, and response operation. The timeout is applied to blocking socket operations, not to the total elapsed lifetime of a request.
+This report supersedes the earlier description of an entirely unbounded response body. At PR #1346 head `387912933e4519160e4027f144fd6f062f420c5c`, the pinned transport has a monotonic deadline for response-body consumption, including JSON and SSE reads. That is a meaningful improvement, but it is not an end-to-end request deadline.
 
-In particular, the SSE response reader repeatedly calls `read1(4096)` until it receives the matching JSON-RPC response. It accepts keepalive comments and unrelated/progress events and continues reading. A peer that sends small chunks often enough to avoid an individual socket-read timeout can keep a synchronous worker occupied for an extended period, until the response byte limit is reached or the matching response arrives.
-
-The ordinary JSON response path also performs a bounded-size `response.read()` without a total-duration deadline; a slow-drip response can extend the request beyond the configured socket timeout.
-
-The client/transport API has no cancellation token or close/cancel operation that an upstream caller can use to interrupt an in-flight request. The transport closes its connection in `finally`, but only after the request path returns or raises.
-
-## Evidence
+## Confirmed implementation
 
 In `core/mcp_pinned_transport.py`:
 
-1. `PinnedMCPHTTPTransport.__init__()` validates and stores `timeout` as the socket timeout passed to the connection factory.
-2. `post_json()` performs DNS resolution, connection, request, and response reading in one synchronous call. There is no monotonic deadline computed at entry and no remaining-time budget passed between stages.
-3. `_read_sse_response()` loops until the matching JSON-RPC response arrives or the stream ends/errors. It bounds line size, event size, and total response bytes, but not total elapsed time or idle periods at the application level.
-4. The JSON response path calls `response.read(MAX_RESPONSE_BYTES + 1)`, with no total deadline or cancellation check.
-5. The connection is closed in `finally`, after the read path exits.
+- `post_json()` computes `deadline = time.monotonic() + self.timeout` only after `connection.request()`, `connection.getresponse()`, and response-header acquisition have completed.
+- JSON and SSE body readers call `_set_response_timeout()` before each read. That helper checks the remaining deadline and applies it to the underlying socket where available.
+- SSE parsing remains bounded by line, event, and total response-size limits.
+- The transport closes the connection in `finally`, and cleanup exceptions are suppressed so they do not replace the primary result or error.
 
-In `core/mcp_client.py`, `_rpc()` and `call_tool()` are synchronous and expose no cancellation/deadline parameter. The runtime forwards a timeout value to client construction, but that value is only the transport socket timeout.
+In `core/mcp_client.py`:
 
-## Impact and boundaries
+- `_rpc()` and `call_tool()` remain synchronous.
+- `call_tool()` has no deadline or cancellation parameter.
+- The client records `outcome_unknown` when an exception occurs after execution-start audit and before a definitive response. It does not automatically replay the call.
+- The client serializes protocol state and RPC correlation with a per-client reentrant lock.
 
-A malicious, compromised, or simply malfunctioning MCP endpoint can consume application worker/thread capacity for much longer than the configured timeout by slowly streaming data or SSE keepalives/progress events. Under concurrency, enough slow requests can exhaust the worker pool and degrade MCP-backed features or other work sharing those workers.
+In `core/structured_tool_protocol.py`, cancellation is checked before each tool invocation in a batch. It cannot interrupt a currently running synchronous invocation.
 
-The transport already bounds request and response sizes, individual socket operations, and destination addresses. Those controls reduce other risks but do not impose a wall-clock request budget. The existing phase documentation also notes that DNS resolution is not independently time-bounded; this report additionally covers the total response/read lifetime after resolution.
+## Residual finding A: deadline does not cover DNS, connect, request write, or response headers
 
-No remote code execution, credential disclosure, or authorization bypass is established. The impact is availability/resource exhaustion.
+The body deadline starts after response headers are already available. DNS resolution occurs before connection creation and is also outside any monotonic deadline. Connect, TLS setup, request transmission, and `getresponse()` rely on socket inactivity timeouts rather than the same absolute request budget.
 
-## Cancellation behavior
+A slow or stalled resolver or endpoint can therefore occupy a worker beyond the configured request budget before body reading begins. A peer that trickles response headers may also extend header acquisition beyond the intended total timeout.
 
-There is no supported way to cancel an in-flight synchronous MCP RPC from the client/runtime API. A caller abandoning its wait does not itself guarantee that the underlying socket operation or remote tool execution stops. Closing a local connection can interrupt local I/O when the transport is designed to expose and coordinate that operation, but it cannot guarantee that the remote server has stopped executing a tool after receiving the request.
+**Impact:** worker/thread capacity can remain occupied longer than the configured timeout. This is an availability/resource-exhaustion concern; no authorization bypass or remote code execution is established.
 
-For consequential tool calls, cancellation must therefore be modeled as an outcome that may be unknown, not as proof that remote execution was rolled back.
+## Residual finding B: cancellation does not interrupt an in-flight MCP invocation
+
+No cancellation token or active-connection cancellation handle is propagated from the agent/runtime layer through `MCPHTTPClient` to `PinnedMCPHTTPTransport`.
+
+The structured tool protocol checks cancellation only between calls. If cancellation arrives while `MCPHTTPClient.call_tool()` is blocked in approval, token refresh, connect, request, or response reading, the active operation continues until it returns or its transport timeout fires. The caller cannot request that the active socket be closed through the MCP client API.
+
+A local socket close would only interrupt local I/O; it cannot prove that a remote server which already accepted `tools/call` stopped its side effect. Existing `outcome_unknown` handling is therefore the correct conservative classification when dispatch may have occurred but no definitive response was received.
+
+**Impact:** cancelled agent work can continue consuming resources and a consequential remote side effect can complete after the upstream task reports cancellation. The implementation must not describe local cancellation as remote rollback.
 
 ## Recommended remediation
 
-1. Compute a monotonic absolute deadline at the beginning of each transport request.
-2. Enforce that same deadline across DNS resolution, connect, request write, response headers, and every response read. Pass only the remaining time to each blocking operation.
-3. Bound SSE total duration and idle duration independently; terminate streams that exceed either budget, including streams containing only keepalives or unrelated progress events.
-4. Add a cooperative cancellation handle/token to the transport and client. Ensure cancellation closes the active connection and prevents subsequent response processing.
-5. Propagate request deadlines/cancellation through runtime call sites instead of exposing only a socket timeout.
-6. Record a distinct sanitized cancelled/timeout/unknown-outcome lifecycle event. Do not automatically retry non-idempotent tool calls after cancellation or timeout once dispatch may have begun.
-7. Document that local cancellation cannot guarantee remote tool cancellation. For long-running operations, use protocol-level task handles/cancellation if supported by the provider and reconcile final remote state.
-8. Add deterministic tests using a fake clock and chunked response:
-   - SSE keepalives arriving just before each socket timeout must still hit the total deadline.
-   - A slow-drip JSON response must hit the same deadline.
-   - Cancellation during an active read closes the connection and returns promptly.
-   - Cancellation after dispatch records an ambiguous outcome and does not replay the tool call.
-   - DNS/connect/read phases consume one shared deadline rather than resetting it.
+1. Establish one monotonic request deadline before connection setup and pass the remaining budget into connect/TLS, request transmission, response-header parsing, and body reads.
+2. Explicitly account for DNS: use a resolver with a real bounded/cancellable contract, or document and isolate the resolver limitation. Merely checking the deadline after synchronous `getaddrinfo` returns does not bound DNS duration.
+3. Add a per-invocation cancellation handle that can atomically mark cancellation and close the active connection. Ensure registration/cleanup races cannot close a later request's connection.
+4. Propagate cancellation and deadlines from the agent/tool runtime to MCP calls. Check cancellation before dispatch and during every bounded I/O phase.
+5. Preserve audit semantics: before dispatch, cancellation is `cancelled_before_dispatch`; after dispatch may have begun without a definitive response, retain `outcome_unknown`. Never retry a non-idempotent call solely because the caller cancelled or timed out.
+6. Define whether a cancellation request waits for local I/O shutdown or returns immediately with an explicit `cancellation_requested` / `outcome_unknown` status. Do not report confirmed remote cancellation without protocol-level confirmation.
+7. Add deterministic tests for stalled DNS, connect/TLS, slow response headers, JSON/SSE body deadline, cancellation during an active read, cancellation racing connection registration/cleanup, and audit classification after dispatch.
 
-## Related existing audits
+## Verification boundaries
 
-- `docs/PHASE178_MCP_PINNED_HTTP_TRANSPORT.md` notes that DNS resolution is not independently time-bounded.
-- `docs/MCP_CLIENT_SESSION_EXPIRY_REINITIALIZATION_AUDIT.md` covers invalid remote sessions and recovery.
-- `docs/MCP_CLIENT_CONCURRENT_RPC_STATE_RACE_AUDIT.md` covers concurrent request/session state races.
-- `docs/MCP_TOOL_ARGUMENT_APPROVAL_DISPATCH_INTEGRITY_AUDIT.md` covers argument snapshot integrity and the `outcome_unknown` state for ambiguous dispatches.
-
-This report addresses the distinct absence of a total request deadline and cooperative in-flight cancellation.
-
-## Scope and verification limits
-
-Reviewed at PR #1346 head `d563554e82699665cb9c0e0b8d1e965aff92c736`:
+Reviewed at PR #1346 head `387912933e4519160e4027f144fd6f062f420c5c`:
 
 - `core/mcp_pinned_transport.py`
 - `core/mcp_client.py`
 - `core/mcp_runtime.py`
 - `core/oauth_mcp_connection.py`
+- `core/structured_tool_protocol.py`
+- `core/agent_execution_loop.py`
 - `tests/test_mcp_pinned_transport.py`
 - `tests/test_mcp_client_transport.py`
 - `tests/test_oauth_mcp_connection.py`
-- `docs/PHASE178_MCP_PINNED_HTTP_TRANSPORT.md`
 
-Source inspection only. No slow-drip server, wall-clock timing test, cancellation test, or live remote tool execution was run.
+Source inspection only. No local tests, slow-drip endpoint, blocked resolver, cancellation race, or live remote tool execution was run during this pass.
