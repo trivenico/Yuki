@@ -406,7 +406,9 @@ class YukiConversationAPI:
                 chunks.decode("utf-8") or "{}",
                 object_pairs_hook=_unique_json_object,
             )
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            # Deeply nested but byte-bounded JSON can exceed the decoder's
+            # recursion limit. Treat it as malformed input, not a server error.
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")
