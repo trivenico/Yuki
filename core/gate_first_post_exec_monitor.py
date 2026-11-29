@@ -67,11 +67,11 @@ class DockerGatePostExecMonitor:
                 except Exception:
                     cancelled = True
                 if cancelled:
-                    self.docker_client.remove(container_name=container.name)
+                    self.docker_client.remove(container=container)
                     break
             if time.monotonic() >= deadline:
                 timed_out = True
-                self.docker_client.remove(container_name=container.name)
+                self.docker_client.remove(container=container)
                 break
             result = self.docker_client._run([
                 self.docker_client.docker_binary, "inspect", container.container_id,
@@ -151,7 +151,7 @@ class DockerGatePostExecMonitor:
             elif stop_reason not in (None, False, "output_limit"):
                 raise ExecutionGateDockerLifecycleError("Docker log stream stopped for an unknown reason")
             if output_truncated or timed_out or cancelled:
-                self.docker_client.remove(container_name=container.name)
+                self.docker_client.remove(container=container)
             stdout, stderr = out, err
         return SandboxExecutionResult(
             exit_code=exit_code,
