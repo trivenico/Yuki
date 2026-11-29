@@ -300,13 +300,19 @@ class ConversationService:
                 result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
-                status = result.status
+                # Defense in depth: cancellation may arrive after the agent loop's
+                # final check but before this service accepts the result.
+                if cancellation_requested is not None and cancellation_requested():
+                    status = "cancelled"
+                    answer = "Generation was stopped at your request."
+                else:
+                    status = result.status
                 model_turns = result.model_turns
                 tool_calls = result.tool_calls
-                if result.status == "completed":
-                    answer = result.text
-                elif result.status == "cancelled":
+                if status == "cancelled":
                     answer = "Generation was stopped at your request."
+                elif status == "completed":
+                    answer = result.text
                 else:
                     answer = (
                         "I couldn't complete that request within the current execution limits. "
