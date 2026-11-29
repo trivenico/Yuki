@@ -1,0 +1,1 @@
+ALTER TABLE public.conversation_messages ADD CONSTRAINT uq_messages_conversation_sequence UNIQUE(conversation_id, sequence);
