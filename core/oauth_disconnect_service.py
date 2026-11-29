@@ -1,8 +1,9 @@
 """Owner-initiated OAuth revocation and local credential disconnect.
 
-Remote revocation is single-attempt. Local credential deletion is performed even
-when the provider is unreachable, so a failed remote call never keeps a usable
-local bearer token available to Yuki.
+Revocation is never automatically retried within an invocation. A durable vault
+claim fences refresh before the provider call; a crash leaves the grant blocked
+until disconnect is resumed or the user reauthorizes. Local deletion is attempted
+even when the provider is unreachable.
 """
 from __future__ import annotations
 
