@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import hmac
-from pathlib import Path
 import sqlite3
 import time
 from typing import Callable
