@@ -308,6 +308,8 @@ class SpecialistTaskWorker:
             argument = claimed.steps[0].get("argument", "")
             if not self.runtime.store.is_execution_authorized(
                 claimed.task_id, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation,
+                lease_token=claim.lease_token,
             ):
                 raise PermissionError("specialist task authorization is no longer valid.")
             output = handler(argument)
