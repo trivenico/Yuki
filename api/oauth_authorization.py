@@ -123,14 +123,16 @@ class AuthenticatedOAuthAuthorizationAPI:
                     or not isinstance(result.get("account_id"), str)
                     or not isinstance(result.get("scopes"), (tuple, list))
                     or type(result.get("credential_version")) is not int
-                    or result["credential_version"] < 1):
+                    or result["credential_version"] < 1
+                    or not isinstance(result.get("credential_generation"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", result["credential_generation"])):
                 return await self._respond(send, 502, {"error": "authorization_completion_failed"})
             try:
                 record = await asyncio.to_thread(
                     self.registry.register, owner_id=user.user_id,
                     provider_id=result["provider_id"], account_id=result["account_id"],
                     scopes=tuple(result["scopes"]),
-                    credential_version=result["credential_version"],
+                    credential_generation=result["credential_generation"],
                 )
             except Exception:
                 compensate = getattr(service, "discard_unregistered_grant", None)
