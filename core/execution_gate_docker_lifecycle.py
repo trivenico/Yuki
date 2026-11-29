@@ -6,7 +6,9 @@ container identity, and streams logs under a strict byte ceiling.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import re
+import selectors
 import subprocess
 import threading
 import time
@@ -83,7 +85,7 @@ class DockerGateContainerClient:
             raise ValueError("operation timeout is invalid")
         self.docker_binary = docker_binary
         self.docker_host = docker_host
-        self.runner = runner or subprocess.run
+        self.runner = runner
         self.popen = popen or subprocess.Popen
         self.operation_timeout_seconds = float(operation_timeout_seconds)
         # Remember only removals this client observed Docker confirm. The monitor
@@ -92,6 +94,7 @@ class DockerGateContainerClient:
         self._removal_lock = threading.Lock()
 
     def _run(self, argv: Sequence[str], *, timeout: float | None = None) -> object:
+        """Run one Docker command with a hard combined stdout/stderr ceiling."""
         if type(argv) not in (tuple, list) or not argv:
             raise ExecutionGateDockerLifecycleError("Docker argv is invalid")
         if any(type(part) is not str or not part or "\x00" in part for part in argv):
@@ -99,18 +102,85 @@ class DockerGateContainerClient:
         bounded_timeout = self.operation_timeout_seconds if timeout is None else min(
             self.operation_timeout_seconds, max(0.1, float(timeout))
         )
+        env = {"DOCKER_HOST": self.docker_host, "PATH": "/usr/bin:/bin"}
+        # The injectable runner is a test seam. Production uses Popen below,
+        # where output is drained incrementally and never buffered without cap.
+        if self.runner is not None:
+            try:
+                result = self.runner(
+                    list(argv), capture_output=True, check=False, timeout=bounded_timeout,
+                    env=env,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ExecutionGateDockerLifecycleError("Docker lifecycle operation timed out") from exc
+            except Exception as exc:
+                raise ExecutionGateDockerLifecycleError("Docker lifecycle operation failed") from exc
+            if type(getattr(result, "returncode", None)) is not int:
+                raise ExecutionGateDockerLifecycleError("Docker runner returned an invalid status")
+            for stream_name in ("stdout", "stderr"):
+                stream = getattr(result, stream_name, b"")
+                if type(stream) not in (bytes, str):
+                    raise ExecutionGateDockerLifecycleError("Docker runner returned invalid output")
+                size = len(stream) if type(stream) is bytes else len(stream.encode("utf-8", errors="strict"))
+                if size > 262_144:
+                    raise ExecutionGateDockerLifecycleError("Docker command output exceeds size limit")
+            return result
+
+        process = None
+        selector = selectors.DefaultSelector()
+        stdout = bytearray()
+        stderr = bytearray()
+        deadline = time.monotonic() + bounded_timeout
         try:
-            result = self.runner(
-                list(argv), capture_output=True, check=False, timeout=bounded_timeout,
-                env={"DOCKER_HOST": self.docker_host, "PATH": "/usr/bin:/bin"},
+            process = self.popen(
+                list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, env=env, close_fds=True,
+            )
+            if process.stdout is None or process.stderr is None:
+                raise ExecutionGateDockerLifecycleError("Docker command pipes are unavailable")
+            for stream, target in ((process.stdout, stdout), (process.stderr, stderr)):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, selectors.EVENT_READ, target)
+            while selector.get_map():
+                remaining_time = deadline - time.monotonic()
+                if remaining_time <= 0:
+                    raise ExecutionGateDockerLifecycleError("Docker lifecycle operation timed out")
+                for key, _ in selector.select(timeout=min(0.05, remaining_time)):
+                    remaining_bytes = 262_144 - len(stdout) - len(stderr)
+                    try:
+                        chunk = os.read(key.fileobj.fileno(), min(4096, remaining_bytes + 1))
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    if len(chunk) > remaining_bytes:
+                        raise ExecutionGateDockerLifecycleError(
+                            "Docker command output exceeds size limit"
+                        )
+                    key.data.extend(chunk)
+            returncode = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            return subprocess.CompletedProcess(
+                list(argv), returncode, bytes(stdout), bytes(stderr)
             )
         except subprocess.TimeoutExpired as exc:
             raise ExecutionGateDockerLifecycleError("Docker lifecycle operation timed out") from exc
+        except ExecutionGateDockerLifecycleError:
+            raise
         except Exception as exc:
             raise ExecutionGateDockerLifecycleError("Docker lifecycle operation failed") from exc
-        if type(getattr(result, "returncode", None)) is not int:
-            raise ExecutionGateDockerLifecycleError("Docker runner returned an invalid status")
-        return result
+        finally:
+            selector.close()
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                    try:
+                        process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                for stream in (process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
 
     def create(self, *, argv: Sequence[str], container_name: str) -> CreatedGateContainer:
         if type(container_name) is not str or not re.fullmatch(r"yuki-[0-9a-f]{32}", container_name):
