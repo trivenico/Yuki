@@ -1,0 +1,1 @@
+ALTER TABLE public.conversation_generation_leases ADD CONSTRAINT fk_generation_lease_conversation FOREIGN KEY(conversation_id) REFERENCES public.conversations(conversation_id) ON DELETE CASCADE;
