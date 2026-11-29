@@ -87,7 +87,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertEqual(row[1], "ready")
         # Reopening is idempotent and preserves the generated grant identity.
         reopened = SQLiteOAuthCredentialVault(
-            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+            legacy_path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
         with reopened._connect() as db:
             self.assertEqual(db.execute("SELECT credential_generation FROM oauth_credentials").fetchone()[0], row[0])
