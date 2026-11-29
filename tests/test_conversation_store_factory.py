@@ -82,6 +82,41 @@ class ConversationStoreFactoryTests(unittest.TestCase):
 
 
     @unittest.skipUnless(os.environ.get("YUKI_TEST_POSTGRES_URL"), "PostgreSQL integration URL not configured")
+    @unittest.skipUnless(os.environ.get("YUKI_TEST_POSTGRES_URL"), "PostgreSQL integration URL not configured")
+    def test_postgres_concurrent_lease_claim_has_exactly_one_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        store = PostgresConversationStore(
+            os.environ["YUKI_TEST_POSTGRES_URL"], min_pool_size=2, max_pool_size=2
+        )
+        owner_id = "postgres-lease-race-" + uuid.uuid4().hex
+        conversation = store.create_conversation(owner_id=owner_id)
+        barrier = Barrier(2)
+
+        def claim(token):
+            barrier.wait(timeout=5)
+            try:
+                store.acquire_generation_lease(
+                    owner_id=owner_id, conversation_id=conversation["conversation_id"],
+                    lease_token=token, ttl_seconds=60,
+                )
+                return "won"
+            except Exception as exc:
+                from core.conversation_store import ConversationConflict
+                if isinstance(exc, ConversationConflict):
+                    return "conflict"
+                raise
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                outcomes = list(executor.map(claim, ("worker-a", "worker-b")))
+            self.assertCountEqual(outcomes, ["won", "conflict"])
+        finally:
+            with store._connect() as db:
+                db.execute("DELETE FROM conversations WHERE conversation_id=%s", (conversation["conversation_id"],))
+            store.close()
+
     def test_postgres_store_conversation_generation_and_lease_contract(self):
         store = PostgresConversationStore(
             os.environ["YUKI_TEST_POSTGRES_URL"], min_pool_size=1, max_pool_size=2
