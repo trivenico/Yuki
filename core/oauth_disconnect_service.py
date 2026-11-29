@@ -38,7 +38,10 @@ class OAuthDisconnectService:
         self._client_id = client_id
         self._revocation_endpoint = revocation_endpoint
 
-    def disconnect(self, *, owner_id: str, account_id: str) -> dict:
+    def disconnect(self, *, owner_id: str, account_id: str,
+                   expected_credential_version: int) -> dict:
+        if type(expected_credential_version) is not int or expected_credential_version < 1:
+            raise OAuthDisconnectError("credential_version_required")
         try:
             credential = self._vault.get(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
@@ -46,15 +49,21 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
-        # A missing snapshot must never trigger an unconditional delete: a new
-        # authorization could be created immediately after this lookup.
+        # Registry metadata pins the exact credential generation. Never revoke
+        # a newer credential if reauthorization races this disconnect.
         if credential is None:
+            return {
+                "provider_id": self._provider_id, "account_id": account_id,
+                "disconnected": True, "revocation_attempted": False,
+                "remote_revoked": False,
+            }
+        if credential.version != expected_credential_version:
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
                 "disconnected": False, "revocation_attempted": False,
                 "remote_revoked": False,
             }
-        expected_version = credential.version
+        expected_version = expected_credential_version
         remote_revoked = False
         revocation_attempted = False
         if credential is not None and self._revocation_endpoint is not None:
