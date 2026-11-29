@@ -60,10 +60,13 @@ class OIDCJWKSCache:
         with self._lock:
             entry = self._entries.get(jwks_uri)
             fresh = entry is not None and now < entry[0]
-            if fresh and force_refresh:
+            if force_refresh:
                 last_fetch = self._last_fetch.get(jwks_uri, float("-inf"))
                 if now - last_fetch < self._refresh_interval:
-                    return deepcopy(entry[1])
+                    if fresh:
+                        return deepcopy(entry[1])
+                    # A throttled refresh must never resurrect expired keys.
+                    raise OIDCJWKSCacheError("oidc_jwks_unavailable")
                 fresh = False
             if fresh:
                 self._entries.move_to_end(jwks_uri)
