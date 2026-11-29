@@ -397,5 +397,96 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(second.lease_generation, 2)
 
 
+
+    def test_credential_claim_persists_only_hash_and_renews_same_lease(self):
+        run = self.store.create(
+            idempotency_key="credential-claim",
+            workflow_name="credential-claim",
+            definition=[{"name": "step", "action": "emit", "argument": "x",
+                         "requires_approval": False}],
+        )
+        claim = self.store.claim_next_with_credential(worker_id="worker-secure")
+        self.assertEqual(claim.run.run_id, run.run_id)
+        self.assertGreaterEqual(len(claim.lease_token), 40)
+        self.assertTrue(self.store.verify_lease_credential(
+            run.run_id, worker_id="worker-secure",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        ))
+        import hashlib
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT lease_token_hash FROM workflow_runs WHERE run_id=?", (run.run_id,)
+            ).fetchone()
+        self.assertEqual(
+            row["lease_token_hash"],
+            hashlib.sha256(claim.lease_token.encode("ascii")).hexdigest(),
+        )
+        self.assertNotEqual(row["lease_token_hash"], claim.lease_token)
+        renewed = self.store.renew_lease_with_credential(
+            run.run_id, worker_id="worker-secure",
+            lease_generation=claim.run.lease_generation,
+            lease_token=claim.lease_token, expected_version=claim.run.version,
+        )
+        self.assertEqual(renewed.lease_generation, claim.run.lease_generation)
+        self.assertTrue(self.store.verify_lease_credential(
+            run.run_id, worker_id="worker-secure",
+            lease_generation=renewed.lease_generation, lease_token=claim.lease_token,
+        ))
+
+    def test_stale_credential_rejected_after_same_worker_reclaims(self):
+        run = self.store.create(
+            idempotency_key="credential-reclaim",
+            workflow_name="credential-reclaim",
+            definition=[{"name": "step", "action": "emit", "argument": "x",
+                         "requires_approval": False}],
+        )
+        first = self.store.claim_next_with_credential(worker_id="same-worker")
+        failed = self.store.transition(
+            run.run_id, expected_version=first.run.version,
+            to_state="failed", error_code="test_failure",
+        )
+        queued = self.store.transition(
+            failed.run_id, expected_version=failed.version, to_state="queued",
+        )
+        second = self.store.claim_next_with_credential(worker_id="same-worker")
+        self.assertEqual(second.run.lease_generation, first.run.lease_generation + 1)
+        self.assertNotEqual(second.lease_token, first.lease_token)
+        self.assertFalse(self.store.verify_lease_credential(
+            run.run_id, worker_id="same-worker",
+            lease_generation=first.run.lease_generation, lease_token=first.lease_token,
+        ))
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.renew_lease_with_credential(
+                run.run_id, worker_id="same-worker",
+                lease_generation=first.run.lease_generation,
+                lease_token=first.lease_token, expected_version=second.run.version,
+            )
+
+    def test_expired_credential_cannot_be_verified_or_renewed(self):
+        run = self.store.create(
+            idempotency_key="credential-expired",
+            workflow_name="credential-expired",
+            definition=[{"name": "step", "action": "emit", "argument": "x",
+                         "requires_approval": False}],
+        )
+        claim = self.store.claim_next_with_credential(
+            worker_id="worker-expired", lease_seconds=1,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ((datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(), run.run_id),
+            )
+        self.assertFalse(self.store.verify_lease_credential(
+            run.run_id, worker_id="worker-expired",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        ))
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.renew_lease_with_credential(
+                run.run_id, worker_id="worker-expired",
+                lease_generation=claim.run.lease_generation,
+                lease_token=claim.lease_token, expected_version=claim.run.version,
+            )
+
 if __name__ == "__main__":
     unittest.main()
