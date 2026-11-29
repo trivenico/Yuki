@@ -22,6 +22,7 @@ class OAuthConnectionRecord:
     scopes: tuple[str, ...]
     connected_at: int
     generation: int = 1
+    credential_version: int | None = None
 
 
 class SQLiteOAuthConnectionRegistry:
@@ -44,12 +45,15 @@ class SQLiteOAuthConnectionRegistry:
                     scopes_json TEXT NOT NULL,
                     connected_at INTEGER NOT NULL,
                     generation INTEGER NOT NULL DEFAULT 1,
+                    credential_version INTEGER,
                     PRIMARY KEY(owner_id, provider_id, account_id)
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(oauth_connections)")}
             if "generation" not in columns:
                 db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
+            if "credential_version" not in columns:
+                db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_version INTEGER")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
 
     def _connect(self):
@@ -83,32 +87,41 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("duplicate scopes")
         return tuple(sorted(values))
 
-    def register(self, *, owner_id, provider_id, account_id, scopes):
+    def register(self, *, owner_id, provider_id, account_id, scopes, credential_version=None):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")
         account_id = self._identifier(account_id, "account_id")
         scopes = self._scopes(scopes)
+        if credential_version is not None and (type(credential_version) is not int or credential_version < 1):
+            raise ValueError("credential_version is invalid")
         connected_at = int(self._clock())
         with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
-                INSERT INTO oauth_connections(owner_id, provider_id, account_id, scopes_json, connected_at, generation)
-                VALUES(?,?,?,?,?,1)
+                INSERT INTO oauth_connections(
+                    owner_id, provider_id, account_id, scopes_json, connected_at,
+                    generation, credential_version
+                ) VALUES(?,?,?,?,?,1,?)
                 ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
                     scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
-                    generation=oauth_connections.generation+1
-            """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
-        with self._connection() as db:
+                    generation=oauth_connections.generation+1,
+                    credential_version=excluded.credential_version
+            """, (owner_id, provider_id, account_id, json.dumps(scopes),
+                  connected_at, credential_version))
             row = db.execute(
                 "SELECT generation FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
                 (owner_id, provider_id, account_id),
             ).fetchone()
-        return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at, row["generation"])
+        return OAuthConnectionRecord(
+            provider_id, account_id, scopes, connected_at,
+            row["generation"], credential_version,
+        )
 
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
         with self._connection() as db:
             rows = db.execute("""
-                SELECT provider_id, account_id, scopes_json, connected_at, generation
+                SELECT provider_id, account_id, scopes_json, connected_at, generation, credential_version
                 FROM oauth_connections WHERE owner_id=? ORDER BY connected_at DESC, provider_id, account_id
                 LIMIT 100
             """, (owner_id,)).fetchall()
@@ -116,7 +129,7 @@ class SQLiteOAuthConnectionRegistry:
         for row in rows:
             scopes = json.loads(row["scopes_json"])
             records.append(OAuthConnectionRecord(
-                row["provider_id"], row["account_id"], self._scopes(scopes), row["connected_at"], row["generation"]
+                row["provider_id"], row["account_id"], self._scopes(scopes), row["connected_at"], row["generation"], row["credential_version"]
             ))
         return records
 
@@ -133,7 +146,7 @@ class SQLiteOAuthConnectionRegistry:
             return None
         return OAuthConnectionRecord(
             row["provider_id"], row["account_id"],
-            self._scopes(json.loads(row["scopes_json"])), row["connected_at"], row["generation"]
+            self._scopes(json.loads(row["scopes_json"])), row["connected_at"], row["generation"], row["credential_version"]
         )
 
     def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
