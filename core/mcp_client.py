@@ -155,6 +155,7 @@ class MCPHTTPClient:
                 raise MCPError("MCP initialization is already in progress.")
             self._initializing = True
             self._initialized = False
+            self.session_id = None
         try:
             result = self._rpc("initialize", {
                 "protocolVersion": self.PROTOCOL_VERSION, "capabilities": {},
