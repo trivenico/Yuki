@@ -2,7 +2,7 @@
 
 Revocation is never automatically retried within an invocation. A durable vault
 claim fences refresh before the provider call; a crash leaves the grant blocked
-until disconnect is resumed or the user reauthorizes. Local deletion is attempted
+until disconnect is resumed or an operator resolves the grant. Local deletion is attempted
 even when the provider is unreachable.
 """
 from __future__ import annotations
