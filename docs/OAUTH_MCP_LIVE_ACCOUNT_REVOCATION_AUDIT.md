@@ -47,3 +47,10 @@ The current tests exercise lazy token lookup and credential absence, but do not 
 - Remote revocation is best-effort and may fail; local credential deletion is still attempted.
 - Whether a host discards all MCP client instances on account deletion is not established by these source files. The manager API itself does not enforce that lifecycle contract, so safety currently depends on host orchestration.
 - No runtime code was changed and no tests were executed during this source review.
+
+
+## Follow-up implementation — OAuth manager now supplies strict principal and expiry metadata
+
+The OAuth-backed connection manager now returns the MCP credential contract as `(access_token, monotonic_expiry, stable_principal_id)` and constructs clients with `require_principal_binding=True`. The principal identifier is derived from the trusted closure's owner/provider/account tuple, not from token claims or model input. The expiry deadline is converted from the vault's Unix timestamp into a monotonic deadline; expired or malformed credentials fail before MCP dispatch. This closes the previously unwired strict-principal feature for OAuth-managed clients and ensures access-token expiry is enforced at the MCP client's final dispatch boundary.
+
+This is not a complete disconnect/revocation barrier. The manager still does not consult the live connection registry or a durable revocation epoch, and a token already copied into a request can race local disconnect. A cross-process dispatch lease shared transactionally with disconnect remains necessary for strong in-flight revocation semantics. Existing report findings and limitations therefore remain open. Regression coverage verifies the OAuth manager emits the strict tuple, preserves the expected stable principal, and enables strict client enforcement. CI is pending; no local test execution is claimed.
