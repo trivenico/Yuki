@@ -458,3 +458,17 @@ The current specialist worker implementation was traced from SpecialistAgentCoor
 ### Wiring decision
 
 Keep production worker execution disabled in desktop composition for now. The text-only specialist path can become a separately approved first worker after the immutable task envelope binds the handler ID/version, provider route/model identity and policy digest; provider calls have bounded transport deadlines and an explicit cancellation/outcome-unknown contract; lease handling is designed for calls that can exceed the claim TTL; and the desktop lifecycle has startup rollback, health reporting, bounded cycles and dependency-safe shutdown tests. Any file-writing or command-executing coding agent remains behind the separate gate-first sandbox implementation and acceptance sequence above.
+
+
+### Follow-up: bind pre-dispatch authorization to the one-time claim credential (2026-11-29)
+
+A deeper stale-attempt review found that SpecialistTaskWorker passed only worker_id to WorkflowRunStore.is_execution_authorized, even though the worker already held the one-time lease token and generation. The method checked running state, worker identity, expiry, and approval/session revocation, but did not verify the attempt's bearer credential. A delayed attempt from the same worker identity could therefore pass the pre-dispatch check after that identity had reclaimed the task, even though its later completion would be rejected by the generation/token fence. This was a dispatch-time gap: rejecting stale completion does not undo a provider request already issued.
+
+Closed on PR branch:
+- is_execution_authorized now requires lease_generation and lease_token.
+- It validates the credential format and, in the same read snapshot, checks running state, owner, exact generation, non-null credential hash, constant-time hash equality, and live expiry before checking approval digest, approval expiry, and session revocation.
+- Tokenless legacy claims are intentionally not accepted by this dispatch authorization boundary.
+- SpecialistTaskWorker passes the immutable generation and one-time token captured from its credential-bearing claim.
+- Regression test covers a valid first claim, same-worker fail/requeue/reclaim, rejection of the old generation/token pair and mixed new-generation/old-token pair, and acceptance of the second claim's exact credential.
+
+This narrows stale-attempt dispatch but does not make approval revocation atomic with a remote provider call after the authorization read. Provider timeout/cancellation and execution-manifest binding remain separate blockers.
