@@ -189,40 +189,48 @@ class ConversationService:
             # Reconcile durable running records before accepting retries. Never
             # re-execute a model/tool sequence after a process crash: side effects
             # may already have happened before the crash.
-            pending = self.store.list_interrupted_generations(
-                owner_id=owner_id, conversation_id=conversation_id, limit=100
-            )
-            for generation in pending:
-                recovered_request_ids.add(generation["request_id"])
-                conversation_now = self.store.get_conversation(
-                    owner_id=owner_id, conversation_id=conversation_id
+            while True:
+                pending = self.store.list_interrupted_generations(
+                    owner_id=owner_id, conversation_id=conversation_id, limit=100
                 )
-                user_message = self.store.get_message(
-                    owner_id=owner_id, conversation_id=conversation_id,
-                    message_id=generation["user_message_id"],
-                )
-                following = self.store.list_messages(
-                    owner_id=owner_id, conversation_id=conversation_id,
-                    after_sequence=user_message["sequence"] if user_message else 0,
-                    limit=1,
-                ) if user_message else []
-                if following and following[0]["role"] == "assistant":
-                    self.store.finish_generation(
+                if not pending:
+                    break
+                for generation in pending:
+                    recovered_request_ids.add(generation["request_id"])
+                    user_message = self.store.get_message(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="completed",
+                        message_id=generation["user_message_id"],
                     )
-                elif user_message is not None:
-                    self.store.append_message(
+                    if user_message is None:
+                        raise ConversationConflict(
+                            "generation recovery found a running record without its user message; manual repair is required."
+                        )
+                    following = self.store.list_messages(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        role="assistant",
-                        content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
-                        idempotency_key="assistant:" + generation["request_id"],
-                        expected_version=conversation_now["version"],
+                        after_sequence=user_message["sequence"], limit=1,
                     )
-                    self.store.finish_generation(
+                    if following and following[0]["role"] == "assistant":
+                        terminal_status = "completed"
+                    else:
+                        conversation_now = self.store.get_conversation(
+                            owner_id=owner_id, conversation_id=conversation_id
+                        )
+                        self.store.append_message(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            role="assistant",
+                            content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
+                            idempotency_key="assistant:" + generation["request_id"],
+                            expected_version=conversation_now["version"],
+                        )
+                        terminal_status = "interrupted"
+                    finished = self.store.finish_generation(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="interrupted",
+                        request_id=generation["request_id"], status=terminal_status,
                     )
+                    if not finished:
+                        raise ConversationConflict(
+                            "generation recovery could not finalize a running record; retry after inspecting the stored state."
+                        )
             # Check ownership and stale versions before invoking a model.
             conversation = self.store.get_conversation(
                 owner_id=owner_id, conversation_id=conversation_id
