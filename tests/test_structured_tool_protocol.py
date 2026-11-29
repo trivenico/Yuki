@@ -5,6 +5,7 @@ from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
     ToolProtocolError,
+    ToolDispatchCancelled,
     parse_tool_calls,
 )
 
@@ -14,9 +15,12 @@ class Policy:
         self.allowed = allowed
         self.requests = []
 
-    def authorize_tool(self, name):
-        self.requests.append(name)
+    def authorize_action(self, action):
+        self.requests.append(action.tool_name)
         return self.allowed
+
+
+LIVE_IDENTITY = lambda owner, session: owner == "owner" and session == "session-1"
 
 
 class StructuredToolProtocolTests(unittest.TestCase):
@@ -28,6 +32,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             {"echo": lambda argument: self.calls.append(json.loads(argument)) or argument},
             self.policy,
             audit=lambda action, outcome: self.audit.append((action, outcome)),
+            owner_id="owner", session_id="session-1", identity_validator=LIVE_IDENTITY,
         )
         self.protocol = StructuredToolProtocol(runtime)
 
@@ -62,10 +67,11 @@ class StructuredToolProtocolTests(unittest.TestCase):
         runtime = GuardedToolRuntime(
             {"echo": first_handler}, self.policy,
             audit=lambda action, outcome: self.audit.append((action, outcome)),
+            owner_id="owner", session_id="session-1", identity_validator=LIVE_IDENTITY,
         )
         protocol = StructuredToolProtocol(runtime)
         self.cancelled = False
-        with self.assertRaises(Exception) as raised:
+        with self.assertRaises(ToolDispatchCancelled) as raised:
             protocol.dispatch(
                 self.envelope([
                     self.call("first", arguments={"n": 1}),
@@ -73,8 +79,6 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 ]),
                 cancellation_requested=lambda: self.cancelled,
             )
-        from core.structured_tool_protocol import ToolDispatchCancelled
-        self.assertIsInstance(raised.exception, ToolDispatchCancelled)
         self.assertEqual(raised.exception.completed_calls, 1)
         self.assertEqual(self.calls, [{"n": 1}])
         self.assertEqual(self.policy.requests, ["echo"])
