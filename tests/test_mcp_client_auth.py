@@ -97,6 +97,19 @@ class MCPHTTPAuthorizationTests(unittest.TestCase):
             client._rpc("tools/list", {})
         self.assertEqual(client._test_transport.requests, [])
 
+    def test_token_expiring_while_waiting_for_dispatch_is_blocked_and_audited(self):
+        events = []
+        client = self._client(lambda: ("near-expiry-token", 100.5))
+        client.allowed_tools = frozenset({"publish"})
+        client.approver = lambda _name, _arguments: True
+        client._initialized = True
+        client._execution_audit = lambda event, _invocation, _name: events.append(event)
+        with patch("core.mcp_client.time.monotonic", side_effect=[100.0, 101.0]):
+            with self.assertRaisesRegex(MCPError, "expired before dispatch"):
+                client.call_tool("publish", {})
+        self.assertEqual(events, ["execution_started", "execution_blocked"])
+        self.assertEqual(client._test_transport.requests, [])
+
 
 if __name__ == "__main__":
     unittest.main()
