@@ -17,6 +17,34 @@ class DurableTaskEngineTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @staticmethod
+    def _generation(engine, task_id):
+        return engine.get_task(task_id)["attempts"]
+
+    def complete(self, engine, task_id, worker_id, result=None):
+        return self.complete(engine,
+            task_id, worker_id, result,
+            lease_generation=self._generation(engine, task_id),
+        )
+
+    def fail(self, engine, task_id, worker_id, error, **kwargs):
+        return self.fail(engine,
+            task_id, worker_id, error,
+            lease_generation=self._generation(engine, task_id), **kwargs,
+        )
+
+    def heartbeat(self, engine, task_id, worker_id, **kwargs):
+        return self.heartbeat(engine,
+            task_id, worker_id,
+            lease_generation=self._generation(engine, task_id), **kwargs,
+        )
+
+    def reject(self, engine, task_id, worker_id, reason):
+        return self.reject(engine,
+            task_id, worker_id, reason,
+            lease_generation=self._generation(engine, task_id),
+        )
+
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")
         goal = engine.create_goal()
@@ -62,7 +90,7 @@ class DurableTaskEngineTests(unittest.TestCase):
             self.goal, "work", {"value": 1}, idempotency_key="terminal-replay"
         )
         self.engine.claim("terminal-replay-worker")
-        self.engine.complete(task["id"], "terminal-replay-worker", {"done": True})
+        self.complete(self.engine,task["id"], "terminal-replay-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "completed")
         replay = self.engine.submit(
             self.goal, "work", {"value": 1}, idempotency_key="terminal-replay"
@@ -103,7 +131,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
         secret = "api_key=very-secret-value"
-        self.engine.fail(task["id"], "worker", secret)
+        self.fail(self.engine,task["id"], "worker", secret)
         self.assertNotIn("very-secret-value", self.engine.get_task(task["id"])["last_error"])
         events = self.engine.list_events(self.goal)
         self.assertNotIn("very-secret-value", str(events))
@@ -120,7 +148,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.claim("worker", lease_seconds=True)
         with self.assertRaises(ValueError):
-            self.engine.heartbeat("missing", "worker", lease_seconds=True)
+            self.heartbeat(self.engine,"missing", "worker", lease_seconds=True)
 
         task = self.engine.submit(
             self.goal, "work", {}, idempotency_key="invalid-retry-delay"
