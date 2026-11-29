@@ -22,6 +22,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             scopes=("read", "profile"),
         )
         self.assertEqual(record.connected_at, 1234)
+        self.assertEqual(record.generation, 1)
         self.assertEqual(record.scopes, ("profile", "read"))
         self.assertEqual(self.registry.get(
             owner_id="owner-a", provider_id="provider-a", account_id="account-a"
@@ -38,7 +39,15 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("read",))
         updated = self.registry.register(owner_id="o", provider_id="p", account_id="a", scopes=("write",))
         self.assertEqual(updated.scopes, ("write",))
+        self.assertEqual(updated.generation, 2)
         self.assertEqual(len(self.registry.list_for_owner(owner_id="o")), 1)
+        self.assertFalse(self.registry.remove(
+            owner_id="o", provider_id="p", account_id="a", expected_generation=1
+        ))
+        self.assertIsNotNone(self.registry.get(owner_id="o", provider_id="p", account_id="a"))
+        self.assertTrue(self.registry.remove(
+            owner_id="o", provider_id="p", account_id="a", expected_generation=2
+        ))
 
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
