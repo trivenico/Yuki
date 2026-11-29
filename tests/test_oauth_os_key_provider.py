@@ -2,6 +2,7 @@ import base64
 import hashlib
 import multiprocessing
 import os
+import queue
 import time
 import stat
 import tempfile
@@ -27,7 +28,7 @@ class MemoryCredentialBackend:
         self.values[(service, username)] = password
 
 
-def _exercise_process_lock(start, active, maximum, errors):
+def _exercise_process_lock(start, active, maximum, error_count):
     try:
         provider = OSKeyringOAuthKeyProvider(
             service_name="test-yuki-multiprocess",
@@ -41,8 +42,9 @@ def _exercise_process_lock(start, active, maximum, errors):
             time.sleep(0.15)
             with active.get_lock():
                 active.value -= 1
-    except Exception as exc:
-        errors.put(type(exc).__name__)
+    except Exception:
+        with error_count.get_lock():
+            error_count.value += 1
 
 
 class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
@@ -123,9 +125,9 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         start = context.Event()
         active = context.Value("i", 0)
         maximum = context.Value("i", 0)
-        errors = context.Queue()
+        error_count = context.Value("i", 0)
         processes = [
-            context.Process(target=_exercise_process_lock, args=(start, active, maximum, errors))
+            context.Process(target=_exercise_process_lock, args=(start, active, maximum, error_count))
             for _ in range(2)
         ]
         for process in processes:
@@ -139,7 +141,7 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
                 process.join()
                 self.fail("process lock test child did not finish")
             self.assertEqual(process.exitcode, 0)
-        self.assertTrue(errors.empty(), "child process failed while acquiring lock")
+        self.assertEqual(error_count.value, 0, "child process failed while acquiring lock")
         self.assertEqual(maximum.value, 1, "critical sections overlapped across processes")
 
     def test_backend_write_failure_does_not_publish_ready_state(self):
