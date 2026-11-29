@@ -302,6 +302,8 @@ class OpenAICompatibleProvider:
                         delta = choice.get("delta", {})
                     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, IndexError, TypeError) as exc:
                         raise RuntimeError("Cloud provider returned a malformed stream event.") from exc
+                    if finish_reason is not None:
+                        raise RuntimeError("Cloud provider sent an event after the terminal finish reason.")
                     if not isinstance(delta, dict):
                         raise RuntimeError("Cloud provider returned an invalid stream delta.")
                     content = delta.get("content")
@@ -338,8 +340,13 @@ class OpenAICompatibleProvider:
                         if not isinstance(fragment, str) or len(current["arguments"]) + len(fragment) > 8_000:
                             raise RuntimeError("Cloud provider streamed invalid or oversized tool arguments.")
                         current["arguments"] += fragment
-                    if choice.get("finish_reason") is not None:
-                        finish_reason = choice["finish_reason"]
+                    terminal_reason = choice.get("finish_reason")
+                    if terminal_reason is not None:
+                        if terminal_reason not in {"stop", "length", "tool_calls", "content_filter", "function_call"}:
+                            raise RuntimeError("Cloud provider returned an unsupported stream finish reason.")
+                        if finish_reason is not None:
+                            raise RuntimeError("Cloud provider returned multiple stream finish reasons.")
+                        finish_reason = terminal_reason
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Cloud provider streaming request failed; redirects are not followed.") from exc
 
