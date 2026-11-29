@@ -2,7 +2,17 @@
 
 ## Status
 
-Design and integration boundary identified; implementation is not yet complete. This document intentionally does not claim that disconnect currently drains in-flight MCP requests or prevents a previously acquired token from being dispatched.
+Core implementation is now present in `SQLiteOAuthCredentialVault`, `OAuthMCPConnectionManager`,
+`MCPHTTPClient`, and `OAuthDisconnectService`. Durable lease rows share the credential
+SQLite database. OAuth-backed MCP requests acquire a lease immediately before transport
+dispatch and release it after the synchronous transport call returns or raises. Disconnect
+transitions the lifecycle to `revoking`, denies new leases and authorization grants, waits
+for existing leases, and only then attempts remote revocation and deletes the local credential.
+
+The implementation deliberately does not use lease expiry. A drain timeout leaves the
+connection in `revoking` with its credential retained and reports `drain_timed_out`; it
+does not claim an active request was cancelled. A failed lease release also leaves the row
+behind so disconnect fails closed.
 
 ## Current race
 
@@ -32,7 +42,7 @@ CREATE TABLE oauth_connection_lifecycle (
   provider_id TEXT NOT NULL,
   account_id TEXT NOT NULL,
   generation INTEGER NOT NULL CHECK (generation > 0),
-  state TEXT NOT NULL CHECK (state IN ('active', 'revoking', 'disconnected')),
+  state TEXT NOT NULL CHECK (state IN ('available', 'connected', 'revoking', 'disconnected')),
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (owner_id, provider_id, account_id)
 );
@@ -47,8 +57,7 @@ CREATE TABLE oauth_dispatch_leases (
   provider_id TEXT NOT NULL,
   account_id TEXT NOT NULL,
   generation INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
+  acquired_at INTEGER NOT NULL,
   FOREIGN KEY (owner_id, provider_id, account_id)
     REFERENCES oauth_connection_lifecycle(owner_id, provider_id, account_id)
 );
@@ -74,15 +83,15 @@ The lease context must cover the full synchronous transport operation, including
 1. In one immediate transaction, verify the current credential version and transition lifecycle `active -> revoking`. This is the linearization point: subsequent lease acquisition is denied.
 2. Commit before waiting; never hold a SQLite write transaction while sleeping or making a network call.
 3. Poll live lease rows until drained or a configured drain deadline is reached. Use bounded polling and a bounded total wait.
-4. If leases drain, attempt provider revocation once, then delete the exact credential version and transition lifecycle to `disconnected` in a transaction.
-5. If the drain deadline expires, do not claim in-flight requests were cancelled. Keep the lifecycle `revoking` (which continues to deny new dispatch), perform the documented local credential-removal policy, and return an explicit `drain_timed_out` / `remote_outcome_unknown` status. A separate reconciliation operation can finish cleanup after leases drain.
+4. If leases drain, attempt provider revocation once, then delete the credential and transition lifecycle to `disconnected` in a transaction.
+5. If the drain deadline expires, do not claim in-flight requests were cancelled. Keep the lifecycle `revoking`, retain the local credential for later revocation reconciliation, and return `drain_timed_out`. A later disconnect attempt can finish cleanup after leases drain.
 6. Remote revocation remains single-attempt unless the provider's revocation semantics explicitly make retries safe. A timeout after dispatch is ambiguous, not proof of failure.
 
 ## Lease expiry and process failure
 
 A durable lease needs crash recovery, but a short fixed TTL is unsafe: it can expire while a slow request is still executing and permit disconnect to claim the connection is drained. The implementation must derive the lease horizon from a hard transport deadline and enforce that deadline across connection, TLS, request write, response headers, and body. Current pinned transports do not yet provide one end-to-end cancellable deadline for DNS and header acquisition.
 
-Until end-to-end transport bounds exist, leases must not be silently expired merely to unblock disconnect. Use conservative lease horizons and explicit operator-visible stuck-lease recovery. If heartbeat renewal is added, it must be transactional and must not permit a disconnected generation to renew. A heartbeat is not proof that a remote side effect stopped.
+Until end-to-end transport bounds exist, leases are not silently expired. A process crash can therefore leave a stale lease row that blocks disconnect indefinitely. Recovery must be an explicit owner/operator action after verifying the process and transport are no longer active; do not add an automatic TTL or heartbeat that can claim a request stopped without proof.
 
 ## Reconnect and stale-generation fencing
 
@@ -90,12 +99,12 @@ A new authorization grant for the same account must increment the lifecycle gene
 
 ## Required implementation and regression tests
 
-- Lease acquisition races with disconnect: exactly one wins the transaction; no lease can be created after `revoking` commits.
-- Multiple processes/independent vault instances share lease visibility.
-- Lease release occurs on successful response, transport exception, and malformed response.
-- Failure to acquire a lease is recorded as pre-dispatch blocked, not outcome unknown.
-- Disconnect waits for active leases, has a bounded drain deadline, and does not claim cancellation on timeout.
-- A stale lease from generation N cannot dispatch after reconnect creates generation N+1.
+- Lease acquisition races with disconnect: exactly one wins the transaction; no lease can be created after `revoking` commits. (Implemented; CI verification pending.)
+- Multiple processes/independent vault instances share lease visibility. (SQLite-backed; dedicated multi-process regression coverage remains.)
+- Lease release occurs on successful response, transport exception, and malformed response. (Implemented; CI verification pending.)
+- Failure to acquire a lease is recorded as pre-dispatch blocked, not outcome unknown. (Implemented; regression test added.)
+- Disconnect waits for active leases, has a bounded drain deadline, and does not claim cancellation on timeout. (Implemented; regression test added.)
+- A stale lease from generation N cannot dispatch after reconnect creates generation N+1. (Generation checks implemented; dedicated reconnect race test remains.)
 - Refresh rotation cannot resurrect a revoking/disconnected generation.
 - Credential deletion is fenced to the credential version observed when disconnect began.
 - All protocol paths, including initialize and notifications, acquire leases.
