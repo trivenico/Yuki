@@ -401,3 +401,13 @@ Limitations retained explicitly:
 - This closes approval reuse after mutation of the persisted execution envelope; it does not make a local SQLite database tamper-proof against an attacker who can rewrite both the task and its digest.
 - `TaskStore.approve(approved_by=...)` remains a low-level local API. The actor label is not an authenticated identity, and this legacy store does not yet provide session-bound approval expiry/revocation equivalent to `WorkflowRunStore`.
 - The primary workflow runtime retains its stronger actor authorization, session revocation, expiry, request-digest and version checks. Do not treat the legacy TaskStore as a substitute for that control plane.
+
+
+A second pass extended the approval check across the running attempt, not only the initial claim:
+
+- `TaskStore.heartbeat` and terminal mutation paths recompute the approved execution-envelope digest while holding the same immediate transaction used for the mutation.
+- If the envelope changes after dispatch, the attempt is failed closed, result and lease ownership are cleared, and `approval_digest_mismatch_during_execution` records `automatic_replay: false`.
+- The error explicitly reports an unknown outcome: a handler may already have performed an external side effect before the mutation was detected.
+- Added a regression that changes the persisted token budget after claim and verifies that a subsequent completion cannot be accepted.
+
+This remains integrity detection inside the application store, not a defense against a local attacker able to rewrite both the database row and its digest. It also does not provide an authenticated approval session for this legacy API.
