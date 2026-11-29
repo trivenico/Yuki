@@ -101,6 +101,8 @@ class DockerGateContainerClient:
             raise ExecutionGateDockerLifecycleError("Docker returned an invalid container identity") from exc
         if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
             raise ExecutionGateDockerLifecycleError("Docker returned an invalid container identity")
+        with self._removal_lock:
+            self._removed_names.discard(container_name)
         return CreatedGateContainer(container_name, value)
 
     def start(self, container: CreatedGateContainer) -> None:
