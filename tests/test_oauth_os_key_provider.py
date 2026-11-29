@@ -178,6 +178,19 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         self.assertEqual(ids[0], old_id)
         self.assertEqual(len(self.provider.get_key(ids[1])), 32)
 
+    def test_interrupted_rotation_before_index_publication_keeps_old_key_usable(self):
+        self.provider.initialize()
+        old_id, old_key = self.provider.current_key()
+        old_index = self.backend.values[(self.provider._service, self.provider._USERNAME_INDEX)]
+        self.backend.fail_username = self.provider._USERNAME_INDEX
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "write_failed"):
+            self.provider.rotate()
+        self.assertEqual(self.provider.current_key(), (old_id, old_key))
+        self.assertEqual(
+            self.backend.values[(self.provider._service, self.provider._USERNAME_INDEX)],
+            old_index,
+        )
+
     def test_backend_write_failure_does_not_publish_ready_state(self):
         self.backend.fail_writes = True
         with self.assertRaisesRegex(OAuthOSKeyStoreError, "write_failed"):
