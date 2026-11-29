@@ -170,6 +170,60 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.complete(self.engine, first["id"], "worker", {"ok": True})
         self.assertEqual(self.engine.claim("worker")["id"], second["id"])
 
+    def test_stale_claim_generation_cannot_mutate_same_workers_retry(self):
+        task = self.engine.submit(
+            self.goal, "transient", {}, idempotency_key="stale-generation", max_attempts=2
+        )
+        first = self.engine.claim("same-worker")
+        self.assertEqual(first["id"], task["id"])
+        first_generation = first["attempts"]
+        self.assertEqual(first_generation, 1)
+        self.engine.fail(
+            task["id"], "same-worker", "temporary",
+            lease_generation=first_generation,
+        )
+
+        second = self.engine.claim("same-worker")
+        self.assertEqual(second["id"], task["id"])
+        second_generation = second["attempts"]
+        self.assertEqual(second_generation, first_generation + 1)
+
+        stale_operations = (
+            lambda: self.engine.heartbeat(
+                task["id"], "same-worker", lease_generation=first_generation
+            ),
+            lambda: self.engine.complete(
+                task["id"], "same-worker", {"stale": True},
+                lease_generation=first_generation,
+            ),
+            lambda: self.engine.fail(
+                task["id"], "same-worker", "stale failure",
+                lease_generation=first_generation,
+            ),
+            lambda: self.engine.reject(
+                task["id"], "same-worker", "invalid_payload",
+                lease_generation=first_generation,
+            ),
+        )
+        for operation in stale_operations:
+            with self.subTest(operation=operation):
+                with self.assertRaises(TaskConflict):
+                    operation()
+
+        still_owned = self.engine.get_task(task["id"])
+        self.assertEqual(still_owned["state"], "running")
+        self.assertEqual(still_owned["lease_owner"], "same-worker")
+        self.assertEqual(still_owned["attempts"], second_generation)
+        self.engine.heartbeat(
+            task["id"], "same-worker", lease_generation=second_generation
+        )
+        completed = self.engine.complete(
+            task["id"], "same-worker", {"fresh": True},
+            lease_generation=second_generation,
+        )
+        self.assertEqual(completed["state"], "succeeded")
+        self.assertEqual(completed["result"], {"fresh": True})
+
     def test_failure_retries_only_to_configured_attempt_limit(self):
         task = self.engine.submit(self.goal, "transient", {}, idempotency_key="retry", max_attempts=2)
         claimed = self.engine.claim("worker")
@@ -192,7 +246,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         engine = DurableTaskEngine(self.db, clock=lambda: now[0])
         goal = engine.create_goal()
         task = engine.submit(goal, "work", {}, idempotency_key="lease", max_attempts=3)
-        engine.claim("worker-a", lease_seconds=5)
+        expired_claim = engine.claim("worker-a", lease_seconds=5)
         now[0] += 6
 
         self.assertEqual(engine.recover_expired_leases(), 1)
