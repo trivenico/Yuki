@@ -101,3 +101,18 @@ def test_log_output_limit_is_validated(tmp_path):
         docker.follow_logs(
             container_id="c" * 64, output_limit_bytes=65_537, should_stop=lambda: False,
         )
+
+def test_confirmed_removal_is_idempotent_for_monitor_and_executor(tmp_path):
+    seen = []
+
+    def runner(argv, **kwargs):
+        seen.append(argv)
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    docker = client(tmp_path, runner)
+    name = "yuki-" + "d" * 32
+
+    assert docker.remove(container_name=name) is True
+    assert docker.remove(container_name=name) is True
+    assert seen == [[docker.docker_binary, "rm", "-f", name]]
+
