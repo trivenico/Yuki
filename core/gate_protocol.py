@@ -17,7 +17,7 @@ from typing import Any
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 16 * 1024
 MAX_JSON_DEPTH = 8
-_NONCE_RE = re.compile(r"[0-9a-f]{64}\\Z")
+_NONCE_RE = re.compile(r"[0-9a-f]{64}\Z")
 _MESSAGE_TYPES = frozenset({"challenge", "ready", "authorization", "release_ack"})
 _KDF_INFO = b"Yuki gate protocol v1 session MAC"
 
@@ -30,7 +30,7 @@ def _validate_json_value(value: Any, *, depth: int = 0) -> None:
     if depth > MAX_JSON_DEPTH:
         raise GateProtocolError("JSON nesting exceeds protocol limit")
     if value is None or type(value) in (bool, int, str):
-        if type(value) is str and ("\\x00" in value or len(value.encode("utf-8")) > MAX_FRAME_BYTES):
+        if type(value) is str and ("\x00" in value or len(value.encode("utf-8")) > MAX_FRAME_BYTES):
             raise GateProtocolError("JSON string exceeds protocol limits")
         if type(value) is int and not -(2**63) <= value < 2**63:
             raise GateProtocolError("JSON integer exceeds protocol limits")
@@ -49,7 +49,7 @@ def _validate_json_value(value: Any, *, depth: int = 0) -> None:
         if len(value) > 256:
             raise GateProtocolError("JSON object exceeds protocol limits")
         for key, item in value.items():
-            if type(key) is not str or not key or "\\x00" in key:
+            if type(key) is not str or not key or "\x00" in key:
                 raise GateProtocolError("JSON object keys must be non-empty strings")
             _validate_json_value(item, depth=depth + 1)
         return
@@ -163,7 +163,7 @@ def derive_session_key(secret: bytes, *, nonce: bytes) -> bytes:
         raise GateProtocolError("nonce must contain exactly 32 bytes")
     # RFC 5869 HKDF with a protocol-specific context and one 32-byte output block.
     prk = hmac.new(nonce, secret, hashlib.sha256).digest()
-    return hmac.new(prk, _KDF_INFO + b"\\x01", hashlib.sha256).digest()
+    return hmac.new(prk, _KDF_INFO + b"\x01", hashlib.sha256).digest()
 
 
 def message_mac(session_key: bytes, message: dict[str, Any]) -> bytes:
