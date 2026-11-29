@@ -70,8 +70,12 @@ class InferenceJobService:
  def _migrate_plaintext_rows(self, db):
   rows=db.execute("SELECT * FROM inference_jobs WHERE input_ciphertext IS NULL OR (result_text IS NOT NULL AND result_ciphertext IS NULL)").fetchall()
   for row in rows:
-   ik,ic=self._encrypt_text(row["job_id"],row["owner_id"],"input",row["input_text"])
-   rk,rc=self._encrypt_text(row["job_id"],row["owner_id"],"result",row["result_text"])
+   ik,ic=row["input_key_id"],row["input_ciphertext"]
+   rk,rc=row["result_key_id"],row["result_ciphertext"]
+   if ic is None:
+    ik,ic=self._encrypt_text(row["job_id"],row["owner_id"],"input",row["input_text"])
+   if row["result_text"] is not None and rc is None:
+    rk,rc=self._encrypt_text(row["job_id"],row["owner_id"],"result",row["result_text"])
    db.execute("UPDATE inference_jobs SET input_text='',result_text=NULL,input_key_id=?,input_ciphertext=?,result_key_id=?,result_ciphertext=? WHERE job_id=?",(ik,ic,rk,rc,row["job_id"]))
 
  def _job(self, row, *, lease_token=None):
