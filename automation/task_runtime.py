@@ -43,6 +43,13 @@ class TaskSummary:
 
 
 @dataclass(frozen=True)
+class TaskLeaseClaim:
+    """Claim result; the bearer token is returned separately from ordinary task records."""
+    task: "TaskRecord"
+    lease_token: str
+
+
+@dataclass(frozen=True)
 class TaskRecord:
     task_id: str
     name: str
@@ -101,6 +108,22 @@ class TaskRuntime:
                                          payload={"name": run.workflow_name, "step_count": len(run.definition)},
                                          expected_version=run.version)
         return self._record(self.store.get(run.run_id))
+
+    def claim_next(
+        self, *, actor_id: str, worker_id: str, lease_seconds: int = 60,
+    ) -> TaskLeaseClaim | None:
+        """Claim one task and return its one-time lease credential to the worker."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("task claiming is not authorized.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        claim = self.store.claim_next_with_credential(
+            worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+        )
+        if claim is None:
+            return None
+        return TaskLeaseClaim(self._record(claim.run), claim.lease_token)
 
     def list_tasks(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
