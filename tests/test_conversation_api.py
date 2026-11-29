@@ -66,6 +66,33 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_login_rejects_duplicate_json_keys(self):
+        async def run():
+            body = b'{"username":"attacker","username":"admin-user","password":"a-secure-test-password"}'
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                 "headers": [], "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 400)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,
