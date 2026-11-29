@@ -237,3 +237,13 @@ Additional bypass closure:
 - The token is deliberately not added to `TaskRecord`, `TaskSummary`, list/get projections, or task event payloads.
 - This gives worker integrations a single runtime-level entry point for credential-bearing claims, renewal, progress/artifact writes, and terminal state changes.
 - Existing legacy claim callers still exist and must be migrated before legacy ID-only worker operations can be removed.
+
+
+## Specialist worker migration to credential-backed claims (2026-11-29)
+
+- `SpecialistTaskWorker.run_once` now claims through the authorized `TaskRuntime.claim_next` facade rather than the legacy worker-ID-only store claim.
+- The worker service actor must hold the explicit `task:claim` capability.
+- Completion and failure now carry the exact claim's lease generation and one-time bearer token.
+- The session-revocation regression test now intercepts the credential-bearing claim path, preserving coverage of revocation between claim and provider dispatch.
+- The legacy `WorkflowRunStore.claim_next` API remains for compatibility and other callers. It is not a gate-authorized claim and must be removed or isolated after all production callers have migrated.
+- Remaining audit scope includes any other worker integrations and direct store mutation APIs; this migration alone does not establish exclusive credential enforcement across all Yuki task engines.
