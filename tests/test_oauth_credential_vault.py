@@ -275,6 +275,29 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
 
 
+    def test_disconnect_without_existing_lifecycle_row_can_finalize(self):
+        self.assertEqual(self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="new-account",
+        ), 1)
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="new-account",
+        ))
+
+    def test_repeated_disconnect_from_disconnected_state_is_idempotent(self):
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        generation = self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 2)
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.assertIsNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+
     def test_authorization_store_is_blocked_while_disconnect_is_draining(self):
         generation = self.vault.authorization_generation(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
