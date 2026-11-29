@@ -70,7 +70,7 @@ class PostgresConversationStore(ConversationStore):
         if (parsed.scheme not in {"postgres", "postgresql"} or not hostname
                 or parsed.username is None or parsed.password is None):
             raise ValueError("database_url must include PostgreSQL scheme, host, username, and password.")
-        sslmodes = [value for key, value in query if key == "sslmode"]
+        sslmodes = [value for key, value in query if key.lower() == "sslmode"]
         if len(sslmodes) > 1:
             raise ValueError("database_url must not contain duplicate sslmode options.")
         try:
