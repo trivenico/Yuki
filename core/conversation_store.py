@@ -244,19 +244,41 @@ class ConversationStore:
                 if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
                     raise ConversationConflict("conversation message limit reached.")
                 sequence = conversation["version"] + 1
+                title = conversation["title"]
+                if role == "user" and sequence == 1 and title == "New conversation":
+                    title = " ".join(content.strip().split())[:MAX_TITLE_CHARS]
+                # Claim the next version with a conditional row update before
+                # inserting the message. This serializes optimistic writers on
+                # PostgreSQL as well as SQLite; a uniqueness violation is not
+                # used as the concurrency-control mechanism.
+                claimed = db.execute(
+                    """UPDATE conversations SET title=?, updated_at=?, version=?
+                       WHERE conversation_id=? AND owner_id=? AND version=?""",
+                    (title, now, sequence, conversation_id, owner, conversation["version"]),
+                )
+                if claimed.rowcount != 1:
+                    # A concurrent retry using the same idempotency key may
+                    # have committed while this UPDATE waited on its row lock.
+                    previous = db.execute(
+                        """SELECT * FROM conversation_messages
+                           WHERE conversation_id=? AND idempotency_key=?""",
+                        (conversation_id, idempotency_key.strip()),
+                    ).fetchone()
+                    if previous is not None:
+                        if previous["role"] != role or previous["content"] != content:
+                            raise ConversationConflict("idempotency key was reused with different message content.")
+                        latest = db.execute(
+                            "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                            (conversation_id, owner),
+                        ).fetchone()
+                        db.commit()
+                        return {"message": self._message(previous), "version": latest["version"], "created": False}
+                    raise ConversationConflict("conversation version changed; reload before retrying.")
                 db.execute(
                     """INSERT INTO conversation_messages
                        (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (message_id, conversation_id, sequence, role, content, idempotency_key.strip(), now),
-                )
-                title = conversation["title"]
-                if role == "user" and sequence == 1 and title == "New conversation":
-                    title = " ".join(content.strip().split())[:MAX_TITLE_CHARS]
-                db.execute(
-                    """UPDATE conversations SET title=?, updated_at=?, version=?
-                       WHERE conversation_id=? AND owner_id=?""",
-                    (title, now, sequence, conversation_id, owner),
                 )
                 if generation_request_id is not None:
                     db.execute(
