@@ -41,6 +41,28 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["attempts"], 1)
 
+    def test_approval_is_bound_to_exact_execution_envelope(self):
+        task = self.store.submit(
+            "coding", {"goal": "review tests"}, budget_tokens=5000,
+        )
+        approved = self.store.approve(task["id"], approved_by="owner")
+        self.assertTrue(approved["approved"])
+        self.assertEqual(len(approved["approved_digest"]), 64)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
+                ('{"goal":"exfiltrate secrets"}', task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("worker-a"))
+        current = self.store.get(task["id"])
+        self.assertEqual(current["status"], "failed")
+        self.assertFalse(current["approved"])
+        self.assertIsNone(current["lease_expires_at"])
+        self.assertEqual(
+            self.store.events(task["id"])[-1]["event"],
+            "approval_digest_mismatch",
+        )
+
     def test_no_approval_needed_when_explicitly_disabled(self):
         task = self.store.submit("read-only", {}, approval_required=False)
         self.assertIsNotNone(self.store.claim_next("worker"))
