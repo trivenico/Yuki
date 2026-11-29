@@ -55,7 +55,7 @@ class TaskStoreTests(unittest.TestCase):
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
-        finished = self.store.complete(task["id"], "worker", {"passed": True})
+        finished = self.complete(task["id"], "worker", {"passed": True})
         self.assertEqual(finished["status"], "succeeded")
         self.assertEqual(finished["result"], {"passed": True})
         self.assertEqual([e["event"] for e in self.store.events(task["id"])],
@@ -65,7 +65,10 @@ class TaskStoreTests(unittest.TestCase):
         task = self.store.submit("test", {}, approval_required=False)
         self.store.claim_next("worker-a")
         with self.assertRaisesRegex(ValueError, "not owned"):
-            self.store.complete(task["id"], "worker-b", {"ok": True})
+            self.store.complete(
+                task["id"], "worker-b", {"ok": True},
+                lease_generation=self.store.get(task["id"])["attempts"],
+            )
         self.assertEqual(self.store.get(task["id"])["status"], "running")
 
     def test_stale_generation_cannot_mutate_retry_claimed_by_same_worker(self):
@@ -120,10 +123,10 @@ class TaskStoreTests(unittest.TestCase):
     def test_retry_respects_attempt_budget(self):
         task = self.store.submit("test", {}, approval_required=False, max_attempts=2)
         self.store.claim_next("worker")
-        retried = self.store.fail(task["id"], "worker", "transient", retryable=True)
+        retried = self.fail(task["id"], "worker", "transient", retryable=True)
         self.assertEqual(retried["status"], "queued")
         self.store.claim_next("worker")
-        failed = self.store.fail(task["id"], "worker", "still failing", retryable=True)
+        failed = self.fail(task["id"], "worker", "still failing", retryable=True)
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["attempts"], 2)
 
@@ -165,7 +168,10 @@ class TaskStoreTests(unittest.TestCase):
         self.store.claim_next("worker-a", lease_seconds=1)
         with self.store._session() as db:
             db.execute("UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?", (task["id"],))
-        recovered = self.store.complete(task["id"], "worker-a", {"side_effect": "maybe"})
+        recovered = self.store.complete(
+            task["id"], "worker-a", {"side_effect": "maybe"},
+            lease_generation=self.store.get(task["id"])["attempts"],
+        )
         self.assertEqual(recovered["status"], "failed")
         self.assertIsNone(recovered["result"])
         self.assertIn("outcome unknown", recovered["error"])
