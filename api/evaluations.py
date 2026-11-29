@@ -9,6 +9,7 @@ from urllib.parse import parse_qs
 
 from evaluation.run_store import EvaluationRunConflict, EvaluationRunInProgress
 from evaluation.service import EvaluationCapacityError, EvaluationService
+from core.http_auth import bearer_token_from_scope
 
 _MAX_BODY = 4_096
 _MAX_QUERY = 1_024
@@ -127,9 +128,8 @@ class AuthenticatedEvaluationAPI:
         }
 
     async def _user(self, scope):
-        raw = self._headers(scope).get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
