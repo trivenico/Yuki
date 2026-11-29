@@ -265,13 +265,17 @@ class MCPHTTPClient:
             try:
                 self._record_execution("execution_failed", invocation_id, name)
             except Exception:
-                pass
+                raise MCPError(
+                    "MCP server reported tool failure, but durable audit confirmation failed."
+                ) from None
             raise
         except Exception:
             try:
                 self._record_execution("outcome_unknown", invocation_id, name)
             except Exception:
-                pass
+                raise MCPError(
+                    "MCP tool outcome is unknown and durable audit confirmation failed."
+                ) from None
             raise
 
         event = "execution_failed" if isinstance(result, dict) and result.get("isError") is True else "executed"
