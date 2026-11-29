@@ -91,3 +91,13 @@ The existing fake session in the executor unit test is a test double only; it is
 - The audit is source/test/CI evidence only; it does not claim an exploit or a runtime compromise.
 
 **Decision:** preserve fail-closed behavior. Implement the protocol and executable as one reviewed vertical slice rather than adding import-only stubs.
+
+## Follow-up: trusted cgroup mount-root adapter remains a blocker
+
+The Docker inspect-to-PID slice is not yet a complete runtime lifecycle identity adapter. `GateContainerRuntimeIdentity` currently carries the daemon-reported container ID, generated name, host PID, image reference, and labels. It intentionally does not invent a cgroup path or claim that a caller-provided cgroup directory descriptor is trusted.
+
+The existing descriptor-pinned cgroup helpers require the supervisor to supply an already authenticated cgroup v2 mount-root FD and the expected relative cgroup path. `pin_cgroup_mount_root` duplicates a directory descriptor and checks its mount identity is readable; the pinned membership verifier additionally matches that mount ID against the target process's cgroup2 mountinfo entry. These primitives do not themselves discover which delegated cgroup subtree belongs to the exact Docker container, prove the supplied descriptor is the intended mount root, or establish compatibility across differing host/container cgroup namespaces.
+
+A production adapter must therefore be tied to the configured Docker/runtime deployment, not infer paths from labels or assume a universal `docker/<id>` layout. It must establish, from host-owned configuration and kernel/runtime metadata, the cgroup v2 mount namespace/root descriptor, the exact container's cgroup directory, and the process-to-container relationship; it must fail closed for unsupported cgroup drivers, rootless mode, private cgroup namespaces, or ambiguous mount mappings. It also needs descriptor ownership and cleanup semantics, including closing every duplicated FD on failure and after observation.
+
+Until that adapter has real Linux integration coverage on supported Docker configurations, `observe_gate_container_process_identity` remains a composition helper requiring trusted cgroup inputs. No authorization release or workload execution is enabled by this work.
