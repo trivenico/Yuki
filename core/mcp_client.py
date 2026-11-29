@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import uuid
 from urllib.parse import urlsplit
@@ -147,7 +148,7 @@ class MCPHTTPClient:
             if nodes[0] > max_nodes or depth > max_depth:
                 raise MCPError("MCP tool input schema exceeds structural limits.")
             if item is None or isinstance(item, (bool, int, float)):
-                if isinstance(item, float) and not __import__("math").isfinite(item):
+                if isinstance(item, float) and not math.isfinite(item):
                     raise MCPError("MCP tool input schema contains an invalid number.")
                 return item
             if isinstance(item, str):
