@@ -132,6 +132,23 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
         ).credential_generation, second.credential_generation)
 
+    def test_refresh_claim_is_single_use_and_uncertainty_survives_restart(self):
+        self.store()
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=1, expected_refresh_token="refresh.token-1")
+        self.assertTrue(self.vault.begin_refresh(**kwargs))
+        self.assertFalse(self.vault.begin_refresh(**kwargs))
+        self.assertTrue(self.vault.mark_refresh_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1,
+        ))
+        restarted = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        record = restarted.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(record.refresh_state, "uncertain")
+        self.assertFalse(restarted.begin_refresh(**kwargs))
+
     def test_refresh_token_is_retained_when_rotation_response_omits_it(self):
         self.store()
         self.vault.rotate(
