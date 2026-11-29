@@ -1,4 +1,10 @@
-import fcntl, os, unittest
+import os, unittest
+
+import pytest
+
+# This test exercises Linux-only memfd sealing. Skip cleanly on platforms
+# without fcntl rather than failing during module collection.
+fcntl = pytest.importorskip("fcntl", reason="Linux fcntl seals are required")
 from evaluation.evolution_candidates import EvolutionCandidate
 from evaluation.execution_receipts import create_execution_manifest
 from evaluation.runner_artifact_staging import stage_sealed_artifact
