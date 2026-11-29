@@ -695,6 +695,59 @@ class ConversationAPITests(unittest.TestCase):
         self.assertIn("stream_consumer_too_slow", stream)
 
 
+    def test_non_streaming_worker_task_creation_failure_releases_admission(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Task setup failure", "request_id": "task-setup-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            original_create_task = asyncio.create_task
+            failed = False
+
+            def fail_first_task(coro, *args, **kwargs):
+                nonlocal failed
+                if not failed:
+                    failed = True
+                    close = getattr(coro, "close", None)
+                    if callable(close):
+                        close()
+                    raise RuntimeError("simulated task scheduling failure")
+                return original_create_task(coro, *args, **kwargs)
+
+            request = original_create_task(self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            ))
+            with patch("api.conversations.asyncio.create_task", side_effect=fail_first_task):
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(sent)
+        self.assertEqual(sent[0]["status"], 500)
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
     def test_non_streaming_disconnect_signals_generation_cancellation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
