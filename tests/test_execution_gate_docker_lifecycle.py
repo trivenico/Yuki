@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import sys
 
 import pytest
 
@@ -241,8 +242,8 @@ def test_remove_rejects_container_still_present_even_when_rm_returns_zero(tmp_pa
     assert len(calls) == 2
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux pipe selectors are required")
 def test_default_subprocess_path_captures_small_output_with_bounded_pipes(tmp_path):
-    import sys
     binary = tmp_path / "docker-test"
     binary.write_text(
         "#!" + sys.executable + "\nimport os; os.write(1, b'ok')\n",
@@ -258,6 +259,7 @@ def test_default_subprocess_path_captures_small_output_with_bounded_pipes(tmp_pa
     assert result.stderr == b""
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux pipe selectors are required")
 def test_default_subprocess_path_kills_command_that_exceeds_output_ceiling(tmp_path):
     import sys
     binary = tmp_path / "docker-test"
@@ -273,6 +275,7 @@ def test_default_subprocess_path_kills_command_that_exceeds_output_ceiling(tmp_p
         docker._run([str(binary)])
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux pipe selectors are required")
 def test_default_subprocess_path_kills_descendant_holding_pipe_after_parent_exit(tmp_path):
     import sys
     binary = tmp_path / "docker-test"
