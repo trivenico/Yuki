@@ -1,4 +1,6 @@
 import sqlite3
+import os
+import stat
 from contextlib import closing
 import tempfile
 import threading
@@ -69,6 +71,11 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             state="legacy-schema-state-123", owner_id="owner", session_id="session"
         )
         self.assertEqual(result.oidc_nonce, "nonce-value-1234567890")
+
+    def test_transaction_database_is_owner_only_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX permission semantics")
+        self.assertEqual(stat.S_IMODE(Path(self.path).stat().st_mode), 0o600)
 
     def test_round_trip_and_persistence_across_restart(self):
         expires = self._create()
