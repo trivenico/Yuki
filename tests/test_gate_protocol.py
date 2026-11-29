@@ -135,4 +135,4 @@ def test_message_mac_verifies_and_rejects_tampering():
 
 def test_canonical_json_rejects_unpaired_surrogate():
     with pytest.raises(GateProtocolError, match="Unicode"):
-        canonical_json_bytes({"value": "\\ud800"})
+        canonical_json_bytes({"value": "\ud800"})
