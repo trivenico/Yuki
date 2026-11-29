@@ -173,6 +173,28 @@ class PinnedOAuthHTTPTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(OAuthHTTPError, "oauth_response_deadline_exceeded"):
                 self.transport.request_json("GET", "https://oauth.example.com/metadata")
 
+    def test_form_body_read_rejects_deadline_expiry(self):
+        from unittest.mock import patch
+        class SlowResponse(FakeResponse):
+            def read1(self, amount): return b'{"ok":true}'
+        self.connections_factory_response(response=SlowResponse())
+        with patch("core.oauth_http_transport.time.monotonic", side_effect=[10.0, 10.0, 11.1]):
+            with self.assertRaisesRegex(OAuthHTTPError, "oauth_response_deadline_exceeded"):
+                self.transport.request_form(
+                    "https://oauth.example.com/token", fields={"code": "value"}
+                )
+
+    def test_form_status_body_read_rejects_deadline_expiry(self):
+        from unittest.mock import patch
+        class SlowResponse(FakeResponse):
+            def read1(self, amount): return b"diagnostic"
+        self.connections_factory_response(response=SlowResponse())
+        with patch("core.oauth_http_transport.time.monotonic", side_effect=[10.0, 10.0, 11.1]):
+            with self.assertRaisesRegex(OAuthHTTPError, "oauth_response_deadline_exceeded"):
+                self.transport.request_form_status(
+                    "https://oauth.example.com/revoke", fields={"token": "value"}
+                )
+
     def test_cleanup_failure_does_not_mask_successful_oauth_response(self):
         self.connections_factory_response()
         original = self.transport._connection_factory
