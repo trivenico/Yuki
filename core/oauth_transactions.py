@@ -24,6 +24,7 @@ class OAuthTransaction:
     resource: str
     expires_at: int
     oidc_nonce: str | None = None
+    lifecycle_generation: int | None = None
 
 
 class SQLiteOAuthTransactionStore:
@@ -54,6 +55,8 @@ class SQLiteOAuthTransactionStore:
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_transactions)")}
             if "oidc_nonce_ciphertext" not in columns:
                 db.execute("ALTER TABLE oauth_transactions ADD COLUMN oidc_nonce_ciphertext BLOB")
+            if "lifecycle_generation" not in columns:
+                db.execute("ALTER TABLE oauth_transactions ADD COLUMN lifecycle_generation INTEGER")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_transactions_expiry ON oauth_transactions(expires_at, consumed_at)")
 
     def _digest(self, label: str, value: str) -> str:
@@ -76,7 +79,8 @@ class SQLiteOAuthTransactionStore:
 
     def create(self, *, state: str, code_verifier: str, owner_id: str, session_id: str,
                redirect_uri: str, issuer: str, resource: str, ttl_seconds: int = 600,
-               oidc_nonce: str | None = None) -> int:
+               oidc_nonce: str | None = None,
+               lifecycle_generation: int | None = None) -> int:
         state = self._bounded(state, label="state", maximum=256)
         verifier = self._bounded(code_verifier, label="code_verifier", maximum=128)
         owner = self._bounded(owner_id, label="owner", maximum=256)
@@ -95,6 +99,10 @@ class SQLiteOAuthTransactionStore:
                 raise OAuthTransactionError("oidc_nonce_encryption_failed") from None
             if not isinstance(nonce_ciphertext, bytes) or not nonce_ciphertext or len(nonce_ciphertext) > 16384:
                 raise OAuthTransactionError("invalid_encrypted_oidc_nonce")
+        if lifecycle_generation is not None and (
+            type(lifecycle_generation) is not int or lifecycle_generation < 1
+        ):
+            raise OAuthTransactionError("invalid_lifecycle_generation")
         if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= self.max_ttl_seconds:
             raise OAuthTransactionError("invalid_transaction_ttl")
         try:
@@ -111,12 +119,13 @@ class SQLiteOAuthTransactionStore:
                     db.execute("""INSERT INTO oauth_transactions
                         (state_digest, owner_digest, session_digest, verifier_ciphertext,
                          redirect_uri, issuer, resource, created_at, expires_at, consumed_at,
-                         oidc_nonce_ciphertext)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
+                         oidc_nonce_ciphertext, lifecycle_generation)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)""",
                         (self._digest("state", state), self._digest("owner", owner),
                          self._digest("session", session), sqlite3.Binary(encrypted),
                          redirect, issuer_value, resource_value, now, now + ttl_seconds,
-                         sqlite3.Binary(nonce_ciphertext) if nonce_ciphertext is not None else None))
+                         sqlite3.Binary(nonce_ciphertext) if nonce_ciphertext is not None else None,
+                         lifecycle_generation))
                     db.execute("COMMIT")
                 except Exception:
                     db.execute("ROLLBACK")
@@ -137,11 +146,12 @@ class SQLiteOAuthTransactionStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute("""SELECT owner_digest, session_digest, verifier_ciphertext,
-                    redirect_uri, issuer, resource, expires_at, consumed_at, oidc_nonce_ciphertext
+                    redirect_uri, issuer, resource, expires_at, consumed_at, oidc_nonce_ciphertext,
+                    lifecycle_generation
                     FROM oauth_transactions WHERE state_digest = ?""", (state_digest,)).fetchone()
                 if row is None:
                     raise OAuthTransactionError("transaction_not_found")
-                stored_owner, stored_session, ciphertext, redirect, issuer, resource, expires, consumed, nonce_ciphertext = row
+                stored_owner, stored_session, ciphertext, redirect, issuer, resource, expires, consumed, nonce_ciphertext, lifecycle_generation = row
                 if not hmac.compare_digest(stored_owner, owner_digest):
                     raise OAuthTransactionError("transaction_owner_mismatch")
                 if not hmac.compare_digest(stored_session, session_digest):
@@ -180,7 +190,10 @@ class SQLiteOAuthTransactionStore:
                 raise OAuthTransactionError("oidc_nonce_decryption_failed") from None
             if not 16 <= len(nonce_value) <= 512:
                 raise OAuthTransactionError("invalid_decrypted_oidc_nonce")
-        return OAuthTransaction(state, verifier, redirect, issuer, resource, expires, nonce_value)
+        return OAuthTransaction(
+            state, verifier, redirect, issuer, resource, expires, nonce_value,
+            lifecycle_generation,
+        )
 
     def purge_expired(self, *, retention_seconds: int = 86400) -> int:
         if type(retention_seconds) is not int or not 0 <= retention_seconds <= 604800:
