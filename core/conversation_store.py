@@ -301,6 +301,29 @@ class ConversationStore:
                 db.rollback()
                 raise
 
+    def get_message(
+        self, *, owner_id: str, conversation_id: str, message_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch one message by its stable ID without scanning a history page."""
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise ValueError("message_id must be non-empty text.")
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                (conversation_id, owner),
+            ).fetchone()
+            if exists is None:
+                raise ConversationNotFound("conversation not found.")
+            row = db.execute(
+                """SELECT * FROM conversation_messages
+                   WHERE conversation_id=? AND message_id=?""",
+                (conversation_id, message_id),
+            ).fetchone()
+        return self._message(row) if row is not None else None
+
     def list_messages(
         self, *, owner_id: str, conversation_id: str, limit: int = 100,
         after_sequence: int | None = None,
