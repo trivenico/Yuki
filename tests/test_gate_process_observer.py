@@ -143,14 +143,16 @@ def test_observer_rejects_pid_namespace_change_during_observation():
             )
 
 def test_container_observer_inspects_exact_created_container_before_kernel_observation():
-    from core.execution_gate_docker_lifecycle import CreatedGateContainer
+    from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
     from evaluation.gate_process_observer import observe_gate_container_process_identity
 
     container = CreatedGateContainer("yuki-" + "b" * 32, "a" * 64)
     runtime = SimpleNamespace(container_id="a" * 64, host_pid=4321)
-    docker = SimpleNamespace(inspect_running_identity=Mock(return_value=runtime))
+    docker = DockerGateContainerClient(
+        docker_binary="/usr/bin/docker", docker_host="unix:///run/docker.sock",
+    )
     expected = object()
-    with patch(
+    with patch.object(docker, "inspect_running_identity", Mock(return_value=runtime)) as inspect, patch(
         "evaluation.gate_process_observer.observe_gate_process_identity",
         return_value=expected,
     ) as observe:
@@ -165,7 +167,7 @@ def test_container_observer_inspects_exact_created_container_before_kernel_obser
             expected_gid=1001,
         )
     assert result is expected
-    docker.inspect_running_identity.assert_called_once_with(
+    inspect.assert_called_once_with(
         container,
         expected_labels={"yuki.task_id": "task-1"},
         expected_image="gate@sha256:" + "c" * 64,
