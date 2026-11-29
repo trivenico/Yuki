@@ -206,6 +206,22 @@ class MCPHTTPClientPinnedTransportTests(unittest.TestCase):
 
 
 
+    def test_clears_initialization_state_when_initialized_notification_fails(self):
+        transport = FakeTransport([
+            (200, {"content-type":"application/json", "mcp-session-id":"session-1"},
+             b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{}}}'),
+            (500, {}, b""),
+        ])
+        client = MCPHTTPClient(
+            "https://mcp.example.com/rpc", allowed_hosts={"mcp.example.com"},
+            http_transport=transport,
+        )
+        with self.assertRaisesRegex(MCPError, "unexpected HTTP status"):
+            client.initialize()
+        self.assertFalse(client._initialized)
+        self.assertIsNone(client.session_id)
+        self.assertNotIn("MCP-Protocol-Version", transport.calls[1][2])
+
     def test_rejects_unsupported_server_protocol_version_before_initialized_notification(self):
         transport = FakeTransport([
             (200, {"content-type":"application/json"},
