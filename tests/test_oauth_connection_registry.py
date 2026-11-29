@@ -54,6 +54,45 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             owner_id="o", provider_id="p", account_id="a", expected_generation=2
         ))
 
+    def test_concurrent_legacy_schema_migration_is_serialized(self):
+        import sqlite3
+        import threading
+
+        legacy_path = str(Path(self.temp.name) / "legacy-registry.sqlite3")
+        db = sqlite3.connect(legacy_path)
+        try:
+            db.execute("""CREATE TABLE oauth_connections (
+                owner_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                scopes_json TEXT NOT NULL, connected_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            db.commit()
+        finally:
+            db.close()
+
+        barrier = threading.Barrier(4)
+        errors = []
+        instances = []
+        def initialize():
+            try:
+                barrier.wait(timeout=5)
+                instances.append(SQLiteOAuthConnectionRegistry(legacy_path, clock=lambda: 1234))
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=initialize) for _ in range(4)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=15)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(instances), 4)
+        with sqlite3.connect(legacy_path) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_connections)")}
+        self.assertIn("generation", columns)
+        self.assertIn("credential_generation", columns)
+
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
         registry = SQLiteOAuthConnectionRegistry(nested, clock=lambda: 1234)
