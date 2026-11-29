@@ -308,7 +308,7 @@ class MCPHTTPClient:
         with self._state_lock:
             self._require_initialized()
             request_generation = self._session_generation
-        authorization, authorization_expires_at, principal_id = self._authorization_header()
+        authorization, authorization_expires_at, principal_id, dispatch_lease_factory = self._authorization_header()
         with self._state_lock:
             self._require_initialized()
             if self._session_generation != request_generation:
@@ -395,7 +395,7 @@ class MCPHTTPClient:
 
         try:
             # Resolve credentials before acquiring the protocol-state lock.
-            authorization, authorization_expires_at, principal_id = self._authorization_header()
+            authorization, authorization_expires_at, principal_id, dispatch_lease_factory = self._authorization_header()
             with self._state_lock:
                 try:
                     self._require_initialized()
