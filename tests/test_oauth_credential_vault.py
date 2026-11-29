@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -91,6 +92,55 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         )
         with reopened._connect() as db:
             self.assertEqual(db.execute("SELECT credential_generation FROM oauth_credentials").fetchone()[0], row[0])
+
+    def test_concurrent_legacy_schema_migration_is_serialized(self):
+        legacy_path = str(Path(self.tmp.name) / "concurrent-legacy.sqlite3")
+        legacy = sqlite3.connect(legacy_path)
+        try:
+            legacy.execute("""CREATE TABLE oauth_credentials (
+                owner_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                access_key_id TEXT NOT NULL, access_ciphertext BLOB NOT NULL,
+                refresh_key_id TEXT, refresh_ciphertext BLOB, refresh_digest TEXT,
+                expires_at INTEGER NOT NULL, scopes_json TEXT NOT NULL,
+                version INTEGER NOT NULL, connected_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            legacy.execute("""INSERT INTO oauth_credentials
+                VALUES ('owner-a','upwork','acct-1','key',X'00',NULL,NULL,NULL,2000,'[]',1,900,900)""")
+            legacy.commit()
+        finally:
+            legacy.close()
+
+        barrier = threading.Barrier(4)
+        errors = []
+        instances = []
+        def initialize():
+            try:
+                barrier.wait(timeout=5)
+                instances.append(SQLiteOAuthCredentialVault(
+                    legacy_path, cipher=TestOnlyCipher(), hmac_key=b"h" * 32,
+                    clock=lambda: 1000,
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=initialize) for _ in range(4)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=15)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(instances), 4)
+        with instances[0]._connect() as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
+            generation, state = db.execute(
+                "SELECT credential_generation,refresh_state FROM oauth_credentials"
+            ).fetchone()
+        self.assertIn("credential_generation", columns)
+        self.assertIn("refresh_state", columns)
+        self.assertRegex(generation, r"^[0-9a-f]{64}$")
+        self.assertEqual(state, "ready")
 
     def test_persists_encrypted_tokens_and_round_trips_after_restart(self):
         self.store()
