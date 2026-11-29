@@ -153,10 +153,10 @@ class OAuthCredentialVaultTests(unittest.TestCase):
 
     def test_refresh_token_is_retained_when_rotation_response_omits_it(self):
         self.store()
-        self.assertTrue(self.vault.begin_refresh(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
-                                expected_version=1, expected_refresh_token="refresh.token-1"))
-        self.assertTrue(self.vault.begin_refresh(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
-                                expected_version=2, expected_refresh_token="refresh.token-1"))
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1, expected_refresh_token="refresh.token-1",
+        ))
         self.vault.rotate(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             expected_version=1, expected_refresh_token="refresh.token-1",
@@ -165,6 +165,10 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         )
         record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
         self.assertEqual(record.refresh_token, "refresh.token-1")
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=2, expected_refresh_token="refresh.token-1",
+        ))
         self.vault.rotate(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             expected_version=2, expected_refresh_token="refresh.token-1",
