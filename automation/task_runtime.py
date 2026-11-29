@@ -239,8 +239,9 @@ class TaskRuntime:
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
         expected_version: int, lease_seconds: int = 60,
+        lease_generation: int | None = None, lease_token: str | None = None,
     ) -> TaskRecord:
-        """Renew the current worker lease with authorization and compare-and-swap."""
+        """Renew a lease; credential-backed claims require their generation and bearer token."""
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:lease:renew", task_id):
             raise PermissionError("task lease renewal is not authorized.")
@@ -248,10 +249,17 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        renewed = self.store.renew_lease(
-            task_id, worker_id=worker_id.strip(),
-            expected_version=expected_version, lease_seconds=lease_seconds,
-        )
+        if lease_generation is None or lease_token is None:
+            renewed = self.store.renew_lease(
+                task_id, worker_id=worker_id.strip(),
+                expected_version=expected_version, lease_seconds=lease_seconds,
+            )
+        else:
+            renewed = self.store.renew_lease_with_credential(
+                task_id, worker_id=worker_id.strip(),
+                lease_generation=lease_generation, lease_token=lease_token,
+                expected_version=expected_version, lease_seconds=lease_seconds,
+            )
         return self._record(renewed)
 
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
