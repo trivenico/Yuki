@@ -7,6 +7,7 @@ own tool permissions and sandbox boundaries.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import sqlite3
 import uuid
@@ -292,7 +293,7 @@ class TaskStore:
                     expected_digest = self._approval_digest(candidate)
                     if (
                         not candidate["approved_digest"]
-                        or not hashlib.compare_digest(candidate["approved_digest"], expected_digest)
+                        or not hmac.compare_digest(candidate["approved_digest"], expected_digest)
                     ):
                         db.execute(
                             "UPDATE agent_tasks SET status='failed',approved=0,approved_digest=NULL,"
