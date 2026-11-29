@@ -15,7 +15,7 @@ class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
             provider_id="provider", account_id="account", scopes=("read",), connected_at=100,
-            generation=1, credential_version=7
+            generation=1, credential_generation="a".repeat(64)
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
@@ -33,8 +33,8 @@ class FakeDisconnect:
     def __init__(self, result=None):
         self.result = result or {"disconnected": True, "revocation_attempted": True, "remote_revoked": False}
         self.calls = []
-    def disconnect(self, *, owner_id, account_id, expected_credential_version):
-        self.calls.append((owner_id, account_id, expected_credential_version))
+    def disconnect(self, *, owner_id, account_id, expected_credential_generation):
+        self.calls.append((owner_id, account_id, expected_credential_generation))
         return self.result
 
 
@@ -80,7 +80,7 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertTrue(body["disconnected"])
         self.assertFalse(body["remote_revoked"])
         self.assertEqual(self.registry.records, {})
-        self.assertEqual(self.disconnect.calls, [("owner", "account", 7)])
+        self.assertEqual(self.disconnect.calls, [("owner", "account", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")])
 
     def test_duplicate_authorization_headers_are_rejected(self):
         status, _ = self.request(
@@ -119,8 +119,8 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 502)
         self.assertTrue(self.registry.records)
 
-    def test_legacy_record_without_credential_version_requires_reauthorization(self):
-        self.registry.records[("owner", "provider", "account")].credential_version = None
+    def test_legacy_record_without_credential_generation_requires_reauthorization(self):
+        self.registry.records[("owner", "provider", "account")].credential_generation = None
         status, body = self.request(
             "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session"
         )
