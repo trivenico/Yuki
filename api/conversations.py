@@ -272,10 +272,12 @@ class YukiConversationAPI:
                 active_key = (user.user_id, match.group(1), payload["request_id"])
                 cancellation = threading.Event()
                 with self._active_lock:
-                    if active_key in self._active_generations:
-                        self._generation_slot.release()
-                        return await self._respond(send, 409, {"error": "generation_already_active"})
-                    self._active_generations[active_key] = cancellation
+                    already_active = active_key in self._active_generations
+                    if not already_active:
+                        self._active_generations[active_key] = cancellation
+                if already_active:
+                    self._generation_slot.release()
+                    return await self._respond(send, 409, {"error": "generation_already_active"})
                 worker = asyncio.create_task(asyncio.to_thread(
                     self.conversations.reply,
                     owner_id=user.user_id,
