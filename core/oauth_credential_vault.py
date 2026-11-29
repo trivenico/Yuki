@@ -354,6 +354,44 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    def begin_disconnect(self, *, owner_id: str, provider_id: str, account_id: str,
+                         expected_version: int, credential_generation: str) -> bool:
+        """Fence refresh before remote revocation; only the current grant may claim it."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_credentials SET refresh_state='uncertain',updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                  AND credential_generation=? AND refresh_state IN ('ready','uncertain')""",
+                (int(self._clock()), owner, provider, account, expected_version, credential_generation))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    def finish_disconnect(self, *, owner_id: str, provider_id: str, account_id: str,
+                          expected_version: int, credential_generation: str) -> bool:
+        """Delete only the grant whose refresh lane was fenced for disconnect."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""DELETE FROM oauth_credentials
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                  AND credential_generation=? AND refresh_state='uncertain'""",
+                (owner, provider, account, expected_version, credential_generation))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+
     def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None, credential_generation: str | None = None,
