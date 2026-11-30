@@ -24,7 +24,7 @@ class SandboxPolicyError(ValueError):
 @dataclass(frozen=True)
 class SandboxPolicy:
     network_mode: str = "none"
-    capabilities: FrozenSet[str] = frozenset()
+    capabilities: FrozenSet[str] = frozenset({"read_workspace"})
     timeout_seconds: int = 30
     memory_mb: int = 512
     cpu_millis: int = 1000
@@ -49,6 +49,8 @@ class SandboxPolicy:
         unknown = self.capabilities - _ALLOWED_CAPABILITIES
         if unknown:
             raise SandboxPolicyError("unknown sandbox capability")
+        if not ({"read_workspace", "write_workspace"} & self.capabilities):
+            raise SandboxPolicyError("workspace access requires an explicit read or write capability")
         if self.network_mode == "allowlist" and "network_allowlist" not in self.capabilities:
             raise SandboxPolicyError("allowlisted network requires explicit capability")
         if self.network_mode == "none" and "network_allowlist" in self.capabilities:
