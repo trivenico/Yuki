@@ -115,6 +115,20 @@ class CodingTaskStore:
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_preserve_approved_rows
                 BEFORE DELETE ON coding_tasks WHEN OLD.state IN ('approved', 'completed')
                 BEGIN SELECT RAISE(ABORT, 'approved coding task records cannot be deleted'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_base_sha
+                BEFORE UPDATE OF state ON coding_tasks
+                WHEN NEW.state = 'approved' AND (
+                    length(COALESCE(NEW.base_commit_sha, '')) != 40 OR
+                    NEW.base_commit_sha GLOB '*[^0-9a-f]*'
+                )
+                BEGIN SELECT RAISE(ABORT, 'coding task approval requires a pinned base commit'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_base_sha_on_insert
+                BEFORE INSERT ON coding_tasks
+                WHEN NEW.state = 'approved' AND (
+                    length(COALESCE(NEW.base_commit_sha, '')) != 40 OR
+                    NEW.base_commit_sha GLOB '*[^0-9a-f]*'
+                )
+                BEGIN SELECT RAISE(ABORT, 'approved coding task requires a pinned base commit'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
                 WHEN OLD.state = 'approved' AND (
