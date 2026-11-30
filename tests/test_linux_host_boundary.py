@@ -77,6 +77,26 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
                 container_inspect=self.inspect, expected_container_id="a" * 64,
             )
 
+    def test_rejects_symlinked_workspace_ancestor(self):
+        alias = self.root / "approved-alias"
+        alias.symlink_to(self.approved, target_is_directory=True)
+        self.inspect["Mounts"][0]["Source"] = str(alias / "task-workspace")
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer.observe(
+                container_inspect=self.inspect, expected_container_id="a" * 64,
+            )
+
+    def test_rejects_group_or_world_writable_workspace_ancestor(self):
+        original_mode = self.root.stat().st_mode & 0o777
+        self.root.chmod(0o777)
+        try:
+            with self.assertRaisesRegex(RuntimeInventoryError, "unsafe writable ancestor"):
+                self.observer.observe(
+                    container_inspect=self.inspect, expected_container_id="a" * 64,
+                )
+        finally:
+            self.root.chmod(original_mode)
+
     def test_rejects_workspace_symlink(self):
         link = self.approved / "linked"
         link.symlink_to(self.workspace, target_is_directory=True)
