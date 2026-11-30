@@ -71,9 +71,7 @@ class Vault:
         self.disconnect_kwargs = kwargs
         if self.disconnect_error:
             raise self.disconnect_error
-        if not self.operation or self.operation["state"] not in (
-            "outcome_unknown", "remote_result_recorded"
-        ):
+        if not self.operation or self.operation["state"] != "remote_result_recorded":
             return False
         self.deleted = True
         self.credential = None
@@ -154,14 +152,16 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertNotIn("secret-refresh-token", repr(result))
         self.assertEqual(vault.operation["state"], "local_deleted")
 
-    def test_remote_failure_still_deletes_locally_but_keeps_remote_outcome_unknown(self):
+    def test_remote_failure_keeps_grant_blocked_until_operator_resolution(self):
         vault, transport = Vault(self.credential()), Transport(RuntimeError("secret failure"))
         result = self.disconnect(self.service(vault, transport))
         self.assertEqual(len(transport.calls), 1)
-        self.assertTrue(vault.deleted)
+        self.assertFalse(vault.deleted)
         self.assertFalse(result["remote_revoked"])
-        self.assertTrue(result["disconnected"])
+        self.assertFalse(result["disconnected"])
         self.assertEqual(vault.operation["remote_outcome"], "unknown")
+        self.assertEqual(vault.operation["state"], "outcome_unknown")
+        self.assertIsNone(vault.get(owner_id="owner", provider_id="provider", account_id="account"))
 
     def test_unknown_outcome_after_restart_is_never_replayed(self):
         vault, transport = Vault(self.credential()), Transport()
@@ -173,9 +173,11 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         }
         result = self.disconnect(self.service(vault, transport))
         self.assertEqual(transport.calls, [])
-        self.assertTrue(result["disconnected"])
+        self.assertFalse(result["disconnected"])
         self.assertFalse(result["remote_revoked"])
-        self.assertEqual(vault.operation["state"], "local_deleted")
+        self.assertFalse(vault.deleted)
+        self.assertEqual(vault.operation["state"], "outcome_unknown")
+        self.assertIsNone(vault.get(owner_id="owner", provider_id="provider", account_id="account"))
 
     def test_pending_operation_can_resume_once_after_restart(self):
         vault, transport = Vault(self.credential()), Transport()
