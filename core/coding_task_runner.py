@@ -65,8 +65,23 @@ def _validate_docker_cli() -> None:
         raise SandboxExecutionError("pinned Docker CLI failed host ownership or permission checks")
 
 
+def _validate_docker_socket(path: str, *, expected_uid: int) -> None:
+    """Reject missing, substituted, or unexpectedly exposed Docker sockets."""
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise SandboxExecutionError("approved Docker socket is unavailable") from exc
+    if (
+        not stat.S_ISSOCK(info.st_mode)
+        or info.st_uid != expected_uid
+        or info.st_mode & 0o007
+        or (expected_uid != 0 and info.st_mode & 0o070)
+    ):
+        raise SandboxExecutionError("Docker socket failed type, ownership, or permission checks")
+
+
 def _docker_host_argument() -> str:
-    """Accept only a local Unix socket; remote daemons cannot bind local paths."""
+    """Accept only an approved local Unix socket with expected host metadata."""
     configured = os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock")
     try:
         parsed = urlsplit(configured)
@@ -77,14 +92,12 @@ def _docker_host_argument() -> str:
         or parsed.query or parsed.fragment or chr(0) in parsed.path
     ):
         raise SandboxExecutionError("remote Docker endpoints are not supported for workspace bind mounts")
-    # Do not let an untrusted environment variable redirect privileged Docker
-    # operations to an arbitrary local socket. Support only the system socket
-    # and the conventional per-user rootless socket.
-    allowed_paths = {"/var/run/docker.sock"}
+    allowed_paths = {"/var/run/docker.sock": 0}
     if hasattr(os, "getuid"):
-        allowed_paths.add(f"/run/user/{os.getuid()}/docker.sock")
+        allowed_paths[f"/run/user/{os.getuid()}/docker.sock"] = os.getuid()
     if parsed.path not in allowed_paths:
         raise SandboxExecutionError("Docker socket path is not an approved local endpoint")
+    _validate_docker_socket(parsed.path, expected_uid=allowed_paths[parsed.path])
     return "unix://" + parsed.path
 
 
