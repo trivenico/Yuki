@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,8 +19,8 @@ class DockerSandboxArgvTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_restrictive_flags_and_read_only_workspace_default(self, _uid, _gid):
         command = ["python", "--version"]
         argv = build_docker_argv(SandboxPolicy(), image=IMAGE,
@@ -36,16 +37,16 @@ class DockerSandboxArgvTests(unittest.TestCase):
         self.assertTrue(mount.endswith(",ro"))
         self.assertEqual(argv[-2:], command)
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_write_workspace_capability_is_explicit(self, _uid, _gid):
         policy = SandboxPolicy(capabilities=frozenset({"write_workspace"}))
         argv = build_docker_argv(policy, image=IMAGE,
             workspace=self.tmp.name, command=["python", "--version"])
         self.assertTrue(argv[argv.index("--mount") + 1].endswith(",rw"))
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_allowlist_fails_closed_without_gateway(self, _uid, _gid):
         policy = SandboxPolicy(network_mode="allowlist",
             capabilities=frozenset({"network_allowlist"}))
@@ -53,15 +54,15 @@ class DockerSandboxArgvTests(unittest.TestCase):
             build_docker_argv(policy, image=IMAGE,
                 workspace=self.tmp.name, command=["python", "--version"])
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=0, create=True)
     def test_root_service_is_rejected(self, _uid, _gid):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
                 workspace=self.tmp.name, command=["python", "--version"])
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_invalid_image_and_command_are_rejected(self, _uid, _gid):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image="python; invalid",
@@ -73,8 +74,8 @@ class DockerSandboxArgvTests(unittest.TestCase):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
                 workspace=self.tmp.name, command=["python", "bad\x00arg"])
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_network_allowlist_input_is_type_checked(self, _uid, _gid):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(
@@ -88,15 +89,15 @@ class DockerSandboxArgvTests(unittest.TestCase):
                 workspace="relative/path", command=["python", "--version"])
 
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_mutable_image_tag_is_rejected(self, _uid, _gid):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image="python:3.12",
                 workspace=self.tmp.name, command=["python", "--version"])
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_symlink_workspace_is_rejected(self, _uid, _gid):
         link = Path(self.tmp.name).parent / (Path(self.tmp.name).name + "-link")
         try:
@@ -108,8 +109,8 @@ class DockerSandboxArgvTests(unittest.TestCase):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
                 workspace=str(link), command=["python", "--version"])
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_symlinked_workspace_ancestor_is_rejected(self, _uid, _gid):
         real_parent = Path(self.tmp.name) / "real-parent"
         real_parent.mkdir()
@@ -124,8 +125,8 @@ class DockerSandboxArgvTests(unittest.TestCase):
                 command=["python", "--version"],
             )
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_group_or_world_writable_workspace_ancestor_is_rejected(self, _uid, _gid):
         unsafe_parent = Path(self.tmp.name) / "unsafe-parent"
         unsafe_parent.mkdir()
@@ -139,8 +140,8 @@ class DockerSandboxArgvTests(unittest.TestCase):
                 command=["python", "--version"],
             )
 
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     def test_comma_in_workspace_path_is_rejected(self, _uid, _gid):
         with tempfile.TemporaryDirectory(prefix="yuki,unsafe-") as unsafe:
             with self.assertRaises(SandboxRuntimeError):
