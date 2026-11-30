@@ -52,6 +52,17 @@ class CodingTaskRunnerTests(unittest.TestCase):
                 )
         approve.assert_not_called()
         build.assert_called_once()
+    @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
+    def test_unapproved_local_docker_socket_is_rejected(self, build):
+        approve = unittest.mock.Mock(return_value=True)
+        with patch.dict("os.environ", {"DOCKER_HOST": "unix:///tmp/attacker.sock"}):
+            with self.assertRaisesRegex(SandboxExecutionError, "not an approved local endpoint"):
+                run_sandboxed_task(
+                    self.policy, image="python:3.12", workspace=self.tmp.name,
+                    command=["python", "-V"], approve=approve,
+                )
+        approve.assert_not_called()
+        build.assert_called_once()
     @patch("core.coding_task_runner._kill_container")
     @patch("core.coding_task_runner.subprocess.Popen")
     @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
