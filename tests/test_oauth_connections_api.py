@@ -47,7 +47,7 @@ class FakeRegistry:
 
 class FakeDisconnect:
     def __init__(self, result=None):
-        self.result = result or {"disconnected": True, "revocation_attempted": True, "remote_revoked": False}
+        self.result = result or {"disconnected": True, "local_credential_deleted": True, "revocation_attempted": True, "remote_revoked": False}
         self.calls = []
     def disconnect(self, *, owner_id, account_id, expected_credential_generation):
         self.calls.append((owner_id, account_id, expected_credential_generation))
@@ -94,6 +94,7 @@ class OAuthConnectionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertTrue(body["disconnected"])
+        self.assertTrue(body["local_credential_deleted"])
         self.assertFalse(body["remote_revoked"])
         self.assertEqual(self.registry.records, {})
         self.assertEqual(self.disconnect.calls, [("owner", "account", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")])
