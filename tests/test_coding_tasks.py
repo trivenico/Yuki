@@ -221,6 +221,18 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
 
+    def test_record_rejects_surrogate_in_persisted_plan(self):
+        import sqlite3
+
+        task = self.create()
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE coding_tasks SET plan_json=? WHERE task_id=?",
+                ('[{"title":"\\ud800","description":"valid"}]', task.task_id),
+            )
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
     def test_record_rejects_malformed_persisted_patch_metadata(self):
         import sqlite3
 
