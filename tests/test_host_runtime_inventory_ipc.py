@@ -166,6 +166,26 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_private_hmac_key(str(key_path))
 
+    def test_key_loader_rejects_symlinked_parent_directory(self):
+        real_parent = Path(self.directory.name) / "real"
+        real_parent.mkdir(mode=0o700)
+        key_path = real_parent / "agent.key"
+        key_path.write_bytes(KEY)
+        os.chmod(key_path, 0o600)
+        alias = Path(self.directory.name) / "alias"
+        alias.symlink_to(real_parent, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            load_private_hmac_key(str(alias / "agent.key"), expected_uid=os.getuid())
+
+    def test_key_loader_rejects_hardlinked_key_file(self):
+        key_path = Path(self.directory.name) / "agent.key"
+        key_path.write_bytes(KEY)
+        os.chmod(key_path, 0o600)
+        alias = Path(self.directory.name) / "agent-copy.key"
+        os.link(key_path, alias)
+        with self.assertRaises(ValueError):
+            load_private_hmac_key(str(key_path), expected_uid=os.getuid())
+
     def test_probe_rejects_non_absolute_socket_path(self):
         with self.assertRaises(ValueError):
             UnixSocketRuntimeInventoryProbe(socket_path="relative.sock", expected_agent_uid=os.getuid())
