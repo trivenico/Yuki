@@ -64,7 +64,9 @@ class OAuthDisconnectService:
                     "disconnected": False, "revocation_attempted": False,
                     "remote_revoked": False,
                 }
-            if credential is None and operation is not None and operation.get("state") != "local_deleted":
+            if credential is None and operation is not None and operation.get("state") in (
+                "pending", "remote_result_recorded"
+            ):
                 credential = self._vault.get_for_disconnect(
                     owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
                     expected_version=operation["credential_version"],
