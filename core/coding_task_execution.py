@@ -1,12 +1,11 @@
 """Execute approved coding-task checks and persist non-secret evidence."""
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from contextlib import closing
-import hashlib, json, secrets, sqlite3, math, re
+import sqlite3, math, re
 from pathlib import Path
 from typing import Callable, FrozenSet
-from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, SandboxExecutionResult, run_sandboxed_task
 from core.coding_tasks import CodingTaskError, CodingTaskStore
 from core.sandbox_policy import SandboxPolicy
 
@@ -131,24 +130,3 @@ def execute_approved_coding_task(
     raise CodingTaskExecutionError(
         "execution disabled: reviewed patch staging and workspace-digest verification are not implemented"
     )
-
-    if not callable(approve):
-        raise CodingTaskExecutionError("trusted approval adapter is required")
-    def bound_approval(request: SandboxExecutionRequest) -> bool:
-        return approve(task_id, task.patch_sha256, request)
-    try:
-        result = run_sandboxed_task(policy, image=image, workspace=requested_workspace,
-                                    command=command, approve=bound_approval)
-    except SandboxExecutionError as exc:
-        raise CodingTaskExecutionError("sandbox execution denied or failed") from exc
-    output = result.output.encode("utf-8")
-    evidence = CodingTaskExecutionEvidence(
-        secrets.token_urlsafe(18), task_id, task.patch_sha256,
-        _digest(json.dumps(list(command), ensure_ascii=True).encode("utf-8")),
-        _digest(output), len(output), result.returncode, result.timed_out,
-        result.output_truncated, result.duration_seconds, datetime.now(timezone.utc).isoformat())
-    try:
-        evidence_store.record(evidence)
-    except sqlite3.Error as exc:
-        raise CodingTaskExecutionError("execution evidence persistence failed") from exc
-    return result, evidence
