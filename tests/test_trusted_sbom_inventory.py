@@ -222,6 +222,18 @@ class ReadOnlySBOMManifestStoreTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    def test_spawnable_collector_rejects_invalid_configuration_eagerly(self):
+        with self.assertRaises(ValueError):
+            SpawnableSBOMInventoryCollector(
+                directory=str(self.store_path), expected_uid=os.getuid(),
+                publisher_key=KEY, maximum_age_seconds=0,
+            )
+        with self.assertRaises(ValueError):
+            SpawnableSBOMInventoryCollector(
+                directory=str(self.store_path), expected_uid=os.getuid(),
+                publisher_key=KEY, maximum_file_bytes=0,
+            )
+
     def test_spawnable_collector_round_trips_and_reconstructs_trusted_store(self):
         now = int(time.time())
         unsigned = {
