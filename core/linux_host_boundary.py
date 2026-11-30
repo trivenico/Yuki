@@ -79,8 +79,15 @@ class LinuxHostBoundaryObserver:
                 mode = current.lstat().st_mode
             except OSError as exc:
                 raise RuntimeInventoryError("host boundary path is missing or unreadable.") from exc
-            if stat.S_ISLNK(mode):
-                raise RuntimeInventoryError("host boundary path contains a symlink.")
+            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                raise RuntimeInventoryError("host boundary path must contain real directories only.")
+            info = current.lstat()
+            if info.st_uid not in {0, os.getuid()}:
+                raise RuntimeInventoryError("host boundary path contains an untrusted owner.")
+            if info.st_mode & 0o022 and not (
+                info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+            ):
+                raise RuntimeInventoryError("host boundary path contains an unsafe writable ancestor.")
 
     @staticmethod
     def _read_bounded(path: Path) -> str:
