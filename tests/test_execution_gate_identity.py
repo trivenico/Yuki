@@ -33,20 +33,31 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         self.pid = 4321
         self.pid_dir = self.root / str(self.pid)
         self.pid_dir.mkdir()
-        self.argv0 = "/usr/local/bin/yuki-execution-gate"
+        self.rootfs = self.root / "rootfs"
+        interpreter_dir = self.rootfs / "usr/local/bin"
+        interpreter_dir.mkdir(parents=True)
+        interpreter = interpreter_dir / "python3.11"
+        interpreter.write_bytes(b"trusted interpreter fixture")
+        interpreter.chmod(0o755)
+        (interpreter_dir / "python").symlink_to("python3.11")
+        gate_script = interpreter_dir / "yuki-execution-gate"
+        gate_script.write_text("#!/usr/local/bin/python\n")
+        gate_script.chmod(0o555)
+        (self.pid_dir / "root").symlink_to(self.rootfs, target_is_directory=True)
+        (self.pid_dir / "exe").symlink_to(interpreter)
+        self.argv = ["/usr/local/bin/python", "/usr/local/bin/yuki-execution-gate", "--socket", "/run/yuki-gate/authorization.sock"]
         self.write_process()
 
     def tearDown(self):
         self.temp.cleanup()
 
-    def write_process(self, *, argv0=None, uid="100123"):
-        self.argv0 = argv0 or self.argv0
-        # Linux /proc/<pid>/stat fields 3..22; field 22 is starttime.
+    def write_process(self, *, argv=None, uid="100123"):
+        self.argv = list(argv or self.argv)
         suffix = ["S"] + ["0"] * 18 + ["987654"]
         (self.pid_dir / "stat").write_text(
             f"{self.pid} (yuki gate) " + " ".join(suffix), encoding="ascii"
         )
-        (self.pid_dir / "cmdline").write_bytes(self.argv0.encode() + b"\x00--socket\x00/run/yuki-gate.sock\x00")
+        (self.pid_dir / "cmdline").write_bytes(b"\x00".join(item.encode() for item in self.argv) + b"\x00")
         (self.pid_dir / "status").write_text(
             f"Name:\tyuki-gate\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
             encoding="ascii",
@@ -57,9 +68,19 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         self.assertEqual(resolver(self.pid), 100123)
 
     def test_rejects_other_process_even_with_valid_uid(self):
-        self.write_process(argv0="/usr/bin/python")
+        self.write_process(argv=["/usr/bin/python", "/usr/local/bin/yuki-execution-gate"])
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
         with self.assertRaises(ExecutionGateIdentityError):
+            resolver(self.pid)
+
+    def test_rejects_interpreter_not_matching_container_rootfs(self):
+        impostor = self.root / "impostor-python"
+        impostor.write_bytes(b"not the packaged interpreter")
+        impostor.chmod(0o755)
+        (self.pid_dir / "exe").unlink()
+        (self.pid_dir / "exe").symlink_to(impostor)
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "does not match"):
             resolver(self.pid)
 
     def test_rejects_inconsistent_uid_credentials(self):
