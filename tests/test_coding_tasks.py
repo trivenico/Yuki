@@ -95,6 +95,17 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskTransitionError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
 
+    def test_review_rejects_malformed_pinned_commit_sha_in_application_layer(self):
+        task = self.create()
+        task = self.store.attach_patch(task.task_id, expected_version=task.version,
+                                       patch="diff --git a/a b/a\\n")
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE coding_tasks SET base_commit_sha=? WHERE task_id=?",
+                       ("not-a-commit", task.task_id))
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
     def test_approval_requires_nonempty_review_in_application_layer(self):
         task = self.create()
         task = self.store.attach_patch(task.task_id, expected_version=task.version,
