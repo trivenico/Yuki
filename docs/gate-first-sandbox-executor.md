@@ -343,3 +343,13 @@ operations. For collectors that may hang in native code or require enforceable
 termination, deploy the collector in a separately supervised process with
 OS-level resource and deadline controls; do not treat this thread deadline as
 a process kill or security sandbox.
+
+The example systemd unit uses `TimeoutStopSec=10`, which exceeds the
+agent's default five-second collector deadline and allows the active request
+handler to return after SIGTERM closes the listener. If operators raise the
+collector deadline, they must raise the systemd stop timeout accordingly.
+systemd's eventual SIGKILL remains the final process-tree cleanup boundary;
+Python daemon collector threads are not independently cancellable. The
+service must be restarted as a whole after forced termination, and the
+authenticated provider's durable nonce store prevents previously consumed
+responses from being replayed after restart.
