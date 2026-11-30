@@ -170,7 +170,7 @@ class GitHubActionsArtifactVerifier:
         # Accept only the final unittest summary. A success-looking block
         # followed by failure output must never attest a green run.
         summary = re.search(
-            r"(?:^|\\n)Ran ([0-9]+) tests?(?: in [0-9]+(?:\\.[0-9]+)?s)?\\n+OK(?: \\(.*\\))?\\s*\\Z",
+            r"(?:^|\n)Ran ([0-9]+) tests?(?: in [0-9]+(?:\.[0-9]+)?s)?\n+OK(?: \(.*\))?\s*\Z",
             report_text,
         )
         if summary is None:
