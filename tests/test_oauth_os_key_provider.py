@@ -6,6 +6,8 @@ import time
 import stat
 import tempfile
 import unittest
+import sys
+from unittest.mock import patch
 
 from core.oauth_os_key_provider import OSKeyringOAuthKeyProvider, OAuthOSKeyStoreError
 
@@ -122,6 +124,25 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthOSKeyStoreError, "read_failed") as raised:
             self.provider.current_key()
         self.assertNotIn("backend detail", str(raised.exception))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows reparse-point semantics only")
+    def test_process_lock_rejects_windows_reparse_point(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_name = "yuki-oauth-" + hashlib.sha256(
+                self.provider._service.encode("utf-8")
+            ).hexdigest() + ".lock"
+            root = __import__("pathlib").Path(directory)
+            target = root / "target.lock"
+            target.write_bytes(b"not the lock")
+            link = root / lock_name
+            try:
+                link.symlink_to(target)
+            except OSError:
+                self.skipTest("Windows symlink creation is unavailable")
+            with patch("core.oauth_os_key_provider.tempfile.gettempdir", return_value=directory):
+                with self.assertRaisesRegex(OAuthOSKeyStoreError, "lock_unsafe"):
+                    with self.provider._process_lock():
+                        self.fail("reparse-point lock target must never be acquired")
 
     def test_process_lock_is_owner_private_and_released_after_use(self):
         lock_name = "yuki-oauth-" + hashlib.sha256(
