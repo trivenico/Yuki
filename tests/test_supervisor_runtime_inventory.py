@@ -39,6 +39,7 @@ class SupervisorRuntimeInventoryAdapterTests(unittest.TestCase):
             evidence=evidence, host_id="host-1", container_id="container-123",
             worker_session_id="worker-session-9", observed_image_digest="sha256:" + "a" * 64,
             observed_policy_sha256=self.policy_digest,
+            host_pid=4242, process_start_time_ticks=12345, container_restart_count=0,
         )
 
     def test_maps_only_authenticated_supervisor_snapshot(self):
@@ -66,6 +67,9 @@ class SupervisorRuntimeInventoryAdapterTests(unittest.TestCase):
                     worker_session_id=self.snapshot.worker_session_id,
                     observed_image_digest=self.snapshot.observed_image_digest,
                     observed_policy_sha256=self.snapshot.observed_policy_sha256,
+                    host_pid=self.snapshot.host_pid,
+                    process_start_time_ticks=self.snapshot.process_start_time_ticks,
+                    container_restart_count=self.snapshot.container_restart_count,
                 )
                 altered[field] = value
                 snapshot = SupervisorRuntimeSnapshot(**altered)
@@ -105,6 +109,7 @@ class SupervisorRuntimeInventoryAdapterTests(unittest.TestCase):
             worker_session_id="worker-session-9",
             observed_image_digest=self.snapshot.observed_image_digest,
             observed_policy_sha256=self.policy_digest,
+            host_pid=4242, process_start_time_ticks=12345, container_restart_count=0,
         )
         adapter = SupervisorRuntimeInventoryAdapter(
             collector=lambda *_: actual_snapshot, verifier=lambda *_: True,
@@ -114,6 +119,26 @@ class SupervisorRuntimeInventoryAdapterTests(unittest.TestCase):
             profile=self.profile, expected_container_id=lifecycle_name,
         )
         self.assertIs(result, self.snapshot.evidence)
+
+    def test_rejects_restarted_container_snapshot(self):
+        with self.assertRaisesRegex(ValueError, "restarted sandbox"):
+            SupervisorRuntimeSnapshot(
+                evidence=self.snapshot.evidence, host_id="host-1",
+                container_id="container-123", worker_session_id="worker-session-9",
+                observed_image_digest=self.snapshot.observed_image_digest,
+                observed_policy_sha256=self.policy_digest,
+                host_pid=4242, process_start_time_ticks=12345,
+                container_restart_count=1,
+            )
+
+    def test_rejects_missing_process_lifetime_evidence(self):
+        with self.assertRaisesRegex(ValueError, "host PID"):
+            SupervisorRuntimeSnapshot(
+                evidence=self.snapshot.evidence, host_id="host-1",
+                container_id="container-123", worker_session_id="worker-session-9",
+                observed_image_digest=self.snapshot.observed_image_digest,
+                observed_policy_sha256=self.policy_digest,
+            )
 
     def test_verifier_must_return_exact_true(self):
         for verifier in (lambda *_: False, lambda *_: 1, lambda *_: (_ for _ in ()).throw(RuntimeError())):
@@ -134,6 +159,7 @@ class SupervisorRuntimeInventoryAdapterTests(unittest.TestCase):
                 worker_session_id="worker-session-9",
                 observed_image_digest=self.snapshot.observed_image_digest,
                 observed_policy_sha256=self.policy_digest,
+                host_pid=4242, process_start_time_ticks=12345, container_restart_count=0,
             )
 
 
