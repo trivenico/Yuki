@@ -116,10 +116,9 @@ class OAuthDisconnectService:
                     )
                 except Exception:
                     raise OAuthDisconnectError("disconnect_outcome_persistence_failed") from None
-                if not recorded:
-                    operation = self._vault.get_disconnect_operation(
-                        owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
-                    )
+                operation = self._vault.get_disconnect_operation(
+                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                )
             else:
                 try:
                     marked = self._vault.mark_disconnect_outcome_unknown(
