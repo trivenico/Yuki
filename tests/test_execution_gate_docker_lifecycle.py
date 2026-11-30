@@ -270,13 +270,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             self.client.remove_container(container_id="short")
         self.assertEqual(self.calls, [])
 
-    def test_remove_only_accepts_success_or_explicit_absence(self):
-        self.responses.extend([
-            self.result(code=1, stderr=b"No such container: " + CONTAINER_NAME.encode()),
-            self.result(code=1, stderr=b"permission denied"),
-        ])
-        self.assertTrue(self.client.remove(container_name=CONTAINER_NAME))
-        self.assertFalse(self.client.remove(container_name=CONTAINER_NAME))
+    def test_name_based_removal_api_is_not_exposed(self):
+        self.assertFalse(hasattr(self.client, "remove"))
 
     def test_rejects_non_gate_create_argv_and_invalid_container_identity(self):
         with self.assertRaisesRegex(ValueError, "fixed-entrypoint"):
