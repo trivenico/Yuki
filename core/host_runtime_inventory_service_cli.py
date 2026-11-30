@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import signal
 import sys
-from core.host_runtime_inventory_ipc import HostRuntimeInventoryAgent, load_private_hmac_key
+from core.host_runtime_inventory_ipc import HostRuntimeInventoryAgent
+from core.private_key_file import load_private_hmac_key
 from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
 from core.application_release_provenance import (
     ReadOnlyApplicationReleaseProvenanceStore,
