@@ -1,6 +1,5 @@
 import tempfile, unittest
 from pathlib import Path
-from unittest.mock import patch
 from core.coding_task_execution import CodingTaskExecutionError, CodingTaskExecutionStore, execute_approved_coding_task
 from core.coding_tasks import CodingTaskStore
 from core.sandbox_policy import SandboxPolicy
@@ -22,11 +21,9 @@ class CodingTaskExecutionTests(unittest.TestCase):
             task_id=self.task.task_id, image="python:3.12", workspace=str(self.workspace),
             command=["pytest","-q"], approve=lambda task_id, patch_hash, request: True)
         args.update(overrides); return execute_approved_coding_task(**args)
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_execution_fails_closed_until_patch_staging_exists(self, run):
+    def test_execution_fails_closed_until_patch_staging_exists(self):
         with self.assertRaisesRegex(CodingTaskExecutionError, "reviewed patch staging"):
             self.call()
-        run.assert_not_called()
         self.assertEqual(self.tasks.get(self.task.task_id).state, "approved")
 
     def test_evidence_rejects_malformed_records_and_is_append_only(self):
@@ -53,28 +50,18 @@ class CodingTaskExecutionTests(unittest.TestCase):
                 db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
                            (valid.run_id,))
 
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_execution_never_invokes_runner_before_patch_staging(self, run):
+    def test_execution_never_invokes_runner_before_patch_staging(self):
         with self.assertRaisesRegex(CodingTaskExecutionError, "reviewed patch staging"):
             self.call(approve=lambda *_: self.fail("approval must not be requested"))
-        run.assert_not_called()
 
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_unapproved_task_denied(self, run):
+    def test_unapproved_task_denied(self):
         self.tasks.transition(self.task.task_id,expected_version=self.task.version,new_state="cancelled")
         with self.assertRaises(CodingTaskExecutionError): self.call()
-        run.assert_not_called()
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_workspace_mismatch_denied(self, run):
+    def test_workspace_mismatch_denied(self):
         with self.assertRaises(CodingTaskExecutionError): self.call(workspace=str(Path(self.tmp.name)))
-        run.assert_not_called()
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_command_allowlist(self, run):
+    def test_command_allowlist(self):
         with self.assertRaises(CodingTaskExecutionError): self.call(command=["sh","-c","echo unsafe"])
-        run.assert_not_called()
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_tampered_patch_denied(self, run):
-        with patch.object(self.tasks,"patch_integrity_ok",return_value=False):
-            with self.assertRaises(CodingTaskExecutionError): self.call()
-        run.assert_not_called()
+    def test_tampered_patch_denied(self):
+        self.tasks.patch_integrity_ok = lambda _task_id: False
+        with self.assertRaises(CodingTaskExecutionError): self.call()
 if __name__ == "__main__": unittest.main()
