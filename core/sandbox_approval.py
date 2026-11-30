@@ -24,6 +24,7 @@ class SandboxApprovalRecord:
     session_sha256: str
     request_json: str
     created_at: str
+    integrity_sha256: str
 
 
 class SandboxApprovalStore:
@@ -43,9 +44,25 @@ class SandboxApprovalStore:
                     actor_id TEXT NOT NULL,
                     session_sha256 TEXT NOT NULL,
                     request_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    integrity_sha256 TEXT
                 )
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
+            if "integrity_sha256" not in columns:
+                db.execute("DROP TRIGGER IF EXISTS sandbox_approvals_no_update")
+                db.execute("DROP TRIGGER IF EXISTS sandbox_approvals_no_delete")
+                db.execute("ALTER TABLE sandbox_approvals ADD COLUMN integrity_sha256 TEXT")
+                rows = db.execute(
+                    "SELECT approval_id, request_digest, actor_id, session_sha256, request_json, created_at "
+                    "FROM sandbox_approvals"
+                ).fetchall()
+                for row in rows:
+                    digest = self._record_digest(*row)
+                    db.execute(
+                        "UPDATE sandbox_approvals SET integrity_sha256=? WHERE approval_id=?",
+                        (digest, row[0]),
+                    )
             db.execute("""
                 CREATE TRIGGER IF NOT EXISTS sandbox_approvals_no_update
                 BEFORE UPDATE ON sandbox_approvals
@@ -56,6 +73,24 @@ class SandboxApprovalStore:
                 BEFORE DELETE ON sandbox_approvals
                 BEGIN SELECT RAISE(ABORT, 'sandbox approvals are append-only'); END
             """)
+
+    @staticmethod
+    def _record_digest(
+        approval_id: str, request_digest: str, actor_id: str,
+        session_sha256: str, request_json: str, created_at: str,
+    ) -> str:
+        payload = {
+            "approval_id": approval_id,
+            "request_digest": request_digest,
+            "actor_id": actor_id,
+            "session_sha256": session_sha256,
+            "request_json": request_json,
+            "created_at": created_at,
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8", errors="strict")
+        return hashlib.sha256(encoded).hexdigest()
 
     @staticmethod
     def canonical_request(request: SandboxExecutionRequest) -> str:
@@ -100,20 +135,26 @@ class SandboxApprovalStore:
             raise ValueError("approval fields must contain valid UTF-8") from exc
         if len(request_bytes) > 16 * 1024:
             raise ValueError("sandbox approval request exceeds the audit size limit")
+        approval_id = secrets.token_hex(16)
+        request_digest = hashlib.sha256(request_bytes).hexdigest()
+        session_sha256 = hashlib.sha256(session_bytes).hexdigest()
+        created_at = datetime.now(timezone.utc).isoformat()
+        integrity_sha256 = self._record_digest(
+            approval_id, request_digest, actor_id, session_sha256, request_json, created_at,
+        )
         record = SandboxApprovalRecord(
-            approval_id=secrets.token_hex(16),
-            request_digest=hashlib.sha256(request_bytes).hexdigest(),
-            actor_id=actor_id,
-            session_sha256=hashlib.sha256(session_bytes).hexdigest(),
-            request_json=request_json,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            approval_id=approval_id, request_digest=request_digest, actor_id=actor_id,
+            session_sha256=session_sha256, request_json=request_json,
+            created_at=created_at, integrity_sha256=integrity_sha256,
         )
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute(
-                "INSERT INTO sandbox_approvals VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sandbox_approvals "
+                "(approval_id, request_digest, actor_id, session_sha256, request_json, created_at, integrity_sha256) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (record.approval_id, record.request_digest, record.actor_id,
-                 record.session_sha256, record.request_json, record.created_at),
+                 record.session_sha256, record.request_json, record.created_at, record.integrity_sha256),
             )
             db.commit()
         return record
@@ -132,11 +173,20 @@ class SandboxApprovalStore:
         record = SandboxApprovalRecord(
             row["approval_id"], row["request_digest"], row["actor_id"],
             row["session_sha256"], row["request_json"], row["created_at"],
+            row["integrity_sha256"],
         )
         try:
             raw = record.request_json.encode("utf-8", errors="strict")
             if hashlib.sha256(raw).hexdigest() != record.request_digest:
                 raise ValueError("request digest mismatch")
+            expected_integrity = self._record_digest(
+                record.approval_id, record.request_digest, record.actor_id,
+                record.session_sha256, record.request_json, record.created_at,
+            )
+            if not isinstance(record.integrity_sha256, str) or not secrets.compare_digest(
+                expected_integrity, record.integrity_sha256,
+            ):
+                raise ValueError("approval record integrity mismatch")
             payload = json.loads(record.request_json)
             if not isinstance(payload, dict) or set(payload) != {
                 "image", "workspace", "command", "timeout_seconds", "memory_mb",
