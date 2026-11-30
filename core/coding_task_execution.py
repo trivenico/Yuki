@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from contextlib import closing
-import hashlib, json, secrets, sqlite3
+import hashlib, json, secrets, sqlite3, math, re
 from pathlib import Path
 from typing import Callable, FrozenSet
 from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, SandboxExecutionResult, run_sandboxed_task
@@ -44,8 +44,43 @@ class CodingTaskExecutionStore:
                 command_sha256 TEXT NOT NULL, output_sha256 TEXT NOT NULL, output_bytes INTEGER NOT NULL,
                 returncode INTEGER NOT NULL, timed_out INTEGER NOT NULL, output_truncated INTEGER NOT NULL,
                 duration_seconds REAL NOT NULL, created_at TEXT NOT NULL)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_execution_evidence_no_update
+                BEFORE UPDATE ON coding_task_execution_evidence
+                BEGIN SELECT RAISE(ABORT, 'execution evidence is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_execution_evidence_no_delete
+                BEFORE DELETE ON coding_task_execution_evidence
+                BEGIN SELECT RAISE(ABORT, 'execution evidence is append-only'); END""")
+
+    @staticmethod
+    def _validate(e: CodingTaskExecutionEvidence) -> None:
+        if not isinstance(e, CodingTaskExecutionEvidence):
+            raise ValueError("evidence must be a CodingTaskExecutionEvidence record")
+        for name, value, limit in (("run_id", e.run_id, 200), ("task_id", e.task_id, 200)):
+            if not isinstance(value, str) or not value.strip() or len(value) > limit or chr(0) in value:
+                raise ValueError(f"{name} must be non-empty bounded text")
+        for name, value in (("patch_sha256", e.patch_sha256), ("command_sha256", e.command_sha256),
+                            ("output_sha256", e.output_sha256)):
+            if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+        if type(e.output_bytes) is not int or e.output_bytes < 0:
+            raise ValueError("output_bytes must be a non-negative integer")
+        if type(e.returncode) is not int:
+            raise ValueError("returncode must be an integer")
+        if type(e.timed_out) is not bool or type(e.output_truncated) is not bool:
+            raise ValueError("timeout and truncation flags must be booleans")
+        if isinstance(e.duration_seconds, bool) or not isinstance(e.duration_seconds, (int, float)) or not math.isfinite(e.duration_seconds) or e.duration_seconds < 0:
+            raise ValueError("duration_seconds must be a finite non-negative number")
+        if not isinstance(e.created_at, str):
+            raise ValueError("created_at must be timezone-aware ISO-8601 text")
+        try:
+            created = datetime.fromisoformat(e.created_at)
+        except ValueError as exc:
+            raise ValueError("created_at must be timezone-aware ISO-8601 text") from exc
+        if created.tzinfo is None or created.utcoffset() is None:
+            raise ValueError("created_at must include a timezone")
 
     def record(self, e: CodingTaskExecutionEvidence) -> None:
+        self._validate(e)
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("INSERT INTO coding_task_execution_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
