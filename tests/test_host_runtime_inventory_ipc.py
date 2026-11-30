@@ -15,6 +15,7 @@ from core.host_runtime_inventory_ipc import (
     build_authenticated_runtime_inventory_provider,
     _receive_message,
     _encode_message,
+    SpawnedRuntimeInventoryCollector,
 )
 from core.host_runtime_inventory_service import HostRuntimeInventoryUnixService
 from core.sandbox_executor import SandboxExecutionProfile
@@ -447,6 +448,20 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             client.close()
             server.close()
             thread.join(timeout=2)
+
+
+    def test_spawned_collector_returns_bounded_json_without_parent_key(self):
+        collector = SpawnedRuntimeInventoryCollector(_spawn_test_collector, timeout_seconds=3)
+        result = collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
+        self.assertEqual(result, {
+            "runtime_versions": {"Python": "3.12.2"},
+            "installed_dependencies": {"requests": "2.32.0"},
+        })
+
+    def test_spawned_collector_kills_worker_after_deadline(self):
+        collector = SpawnedRuntimeInventoryCollector(_spawn_slow_test_collector, timeout_seconds=0.2)
+        with self.assertRaisesRegex(RuntimeInventoryError, "deadline"):
+            collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
 
 
 if __name__ == "__main__":
