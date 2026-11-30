@@ -62,6 +62,32 @@ jobs:
           python -c "from core.config import load_config; assert load_config()['name'] == 'Yuki'"
           yuki doctor
 
+  host-inventory-isolation:
+    name: Host inventory reader process and UID isolation / Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile inventory isolation modules
+        run: |
+          python -m py_compile \
+            core/host_runtime_inventory_spawn.py \
+            core/host_runtime_inventory_reader_service.py \
+            core/host_runtime_inventory_reader_cli.py \
+            core/host_runtime_inventory_worker_client.py \
+            core/host_runtime_inventory_worker_protocol.py
+      - name: Run reader protocol and process lifecycle tests
+        run: python -m unittest discover -s tests -p 'test_host_runtime_inventory_reader_service.py' -v
+      - name: Run real distinct-UID socket integration test as root
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: sudo -E "$(command -v python)" -m unittest discover -s tests -p 'test_host_runtime_inventory_reader_distinct_uid.py' -v
+
   desktop-qt-smoke:
     name: Desktop Qt offscreen smoke / Ubuntu
     timeout-minutes: 15
