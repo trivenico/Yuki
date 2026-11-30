@@ -60,10 +60,12 @@ class OAuthDisconnectService:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
         if credential is None:
+            remote_outcome = operation.get("remote_outcome") if operation else "not_attempted"
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
-                "disconnected": operation is None, "revocation_attempted": False,
-                "remote_revoked": bool(operation and operation.get("remote_outcome") == "succeeded"),
+                "disconnected": operation is None or operation.get("state") == "local_deleted",
+                "revocation_attempted": remote_outcome != "not_attempted",
+                "remote_revoked": remote_outcome == "succeeded",
             }
         if credential.credential_generation != expected_credential_generation:
             return {
