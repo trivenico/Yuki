@@ -200,7 +200,7 @@ class PinnedOAuthHTTPTransportTests(unittest.TestCase):
         for fields in (
             {},
             {"token": 123},
-            {"bad\\nkey": "value"},
+            {"bad" + chr(10) + "key": "value"},
             {"token": "x" * 9000},
         ):
             with self.subTest(fields=fields), self.assertRaises(OAuthHTTPError):
