@@ -50,6 +50,7 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
             [sys.executable, "-c", script], capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_production_reader_factory_is_spawn_picklable_and_bounded(self):
         collector = build_collector()
         pickle.dumps(collector)
