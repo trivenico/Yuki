@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable
 
 from core.host_runtime_inventory_reader_service import InventoryReaderUnixService
-from core.host_runtime_inventory_ipc import SpawnedRuntimeInventoryCollector
+from core.host_runtime_inventory_spawn import SpawnedRuntimeInventoryCollector
 
 
 def _required_int(name: str) -> int:
