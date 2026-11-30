@@ -147,7 +147,7 @@ class CodingTaskStore:
                 BEGIN SELECT RAISE(ABORT, 'invalid coding task state transition'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
-                WHEN OLD.state = 'approved' AND (
+                WHEN OLD.state IN ('ready_for_review', 'approved') AND (
                     NEW.goal IS NOT OLD.goal OR
                     NEW.workspace IS NOT OLD.workspace OR
                     NEW.base_commit_sha IS NOT OLD.base_commit_sha OR
