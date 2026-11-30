@@ -82,6 +82,20 @@ characters, oversized strings, non-digest-pinned image references, and
 unsupported protocol versions. The request contains no command, URL, file path,
 module name, Python expression, or caller-selected collector configuration.
 
+**Identity trust boundary:** `container_id` and `image_ref` are supplied by the
+trusted host agent, not by an untrusted task payload. The reader independently
+matches the full container ID against procfs cgroup membership and validates
+that `image_ref` is digest-pinned, but it does not query Docker/containerd and
+does not independently prove that the running process uses that image digest.
+The trusted supervisor/agent must bind the immutable container ID, running
+state, host PID, process start time, and image digest before requesting an
+inventory, and must revalidate that binding around evidence publication. The
+reader's result is therefore an observation of the cgroup-bound container
+filesystem, not standalone proof of image identity. Do not describe it as
+cryptographic image attestation or grant the reader a container-runtime socket
+as a shortcut; independently verifying image identity requires a separately
+reviewed host-side attestation design.
+
 The response fields are exactly:
 
 - `operation`: `runtime_inventory.result.v1`
