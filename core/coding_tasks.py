@@ -251,21 +251,6 @@ class CodingTaskStore:
             "completion is disabled: the runner does not apply the reviewed patch before testing."
         )
 
-    def _complete_after_evidence(
-        self, task_id: str, expected_version: int,
-    ) -> CodingTask:
-        """Internal CAS path used only after persisted evidence has been checked."""
-        now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            cur = db.execute(
-                "UPDATE coding_tasks SET state='completed', updated_at=?, version=? "
-                "WHERE task_id=? AND version=? AND state='approved'",
-                (now, expected_version + 1, task_id, expected_version),
-            )
-            if cur.rowcount != 1:
-                raise CodingTaskConflict("Task changed concurrently; reload before retrying.")
-        return self.get(task_id)
-
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
                 new_state: str, updates: dict[str, Any]) -> CodingTask:
         if new_state == "completed":
