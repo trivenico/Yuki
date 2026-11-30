@@ -215,10 +215,31 @@ class CodingTaskStore:
 
     @staticmethod
     def _record(row) -> CodingTask:
+        try:
+            plan = json.loads(row["plan_json"])
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise CodingTaskError("Stored coding task plan is not valid JSON.") from exc
+        if (
+            not isinstance(plan, list)
+            or len(plan) > 50
+            or any(
+                not isinstance(step, dict)
+                or set(step) != {"title", "description"}
+                or any(
+                    not isinstance(step[field], str)
+                    or not step[field].strip()
+                    or len(step[field]) > limit
+                    or "\\x00" in step[field]
+                    for field, limit in (("title", 200), ("description", 2000))
+                )
+                for step in plan
+            )
+        ):
+            raise CodingTaskError("Stored coding task plan does not match the validated plan schema.")
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
             goal=row["goal"], workspace=row["workspace"], base_commit_sha=row["base_commit_sha"], state=row["state"],
-            plan=json.loads(row["plan_json"]), patch=row["patch"],
+            plan=plan, patch=row["patch"],
             patch_sha256=row["patch_sha256"], review=row["review"],
             created_at=row["created_at"], updated_at=row["updated_at"],
             version=row["version"],
