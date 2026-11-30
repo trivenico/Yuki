@@ -41,6 +41,16 @@ _MAX_TEXT = 20_000
 _MAX_PATCH = 256 * 1024
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate object keys instead of silently accepting the last value."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _is_strict_utf8(value: str) -> bool:
     try:
         value.encode("utf-8", errors="strict")
@@ -229,7 +239,7 @@ class CodingTaskStore:
     @staticmethod
     def _record(row) -> CodingTask:
         try:
-            plan = json.loads(row["plan_json"])
+            plan = json.loads(row["plan_json"], object_pairs_hook=_unique_json_object)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise CodingTaskError("Stored coding task plan is not valid JSON.") from exc
         if (
