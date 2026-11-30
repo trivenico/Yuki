@@ -212,6 +212,9 @@ class GateFirstDockerSandboxExecutor:
             self.docker_client.verify_created_container(
                 container=container, expected_image=profile.image,
                 expected_labels=labels,
+                expected_entrypoint="/usr/local/bin/yuki-execution-gate",
+                expected_cmd=session.gate_arguments,
+                expected_user=f"{os.getuid()}:{os.getgid()}",
             )
             self.docker_client.start(container)
 
