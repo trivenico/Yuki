@@ -162,7 +162,11 @@ adapter with a four-second collection deadline and bounded result frame.
 `core/host_runtime_inventory_reader_factory.py` loads only the dedicated SBOM
 publisher key and read-only manifest store, constructs the live procfs observer
 inside the spawned child, and has no configuration path for the agent evidence
-signing key.
+signing key. The generic process runner and private-key file loader were moved
+to `core/host_runtime_inventory_spawn.py` and `core/private_key_file.py`;
+the reader CLI/factory no longer imports `core.host_runtime_inventory_ipc`,
+which contains the agent signing implementation. A subprocess regression test
+asserts that import boundary.
 
 Separate reader and agent systemd examples and environment examples are now
 present. The agent example drops all capabilities and requires the reader
