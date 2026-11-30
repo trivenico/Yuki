@@ -325,6 +325,13 @@ class SpawnedRuntimeInventoryCollector:
             raise ValueError("timeout_seconds must be between 0.1 and 30.")
         if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 24_576:
             raise ValueError("max_result_bytes must be between 256 and 24576.")
+        # Reject closures, lambdas and live service objects that cannot cross
+        # the spawn boundary before any request is accepted.
+        import pickle
+        try:
+            pickle.dumps(collector, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception as exc:
+            raise TypeError("collector must be spawn-picklable trusted configuration.") from exc
         self._collector = collector
         self.timeout_seconds = float(timeout_seconds)
         self.max_result_bytes = max_result_bytes
