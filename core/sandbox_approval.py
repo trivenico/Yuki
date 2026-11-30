@@ -1,20 +1,164 @@
-"""Authenticated, per-invocation approval adapter for sandbox execution.
-
-This adapter does not persist approvals. Its resolver, authorizer, and confirmation
-callback must be wired to trusted server-side identity and human-confirmation
-infrastructure. It deliberately binds confirmation to the immutable execution
-request supplied by the sandbox runner.
-"""
+"""Authenticated sandbox authorization with append-only approval evidence."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from typing import Any, Callable
 
 from automation.workflow_approval import AuthenticatedPrincipal
 from core.coding_task_runner import SandboxExecutionRequest
 
 
+@dataclass(frozen=True)
+class SandboxApprovalRecord:
+    approval_id: str
+    request_digest: str
+    actor_id: str
+    session_sha256: str
+    request_json: str
+    created_at: str
+
+
+class SandboxApprovalStore:
+    """Append-only audit of explicitly confirmed, exact sandbox requests."""
+
+    def __init__(self, database_path: str) -> None:
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("database_path must be a non-empty path")
+        self.database_path = str(Path(database_path).expanduser())
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS sandbox_approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    request_digest TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    session_sha256 TEXT NOT NULL,
+                    request_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS sandbox_approvals_no_update
+                BEFORE UPDATE ON sandbox_approvals
+                BEGIN SELECT RAISE(ABORT, 'sandbox approvals are append-only'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS sandbox_approvals_no_delete
+                BEFORE DELETE ON sandbox_approvals
+                BEGIN SELECT RAISE(ABORT, 'sandbox approvals are append-only'); END
+            """)
+
+    @staticmethod
+    def canonical_request(request: SandboxExecutionRequest) -> str:
+        if not isinstance(request, SandboxExecutionRequest):
+            raise ValueError("request must be a SandboxExecutionRequest")
+        if (
+            type(request.capabilities) is not frozenset
+            or any(type(item) is not str for item in request.capabilities)
+        ):
+            raise ValueError("request capabilities must be an immutable string set")
+        payload = {
+            "image": request.image,
+            "workspace": request.workspace,
+            "command": list(request.command),
+            "timeout_seconds": request.timeout_seconds,
+            "memory_mb": request.memory_mb,
+            "cpu_millis": request.cpu_millis,
+            "max_output_bytes": request.max_output_bytes,
+            "capabilities": sorted(request.capabilities),
+        }
+        try:
+            return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise ValueError("sandbox request cannot be canonically encoded") from exc
+
+    def record_approval(
+        self, *, request: SandboxExecutionRequest, actor_id: str, session_id: str,
+    ) -> SandboxApprovalRecord:
+        request_json = self.canonical_request(request)
+        if (
+            not isinstance(actor_id, str) or not actor_id.strip()
+            or actor_id != actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id
+            or not isinstance(session_id, str) or not session_id.strip()
+            or len(session_id) > 512 or chr(0) in session_id
+        ):
+            raise ValueError("approval actor and session must be canonical bounded text")
+        try:
+            actor_id.encode("utf-8", errors="strict")
+            session_bytes = session_id.encode("utf-8", errors="strict")
+            request_bytes = request_json.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("approval fields must contain valid UTF-8") from exc
+        if len(request_bytes) > 16 * 1024:
+            raise ValueError("sandbox approval request exceeds the audit size limit")
+        record = SandboxApprovalRecord(
+            approval_id=secrets.token_hex(16),
+            request_digest=hashlib.sha256(request_bytes).hexdigest(),
+            actor_id=actor_id,
+            session_sha256=hashlib.sha256(session_bytes).hexdigest(),
+            request_json=request_json,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute(
+                "INSERT INTO sandbox_approvals VALUES (?, ?, ?, ?, ?, ?)",
+                (record.approval_id, record.request_digest, record.actor_id,
+                 record.session_sha256, record.request_json, record.created_at),
+            )
+            db.commit()
+        return record
+
+    def get(self, approval_id: str) -> SandboxApprovalRecord:
+        if not isinstance(approval_id, str) or re.fullmatch(r"[0-9a-f]{32}", approval_id) is None:
+            raise ValueError("approval_id must be a canonical 128-bit lowercase hex identifier")
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            row = db.execute(
+                "SELECT * FROM sandbox_approvals WHERE approval_id=?", (approval_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError("sandbox approval not found")
+        record = SandboxApprovalRecord(
+            row["approval_id"], row["request_digest"], row["actor_id"],
+            row["session_sha256"], row["request_json"], row["created_at"],
+        )
+        try:
+            raw = record.request_json.encode("utf-8", errors="strict")
+            if hashlib.sha256(raw).hexdigest() != record.request_digest:
+                raise ValueError("request digest mismatch")
+            payload = json.loads(record.request_json)
+            if not isinstance(payload, dict) or set(payload) != {
+                "image", "workspace", "command", "timeout_seconds", "memory_mb",
+                "cpu_millis", "max_output_bytes", "capabilities",
+            }:
+                raise ValueError("request schema mismatch")
+            if (
+                not isinstance(record.actor_id, str) or not record.actor_id.strip()
+                or re.fullmatch(r"[0-9a-f]{64}", record.session_sha256) is None
+                or not isinstance(record.created_at, str)
+            ):
+                raise ValueError("approval metadata malformed")
+            created = datetime.fromisoformat(record.created_at)
+            if created.tzinfo is None or created.utcoffset() is None:
+                raise ValueError("approval timestamp is not timezone-aware")
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise RuntimeError("stored sandbox approval record is corrupt") from exc
+        return record
+
+
 class AuthenticatedSandboxApproval:
-    """Resolve a trusted principal and require authorization plus explicit confirmation."""
+    """Resolve trusted identity, authorize, confirm, and durably record each approval."""
 
     EXECUTE_PERMISSION = "sandbox:execute"
 
@@ -25,13 +169,18 @@ class AuthenticatedSandboxApproval:
         principal_resolver: Callable[[Any], AuthenticatedPrincipal],
         authorize: Callable[[AuthenticatedPrincipal, SandboxExecutionRequest], bool],
         confirm: Callable[[AuthenticatedPrincipal, SandboxExecutionRequest], bool],
+        store: SandboxApprovalStore,
     ) -> None:
-        if not callable(principal_resolver) or not callable(authorize) or not callable(confirm):
-            raise ValueError("sandbox approval requires trusted resolver, authorizer, and confirmer callbacks")
+        if (
+            not callable(principal_resolver) or not callable(authorize)
+            or not callable(confirm) or not isinstance(store, SandboxApprovalStore)
+        ):
+            raise ValueError("sandbox approval requires trusted resolver, authorizer, confirmer, and durable store")
         self._request_context = request_context
         self._principal_resolver = principal_resolver
         self._authorize = authorize
         self._confirm = confirm
+        self._store = store
 
     def __call__(self, request: SandboxExecutionRequest) -> bool:
         if not isinstance(request, SandboxExecutionRequest):
@@ -55,6 +204,10 @@ class AuthenticatedSandboxApproval:
                 raise PermissionError("principal is not authorized for this sandbox request")
             if self._confirm(principal, request) is not True:
                 raise PermissionError("sandbox operation was not explicitly confirmed")
+            self._store.record_approval(
+                request=request, actor_id=principal.actor_id.strip(),
+                session_id=principal.session_id,
+            )
             return True
         except PermissionError:
             raise
