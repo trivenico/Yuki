@@ -31,6 +31,30 @@ class CodingTaskExecutionTests(unittest.TestCase):
         self.assertFalse(hasattr(saved,"output"))
         request = SandboxExecutionRequest("python:3.12",str(self.workspace.resolve()),("pytest","-q"),30,512,1000,1048576)
         self.assertTrue(run.call_args.kwargs["approve"](request))
+    def test_evidence_rejects_malformed_records_and_is_append_only(self):
+        import sqlite3
+        from dataclasses import replace
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        valid = CodingTaskExecutionEvidence(
+            "run-immutable", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, patch_sha256="not-a-digest"))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, output_bytes=-1))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, created_at="2026-11-30T00:00:00"))
+        self.evidence.record(valid)
+        with sqlite3.connect(self.evidence.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_task_execution_evidence SET returncode=1 WHERE run_id=?",
+                           (valid.run_id,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
+                           (valid.run_id,))
+
     @patch("core.coding_task_execution.run_sandboxed_task")
     def test_approval_binds_task_and_patch(self, run):
         run.return_value = SandboxExecutionResult(0,"ok",False,False,0.1); seen=[]
