@@ -22,8 +22,8 @@ def _slow_inventory_collector(*args):
     return {"runtime_versions": {"python": "3.12"}, "installed_dependencies": {}}
 
 
-def _marked_slow_inventory_collector(marker_path, *args):
-    Path(marker_path).write_text("started", encoding="ascii")
+def _marked_slow_inventory_collector(*args):
+    Path(os.environ["YUKI_TEST_INVENTORY_MARKER"]).write_text("started", encoding="ascii")
     time.sleep(2.0)
     return {"runtime_versions": {}, "installed_dependencies": {}}
 
@@ -129,13 +129,15 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
             service_thread = threading.Thread(target=service.serve_forever, daemon=True)
             service_thread.start()
             outcome = []
+            previous_marker = os.environ.get("YUKI_TEST_INVENTORY_MARKER")
+            os.environ["YUKI_TEST_INVENTORY_MARKER"] = marker_path
 
             def request():
                 client = UnixSocketInventoryWorkerClient(
                     socket_path=socket_path, expected_worker_uid=os.getuid(), timeout_seconds=2.0,
                 )
                 try:
-                    client(marker_path, "worker-shutdown", "a" * 64,
+                    client("task-shutdown", "worker-shutdown", "a" * 64,
                            "python@sha256:" + "b" * 64, "spec-shutdown")
                 except RuntimeInventoryError:
                     outcome.append("closed")
@@ -158,6 +160,10 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
                 service.close()
                 request_thread.join(1.0)
                 service_thread.join(1.0)
+                if previous_marker is None:
+                    os.environ.pop("YUKI_TEST_INVENTORY_MARKER", None)
+                else:
+                    os.environ["YUKI_TEST_INVENTORY_MARKER"] = previous_marker
 
     def test_successful_collector_cannot_leave_a_helper_process_running(self):
         with tempfile.TemporaryDirectory() as directory:
