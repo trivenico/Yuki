@@ -232,6 +232,14 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store._mutate(task.task_id, task.version, "draft", "draft", {1: "invalid"})
 
+    def test_completion_rejects_invalid_unicode_run_id(self):
+        task = self.create(key="invalid-completion-run-id")
+        with self.assertRaises(ValueError):
+            self.store.complete_with_execution_evidence(
+                task.task_id, expected_version=task.version,
+                run_id="\\ud800", evidence_store=object(),
+            )
+
     def test_record_rejects_state_invariant_corruption(self):
         import sqlite3
 
