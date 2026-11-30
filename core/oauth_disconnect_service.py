@@ -20,7 +20,7 @@ class OAuthDisconnectService:
         client_id: str, revocation_endpoint: str | None = None,
     ):
         required_vault_methods = (
-            "get", "get_disconnect_operation", "begin_disconnect",
+            "get", "get_for_disconnect", "get_disconnect_operation", "begin_disconnect",
             "mark_disconnect_outcome_unknown", "record_disconnect_outcome",
             "finish_disconnect",
         )
@@ -56,6 +56,20 @@ class OAuthDisconnectService:
             operation = self._vault.get_disconnect_operation(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
             )
+            if operation is not None and (
+                operation.get("credential_generation") != expected_credential_generation
+            ):
+                return {
+                    "provider_id": self._provider_id, "account_id": account_id,
+                    "disconnected": False, "revocation_attempted": False,
+                    "remote_revoked": False,
+                }
+            if credential is None and operation is not None and operation.get("state") != "local_deleted":
+                credential = self._vault.get_for_disconnect(
+                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                    expected_version=operation["credential_version"],
+                    credential_generation=expected_credential_generation,
+                )
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
@@ -74,11 +88,8 @@ class OAuthDisconnectService:
                 "remote_revoked": False,
             }
 
-        expected_version = credential.version
-        if operation is not None and (
-            operation.get("credential_generation") != expected_credential_generation
-            or operation.get("credential_version") != expected_version
-        ):
+        expected_version = operation["credential_version"] if operation else credential.version
+        if operation is not None and operation.get("credential_version") != expected_version:
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
                 "disconnected": False, "revocation_attempted": False,
