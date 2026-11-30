@@ -14,6 +14,7 @@ import secrets
 import socket
 import stat
 import struct
+import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -232,7 +233,7 @@ class HostRuntimeInventoryAgent:
         def run_collector() -> None:
             try:
                 result_queue.put((True, self._collector(task_id, worker_id, container_id, image_ref, spec_id)))
-            except BaseException as exc:
+            except Exception as exc:
                 result_queue.put((False, exc))
             finally:
                 self._collector_slots.release()
