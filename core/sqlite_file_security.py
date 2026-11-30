@@ -48,6 +48,8 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
             if (not stat.S_ISDIR(parent_info.st_mode)
                     or parent_info.st_uid != os.getuid()
                     or parent_info.st_mode & 0o022):
+                os.close(parent_descriptor)
+                parent_descriptor = None
                 raise SQLitePathSecurityError("database_parent_directory_unsafe")
             flags |= getattr(os, "O_NOFOLLOW", 0)
         elif target.is_symlink():
