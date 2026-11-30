@@ -147,17 +147,35 @@ class CodingTaskRunnerTests(unittest.TestCase):
         build.assert_called_once()
     @patch("core.coding_task_runner._validate_docker_cli")
     @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
-    def test_approval_request_binds_workspace_capabilities(self, _build, _validate):
+    def test_approval_request_binds_exact_operation_and_workspace_capabilities(self, _build, _validate):
+        policy = SandboxPolicy(
+            capabilities=frozenset({"write_workspace"}),
+            timeout_seconds=17,
+            memory_mb=768,
+            cpu_millis=1500,
+            max_output_bytes=4096,
+        )
         captured = []
         with self.assertRaises(SandboxExecutionError):
             run_sandboxed_task(
-                SandboxPolicy(capabilities=frozenset({"write_workspace"})),
+                policy,
                 image="python:3.12", workspace=self.tmp.name,
                 command=["python", "-V"],
                 approve=lambda request: captured.append(request) or False,
             )
         self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0].capabilities, frozenset({"write_workspace"}))
+        request = captured[0]
+        self.assertEqual(request.image, "python:3.12")
+        self.assertEqual(request.workspace, os.path.realpath(self.tmp.name))
+        self.assertEqual(request.command, ("python", "-V"))
+        self.assertEqual(request.timeout_seconds, 17)
+        self.assertEqual(request.memory_mb, 768)
+        self.assertEqual(request.cpu_millis, 1500)
+        self.assertEqual(request.max_output_bytes, 4096)
+        self.assertEqual(request.capabilities, frozenset({"write_workspace"}))
+        self.assertIs(type(request.capabilities), frozenset)
+        with self.assertRaises(AttributeError):
+            request.capabilities.add("read_workspace")
 
     @patch("core.coding_task_runner._kill_container")
     @patch("core.coding_task_runner.subprocess.Popen")
