@@ -221,6 +221,23 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
 
+    def test_record_rejects_corrupt_task_metadata(self):
+        import sqlite3
+
+        cases = (
+            ("state", "unknown"),
+            ("version", -1),
+            ("base_commit_sha", "not-a-commit"),
+            ("created_at", "not-a-timestamp"),
+            ("goal", ""),
+        )
+        for index, (column, value) in enumerate(cases):
+            task = self.create(key=f"corrupt-metadata-{index}")
+            with sqlite3.connect(self.store.database_path) as db:
+                db.execute(f"UPDATE coding_tasks SET {column}=? WHERE task_id=?", (value, task.task_id))
+            with self.assertRaises(CodingTaskError):
+                self.store.get(task.task_id)
+
     def test_record_rejects_surrogate_in_persisted_plan(self):
         import sqlite3
 
