@@ -41,12 +41,13 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
 
     def write_process(self, *, argv0=None, uid="100123"):
         self.argv0 = argv0 or self.argv0
-        # Linux /proc/<pid>/stat fields 3..22; field 22 is starttime.
         suffix = ["S"] + ["0"] * 18 + ["987654"]
         (self.pid_dir / "stat").write_text(
             f"{self.pid} (yuki gate) " + " ".join(suffix), encoding="ascii"
         )
-        (self.pid_dir / "cmdline").write_bytes(self.argv0.encode() + b"\x00--socket\x00/run/yuki-gate.sock\x00")
+        (self.pid_dir / "cmdline").write_bytes(
+            self.argv0.encode() + b"\x00--socket\x00/run/yuki-gate.sock\x00"
+        )
         (self.pid_dir / "status").write_text(
             f"Name:\tyuki-gate\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
             encoding="ascii",
@@ -119,10 +120,6 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         self.assertEqual(listener.bound, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LinuxGateExecTransitionObserverTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -144,7 +141,7 @@ class LinuxGateExecTransitionObserverTests(unittest.TestCase):
             b"\x00".join(item.encode() for item in argv) + b"\x00"
         )
         (self.pid_dir / "status").write_text(
-            f"Name:\\ttask\\nUid:\\t{uid}\\t{uid}\\t{uid}\\t{uid}\\n",
+            f"Name:\ttask\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
             encoding="ascii",
         )
 
@@ -202,3 +199,7 @@ class LinuxGateExecTransitionObserverTests(unittest.TestCase):
                 gate_pid=self.pid, expected_uid=100123,
                 expected_argv=["/bin/true"], timeout_seconds=20,
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
