@@ -1,4 +1,4 @@
-"""Execute approved coding-task checks and persist non-secret evidence."""
+"""Validate approved coding-task execution requests and store evidence records."""
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,6 +7,7 @@ import sqlite3, math, re
 from pathlib import Path
 from typing import Callable, FrozenSet
 from core.coding_tasks import CodingTaskError, CodingTaskStore
+from core.coding_task_runner import SandboxExecutionRequest, SandboxExecutionResult
 from core.sandbox_policy import SandboxPolicy
 
 class CodingTaskExecutionError(RuntimeError):
@@ -25,9 +26,6 @@ class CodingTaskExecutionEvidence:
     output_truncated: bool
     duration_seconds: float
     created_at: str
-
-def _digest(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
 
 class CodingTaskExecutionStore:
     """SQLite evidence store that deliberately never persists raw logs."""
