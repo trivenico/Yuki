@@ -76,6 +76,20 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskConflict):
             self.store.update_plan(task.task_id, expected_version=0, plan=[])
 
+    def test_approval_rejects_patch_digest_tampered_before_review(self):
+        task = self.create()
+        patch = "diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n"
+        task = self.store.attach_patch(task.task_id, expected_version=task.version, patch=patch)
+        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE coding_tasks SET patch_sha256=? WHERE task_id=?",
+                       ("0" * 64, task.task_id))
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
+                                  review="Reviewed tampered metadata.")
+        self.assertEqual(self.store.get(task.task_id).state, "ready_for_review")
+
     def test_patch_must_be_diff_and_integrity_is_checked(self):
         task = self.create()
         patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-a\n+b\n"
