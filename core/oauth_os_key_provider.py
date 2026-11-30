@@ -130,6 +130,17 @@ class OSKeyringOAuthKeyProvider:
                     wintypes.HANDLE,
                 )
                 create_file.restype = wintypes.HANDLE
+                get_file_type = kernel32.GetFileType
+                get_file_type.argtypes = (wintypes.HANDLE,)
+                get_file_type.restype = wintypes.DWORD
+                get_file_info = kernel32.GetFileInformationByHandleEx
+                get_file_info.argtypes = (
+                    wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+                )
+                get_file_info.restype = wintypes.BOOL
+                close_handle = kernel32.CloseHandle
+                close_handle.argtypes = (wintypes.HANDLE,)
+                close_handle.restype = wintypes.BOOL
                 invalid_handle = ctypes.c_void_p(-1).value
                 windows_handle = create_file(
                     str(lock_path), 0x80000000 | 0x40000000,
@@ -142,13 +153,13 @@ class OSKeyringOAuthKeyProvider:
                     _fields_ = [("FileAttributes", wintypes.DWORD),
                                 ("ReparseTag", wintypes.DWORD)]
                 tag_info = FILE_ATTRIBUTE_TAG_INFO()
-                if not kernel32.GetFileInformationByHandleEx(
+                if not get_file_info(
                     windows_handle, 9, ctypes.byref(tag_info), ctypes.sizeof(tag_info)
                 ):
                     raise OSError(ctypes.get_last_error(), "file attribute query failed")
                 if tag_info.FileAttributes & 0x00000400:
                     raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
-                if kernel32.GetFileType(windows_handle) != 1:
+                if get_file_type(windows_handle) != 1:
                     raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
 
                 class OVERLAPPED(ctypes.Structure):
@@ -202,7 +213,7 @@ class OSKeyringOAuthKeyProvider:
                         pass
                 try:
                     import ctypes
-                    ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(windows_handle)
+                    close_handle(windows_handle)
                 except Exception:
                     pass
 
