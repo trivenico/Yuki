@@ -40,3 +40,12 @@ not prove kernel enforcement, image provenance by themselves, rootless
 user-namespace mapping, bind-mount peer credentials, or host process
 attestation. Those require the separately documented trusted host preflight
 and real-daemon integration tests.
+
+
+The pre-start check also compares the complete daemon-reported bind-mount set:
+the task workspace must be mounted at `/workspace` with the policy-derived
+read/write mode, and the private gate directory must be mounted read/write at
+`/run/yuki-gate`. Missing, duplicated, substituted, unexpectedly writable,
+or additional mounts fail verification. This is a check of Docker's reported
+mount configuration, not a substitute for validating host path ownership and
+user-namespace access before container creation.
