@@ -50,6 +50,21 @@ class CodingTaskExecutionTests(unittest.TestCase):
                 db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
                            (valid.run_id,))
 
+    def test_evidence_integer_fields_must_fit_sqlite_integer_range(self):
+        from dataclasses import replace
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        valid = CodingTaskExecutionEvidence(
+            "run-integer-bounds", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, output_bytes=2**63))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, returncode=2**63))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, returncode=-(2**63)-1))
+
     def test_evidence_identifiers_must_be_canonical(self):
         from dataclasses import replace
         from core.coding_task_execution import CodingTaskExecutionEvidence
