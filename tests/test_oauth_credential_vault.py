@@ -426,6 +426,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
         )
         self.assertEqual(operation["state"], "pending")
+        self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
         with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
             self.vault.disconnect(
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1"
@@ -443,6 +444,12 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 expected_credential_generation=record.credential_generation,
                 access_token="fresh.access", refresh_token="fresh.refresh",
                 expires_at=2500, scopes=[], credential_generation="c" * 64,
+            )
+        with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
+            self.vault.discard_unregistered_grant(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=record.version,
+                credential_generation=record.credential_generation,
             )
         self.assertIsNotNone(self.vault.get(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
