@@ -15,6 +15,17 @@ Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
 KillSignal=SIGTERM
+# All spawned inventory workers inherit this service cgroup. These are
+# aggregate agent+worker limits, not per-request quotas.
+KillMode=control-group
+SendSIGKILL=yes
+CPUAccounting=true
+CPUQuota=100%
+MemoryAccounting=true
+MemoryMax=256M
+MemorySwapMax=0
+TasksAccounting=true
+TasksMax=32
 
 RuntimeDirectory=yuki-host-inventory
 RuntimeDirectoryMode=0750
