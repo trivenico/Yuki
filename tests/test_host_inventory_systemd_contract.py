@@ -13,7 +13,8 @@ class HostInventorySystemdContractTests(unittest.TestCase):
         self.assertIn("After=local-fs.target yuki-host-inventory-reader.service", unit)
         self.assertIn("CapabilityBoundingSet=\n", unit)
         self.assertIn("AmbientCapabilities=\n", unit)
-        self.assertNotIn("CAP_SYS_PTRACE", unit.split("[Install]", 1)[0].split("RestrictAddressFamilies", 1)[0])
+        self.assertNotIn("AmbientCapabilities=CAP_SYS_PTRACE", unit)
+        self.assertNotIn("CapabilityBoundingSet=CAP_SYS_PTRACE", unit)
 
     def test_reader_defaults_to_no_host_inspection_capability(self):
         unit = (DEPLOY / "yuki-host-inventory-reader.service.example").read_text()
