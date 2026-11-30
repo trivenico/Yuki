@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from core.coding_tasks import (
-    CodingTaskConflict, CodingTaskStore, CodingTaskTransitionError,
+    CodingTaskConflict, CodingTaskError, CodingTaskStore, CodingTaskTransitionError,
 )
 
 
@@ -163,6 +163,19 @@ class CodingTaskStoreTests(unittest.TestCase):
                     self.store.delete(invalid_id, expected_version=task.version)
         self.assertEqual(self.store.get(task.task_id).state, "draft")
         self.assertEqual(self.store.get(task.task_id).version, 0)
+
+    def test_corrupt_persisted_plan_fails_closed(self):
+        import sqlite3
+        task = self.create()
+        corrupt_values = ("not-json", "{}", '[{"title":"missing description"}]', '[{"title":7,"description":"bad"}]')
+        for index, value in enumerate(corrupt_values):
+            with self.subTest(plan_json=value):
+                with sqlite3.connect(self.store.database_path) as db:
+                    db.execute("UPDATE coding_tasks SET plan_json=? WHERE task_id=?", (value, task.task_id))
+                with self.assertRaises(CodingTaskError):
+                    self.store.get(task.task_id)
+                with sqlite3.connect(self.store.database_path) as db:
+                    db.execute("UPDATE coding_tasks SET plan_json='[]' WHERE task_id=?", (task.task_id,))
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
         task = self.store.update_plan(task.task_id, expected_version=task.version,
