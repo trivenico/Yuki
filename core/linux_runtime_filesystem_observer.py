@@ -531,6 +531,45 @@ def _read_application_python_inventory(application_root_fd: int) -> dict[str, st
     return installed
 
 
+def _read_proc_identity_file(pid_fd: int, name: str, limit: int) -> bytes:
+    """Read one bounded procfs identity file relative to a pinned PID directory."""
+    fd = os.open(name, _FLAGS, dir_fd=pid_fd)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeInventoryError("procfs identity file is not regular.")
+        raw = os.read(fd, limit + 1)
+        if len(raw) > limit:
+            raise RuntimeInventoryError("procfs identity file exceeds its byte ceiling.")
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _process_starttime(pid_fd: int) -> bytes:
+    """Extract Linux proc stat field 22 despite spaces or ')' in comm."""
+    try:
+        raw = _read_proc_identity_file(pid_fd, "stat", 4096)
+        closing = raw.rfind(b")")
+        if closing < 0:
+            raise ValueError("missing comm terminator")
+        fields = raw[closing + 1:].strip().split()
+        if len(fields) <= 19 or len(fields[0]) != 1 or not fields[19].isdigit():
+            raise ValueError("invalid stat fields")
+        return fields[19]
+    except (OSError, ValueError) as exc:
+        raise RuntimeInventoryError("host process identity cannot be verified.") from exc
+
+
+def _process_cgroup(pid_fd: int) -> bytes:
+    try:
+        raw = _read_proc_identity_file(pid_fd, "cgroup", 4096)
+        raw.decode("ascii", errors="strict")
+        return raw
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeInventoryError("host process cgroup identity cannot be verified.") from exc
+
+
 class LinuxRuntimeFilesystemObserver:
     """Inspect Python metadata through a process in the exact container cgroup.
 
@@ -566,9 +605,6 @@ class LinuxRuntimeFilesystemObserver:
                 if checked > self.max_processes:
                     raise RuntimeInventoryError("host process scan exceeded its configured ceiling.")
                 try:
-                    # Pin the procfs process directory before reading cgroup
-                    # membership and opening root; this prevents PID-reuse
-                    # races between separate /proc/<pid>/ path lookups.
                     pid_fd = os.open(
                         entry,
                         _FLAGS | getattr(os, "O_DIRECTORY", 0),
@@ -576,47 +612,33 @@ class LinuxRuntimeFilesystemObserver:
                     )
                 except OSError:
                     continue
+                root_fd = None
                 try:
-                    try:
-                        cgroup_fd = os.open("cgroup", _FLAGS, dir_fd=pid_fd)
-                        try:
-                            info = os.fstat(cgroup_fd)
-                            if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
-                                continue
-                            raw = os.read(cgroup_fd, 4097)
-                        finally:
-                            os.close(cgroup_fd)
-                        if len(raw) > 4096:
-                            continue
-                        membership = raw.decode("ascii", errors="strict")
-                    except (OSError, UnicodeError):
+                    membership = _process_cgroup(pid_fd)
+                    if not any(token.search(line) for line in membership.decode("ascii").splitlines()):
                         continue
-                    if not any(token.search(line) for line in membership.splitlines()):
-                        continue
+                    starttime = _process_starttime(pid_fd)
                     try:
-                        # /proc/<pid>/root is intentionally a procfs magic
-                        # link; follow it only relative to the pinned PID fd.
-                        mountinfo_fd = os.open("mountinfo", _FLAGS, dir_fd=pid_fd)
-                        try:
-                            mountinfo_stat = os.fstat(mountinfo_fd)
-                            if not stat.S_ISREG(mountinfo_stat.st_mode) or mountinfo_stat.st_size > 1024 * 1024:
-                                raise RuntimeInventoryError("container mountinfo is not a bounded regular procfs file.")
-                            mountinfo_raw = os.read(mountinfo_fd, 1024 * 1024 + 1)
-                            if len(mountinfo_raw) > 1024 * 1024:
-                                raise RuntimeInventoryError("container mountinfo exceeds its byte ceiling.")
-                        finally:
-                            os.close(mountinfo_fd)
+                        mountinfo_raw = _read_proc_identity_file(pid_fd, "mountinfo", 1024 * 1024)
                         mounts = parse_container_mountinfo(mountinfo_raw)
                         root_fd = os.open(
                             "root",
                             os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0),
                             dir_fd=pid_fd,
                         )
-                        return root_fd, mounts
                     except OSError:
                         continue
+                    result = (pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts)
+                    pid_fd = None
+                    root_fd = None
+                    return result
+                except RuntimeInventoryError:
+                    continue
                 finally:
-                    os.close(pid_fd)
+                    if root_fd is not None:
+                        os.close(root_fd)
+                    if pid_fd is not None:
+                        os.close(pid_fd)
         finally:
             os.close(proc_fd)
         raise RuntimeInventoryError("no readable host process is bound to the requested container cgroup.")
@@ -630,7 +652,7 @@ class LinuxRuntimeFilesystemObserver:
                 or type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id)
                 or type(image_ref) is not str or not _IMAGE_REF.fullmatch(image_ref)):
             raise RuntimeInventoryError("live runtime observer execution identity is invalid.")
-        root_fd, mounts = self._find_container_root(container_id)
+        pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts = self._find_container_root(container_id)
         try:
             runtimes, packages = _walk_python_metadata(
                 root_fd,
@@ -689,6 +711,15 @@ class LinuxRuntimeFilesystemObserver:
             packages = merge_installed_dependency_inventories(packages, _read_global_npm_packages(root_fd))
         finally:
             os.close(root_fd)
+            try:
+                # Fail closed if the pinned process exited/reused its PID, moved
+                # cgroups, or changed mount topology during inventory collection.
+                if (_process_starttime(pid_fd) != starttime
+                        or _process_cgroup(pid_fd) != membership
+                        or _read_proc_identity_file(pid_fd, "mountinfo", 1024 * 1024) != mountinfo_raw):
+                    raise RuntimeInventoryError("container process identity changed during runtime inventory.")
+            finally:
+                os.close(pid_fd)
         if not runtimes:
             raise RuntimeInventoryError("no supported runtime metadata found in the live container.")
         return {
