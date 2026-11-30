@@ -59,13 +59,19 @@ class HostRuntimeInventoryUnixService:
         parent = os.path.dirname(self.socket_path)
         current = Path(parent)
         for component in reversed((current, *current.parents)):
-            info = os.stat(component, follow_symlinks=False)
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                raise RuntimeInventoryError("host-agent socket directory path contains a symlink or non-directory.")
+            try:
+                info = os.stat(component, follow_symlinks=False)
+            except OSError as exc:
+                raise RuntimeInventoryError("host-agent socket directory path is missing or unreadable.") from exc
+            if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid not in {0, self.service_uid}):
+                raise RuntimeInventoryError("host-agent socket directory path contains an untrusted component.")
+            if info.st_mode & 0o022 and not (info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)):
+                raise RuntimeInventoryError("host-agent socket directory ancestry is group/world writable.")
         info = os.stat(parent, follow_symlinks=False)
-        if (info.st_uid != self.service_uid or info.st_mode & 0o022):
+        if info.st_uid != self.service_uid or info.st_mode & 0o077:
             raise RuntimeInventoryError(
-                "host-agent socket directory must be owned by the service UID and not group/world writable."
+                "host-agent socket directory must be service-owned and private (mode 0700 or stricter)."
             )
 
     def start(self) -> None:
