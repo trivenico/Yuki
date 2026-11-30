@@ -15,15 +15,31 @@ class FakeRegistry:
     def __init__(self):
         self.records = {("owner", "provider", "account"): SimpleNamespace(
             provider_id="provider", account_id="account", scopes=("read",), connected_at=100,
-            generation=1, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            generation=1, credential_generation="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            disconnect_claim=None,
         )}
     def list_for_owner(self, *, owner_id):
         return list(self.records.values()) if owner_id == "owner" else []
     def get(self, *, owner_id, provider_id, account_id):
         return self.records.get((owner_id, provider_id, account_id))
-    def remove(self, *, owner_id, provider_id, account_id, expected_generation=None):
+    def claim_disconnect(self, *, owner_id, provider_id, account_id,
+                         expected_generation, expected_credential_generation):
         record = self.records.get((owner_id, provider_id, account_id))
-        if record is None or (expected_generation is not None and record.generation != expected_generation):
+        if (record is None or record.generation != expected_generation
+                or record.credential_generation != expected_credential_generation
+                or record.disconnect_claim is not None):
+            return None
+        record.disconnect_claim = "b" * 64
+        return record.disconnect_claim
+    def release_disconnect_claim(self, *, owner_id, provider_id, account_id, claim):
+        record = self.records.get((owner_id, provider_id, account_id))
+        if record is None or record.disconnect_claim != claim:
+            return False
+        record.disconnect_claim = None
+        return True
+    def complete_disconnect_claim(self, *, owner_id, provider_id, account_id, claim):
+        record = self.records.get((owner_id, provider_id, account_id))
+        if record is None or record.disconnect_claim != claim:
             return False
         self.records.pop((owner_id, provider_id, account_id), None)
         return True
@@ -91,11 +107,11 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 401)
 
     def test_registry_generation_change_returns_conflict(self):
-        original_remove = self.registry.remove
-        def replace_then_remove(**kwargs):
+        original_claim = self.registry.claim_disconnect
+        def replace_then_claim(**kwargs):
             self.registry.records[("owner", "provider", "account")].generation = 2
-            return original_remove(**kwargs)
-        self.registry.remove = replace_then_remove
+            return original_claim(**kwargs)
+        self.registry.claim_disconnect = replace_then_claim
         status, body = self.request(
             "DELETE", "/v1/integrations/oauth/connections/provider/account", "valid-session-credential-123"
         )
@@ -118,6 +134,7 @@ class OAuthConnectionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 502)
         self.assertTrue(self.registry.records)
+        self.assertIsNone(self.registry.records[("owner", "provider", "account")].disconnect_claim)
 
     def test_legacy_record_without_credential_generation_requires_reauthorization(self):
         self.registry.records[("owner", "provider", "account")].credential_generation = None
