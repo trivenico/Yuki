@@ -1,8 +1,8 @@
 """Operator-configured entry point for the host runtime inventory service.
 
 Run with `python -m core.host_runtime_inventory_service_cli` from an installed
-Yuki environment. The collector factory is trusted deployment code selected
-by a root/service-managed environment file; it is never task-controlled.
+Yuki environment. Inventory collection is delegated to the separately
+configured reader service; the agent retains only evidence-signing authority.
 """
 from __future__ import annotations
 
