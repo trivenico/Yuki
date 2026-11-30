@@ -239,14 +239,17 @@ class CodingTaskStore:
             getattr(evidence, "run_id", None) != run_id.strip()
             or getattr(evidence, "task_id", None) != current.task_id
             or getattr(evidence, "patch_sha256", None) != current.patch_sha256
-            or type(getattr(evidence, "returncode", None)) is not int\n            or evidence.returncode != 0
+            or type(getattr(evidence, "returncode", None)) is not int
+            or evidence.returncode != 0
             or getattr(evidence, "timed_out", True) is not False
             or getattr(evidence, "output_truncated", True) is not False
             or type(getattr(evidence, "output_bytes", None)) is not int
             or evidence.output_bytes < 0
         ):
             raise CodingTaskTransitionError("execution evidence does not prove a successful run of the current patch.")
-        return self._complete_after_evidence(task_id, expected_version)
+        raise CodingTaskTransitionError(
+            "completion is disabled: the runner does not apply the reviewed patch before testing."
+        )
 
     def _complete_after_evidence(
         self, task_id: str, expected_version: int,
