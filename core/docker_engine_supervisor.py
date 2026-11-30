@@ -125,6 +125,7 @@ class DockerEngineSupervisorCollector:
         gate_identity_binder: Callable[[str, int, Mapping[str, object]], object] | None = None,
         container_lookup_attempts: int = 3,
         retry_delay_seconds: float = 0.1,
+        process_start_time_provider: Callable[[int], int] | None = None,
     ) -> None:
         if (not isinstance(api, DockerEngineAPI) or not callable(host_id_provider)
                 or not callable(owner_hash_resolver) or not callable(evidence_builder)):
@@ -135,6 +136,9 @@ class DockerEngineSupervisorCollector:
             raise ValueError("retry_delay_seconds must be between 0 and 0.5.")
         self.container_lookup_attempts = container_lookup_attempts
         self.retry_delay_seconds = float(retry_delay_seconds)
+        if process_start_time_provider is not None and not callable(process_start_time_provider):
+            raise TypeError("process_start_time_provider must be callable when supplied")
+        self.process_start_time_provider = process_start_time_provider or self._read_process_start_time_ticks
         self.api = api
         self.host_id_provider = host_id_provider
         self.owner_hash_resolver = owner_hash_resolver
@@ -152,6 +156,36 @@ class DockerEngineSupervisorCollector:
         if gate_releaser is not None and gate_identity_binder is None:
             raise ValueError("gate authorization release requires a host-observed PID/UID identity binder.")
         self.gate_identity_binder = gate_identity_binder
+
+    @staticmethod
+    def _read_process_start_time_ticks(pid: int) -> int:
+        """Read Linux /proc stat field 22 to bind evidence to one process lifetime."""
+        if type(pid) is not int or pid <= 0:
+            raise RuntimeInventoryError("container host PID is invalid.")
+        try:
+            with open("/proc/" + str(pid) + "/stat", "rb") as handle:
+                raw = handle.read(8193)
+        except OSError as exc:
+            raise RuntimeInventoryError("container host process identity is unavailable.") from exc
+        if len(raw) > 8192:
+            raise RuntimeInventoryError("container host process stat record exceeds its byte ceiling.")
+        try:
+            line = raw.decode("ascii").strip()
+        except UnicodeDecodeError as exc:
+            raise RuntimeInventoryError("container host process stat record is malformed.") from exc
+        closing = line.rfind(")")
+        if closing < 0:
+            raise RuntimeInventoryError("container host process stat record is malformed.")
+        fields = line[closing + 1:].split()
+        if len(fields) <= 19:
+            raise RuntimeInventoryError("container host process start-time is unavailable.")
+        try:
+            value = int(fields[19])
+        except ValueError as exc:
+            raise RuntimeInventoryError("container host process start-time is malformed.") from exc
+        if value <= 0:
+            raise RuntimeInventoryError("container host process start-time is invalid.")
+        return value
 
     def __call__(
         self,
@@ -185,6 +219,8 @@ class DockerEngineSupervisorCollector:
             type(container_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", container_id)
             or name != "/" + expected_container_id
             or not isinstance(state, dict) or state.get("Running") is not True
+            or type(state.get("Pid")) is not int or state.get("Pid") <= 0
+            or type(container.get("RestartCount")) is not int or container.get("RestartCount") != 0
             or not isinstance(config, dict) or not isinstance(host_config, dict)
             or config.get("Image") != profile.image
         ):
@@ -219,6 +255,12 @@ class DockerEngineSupervisorCollector:
         if host_config.get("Memory") != expected_memory or host_config.get("NanoCpus") != expected_nano_cpus:
             raise RuntimeInventoryError("Docker configured memory or CPU limits do not match the sandbox policy.")
 
+        host_pid = state["Pid"]
+        restart_count = container["RestartCount"]
+        process_start_time_ticks = self.process_start_time_provider(host_pid)
+        if type(process_start_time_ticks) is not int or process_start_time_ticks <= 0:
+            raise RuntimeInventoryError("host process start-time provider returned invalid evidence.")
+
         # This is the trusted handoff point: Docker has assigned the immutable
         # container ID, and the supervisor has validated the live container,
         # ownership labels, image object/digest, and resource policy. Publish
@@ -251,7 +293,8 @@ class DockerEngineSupervisorCollector:
             or confirmed.get("Image") != image_id
             or not isinstance(confirmed_state, dict)
             or confirmed_state.get("Running") is not True
-            or confirmed_state.get("Pid") != state.get("Pid")
+            or confirmed_state.get("Pid") != host_pid
+            or confirmed.get("RestartCount") != restart_count
             or not isinstance(confirmed_config, dict)
             or confirmed_config.get("Image") != profile.image
             or confirmed_config.get("Labels") != labels
@@ -262,6 +305,9 @@ class DockerEngineSupervisorCollector:
             raise RuntimeInventoryError(
                 "Docker container identity, image, labels, or resource policy changed during host evidence collection."
             )
+        confirmed_start_time = self.process_start_time_provider(host_pid)
+        if confirmed_start_time != process_start_time_ticks:
+            raise RuntimeInventoryError("container host process identity changed during runtime evidence collection.")
         host_id = self.host_id_provider()
         if type(host_id) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}", host_id):
             raise RuntimeInventoryError("trusted host identity provider returned an invalid identifier.")
@@ -291,4 +337,7 @@ class DockerEngineSupervisorCollector:
             worker_session_id=worker_id,
             observed_image_digest=expected_digest,
             observed_policy_sha256=policy_digest,
+            host_pid=host_pid,
+            process_start_time_ticks=process_start_time_ticks,
+            container_restart_count=restart_count,
         )
