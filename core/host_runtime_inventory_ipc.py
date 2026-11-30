@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import queue
-import signal
 import secrets
 import socket
 import stat
@@ -18,7 +17,6 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
 
 from core.host_runtime_inventory import RuntimeInventoryError
