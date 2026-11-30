@@ -250,3 +250,20 @@ and its ancestors under trusted administrative control. Production acceptance
 still requires Linux Docker integration tests, including rootless and
 user-namespace configurations, and an explicit race test around container
 creation. Do not treat these path checks as complete TOCTOU mitigation.
+### Supervisor snapshot process-lifetime fencing
+
+The Docker Engine supervisor requires a live container host PID and an explicit
+zero RestartCount before it builds a runtime snapshot. It reads Linux
+/proc/<pid>/stat field 22 before host evidence collection and again after the
+second Docker inspect. The second inspect must retain the same immutable
+container ID, host PID, restart count, image, labels, and resource limits.
+Missing or non-zero restart counts, unavailable process identity, PID changes,
+and process start-time changes fail closed. The resulting supervisor snapshot
+carries the host PID, process start-time ticks, and restart count as mandatory
+fields; the snapshot adapter rejects missing or restarted-container evidence.
+
+This is a point-in-time process-lifetime consistency check, not cryptographic
+attestation. It does not protect against a privileged host actor, a compromised
+Docker daemon, or changes after evidence collection. Production deployment
+still requires the trusted host observer, authenticated inventory source,
+host preflight, and real Linux Docker/rootless/user-namespace integration tests.
