@@ -149,7 +149,9 @@ Linux `SO_PEERCRED`, sends one bounded identity-only request, enforces a
 socket deadline, and accepts only a response correlated to the fresh request
 ID. The agent service CLI now uses this adapter instead of loading the
 inventory observer in the signing process. Its optional release-provenance
-verification remains on the agent side.
+verification remains on the agent side. The release-record publisher factory
+also queries the same reader socket before publishing an immutable record, so
+the launcher no longer needs to load the SBOM key or construct a host observer.
 
 The reader-side service in `core/host_runtime_inventory_reader_service.py`
 authenticates the agent UID using `SO_PEERCRED`, validates the exact canonical
