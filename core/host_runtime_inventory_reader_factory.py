@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 import os
 
-from core.host_runtime_inventory_ipc import load_private_hmac_key
+from core.private_key_file import load_private_hmac_key
 from core.trusted_sbom_inventory import (
     DigestBoundSBOMVerifier,
     ReadOnlySBOMManifestStore,
