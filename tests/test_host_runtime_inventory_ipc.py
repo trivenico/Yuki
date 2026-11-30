@@ -46,6 +46,10 @@ def _spawn_slow_test_collector(*_args):
     return {"runtime_versions": {}, "installed_dependencies": {}}
 
 
+def _spawn_failing_test_collector(*_args):
+    raise RuntimeError("private test failure detail must not cross IPC")
+
+
 
 @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(socket, "SO_PEERCRED"), "Linux Unix peer credentials required")
 class UnixSocketRuntimeInventoryTests(unittest.TestCase):
@@ -481,6 +485,13 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             "runtime_versions": {"Python": "3.12.2"},
             "installed_dependencies": {"requests": "2.32.0"},
         })
+
+    def test_spawned_collector_fails_closed_without_serializing_child_exception(self):
+        collector = SpawnedRuntimeInventoryCollector(
+            _spawn_failing_test_collector, timeout_seconds=3,
+        )
+        with self.assertRaisesRegex(RuntimeInventoryError, "without a result"):
+            collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
 
     def test_spawned_collector_kills_worker_after_deadline(self):
         collector = SpawnedRuntimeInventoryCollector(_spawn_slow_test_collector, timeout_seconds=0.2)
