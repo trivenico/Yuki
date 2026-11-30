@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 import json
 import os
 import tempfile
@@ -219,6 +221,30 @@ class HostReleaseProvenanceStoreTests(unittest.TestCase):
         self.publish_fixture()
         with self.assertRaises(RuntimeInventoryError):
             self.publish_fixture()
+
+    def test_interrupted_write_never_exposes_a_partial_final_record(self):
+        from core.application_release_provenance import ReadOnlyApplicationReleaseProvenanceStore
+        expected = ReadOnlyApplicationReleaseProvenanceStore.filename_for(
+            IMAGE, "task-17", "worker-2", "spec-9", self.container_id,
+        )
+        with mock.patch("core.application_release_provenance.os.write", side_effect=OSError("simulated disk failure")):
+            with self.assertRaises(OSError):
+                self.publish_fixture()
+        self.assertFalse(os.path.exists(os.path.join(self.temp.name, expected)))
+        self.assertEqual(os.listdir(self.temp.name), [])
+
+    def test_concurrent_publishers_cannot_replace_or_partially_publish_record(self):
+        def publish():
+            try:
+                return self.publish_fixture()
+            except RuntimeInventoryError:
+                return "already-published"
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: publish(), range(8)))
+        self.assertEqual(sum(value != "already-published" for value in results), 1)
+        loaded = self.store(IMAGE, "task-17", "worker-2", "spec-9", self.container_id)
+        self.assertEqual(loaded, self.record)
+        self.assertEqual(len(os.listdir(self.temp.name)), 1)
 
     def test_collector_rejects_inventory_drift_and_record_replay(self):
         self.publish_fixture()
