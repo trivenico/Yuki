@@ -344,17 +344,7 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
-    def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
-        owner = self._identifier(owner_id, "owner_id")
-        provider = self._identifier(provider_id, "provider_id")
-        account = self._identifier(account_id, "account_id")
-        with self._connect() as db:
-            row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
-                refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation,refresh_state
-                FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                (owner, provider, account)).fetchone()
-        if row is None:
-            return None
+    def _stored_credential(self, owner: str, provider: str, account: str, row) -> StoredOAuthCredential:
         access = self._decrypt(row[0], row[1], self._aad(owner, provider, account, "access"), "access_token")
         refresh = None
         if row[2] is not None and row[3] is not None:
@@ -369,6 +359,69 @@ class SQLiteOAuthCredentialVault:
             version=row[6], connected_at=row[7], refresh_token=refresh,
             credential_generation=row[8], refresh_state=row[9],
         )
+
+    def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
+        """Return a usable grant only when no unresolved disconnect is active."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN")
+            try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=?
+                      AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    db.execute("COMMIT")
+                    return None
+                row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
+                    refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation,refresh_state
+                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        if row is None:
+            return None
+        return self._stored_credential(owner, provider, account, row)
+
+    def get_for_disconnect(self, *, owner_id: str, provider_id: str, account_id: str,
+                            expected_version: int, credential_generation: str) -> StoredOAuthCredential | None:
+        """Read token material only for the exact persisted disconnect operation."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        with self._connect() as db:
+            db.execute("BEGIN")
+            try:
+                operation = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=?
+                      AND credential_version=? AND credential_generation=?
+                      AND state IN ('pending','outcome_unknown','remote_result_recorded')""",
+                    (owner, provider, account, expected_version, credential_generation)).fetchone()
+                if operation is None:
+                    db.execute("COMMIT")
+                    return None
+                row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
+                    refresh_ciphertext,expires_at,scopes_json,version,connected_at,credential_generation,refresh_state
+                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?
+                      AND version=? AND credential_generation=?""",
+                    (owner, provider, account, expected_version, credential_generation)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        if row is None:
+            return None
+        return self._stored_credential(owner, provider, account, row)
 
     def begin_refresh(self, *, owner_id: str, provider_id: str, account_id: str,
                       expected_version: int, expected_refresh_token: str) -> bool:
