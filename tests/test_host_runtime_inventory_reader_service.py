@@ -22,6 +22,12 @@ def _slow_inventory_collector(*args):
     return {"runtime_versions": {"python": "3.12"}, "installed_dependencies": {}}
 
 
+def _collector_that_leaves_a_helper(task_id, *args):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    Path(task_id).write_text(str(child.pid), encoding="ascii")
+    return {"runtime_versions": {"python": "3.12"}, "installed_dependencies": {}}
+
+
 class InventoryReaderUnixServiceTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -97,6 +103,30 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
             isolated("task-timeout", "worker-timeout", "a" * 64,
                      "python@sha256:" + "b" * 64, "spec-timeout")
         self.assertLess(time.monotonic() - started, 1.8)
+
+
+    def test_successful_collector_cannot_leave_a_helper_process_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = str(Path(directory) / "helper.pid")
+            isolated = SpawnedRuntimeInventoryCollector(
+                _collector_that_leaves_a_helper, timeout_seconds=3.0, max_result_bytes=1024,
+            )
+            result = isolated(pid_file, "worker-helper", "a" * 64,
+                             "python@sha256:" + "b" * 64, "spec-helper")
+            self.assertEqual(result["runtime_versions"], {"python": "3.12"})
+            helper_pid = int(Path(pid_file).read_text(encoding="ascii"))
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(helper_pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.02)
+            else:
+                # A zombie is no longer executing; inspect proc state before failing.
+                status = Path(f"/proc/{helper_pid}/stat")
+                if status.exists():
+                    self.assertEqual(status.read_text(encoding="ascii").split(") ", 1)[1][0], "Z")
 
     def test_reader_modules_do_not_import_signing_agent_ipc(self):
         script = (
