@@ -150,5 +150,46 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             self.store.get(record.approval_id)
 
 
+    def test_store_detects_actor_metadata_tampering(self):
+        record = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        with sqlite3.connect(self.database) as db:
+            db.execute("DROP TRIGGER sandbox_approvals_no_update")
+            db.execute(
+                "UPDATE sandbox_approvals SET actor_id=? WHERE approval_id=?",
+                ("forged-operator", record.approval_id),
+            )
+        with self.assertRaises(RuntimeError):
+            self.store.get(record.approval_id)
+
+    def test_store_migrates_legacy_records_and_adds_integrity_digest(self):
+        legacy_db = os.path.join(self.tmp.name, "legacy.sqlite3")
+        with sqlite3.connect(legacy_db) as db:
+            db.execute("""
+                CREATE TABLE sandbox_approvals (
+                    approval_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL,
+                    actor_id TEXT NOT NULL, session_sha256 TEXT NOT NULL,
+                    request_json TEXT NOT NULL, created_at TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                "INSERT INTO sandbox_approvals VALUES (?, ?, ?, ?, ?, ?)",
+                ("a" * 32, "0" * 64, "operator-1", "1" * 64, "{}", "2026-01-01T00:00:00+00:00"),
+            )
+        migrated = SandboxApprovalStore(legacy_db)
+        with sqlite3.connect(legacy_db) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
+            self.assertIn("integrity_sha256", columns)
+            self.assertIsNotNone(db.execute(
+                "SELECT integrity_sha256 FROM sandbox_approvals WHERE approval_id=?", ("a" * 32,)
+            ).fetchone()[0])
+            triggers = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger'"
+            )}
+            self.assertIn("sandbox_approvals_no_update", triggers)
+            self.assertIn("sandbox_approvals_no_delete", triggers)
+
+
 if __name__ == "__main__":
     unittest.main()
