@@ -19,6 +19,7 @@ class InventoryReaderDistinctUidIntegrationTests(unittest.TestCase):
     def test_distinct_reader_uid_and_agent_uid_authenticate_over_real_socket(self):
         reader_uid = 65534
         reader_gid = 65534
+        agent_uid = 65533
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             os.chown(directory, reader_uid, reader_gid)
@@ -36,7 +37,7 @@ service = InventoryReaderUnixService(
     socket_path=SOCKET_PATH,
     service_uid=READER_UID,
     socket_gid=READER_GID,
-    expected_agent_uid=0,
+    expected_agent_uid=AGENT_UID,
     socket_mode=0o660,
     timeout_seconds=2.0,
 )
@@ -47,11 +48,17 @@ service.serve_forever()
             script = script.replace("SOCKET_PATH", repr(socket_path))
             script = script.replace("READER_UID", str(reader_uid))
             script = script.replace("READER_GID", str(reader_gid))
+            script = script.replace("AGENT_UID", str(agent_uid))
 
-            def drop_privileges():
+            def drop_reader_privileges():
                 os.setgroups([reader_gid])
                 os.setgid(reader_gid)
                 os.setuid(reader_uid)
+
+            def drop_agent_privileges():
+                os.setgroups([reader_gid])
+                os.setgid(reader_gid)
+                os.setuid(agent_uid)
 
             process = subprocess.Popen(
                 [sys.executable, "-c", script],
@@ -60,40 +67,45 @@ service.serve_forever()
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
-                preexec_fn=drop_privileges,
+                preexec_fn=drop_reader_privileges,
             )
             try:
                 deadline = time.monotonic() + 5
-                client = None
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         stderr = process.stderr.read() if process.stderr else ""
                         self.fail(f"reader subprocess exited early: {stderr}")
-                    try:
-                        client = UnixSocketInventoryWorkerClient(
-                            socket_path=socket_path,
-                            expected_worker_uid=reader_uid,
-                            timeout_seconds=2.0,
-                        )
+                    if Path(socket_path).exists():
                         break
-                    except (FileNotFoundError, ValueError):
-                        time.sleep(0.05)
-                    except OSError as exc:
-                        # The pathname may appear just before listen() completes.
-                        # Retry only expected startup races; fail on permission,
-                        # protocol, or other unexpected socket errors.
-                        if exc.errno not in {errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN}:
-                            raise
-                        time.sleep(0.05)
-                self.assertIsNotNone(client, "reader socket did not become ready")
-                result = client(
-                    "task-distinct-uid", "worker-distinct-uid", "a" * 64,
-                    "python@sha256:" + "b" * 64, "spec-distinct-uid",
+                    time.sleep(0.05)
+                self.assertTrue(Path(socket_path).exists(), "reader socket did not become ready")
+                client_script = (
+                    "import json; "
+                    "from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient; "
+                    "client=UnixSocketInventoryWorkerClient(socket_path="
+                    + repr(socket_path)
+                    + ", expected_worker_uid="
+                    + str(reader_uid)
+                    + ", timeout_seconds=2.0); "
+                    "result=client('task-distinct-uid','worker-distinct-uid','"
+                    + "a" * 64
+                    + "','python@sha256:"
+                    + "b" * 64
+                    + "','spec-distinct-uid'); "
+                    "print(json.dumps(result, sort_keys=True))"
                 )
-                self.assertEqual(result, {
-                    "runtime_versions": {"python": "3.12"},
-                    "installed_dependencies": {"requests": "2.32"},
-                })
+                client_process = subprocess.run(
+                    [sys.executable, "-c", client_script],
+                    cwd=os.getcwd(),
+                    env={**os.environ, "PYTHONPATH": os.getcwd()},
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    preexec_fn=drop_agent_privileges,
+                )
+                self.assertEqual(client_process.returncode, 0, client_process.stderr)
+                self.assertEqual(client_process.stdout.strip(),
+                    '{"installed_dependencies": {"requests": "2.32"}, "runtime_versions": {"python": "3.12"}}')
             finally:
                 process.terminate()
                 try:
