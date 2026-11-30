@@ -95,6 +95,9 @@ class CodingTaskStore:
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_no_completed_insert
                 BEFORE INSERT ON coding_tasks WHEN NEW.state = 'completed'
                 BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_insert_draft_only
+                BEFORE INSERT ON coding_tasks WHEN NEW.state != 'draft'
+                BEGIN SELECT RAISE(ABORT, 'new coding tasks must begin in draft'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_no_completed_update
                 BEFORE UPDATE OF state ON coding_tasks WHEN NEW.state = 'completed'
                 BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
