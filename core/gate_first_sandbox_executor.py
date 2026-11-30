@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
-from core.execution_gate_docker import build_gate_container_create_argv
+from core.execution_gate_docker import (
+    _validate_private_directory_chain,
+    build_gate_container_create_argv,
+)
 from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
 from core.execution_gate_session import ExecutionGateAuthorizationSession
 from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor
@@ -63,12 +66,9 @@ class GateFirstDockerSandboxExecutor:
             raise ValueError("apparmor_profile is invalid")
         if type(private_directory_root) is not str or not os.path.isabs(private_directory_root):
             raise ValueError("private_directory_root must be absolute")
-        root = os.path.realpath(private_directory_root)
-        info = os.stat(root, follow_symlinks=False)
-        if os.path.islink(private_directory_root) or not os.path.isdir(root):
-            raise ValueError("private_directory_root must be an existing non-symlink directory")
-        if info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("private_directory_root must be service-owned and mode 0700 or stricter")
+        root = str(_validate_private_directory_chain(
+            Path(private_directory_root), expected_uid=os.getuid(),
+        ))
         if type(expected_gate_host_uid) is not int or expected_gate_host_uid <= 0:
             raise ValueError("expected_gate_host_uid must be a non-root host UID")
         for name, callback in (
