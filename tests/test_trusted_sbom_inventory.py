@@ -253,6 +253,19 @@ class ReadOnlySBOMManifestStoreTests(unittest.TestCase):
         with self.assertRaises(RuntimeInventoryError):
             store(IMAGE)
 
+    def test_rejects_symlinked_or_group_writable_store_ancestors(self):
+        parent = self.store_path / "parent"
+        parent.mkdir(mode=0o700)
+        nested = parent / "store"
+        nested.mkdir(mode=0o700)
+        alias = self.store_path / "alias"
+        alias.symlink_to(parent, target_is_directory=True)
+        with self.assertRaises(RuntimeInventoryError):
+            ReadOnlySBOMManifestStore(directory=str(alias / "store"), expected_uid=os.getuid())
+        os.chmod(parent, 0o770)
+        with self.assertRaises(RuntimeInventoryError):
+            ReadOnlySBOMManifestStore(directory=str(nested), expected_uid=os.getuid())
+
     def test_rejects_group_or_world_writable_store_directory(self):
         os.chmod(self.store_path, 0o770)
         with self.assertRaises(RuntimeInventoryError):
