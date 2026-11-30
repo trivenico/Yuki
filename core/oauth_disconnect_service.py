@@ -77,9 +77,13 @@ class OAuthDisconnectService:
 
         if credential is None:
             remote_outcome = operation.get("remote_outcome") if operation else "not_attempted"
+            operation_state = operation.get("state") if operation else None
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
-                "disconnected": operation is None or operation.get("state") == "local_deleted",
+                "disconnected": operation is None or operation_state in (
+                    "outcome_unknown", "local_deleted"
+                ),
+                "local_credential_deleted": operation is None or operation_state == "local_deleted",
                 "revocation_attempted": remote_outcome != "not_attempted",
                 "remote_revoked": remote_outcome == "succeeded",
             }
@@ -175,6 +179,17 @@ class OAuthDisconnectService:
 
         remote_outcome = operation.get("remote_outcome") if operation else "unknown"
         revocation_attempted = remote_outcome != "not_attempted"
+        if remote_outcome == "unknown":
+            # Normal vault reads are already blocked. Keep the encrypted row
+            # until a trusted operator resolves the provider-side outcome.
+            return {
+                "provider_id": self._provider_id,
+                "account_id": account_id,
+                "disconnected": True,
+                "local_credential_deleted": False,
+                "revocation_attempted": revocation_attempted,
+                "remote_revoked": False,
+            }
         try:
             disconnected = self._vault.finish_disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
@@ -188,6 +203,7 @@ class OAuthDisconnectService:
             "provider_id": self._provider_id,
             "account_id": account_id,
             "disconnected": bool(disconnected),
+            "local_credential_deleted": bool(disconnected),
             "revocation_attempted": revocation_attempted,
             "remote_revoked": remote_outcome == "succeeded",
         }
