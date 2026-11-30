@@ -299,9 +299,13 @@ class CodingTaskStore:
         current = self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
-        if new_state == "ready_for_review" and not current.base_commit_sha:
+        if new_state == "ready_for_review" and (
+            not isinstance(current.base_commit_sha, str)
+            or len(current.base_commit_sha) != 40
+            or any(ch not in "0123456789abcdef" for ch in current.base_commit_sha)
+        ):
             raise CodingTaskTransitionError(
-                "review requires an immutable base Git commit SHA."
+                "review requires a valid immutable base Git commit SHA."
             )
         if new_state == "ready_for_review" and (
             not current.patch or not current.patch_sha256 or not self.patch_integrity_ok(task_id)
@@ -315,9 +319,13 @@ class CodingTaskStore:
                     "approval requires a non-empty human review record."
                 )
             review = self._bounded_text(review, "review", 8000)
-        if new_state == "approved" and not current.base_commit_sha:
+        if new_state == "approved" and (
+            not isinstance(current.base_commit_sha, str)
+            or len(current.base_commit_sha) != 40
+            or any(ch not in "0123456789abcdef" for ch in current.base_commit_sha)
+        ):
             raise CodingTaskTransitionError(
-                "approval requires an immutable base Git commit SHA."
+                "approval requires a valid immutable base Git commit SHA."
             )
         if new_state == "approved" and (
             not current.patch or not current.patch_sha256 or not self.patch_integrity_ok(task_id)
