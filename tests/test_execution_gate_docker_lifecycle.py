@@ -121,7 +121,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                        "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
                        "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
             "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
-                           "CapAdd": [], "Devices": [], "DeviceRequests": [],
+                           "CapAdd": None, "Devices": None, "DeviceRequests": None,
                            "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
             "State": {"Running": False, "Status": "created"},
         }]
