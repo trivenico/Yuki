@@ -165,9 +165,12 @@ def run_sandboxed_task(
 
     The approval callback must adapt Yuki's trusted coordinator, not a
     model-generated boolean or a skill-controlled flag. It receives the exact
-    image, resolved workspace, argv command, and resource bounds so it can bind
-    approval to the requested operation. It is called for every invocation.
-    Commands are argv arrays (never shell strings); output is capped.
+    image, resolved workspace, argv command, resource bounds, and immutable
+    capability set. The coordinator must present and compare every field,
+    especially read_workspace versus write_workspace, before authorizing.
+    A callback that ignores capabilities is not a valid security adapter.
+    Approval is required for every invocation. Commands are argv arrays
+    (never shell strings); output is capped.
     """
     if not callable(approve):
         raise SandboxExecutionError("a trusted per-run approval callback is required")
