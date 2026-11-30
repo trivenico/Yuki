@@ -122,7 +122,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
                        "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
             "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
                            "CapAdd": None, "Devices": None, "DeviceRequests": None,
-                           "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
+                           "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
+                           "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
+                           "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
+                           "PidsLimit": 32},
             "State": {"Running": False, "Status": "created"},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
@@ -131,6 +134,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             container=container, expected_image=IMAGE, expected_labels=self.labels,
             expected_entrypoint="/usr/local/bin/yuki-execution-gate",
             expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
+            expected_apparmor_profile="docker-default", expected_memory_mb=512,
+            expected_cpu_millis=1000, expected_max_processes=32,
         )
         self.assertEqual(self.calls[0][0][-3:], ["--type", "container", CONTAINER_ID])
 
@@ -144,7 +149,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
         good_host = {
             "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
             "CapAdd": [], "Devices": [], "DeviceRequests": [],
-            "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none",
+            "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
+            "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
+            "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
+            "PidsLimit": 32,
         }
         cases = (
             {"Name": "/yuki-" + "e" * 32},
@@ -160,6 +168,11 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"HostConfig": {**good_host, "Devices": [{"PathOnHost": "/dev/null"}]}},
             {"HostConfig": {**good_host, "DeviceRequests": [{"Count": -1}]}},
             {"HostConfig": {**good_host, "SecurityOpt": []}},
+            {"HostConfig": {**good_host, "SecurityOpt": ["no-new-privileges:true", "apparmor=unconfined"]}},
+            {"HostConfig": {**good_host, "Memory": 0}},
+            {"HostConfig": {**good_host, "MemorySwap": 0}},
+            {"HostConfig": {**good_host, "NanoCpus": 0}},
+            {"HostConfig": {**good_host, "PidsLimit": 0}},
             {"HostConfig": {**good_host, "NetworkMode": "bridge"}},
             {"State": {"Running": True, "Status": "running"}},
         )
@@ -186,6 +199,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
                         expected_image=IMAGE, expected_labels=self.labels,
                         expected_entrypoint="/usr/local/bin/yuki-execution-gate",
                         expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
+                        expected_apparmor_profile="docker-default", expected_memory_mb=512,
+                        expected_cpu_millis=1000, expected_max_processes=32,
                     )
                 self.assertEqual(self.calls[-2][0][-3:], ["rm", "-f", CONTAINER_ID])
                 self.assertEqual(self.calls[-1][0][-3:], ["--type", "container", CONTAINER_ID])
