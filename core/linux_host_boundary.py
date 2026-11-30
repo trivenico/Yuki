@@ -103,6 +103,24 @@ class LinuxHostBoundaryObserver:
         except UnicodeDecodeError as exc:
             raise RuntimeInventoryError("cgroup measurement is not ASCII.") from exc
 
+    def _process_start_time_ticks(self, pid: int) -> int:
+        """Read Linux proc stat field 22, robust to spaces and ')' in comm."""
+        raw = self._read_bounded(self.proc_root / str(pid) / "stat")
+        closing = raw.rfind(")")
+        if closing < 0:
+            raise RuntimeInventoryError("container host process stat record is malformed.")
+        fields = raw[closing + 1:].split()
+        # The suffix starts at field 3 (state); starttime is field 22.
+        if len(fields) <= 19:
+            raise RuntimeInventoryError("container host process start-time is unavailable.")
+        try:
+            start_time = int(fields[19])
+        except (TypeError, ValueError) as exc:
+            raise RuntimeInventoryError("container host process start-time is malformed.") from exc
+        if start_time <= 0:
+            raise RuntimeInventoryError("container host process start-time is invalid.")
+        return start_time
+
     def _container_cgroup(self, pid: int) -> tuple[Path, str]:
         proc_file = self.proc_root / str(pid) / "cgroup"
         text = self._read_bounded(proc_file)
@@ -144,6 +162,7 @@ class LinuxHostBoundaryObserver:
         pid = state["Pid"]
         if not _PID.fullmatch(str(pid)):
             raise RuntimeInventoryError("container host PID is invalid.")
+        process_start_time = self._process_start_time_ticks(pid)
 
         approved = Path(approved_workspace_root) if approved_workspace_root is not None else self.approved_workspace_root
         if not approved.is_absolute():
@@ -252,6 +271,10 @@ class LinuxHostBoundaryObserver:
         workspace_id = hashlib.sha256(
             f"{source_real}:{workspace_stat.st_dev}:{workspace_stat.st_ino}".encode("utf-8")
         ).hexdigest()
+        if self._process_start_time_ticks(pid) != process_start_time:
+            raise RuntimeInventoryError(
+                "container host process identity changed during boundary observation."
+            )
         return LinuxHostBoundaryMeasurements(
             container_id=container_id, process_id=pid, cgroup_path=cgroup_relative,
             cpu_millis=cpu_millis, memory_mb=memory_mb, disk_free_mb=disk_free_mb,
