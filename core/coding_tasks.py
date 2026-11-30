@@ -47,6 +47,7 @@ class CodingTask:
     idempotency_key: str
     goal: str
     workspace: str
+    base_commit_sha: str | None
     state: str
     plan: list[dict[str, str]]
     patch: str | None
@@ -72,6 +73,7 @@ class CodingTaskStore:
                     idempotency_key TEXT NOT NULL UNIQUE,
                     goal TEXT NOT NULL,
                     workspace TEXT NOT NULL,
+                    base_commit_sha TEXT,
                     state TEXT NOT NULL,
                     plan_json TEXT NOT NULL,
                     patch TEXT,
@@ -82,6 +84,9 @@ class CodingTaskStore:
                     version INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(coding_tasks)")}
+            if "base_commit_sha" not in columns:
+                db.execute("ALTER TABLE coding_tasks ADD COLUMN base_commit_sha TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_coding_tasks_state ON coding_tasks(state, updated_at)")
             # Defense in depth: application methods are not the only way a
             # process with database access can issue writes. Completion stays
@@ -95,24 +100,27 @@ class CodingTaskStore:
                 BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_review
                 BEFORE UPDATE OF state ON coding_tasks
-                WHEN NEW.state = 'approved' AND trim(COALESCE(NEW.review, '')) = ''
+                WHEN NEW.state = 'approved' AND (trim(COALESCE(NEW.review, '')) = '' OR length(COALESCE(NEW.base_commit_sha, '')) != 40 OR NEW.base_commit_sha GLOB '*[^0-9a-f]*')
                 BEGIN SELECT RAISE(ABORT, 'coding task approval requires a review record'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_review_on_insert
                 BEFORE INSERT ON coding_tasks
                 WHEN NEW.state = 'approved' AND (
                     trim(COALESCE(NEW.review, '')) = '' OR
                     COALESCE(NEW.patch, '') = '' OR
-                    COALESCE(NEW.patch_sha256, '') = ''
+                    COALESCE(NEW.patch_sha256, '') = '' OR
+                    length(COALESCE(NEW.base_commit_sha, '')) != 40 OR
+                    NEW.base_commit_sha GLOB '*[^0-9a-f]*'
                 )
                 BEGIN SELECT RAISE(ABORT, 'approved coding task requires reviewed patch metadata'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_preserve_approved_rows
                 BEFORE DELETE ON coding_tasks WHEN OLD.state IN ('approved', 'completed')
                 BEGIN SELECT RAISE(ABORT, 'approved coding task records cannot be deleted'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
-                BEFORE UPDATE OF goal, workspace, patch, patch_sha256, review ON coding_tasks
+                BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
                 WHEN OLD.state = 'approved' AND (
                     NEW.goal IS NOT OLD.goal OR
                     NEW.workspace IS NOT OLD.workspace OR
+                    NEW.base_commit_sha IS NOT OLD.base_commit_sha OR
                     NEW.patch IS NOT OLD.patch OR
                     NEW.patch_sha256 IS NOT OLD.patch_sha256 OR
                     NEW.review IS NOT OLD.review
@@ -149,29 +157,31 @@ class CodingTaskStore:
     def _record(row) -> CodingTask:
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
-            goal=row["goal"], workspace=row["workspace"], state=row["state"],
+            goal=row["goal"], workspace=row["workspace"], base_commit_sha=row["base_commit_sha"], state=row["state"],
             plan=json.loads(row["plan_json"]), patch=row["patch"],
             patch_sha256=row["patch_sha256"], review=row["review"],
             created_at=row["created_at"], updated_at=row["updated_at"],
             version=row["version"],
         )
 
-    def create(self, *, idempotency_key: str, goal: str, workspace: str) -> CodingTask:
+    def create(self, *, idempotency_key: str, goal: str, workspace: str, base_commit_sha: str | None = None) -> CodingTask:
         key = self._bounded_text(idempotency_key, "idempotency_key", 200)
         goal = self._bounded_text(goal, "goal", 4000)
         workspace = self._bounded_text(workspace, "workspace", 4096)
+        if base_commit_sha is not None and (not isinstance(base_commit_sha, str) or len(base_commit_sha) != 40 or any(ch not in "0123456789abcdef" for ch in base_commit_sha)):
+            raise ValueError("base_commit_sha must be a 40-character lowercase Git commit SHA.")
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             existing = db.execute("SELECT * FROM coding_tasks WHERE idempotency_key=?", (key,)).fetchone()
             if existing:
                 task = self._record(existing)
-                if task.goal != goal or task.workspace != workspace:
+                if task.goal != goal or task.workspace != workspace or task.base_commit_sha != base_commit_sha:
                     raise CodingTaskConflict("Idempotency key already used for a different task.")
                 return task
             task_id = secrets.token_urlsafe(18)
             db.execute(
-                "INSERT INTO coding_tasks VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0)",
-                (task_id, key, goal, workspace, now, now),
+                "INSERT INTO coding_tasks (task_id, idempotency_key, goal, workspace, state, plan_json, patch, patch_sha256, review, created_at, updated_at, version, base_commit_sha) VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0, ?)",
+                (task_id, key, goal, workspace, now, now, base_commit_sha),
             )
         # Read back only after the INSERT transaction has committed.
         return self.get(task_id)
@@ -236,6 +246,8 @@ class CodingTaskStore:
         current = self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
+        if new_state == 'approved' and not current.base_commit_sha:
+            raise CodingTaskTransitionError('approval requires an immutable base Git commit SHA.')
         if new_state not in _TRANSITIONS[current.state]:
             raise CodingTaskTransitionError(f"Transition {current.state!r} -> {new_state!r} is not permitted.")
         updates = {"review": review}
