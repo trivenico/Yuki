@@ -173,6 +173,7 @@ class HostRuntimeInventoryUnixService:
 
     def close(self) -> None:
         self._stop.set()
+        self.agent.stop()
         listener, self._listener = self._listener, None
         if listener is not None:
             listener.close()
