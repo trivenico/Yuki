@@ -1,5 +1,7 @@
 import os
 import pickle
+import subprocess
+import sys
 import socket
 import tempfile
 import threading
@@ -9,7 +11,7 @@ from pathlib import Path
 from core.host_runtime_inventory import RuntimeInventoryError
 from core.host_runtime_inventory_reader_service import InventoryReaderUnixService
 from core.host_runtime_inventory_reader_factory import build_collector
-from core.host_runtime_inventory_ipc import SpawnedRuntimeInventoryCollector
+from core.host_runtime_inventory_spawn import SpawnedRuntimeInventoryCollector
 from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
 
 
@@ -37,6 +39,17 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
         self.thread.join(2)
         self.directory.cleanup()
 
+    def test_reader_modules_do_not_import_signing_agent_ipc(self):
+        script = (
+            "import sys; "
+            "import core.host_runtime_inventory_reader_cli; "
+            "import core.host_runtime_inventory_reader_factory; "
+            "assert 'core.host_runtime_inventory_ipc' not in sys.modules"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
     def test_production_reader_factory_is_spawn_picklable_and_bounded(self):
         collector = build_collector()
         pickle.dumps(collector)
