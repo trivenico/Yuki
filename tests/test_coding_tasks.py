@@ -284,6 +284,32 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.delete(task.task_id, expected_version=task.version)
         self.assertEqual(self.store.get(task.task_id).state, "approved")
 
+    def test_mutate_enforces_state_machine_before_sqlite(self):
+        task = self.create(key="mutate-state-machine")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store._mutate(
+                task.task_id, task.version, "draft", "approved",
+                {"review": "Bypassed review state"},
+            )
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store._mutate(
+                task.task_id, task.version, "draft", "completed", {},
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+        self.assertEqual(self.store.get(task.task_id).version, task.version)
+
+    def test_mutate_rejects_caller_controlled_metadata_columns(self):
+        task = self.create(key="mutate-controlled-columns")
+        for field, value in (("state", "cancelled"), ("version", 999), ("updated_at", "2000-01-01T00:00:00+00:00")):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    self.store._mutate(
+                        task.task_id, task.version, "draft", "draft",
+                        {field: value},
+                    )
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+        self.assertEqual(self.store.get(task.task_id).version, task.version)
+
     def test_mutate_rejects_invalid_internal_state_and_updates(self):
         task = self.create(key="mutate-invalid-inputs")
         with self.assertRaises(ValueError):
