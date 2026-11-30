@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 import secrets
+import stat
 import subprocess
 import threading
 import time
@@ -47,6 +48,21 @@ class SandboxExecutionResult:
     timed_out: bool
     output_truncated: bool
     duration_seconds: float
+
+
+def _validate_docker_cli() -> None:
+    """Require the pinned Docker CLI to be a root-owned, non-writable binary."""
+    try:
+        info = os.lstat(_DOCKER_CLI)
+    except OSError as exc:
+        raise SandboxExecutionError("pinned Docker CLI is unavailable") from exc
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o022
+        or not info.st_mode & 0o111
+    ):
+        raise SandboxExecutionError("pinned Docker CLI failed host ownership or permission checks")
 
 
 def _docker_host_argument() -> str:
@@ -132,6 +148,7 @@ def run_sandboxed_task(
 
     # Resolve daemon selection before approval and reuse it for launch/cleanup.
     docker_host = _docker_host_argument()
+    _validate_docker_cli()
     request = SandboxExecutionRequest(
         image=image,
         workspace=os.path.realpath(workspace),
