@@ -45,10 +45,11 @@ Use two independently supervised systemd services and two private Unix sockets.
    `SO_PEERCRED`. Its socket directory is owned by the collector account and
    is accessible to the agent only through a dedicated group or a carefully
    provisioned ACL.
-3. The collector account receives read-only access to the SBOM and release
-   records and their verification keys. It receives no access to the agent
-   HMAC key, writable Yuki state, task workspace, Docker socket, or arbitrary
-   host filesystem paths.
+3. The reader account receives read-only access to SBOM manifests and its
+   dedicated publisher HMAC key. The agent separately receives read-only
+   access to application-release records and its release-verification key.
+   The reader receives no access to the agent IPC HMAC key, release records,
+   writable Yuki state, task workspace, Docker socket, or arbitrary host paths.
 4. If the runtime observer truly requires `CAP_SYS_PTRACE` to read
    `/proc/<pid>/root`, grant that capability only to the collector service,
    not to the agent. Validate the exact procfs access requirement on supported
