@@ -527,6 +527,10 @@ class SQLiteOAuthCredentialVault:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
         now = int(self._clock())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -542,11 +546,15 @@ class SQLiteOAuthCredentialVault:
                                   expected_version: int, credential_generation: str,
                                   remote_outcome: str) -> bool:
         """Record only a sanitized outcome; ambiguous transport failures remain unknown."""
-        if remote_outcome not in {"not_attempted", "unknown", "succeeded", "rejected"}:
+        if not isinstance(remote_outcome, str) or remote_outcome not in {"not_attempted", "unknown", "succeeded", "rejected"}:
             raise OAuthCredentialError("invalid_disconnect_outcome")
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
         state = "outcome_unknown" if remote_outcome == "unknown" else "remote_result_recorded"
         allowed_state = (
             "state='pending'" if remote_outcome == "not_attempted"
