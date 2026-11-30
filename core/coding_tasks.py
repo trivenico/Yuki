@@ -258,8 +258,10 @@ class CodingTaskStore:
     def list_tasks(self, *, states: tuple[str, ...] = (), limit: int = 50) -> list[CodingTask]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200.")
-        if any(state not in _STATES for state in states):
-            raise ValueError("Unknown task state.")
+        if not isinstance(states, tuple) or any(
+            not isinstance(state, str) or state not in _STATES for state in states
+        ):
+            raise ValueError("states must be a tuple of supported task-state strings.")
         with self._connect() as db:
             if states:
                 placeholders = ",".join("?" for _ in states)
