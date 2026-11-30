@@ -72,6 +72,23 @@ class CodingTaskStoreTests(unittest.TestCase):
             CodingTaskExecutionEvidence, CodingTaskExecutionStore,
         )
         evidence_store = CodingTaskExecutionStore(str(Path(self.tmp.name) / "execution.sqlite3"))
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.complete_with_execution_evidence(
+                task.task_id, expected_version=task.version, run_id="missing-run",
+                evidence_store=evidence_store,
+            )
+        failed = CodingTaskExecutionEvidence(
+            run_id="run-failed-1", task_id=task.task_id, patch_sha256=task.patch_sha256,
+            command_sha256="a" * 64, output_sha256="b" * 64, output_bytes=10,
+            returncode=1, timed_out=False, output_truncated=False,
+            duration_seconds=0.1, created_at="2026-11-30T00:00:00+00:00",
+        )
+        evidence_store.record(failed)
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.complete_with_execution_evidence(
+                task.task_id, expected_version=task.version, run_id=failed.run_id,
+                evidence_store=evidence_store,
+            )
         evidence = CodingTaskExecutionEvidence(
             run_id="run-success-1", task_id=task.task_id, patch_sha256=task.patch_sha256,
             command_sha256="a" * 64, output_sha256="b" * 64, output_bytes=10,
