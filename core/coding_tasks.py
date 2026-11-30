@@ -233,13 +233,13 @@ class CodingTaskStore:
             raise CodingTaskTransitionError("trusted execution evidence store is required.")
         try:
             evidence = getter(run_id.strip())
-        except (KeyError, ValueError, OSError) as exc:
+        except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
             raise CodingTaskTransitionError("successful execution evidence was not found.") from exc
         if (
             getattr(evidence, "run_id", None) != run_id.strip()
             or getattr(evidence, "task_id", None) != current.task_id
             or getattr(evidence, "patch_sha256", None) != current.patch_sha256
-            or getattr(evidence, "returncode", None) != 0
+            or type(getattr(evidence, "returncode", None)) is not int\n            or evidence.returncode != 0
             or getattr(evidence, "timed_out", True) is not False
             or getattr(evidence, "output_truncated", True) is not False
             or type(getattr(evidence, "output_bytes", None)) is not int
