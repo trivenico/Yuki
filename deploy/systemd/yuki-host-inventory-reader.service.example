@@ -1,0 +1,51 @@
+[Unit]
+Description=Yuki isolated host inventory reader
+After=local-fs.target
+Before=yuki-host-runtime-inventory.service
+
+[Service]
+Type=simple
+User=yuki-inventory-reader
+Group=yuki
+UMask=0007
+WorkingDirectory=/opt/yuki
+EnvironmentFile=/etc/yuki/host-inventory-reader.env
+ExecStart=/usr/bin/python3 -m core.host_runtime_inventory_reader_cli
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGTERM
+# Per-request collector children are terminated/reaped by the reader adapter;
+# this cgroup is the outer process-tree cleanup boundary.
+KillMode=control-group
+SendSIGKILL=yes
+CPUAccounting=true
+CPUQuota=100%
+MemoryAccounting=true
+MemoryMax=256M
+MemorySwapMax=0
+TasksAccounting=true
+TasksMax=32
+
+RuntimeDirectory=yuki-inventory-reader
+RuntimeDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+CapabilityBoundingSet=CAP_SYS_PTRACE
+AmbientCapabilities=CAP_SYS_PTRACE
+RestrictAddressFamilies=AF_UNIX
+# Grant read-only access only to the manifest store and dedicated SBOM key.
+ReadOnlyPaths=/etc/yuki/sbom /etc/yuki/sbom-publisher-reader.key
+
+[Install]
+WantedBy=multi-user.target
