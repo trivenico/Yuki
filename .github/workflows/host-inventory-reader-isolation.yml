@@ -1,0 +1,42 @@
+name: Host inventory reader isolation tests
+
+on:
+  pull_request:
+    paths:
+      - "core/host_runtime_inventory_spawn.py"
+      - "core/host_runtime_inventory_reader_*.py"
+      - "core/host_runtime_inventory_worker_*.py"
+      - "tests/test_host_runtime_inventory_reader_service.py"
+      - "tests/test_host_runtime_inventory_reader_distinct_uid.py"
+      - ".github/workflows/host-inventory-reader-isolation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-isolation:
+    name: Linux process and UID isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile inventory isolation modules
+        run: |
+          python -m py_compile \
+            core/host_runtime_inventory_spawn.py \
+            core/host_runtime_inventory_reader_service.py \
+            core/host_runtime_inventory_reader_cli.py \
+            core/host_runtime_inventory_worker_client.py \
+            core/host_runtime_inventory_worker_protocol.py
+      - name: Run reader protocol and process lifecycle tests
+        run: python -m unittest -v tests.test_host_runtime_inventory_reader_service
+      - name: Run real distinct-UID socket integration test as root
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: sudo -E "$(command -v python)" -m unittest -v tests.test_host_runtime_inventory_reader_distinct_uid
