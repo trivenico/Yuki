@@ -217,6 +217,16 @@ class ProactiveAlertStore:
                 ))
             else:
                 notification_id = None
+            # Retain a bounded history of terminal deliveries per owner while
+            # never pruning pending or currently claimed notifications.
+            db.execute("""
+                DELETE FROM proactive_notification_outbox
+                WHERE owner_id = ? AND notification_id IN (
+                    SELECT notification_id FROM proactive_notification_outbox
+                    WHERE owner_id = ? AND status IN ('delivered', 'failed')
+                    ORDER BY created_at DESC LIMIT -1 OFFSET 1000
+                )
+            """, (owner_id, owner_id))
             db.commit()
 
         return {
