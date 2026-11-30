@@ -158,6 +158,48 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.socket_path))
 
 
+    def test_service_shutdown_closes_active_client_connection(self):
+        uid, gid = os.getuid(), os.getgid()
+        entered = threading.Event()
+        release = threading.Event()
+        agent = HostRuntimeInventoryAgent(
+            source_id="host-agent-test", hmac_key=KEY,
+            expected_client_uid=uid,
+            inventory_collector=lambda *_: {"runtime_versions": {}, "installed_dependencies": {}},
+        )
+
+        def blocked_handler(connection):
+            entered.set()
+            release.wait(timeout=2)
+            try:
+                connection.sendall(b"late-result")
+            except OSError:
+                pass
+
+        agent.handle_connection = blocked_handler
+        service = HostRuntimeInventoryUnixService(
+            agent=agent, socket_path=self.socket_path,
+            service_uid=uid, socket_gid=gid, socket_mode=0o600,
+        )
+        service.start()
+        server = threading.Thread(target=service.serve_forever, daemon=True)
+        server.start()
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(self.socket_path)
+            self.assertTrue(entered.wait(timeout=2))
+            service.close()
+            self.assertEqual(client.recv(64), b"")
+            release.set()
+            server.join(timeout=2)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(os.path.exists(self.socket_path))
+        finally:
+            release.set()
+            client.close()
+            service.close()
+            server.join(timeout=2)
+
     def test_collector_timeout_discards_late_result_and_keeps_capacity_bounded(self):
         entered = threading.Event()
         release = threading.Event()
