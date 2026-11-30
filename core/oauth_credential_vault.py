@@ -125,9 +125,15 @@ class SQLiteOAuthCredentialVault:
                     credential_version INTEGER NOT NULL CHECK(credential_version > 0),
                     state TEXT NOT NULL CHECK(state IN ('pending','outcome_unknown','remote_result_recorded','local_deleted')),
                     remote_outcome TEXT NOT NULL CHECK(remote_outcome IN ('not_attempted','unknown','succeeded','rejected')),
+                    resolution_reference TEXT,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )""")
+                operation_columns = {
+                    row[1] for row in db.execute("PRAGMA table_info(oauth_disconnect_operations)")
+                }
+                if "resolution_reference" not in operation_columns:
+                    db.execute("ALTER TABLE oauth_disconnect_operations ADD COLUMN resolution_reference TEXT")
                 db.execute("DROP INDEX IF EXISTS idx_oauth_disconnect_one_unresolved")
                 db.execute("""CREATE UNIQUE INDEX idx_oauth_disconnect_one_unresolved
                     ON oauth_disconnect_operations(owner_id,provider_id,account_id)
@@ -556,6 +562,39 @@ class SQLiteOAuthCredentialVault:
                   AND credential_version=? AND credential_generation=?
                   AND {allowed_state}""",
                 (state, remote_outcome, now, owner, provider, account,
+                 expected_version, credential_generation))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    def resolve_disconnect_outcome(self, *, owner_id: str, provider_id: str, account_id: str,
+                                   expected_version: int, credential_generation: str,
+                                   remote_outcome: str, resolution_reference: str) -> bool:
+        """Resolve a locally completed unknown revocation after trusted operator verification.
+
+        The reference must identify the external evidence used to establish the
+        outcome. This method is intentionally not exposed through the owner API.
+        """
+        if remote_outcome not in {"succeeded", "rejected"}:
+            raise OAuthCredentialError("invalid_disconnect_resolution")
+        if (not isinstance(resolution_reference, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}", resolution_reference)):
+            raise OAuthCredentialError("invalid_disconnect_resolution_reference")
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_disconnect_operations
+                SET remote_outcome=?,resolution_reference=?,updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=?
+                  AND credential_version=? AND credential_generation=?
+                  AND state='local_deleted' AND remote_outcome='unknown'""",
+                (remote_outcome, resolution_reference, now, owner, provider, account,
                  expected_version, credential_generation))
             db.execute("COMMIT")
             return cursor.rowcount == 1
