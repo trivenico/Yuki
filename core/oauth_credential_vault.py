@@ -571,7 +571,7 @@ class SQLiteOAuthCredentialVault:
                 operation = db.execute("""SELECT state FROM oauth_disconnect_operations
                     WHERE owner_id=? AND provider_id=? AND account_id=?
                       AND credential_version=? AND credential_generation=?
-                    ORDER BY created_at DESC LIMIT 1""",
+                    ORDER BY rowid DESC LIMIT 1""",
                     (owner, provider, account, expected_version, credential_generation)).fetchone()
                 if operation is None or operation[0] not in ("outcome_unknown", "remote_result_recorded"):
                     db.execute("ROLLBACK")
