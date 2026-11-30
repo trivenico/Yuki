@@ -218,6 +218,11 @@ boundary observer independently applies the same ownership, directory, and
 writable-ancestor checks to both the approved root and the daemon-reported
 workspace source.
 
+The observer reads Linux `/proc/<pid>/stat` start-time (field 22) before
+and after collection. If the process start-time changes, collection fails closed;
+this detects PID recycling during the observation window. It is a process-lifetime
+consistency check, not cryptographic process attestation.
+
 Before publishing host boundary measurements, the observer also follows
 `/proc/<container-host-pid>/root/workspace` and compares its device/inode
 identity with the canonical Docker-reported host bind source. This checks the
