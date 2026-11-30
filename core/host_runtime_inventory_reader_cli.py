@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 
 from core.host_runtime_inventory_reader_service import InventoryReaderUnixService
+from core.host_runtime_inventory_ipc import SpawnedRuntimeInventoryCollector
 
 
 def _required_int(name: str) -> int:
@@ -42,8 +43,11 @@ def main() -> int:
     collector = _load_collector_factory(factory_ref)()
     if not callable(collector):
         raise RuntimeError("reader collector factory must return a trusted callable.")
+    isolated_collector = SpawnedRuntimeInventoryCollector(
+        collector, timeout_seconds=4.0, max_result_bytes=24_576,
+    )
     service = InventoryReaderUnixService(
-        collector=collector, socket_path=socket_path,
+        collector=isolated_collector, socket_path=socket_path,
         service_uid=service_uid, socket_gid=socket_gid,
         expected_agent_uid=agent_uid, socket_mode=0o660,
         timeout_seconds=5.0,
