@@ -360,3 +360,9 @@ interrupts IPC reads/writes and prevents a collector result from being
 delivered to a client after shutdown begins. It does not forcibly stop the
 collector thread; that work remains bounded by the collector deadline and
 systemd's process-level stop policy.
+
+The target architecture for stronger collector isolation is specified in
+[host inventory collector process isolation](host-inventory-collector-isolation.md).
+That document is a design contract, not an assertion that the separate worker
+service is implemented or deployed. The current collector still runs in a
+bounded daemon thread.
