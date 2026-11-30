@@ -23,7 +23,7 @@ class _Auth:
         self.owner = owner
 
     def resolve_session(self, token):
-        return SimpleNamespace(user_id=self.owner) if token == "valid-token" else None
+        return SimpleNamespace(user_id=self.owner) if token == "valid-owner-session-token-1234567890" else None
 
 
 class AuthenticatedEvaluationAPITests(unittest.TestCase):
@@ -49,7 +49,7 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _request(self, method, path, payload=None, owner_token="valid-token", query=b""):
+    def _request(self, method, path, payload=None, owner_token="valid-owner-session-token-1234567890", query=b""):
         messages = [{
             "type": "http.request",
             "body": json.dumps(payload or {}).encode("utf-8"),
@@ -120,16 +120,14 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
             "benchmark_id": "api-smoke", "benchmark_version": 1,
             "benchmark_digest": self.benchmark.digest, "candidate_id": "candidate-a",
         }
-        # Build a request without the idempotency header.
         messages = [{"type": "http.request", "body": json.dumps(payload).encode(), "more_body": False}]
         async def receive(): return messages.pop(0)
         sent = []
         async def send(message): sent.append(message)
         scope = {"type": "http", "method": "POST", "path": "/v1/evaluations/runs",
-                 "headers": [(b"authorization", b"Bearer valid-token")], "query_string": b""}
+                 "headers": [(b"authorization", b"Bearer valid-owner-session-token-1234567890")], "query_string": b""}
         asyncio.run(self.api(scope, receive, send))
         self.assertEqual(sent[0]["status"], 400)
-
 
     def test_duplicate_or_non_ascii_idempotency_headers_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "must_be_unique"):
@@ -168,7 +166,6 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
                 owner_id="owner-a", idempotency_key="api-request-1",
                 lease_token=token,
             )
-
 
 
 if __name__ == "__main__":
