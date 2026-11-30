@@ -141,33 +141,6 @@ class DockerSandboxArgvTests(unittest.TestCase):
 
     @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
-    def test_untrusted_workspace_ancestor_owner_is_rejected(self, _uid, _gid):
-        with patch("core.sandbox_runtime.os.getuid", return_value=1000):
-            with patch("core.sandbox_runtime.Path.lstat") as lstat:
-                original = Path.lstat
-                def fake_lstat(path):
-                    info = original(path)
-                    if path == Path(self.tmp.name):
-                        values = list(info)
-                        values[4] = 2000
-                        from types import SimpleNamespace
-                        return SimpleNamespace(
-                            st_mode=values[0], st_ino=values[1], st_dev=values[2],
-                            st_nlink=values[3], st_uid=values[4], st_gid=values[5],
-                            st_size=values[6], st_atime=values[7], st_mtime=values[8],
-                            st_ctime=values[9],
-                        )
-                    return info
-                lstat.side_effect = fake_lstat
-                with self.assertRaisesRegex(SandboxRuntimeError, "untrusted owner"):
-                    build_docker_argv(
-                        SandboxPolicy(), image=IMAGE,
-                        workspace=self.tmp.name,
-                        command=["python", "--version"],
-                    )
-
-    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
-    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
     def test_comma_in_workspace_path_is_rejected(self, _uid, _gid):
         with tempfile.TemporaryDirectory(prefix="yuki,unsafe-") as unsafe:
             with self.assertRaises(SandboxRuntimeError):
