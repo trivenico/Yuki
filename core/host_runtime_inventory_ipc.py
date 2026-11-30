@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import secrets
 import socket
 import stat
@@ -188,6 +189,8 @@ class HostRuntimeInventoryAgent:
         inventory_collector: Callable[[str, str, str, str, str], Mapping[str, Mapping[str, str]]],
         expected_client_uid: int, clock: Callable[[], float] = time.time,
         validity_seconds: int = 30,
+        collector_timeout_seconds: float = 5.0,
+        max_concurrent_collectors: int = 1,
     ) -> None:
         if type(hmac_key) is not bytes or len(hmac_key) < 32:
             raise ValueError("host-agent HMAC key must contain at least 256 bits.")
@@ -199,12 +202,53 @@ class HostRuntimeInventoryAgent:
             raise ValueError("expected_client_uid must be a non-negative integer.")
         if type(validity_seconds) is not int or not 1 <= validity_seconds <= 60:
             raise ValueError("validity_seconds must be between 1 and 60.")
+        if (type(collector_timeout_seconds) not in (int, float)
+                or isinstance(collector_timeout_seconds, bool)
+                or not 0.1 <= collector_timeout_seconds <= 30):
+            raise ValueError("collector_timeout_seconds must be between 0.1 and 30.")
+        if type(max_concurrent_collectors) is not int or not 1 <= max_concurrent_collectors <= 8:
+            raise ValueError("max_concurrent_collectors must be between 1 and 8.")
         self.source_id = source_id
         self._key = bytes(hmac_key)
         self._collector = inventory_collector
         self.expected_client_uid = expected_client_uid
         self._clock = clock
         self.validity_seconds = validity_seconds
+        self.collector_timeout_seconds = float(collector_timeout_seconds)
+        self._collector_slots = threading.BoundedSemaphore(max_concurrent_collectors)
+
+    def _collect_inventory(self, task_id: str, worker_id: str, container_id: str,
+                           image_ref: str, spec_id: str) -> Mapping[str, Any]:
+        """Run trusted collection in a bounded daemon thread with a hard response deadline.
+
+        Python cannot safely kill a stuck thread. A timed-out collector therefore
+        retains its slot until it exits; repeated hangs exhaust the fixed capacity
+        and subsequent requests fail closed instead of spawning unbounded work.
+        A late result is discarded and can never be signed or sent to the client.
+        """
+        if not self._collector_slots.acquire(blocking=False):
+            raise RuntimeInventoryError("host inventory collector capacity is exhausted.")
+        result_queue: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
+        def run_collector() -> None:
+            try:
+                result_queue.put((True, self._collector(task_id, worker_id, container_id, image_ref, spec_id)))
+            except BaseException as exc:
+                result_queue.put((False, exc))
+            finally:
+                self._collector_slots.release()
+        thread = threading.Thread(target=run_collector, name="yuki-host-inventory-collector", daemon=True)
+        try:
+            thread.start()
+        except Exception:
+            self._collector_slots.release()
+            raise
+        try:
+            succeeded, value = result_queue.get(timeout=self.collector_timeout_seconds)
+        except queue.Empty as exc:
+            raise RuntimeInventoryError("host inventory collector exceeded its execution deadline.") from exc
+        if not succeeded:
+            raise RuntimeInventoryError("trusted host inventory collection failed.") from value
+        return value
 
     def handle_connection(self, connection: socket.socket) -> None:
         """Handle one accepted connection; the service owns bind/listen lifecycle."""
@@ -219,7 +263,7 @@ class HostRuntimeInventoryAgent:
         )
         if any(type(value) is not str or not value or len(value) > 512 for value in (task_id, worker_id, container_id, image_ref, spec_id)):
             raise RuntimeInventoryError("host-agent IPC request identity is invalid.")
-        inventory = self._collector(task_id, worker_id, container_id, image_ref, spec_id)
+        inventory = self._collect_inventory(task_id, worker_id, container_id, image_ref, spec_id)
         if not isinstance(inventory, Mapping) or set(inventory) != {"runtime_versions", "installed_dependencies"}:
             raise RuntimeInventoryError("host inventory collector returned an invalid schema.")
         issued_at = self._clock()
