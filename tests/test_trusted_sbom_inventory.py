@@ -1,6 +1,8 @@
 import unittest
 import json
 import os
+import pickle
+import time
 import tempfile
 from pathlib import Path
 
@@ -8,6 +10,7 @@ from core.host_runtime_inventory import RuntimeInventoryError
 from core.trusted_sbom_inventory import (
     DigestBoundSBOMVerifier,
     ReadOnlySBOMManifestStore,
+    SpawnableSBOMInventoryCollector,
     build_sbom_inventory_collector,
     sign_sbom_manifest,
 )
@@ -218,6 +221,30 @@ class ReadOnlySBOMManifestStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.directory.cleanup()
+
+    def test_spawnable_collector_round_trips_and_reconstructs_trusted_store(self):
+        now = int(time.time())
+        unsigned = {
+            "schema_version": 1, "image_ref": IMAGE,
+            "generated_at": now - 10, "expires_at": now + 3600,
+            "runtime_versions": {"Python": "3.12.2"},
+            "installed_dependencies": {"Requests": "2.32.0"},
+        }
+        manifest = {**unsigned, "signature": sign_sbom_manifest(unsigned, KEY)}
+        self.file_path.write_text(json.dumps(manifest), encoding="ascii")
+        os.chmod(self.file_path, 0o400)
+        collector = SpawnableSBOMInventoryCollector(
+            directory=str(self.store_path), expected_uid=os.getuid(),
+            publisher_key=KEY,
+        )
+        restored = pickle.loads(pickle.dumps(collector))
+        self.assertEqual(
+            restored("task", "worker", "c" * 64, IMAGE, "spec"),
+            {
+                "runtime_versions": {"python": "3.12.2"},
+                "installed_dependencies": {"requests": "2.32.0"},
+            },
+        )
 
     def test_reads_manifest_from_digest_indexed_private_store(self):
         store = ReadOnlySBOMManifestStore(directory=str(self.store_path), expected_uid=os.getuid())
