@@ -219,7 +219,7 @@ class CodingTaskStore:
         """
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or "\\x00" in run_id:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or "\x00" in run_id:
             raise ValueError("run_id must be non-empty bounded text.")
         current = self.get(task_id)
         if current.version != expected_version:
