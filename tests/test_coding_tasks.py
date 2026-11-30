@@ -138,6 +138,16 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.transition(task.task_id, expected_version=task.version, new_state=[])
         self.assertEqual(self.store.get(task.task_id).state, "draft")
+
+    def test_attach_patch_rejects_invalid_expected_version_types(self):
+        task = self.create()
+        patch = "diff --git a/a.py b/a.py\\n"
+        for invalid in (True, -1, 0.5, "0"):
+            with self.subTest(expected_version=invalid):
+                with self.assertRaises(ValueError):
+                    self.store.attach_patch(task.task_id, expected_version=invalid, patch=patch)
+        self.assertIsNone(self.store.get(task.task_id).patch)
+        self.assertEqual(self.store.get(task.task_id).version, 0)
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
         task = self.store.update_plan(task.task_id, expected_version=task.version,
