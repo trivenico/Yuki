@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import time
 import uuid
+from pathlib import Path
 from typing import Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
