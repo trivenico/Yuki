@@ -140,6 +140,15 @@ responses to a request ID, validate digest-pinned image references, and bound
 inventory entry counts and sizes. Focused unit tests are present in
 `tests/test_host_runtime_inventory_worker_protocol.py`.
 
+The agent-side transport adapter now exists in
+`core/host_runtime_inventory_worker_client.py`. It validates the configured
+socket endpoint and parent chain, authenticates the connected server UID with
+Linux `SO_PEERCRED`, sends one bounded identity-only request, enforces a
+socket deadline, and accepts only a response correlated to the fresh request
+ID. Focused client tests cover the successful protocol round trip, wrong
+expected peer UID, and world-accessible socket rejection. These tests are
+committed but have not yet been executed.
+
 This is only the protocol layer. It is not yet connected to either service:
 the current host agent still loads a collector factory in its own process, and
 the systemd example still grants `CAP_SYS_PTRACE` to that same service. The
