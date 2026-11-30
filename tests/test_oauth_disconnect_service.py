@@ -198,7 +198,7 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
     def test_local_delete_failure_is_sanitized(self):
         vault = Vault(self.credential(), disconnect_error=RuntimeError("secret"))
         with self.assertRaises(OAuthDisconnectError) as caught:
-            self.disconnect(self.service(vault, Transport()), endpoint=None)
+            self.disconnect(self.service(vault, Transport(), endpoint=None))
         self.assertNotIn("secret", str(caught.exception))
 
 
