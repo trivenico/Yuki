@@ -236,6 +236,23 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
 
+    def test_delete_rejects_approved_task_with_domain_error(self):
+        task = self.create(key="delete-approved-task")
+        task = self.store.attach_patch(
+            task.task_id, expected_version=task.version,
+            patch="diff --git a/a b/a\\n",
+        )
+        task = self.store.transition(
+            task.task_id, expected_version=task.version, new_state="ready_for_review",
+        )
+        task = self.store.transition(
+            task.task_id, expected_version=task.version, new_state="approved",
+            review="Reviewed and approved.",
+        )
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.delete(task.task_id, expected_version=task.version)
+        self.assertEqual(self.store.get(task.task_id).state, "approved")
+
     def test_mutate_rejects_invalid_internal_state_and_updates(self):
         task = self.create(key="mutate-invalid-inputs")
         with self.assertRaises(ValueError):
