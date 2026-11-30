@@ -22,6 +22,12 @@ def _slow_inventory_collector(*args):
     return {"runtime_versions": {"python": "3.12"}, "installed_dependencies": {}}
 
 
+def _marked_slow_inventory_collector(marker_path, *args):
+    Path(marker_path).write_text("started", encoding="ascii")
+    time.sleep(2.0)
+    return {"runtime_versions": {}, "installed_dependencies": {}}
+
+
 def _collector_that_leaves_a_helper(task_id, *args):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     Path(task_id).write_text(str(child.pid), encoding="ascii")
@@ -104,6 +110,54 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
                      "python@sha256:" + "b" * 64, "spec-timeout")
         self.assertLess(time.monotonic() - started, 1.8)
 
+
+
+    def test_close_during_spawned_collection_unblocks_client_and_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            socket_path = str(Path(directory) / "reader.sock")
+            marker_path = str(Path(directory) / "collector.started")
+            isolated = SpawnedRuntimeInventoryCollector(
+                _marked_slow_inventory_collector, timeout_seconds=0.3, max_result_bytes=1024,
+            )
+            service = InventoryReaderUnixService(
+                collector=isolated, socket_path=socket_path,
+                service_uid=os.getuid(), socket_gid=os.getgid(),
+                expected_agent_uid=os.getuid(), socket_mode=0o600,
+                timeout_seconds=0.8,
+            )
+            service.start()
+            service_thread = threading.Thread(target=service.serve_forever, daemon=True)
+            service_thread.start()
+            outcome = []
+
+            def request():
+                client = UnixSocketInventoryWorkerClient(
+                    socket_path=socket_path, expected_worker_uid=os.getuid(), timeout_seconds=2.0,
+                )
+                try:
+                    client(marker_path, "worker-shutdown", "a" * 64,
+                           "python@sha256:" + "b" * 64, "spec-shutdown")
+                except RuntimeInventoryError:
+                    outcome.append("closed")
+
+            request_thread = threading.Thread(target=request, daemon=True)
+            request_thread.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not Path(marker_path).exists():
+                    time.sleep(0.01)
+                self.assertTrue(Path(marker_path).exists(), "collector did not start")
+                service.close()
+                request_thread.join(1.5)
+                service_thread.join(1.5)
+                self.assertFalse(request_thread.is_alive(), "client remained blocked after service close")
+                self.assertFalse(service_thread.is_alive(), "reader service did not stop after bounded worker timeout")
+                self.assertEqual(outcome, ["closed"])
+                self.assertFalse(Path(socket_path).exists(), "reader socket was not removed")
+            finally:
+                service.close()
+                request_thread.join(1.0)
+                service_thread.join(1.0)
 
     def test_successful_collector_cannot_leave_a_helper_process_running(self):
         with tempfile.TemporaryDirectory() as directory:
