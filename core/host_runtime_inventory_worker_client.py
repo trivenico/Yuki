@@ -6,6 +6,7 @@ import secrets
 import socket
 import stat
 import struct
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +20,13 @@ from core.host_runtime_inventory_worker_protocol import (
 _HEADER = struct.Struct("!I")
 
 
-def _read_exact(connection: socket.socket, length: int) -> bytes:
+def _read_exact(connection: socket.socket, length: int, deadline: float) -> bytes:
     chunks = bytearray()
     while len(chunks) < length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("inventory reader request deadline expired.")
+        connection.settimeout(remaining)
         chunk = connection.recv(length - len(chunks))
         if not chunk:
             raise RuntimeInventoryError("inventory reader closed an incomplete response.")
@@ -77,18 +82,23 @@ class UnixSocketInventoryWorkerClient:
             request_id=request_id, task_id=task_id, worker_id=worker_id,
             container_id=container_id, image_ref=image_ref, spec_id=spec_id,
         )
+        deadline = time.monotonic() + self.timeout_seconds
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         connection.settimeout(self.timeout_seconds)
         try:
             connection.connect(self.socket_path)
             if _peer_uid(connection) != self.expected_worker_uid:
                 raise RuntimeInventoryError("inventory reader peer UID is not authorized.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("inventory reader request deadline expired.")
+            connection.settimeout(remaining)
             connection.sendall(frame)
-            header = _read_exact(connection, _HEADER.size)
+            header = _read_exact(connection, _HEADER.size, deadline)
             length = _HEADER.unpack(header)[0]
             if not 2 <= length <= MAX_FRAME_BYTES:
                 raise RuntimeInventoryError("inventory reader response frame length is invalid.")
-            body = _read_exact(connection, length)
+            body = _read_exact(connection, length, deadline)
             return decode_response(header + body, expected_request_id=request_id)
         except RuntimeInventoryError:
             raise
