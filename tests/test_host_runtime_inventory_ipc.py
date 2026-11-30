@@ -50,6 +50,13 @@ def _spawn_failing_test_collector(*_args):
     raise RuntimeError("private test failure detail must not cross IPC")
 
 
+def _spawn_pid_test_collector(*_args):
+    return {
+        "runtime_versions": {"collector_pid": str(os.getpid())},
+        "installed_dependencies": {},
+    }
+
+
 
 @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(socket, "SO_PEERCRED"), "Linux Unix peer credentials required")
 class UnixSocketRuntimeInventoryTests(unittest.TestCase):
@@ -485,6 +492,18 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             "runtime_versions": {"Python": "3.12.2"},
             "installed_dependencies": {"requests": "2.32.0"},
         })
+
+    @unittest.skipUnless(os.name == "posix", "process identity check requires POSIX")
+    def test_spawned_collector_runs_in_distinct_process_and_reaps_it(self):
+        parent_pid = os.getpid()
+        collector = SpawnedRuntimeInventoryCollector(
+            _spawn_pid_test_collector, timeout_seconds=3,
+        )
+        result = collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
+        child_pid = int(result["runtime_versions"]["collector_pid"])
+        self.assertNotEqual(child_pid, parent_pid)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
 
     def test_spawned_collector_fails_closed_without_serializing_child_exception(self):
         collector = SpawnedRuntimeInventoryCollector(
