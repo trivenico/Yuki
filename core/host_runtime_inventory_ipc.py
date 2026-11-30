@@ -104,13 +104,25 @@ def _read_exact(sock: socket.socket, length: int) -> bytes:
     return bytes(chunks)
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate JSON object key")
+        value[key] = item
+    return value
+
+
 def _receive_message(sock: socket.socket) -> dict[str, Any]:
     length = _HEADER.unpack(_read_exact(sock, _HEADER.size))[0]
     if length < 2 or length > _MAX_MESSAGE_BYTES:
         raise RuntimeInventoryError("host-agent IPC frame length is invalid.")
     try:
-        value = json.loads(_read_exact(sock, length).decode("ascii"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        value = json.loads(
+            _read_exact(sock, length).decode("ascii"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeInventoryError("host-agent IPC frame is invalid JSON.") from exc
     if not isinstance(value, dict):
         raise RuntimeInventoryError("host-agent IPC message must be an object.")
