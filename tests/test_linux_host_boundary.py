@@ -22,6 +22,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         self.proc = self.root / "proc"
         self.pid_dir = self.proc / "4242"
         self.pid_dir.mkdir(parents=True)
+        self.container_root = self.root / "container-root"
+        self.container_root.mkdir()
+        (self.container_root / "workspace").symlink_to(self.workspace, target_is_directory=True)
+        (self.pid_dir / "root").symlink_to(self.container_root, target_is_directory=True)
         self.cgroups = self.root / "cgroup"
         self.leaf = self.cgroups / "yuki" / "task"
         self.leaf.mkdir(parents=True)
@@ -83,6 +87,23 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         self.assertNotEqual(first.workspace_root_id, second.workspace_root_id)
         self.assertEqual(first.approved_workspace_root_id, second.approved_workspace_root_id)
+
+    def test_rejects_container_workspace_with_different_directory_identity(self):
+        other = self.approved / "other-workspace"
+        other.mkdir()
+        (self.container_root / "workspace").unlink()
+        (self.container_root / "workspace").symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeInventoryError, "does not resolve"):
+            self.observer.observe(
+                container_inspect=self.inspect, expected_container_id="a" * 64,
+            )
+
+    def test_rejects_unavailable_container_workspace_identity(self):
+        (self.container_root / "workspace").unlink()
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer.observe(
+                container_inspect=self.inspect, expected_container_id="a" * 64,
+            )
 
     def test_rejects_workspace_outside_approved_root(self):
         outside = self.root / "outside"
@@ -167,7 +188,7 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         self.assertEqual(evidence.runtime_versions["python"], "3.12.2")
         self.assertEqual(evidence.installed_dependencies["requests"], "2.32.0")
         self.assertEqual(evidence.worker_id, "worker-1")
-        self.assertEqual(evidence.workspace_root_id, evidence.approved_workspace_root_id)
+        self.assertNotEqual(evidence.workspace_root_id, evidence.approved_workspace_root_id)
 
     @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "Linux Unix peer credentials required")
     def test_linux_evidence_builder_integrates_signed_host_agent_and_durable_replay(self):
