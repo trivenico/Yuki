@@ -290,7 +290,9 @@ class CodingTaskStore:
 
     def transition(self, task_id: str, *, expected_version: int, new_state: str,
                    review: str | None = None) -> CodingTask:
-        if new_state not in _STATES:
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if not isinstance(new_state, str) or new_state not in _STATES:
             raise ValueError("Unknown coding task state.")
         if new_state == "completed":
             raise CodingTaskTransitionError(
