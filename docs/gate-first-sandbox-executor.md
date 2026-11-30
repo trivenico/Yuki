@@ -206,3 +206,29 @@ with exclusive `mkdtemp` allocation beneath that protected root. This reduces
 path substitution risk from other local users, but does not defend against a
 compromised process running as the same service UID or replace real daemon
 mount and user-namespace integration tests.
+
+
+## Host workspace path and identity evidence
+
+The executor validates every lexical component of the workspace path before
+building the Docker bind mount. Components must be real directories, owned by
+root or the service UID, and not group/world writable; root-owned sticky
+ancestors such as `/tmp` are the only writable-ancestor exception. The host
+boundary observer independently applies the same ownership, directory, and
+writable-ancestor checks to both the approved root and the daemon-reported
+workspace source.
+
+Runtime evidence distinguishes the approved-root identity from the actual
+workspace directory identity. Each identity is a SHA-256 digest over the
+canonical path plus the filesystem device and inode observed at collection
+time. Replacing the workspace directory at the same pathname therefore
+changes the observed workspace identity.
+
+These checks are still point-in-time observations. They do not pin a directory
+file descriptor across Docker daemon bind-mount resolution, prevent a privileged
+host actor from replacing a path between checks, or prove which inode the
+kernel ultimately mounted. Deployments must keep the approved workspace root
+and its ancestors under trusted administrative control. Production acceptance
+still requires Linux Docker integration tests, including rootless and
+user-namespace configurations, and an explicit race test around container
+creation. Do not treat these path checks as complete TOCTOU mitigation.
