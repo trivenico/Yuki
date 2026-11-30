@@ -246,10 +246,10 @@ class CodingTaskStore:
             or evidence.output_bytes < 0
         ):
             raise CodingTaskTransitionError("execution evidence does not prove a successful run of the current patch.")
-        return self._complete_after_evidence(task_id, expected_version, current.review)
+        return self._complete_after_evidence(task_id, expected_version)
 
     def _complete_after_evidence(
-        self, task_id: str, expected_version: int, review: str | None,
+        self, task_id: str, expected_version: int,
     ) -> CodingTask:
         """Internal CAS path used only after persisted evidence has been checked."""
         now = datetime.now(timezone.utc).isoformat()
