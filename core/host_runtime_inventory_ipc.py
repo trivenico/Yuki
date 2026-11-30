@@ -332,7 +332,6 @@ class SpawnedRuntimeInventoryCollector:
     def __call__(self, task_id: str, worker_id: str, container_id: str,
                  image_ref: str, spec_id: str) -> Mapping[str, Any]:
         import multiprocessing
-        import time as _time
         args = (task_id, worker_id, container_id, image_ref, spec_id)
         if any(type(value) is not str or not value or len(value) > 512 for value in args):
             raise RuntimeInventoryError("collector process identity is invalid.")
@@ -354,7 +353,9 @@ class SpawnedRuntimeInventoryCollector:
                 payload = receiver.recv_bytes(self.max_result_bytes)
             except (EOFError, OSError) as exc:
                 raise RuntimeInventoryError("isolated host inventory worker exited without a result.") from exc
-            process.join(timeout=0.05)
+            # A successful send closes the child pipe before interpreter exit;
+            # allow normal process teardown rather than racing a 50 ms join.
+            process.join(timeout=1.0)
             if process.is_alive() or process.exitcode != 0:
                 raise RuntimeInventoryError("isolated host inventory worker did not exit cleanly.")
             try:
