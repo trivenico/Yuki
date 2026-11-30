@@ -11,6 +11,7 @@ import socket
 import stat
 import struct
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -22,9 +23,13 @@ from core.host_runtime_inventory_worker_protocol import (
 _HEADER = struct.Struct("!I")
 
 
-def _read_exact(connection: socket.socket, length: int) -> bytes:
+def _read_exact(connection: socket.socket, length: int, deadline: float) -> bytes:
     data = bytearray()
     while len(data) < length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("inventory agent request deadline expired.")
+        connection.settimeout(remaining)
         part = connection.recv(length - len(data))
         if not part:
             raise RuntimeInventoryError("inventory agent closed an incomplete request.")
@@ -139,13 +144,14 @@ class InventoryReaderUnixService:
             raise
 
     def _handle(self, connection: socket.socket) -> None:
+        deadline = time.monotonic() + self.timeout_seconds
         if _peer_uid(connection) != self.expected_agent_uid:
             raise RuntimeInventoryError("inventory agent peer UID is not authorized.")
-        header = _read_exact(connection, _HEADER.size)
+        header = _read_exact(connection, _HEADER.size, deadline)
         length = _HEADER.unpack(header)[0]
         if not 2 <= length <= MAX_FRAME_BYTES:
             raise RuntimeInventoryError("inventory agent request frame length is invalid.")
-        frame = header + _read_exact(connection, length)
+        frame = header + _read_exact(connection, length, deadline)
         request = decode_frame(frame)
         if set(request) != {"operation", "request_id", "task_id", "worker_id",
                             "container_id", "image_ref", "spec_id"}:
@@ -170,6 +176,10 @@ class InventoryReaderUnixService:
             runtime_versions=result["runtime_versions"],
             installed_dependencies=result["installed_dependencies"],
         )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("inventory reader response deadline expired.")
+        connection.settimeout(remaining)
         connection.sendall(response)
 
     def serve_forever(self) -> None:
