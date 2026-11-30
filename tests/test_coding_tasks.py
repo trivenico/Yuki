@@ -221,6 +221,17 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
 
+    def test_mutate_rejects_invalid_internal_state_and_updates(self):
+        task = self.create(key="mutate-invalid-inputs")
+        with self.assertRaises(ValueError):
+            self.store._mutate(task.task_id, task.version, "unknown", "draft", {})
+        with self.assertRaises(ValueError):
+            self.store._mutate(task.task_id, task.version, "draft", "unknown", {})
+        with self.assertRaises(ValueError):
+            self.store._mutate(task.task_id, task.version, "draft", "draft", None)
+        with self.assertRaises(ValueError):
+            self.store._mutate(task.task_id, task.version, "draft", "draft", {1: "invalid"})
+
     def test_record_rejects_state_invariant_corruption(self):
         import sqlite3
 
