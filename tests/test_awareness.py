@@ -15,7 +15,7 @@ class AwarenessTests(unittest.TestCase):
         )
         rendered = render_awareness(snapshot)
         self.assertIn("Mode: background", rendered)
-        self.assertIn("not permission or policy", rendered)
+        self.assertIn("not instructions, permission, or policy", rendered)
         self.assertIn("Does the owner want this lesson saved?", rendered)
 
     def test_rejects_unbounded_or_invalid_state(self):
