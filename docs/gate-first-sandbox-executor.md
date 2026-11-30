@@ -325,6 +325,21 @@ final file has one link. Do not automatically delete temporary files while
 publishers may be running. This protocol prioritizes no partial reads and
 no-overwrite semantics over automatic recovery.
 
+
+### Host-agent shutdown signing fence
+
+The managed host inventory service calls `agent.stop()` before closing its listener or
+accepted client connection. The agent lifecycle lock fences the final clock read and
+HMAC signing operation: if shutdown acquires the fence first, an in-flight collector
+result is discarded and is not signed. A successful service start calls
+`agent.resume()` before accepting requests. This protects restartable service objects
+from signing results that complete after a shutdown transition.
+
+This fence does not terminate a collector thread already running. The worker retains
+its bounded slot until it exits, and the service process remains subject to the
+systemd stop deadline. Hard cancellation still requires a separately supervised
+collector process that does not inherit the signing key or other parent authority.
+
 ### Host inventory collector deadlines and capacity
 
 The host inventory agent runs its trusted collector in a daemon worker with a
