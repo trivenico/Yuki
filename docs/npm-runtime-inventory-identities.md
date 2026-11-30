@@ -697,3 +697,29 @@ the deployment's supported process/user-namespace model and calling
 the authorization itself. The following gate releaser remains the sole
 one-shot secret-delivery step. This callback remains optional for legacy
 collector compositions; a gate-first production composition must supply it.
+
+## Unified installed-dependency provenance contract
+
+`core/dependency_provenance.py` defines the compatibility layer used by
+the Linux observer before it returns installed dependency evidence. It
+recognizes three existing identity families without changing their wire form:
+
+- Python distributions: PEP 503-normalized distribution names
+- Debian packages: `deb:<normalized-name>`
+- npm packages: `npm:<name>#<image-owned-install-path>`
+
+The parser validates ecosystem-specific identity syntax, preserves npm
+install-location distinctions, canonicalizes Python name aliases, and checks
+bounded version strings. The merge operation accepts repeated identical
+identity/version evidence but rejects conflicting versions and canonical-name
+collisions. The observer applies this merge as Debian, application Python,
+application npm, and global npm inventories are composed, then validates the
+final inventory at the evidence boundary.
+
+This is a compatibility and integrity layer, not a new signed schema. The
+authenticated host-agent response and digest-bound SBOM remain the existing
+runtime-version and identity-to-version maps. Python dependency roles,
+npm production/development flags, PEP 621 declarations, and lockfile source
+metadata remain descriptive metadata and are not promoted to installed
+evidence. The observer still requires live filesystem presence and exact
+lockfile reconciliation where application lockfiles are supported.
