@@ -194,6 +194,10 @@ class CodingTaskStore:
                    review: str | None = None) -> CodingTask:
         if new_state not in _STATES:
             raise ValueError("Unknown coding task state.")
+        if new_state == "completed":
+            raise CodingTaskTransitionError(
+                "coding tasks require complete_with_execution_evidence(); direct completion is disabled."
+            )
         current = self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
@@ -203,6 +207,49 @@ class CodingTaskStore:
         if review is not None:
             updates["review"] = self._bounded_text(review, "review", 8000)
         return self._mutate(task_id, expected_version, current.state, new_state, updates)
+
+    def complete_with_execution_evidence(
+        self, task_id: str, *, expected_version: int, run_id: str, evidence_store: Any,
+    ) -> CodingTask:
+        """Complete only against a persisted successful run for the current reviewed patch.
+
+        The evidence store is deliberately injected to avoid coupling this plan
+        store to the execution subsystem. Evidence records are append-only; this
+        check binds the run to the exact task and patch digest.
+        """
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or "\\x00" in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        current = self.get(task_id)
+        if current.version != expected_version:
+            raise CodingTaskConflict("Task version changed; reload before retrying.")
+        if current.state != "approved":
+            raise CodingTaskTransitionError("only an approved coding task can be completed.")
+        if not current.patch_sha256 or not self.patch_integrity_ok(task_id):
+            raise CodingTaskTransitionError("the approved patch is missing or its digest is invalid.")
+        getter = getattr(evidence_store, "get", None)
+        if not callable(getter):
+            raise CodingTaskTransitionError("trusted execution evidence store is required.")
+        try:
+            evidence = getter(run_id.strip())
+        except (KeyError, ValueError, OSError) as exc:
+            raise CodingTaskTransitionError("successful execution evidence was not found.") from exc
+        if (
+            getattr(evidence, "run_id", None) != run_id.strip()
+            or getattr(evidence, "task_id", None) != current.task_id
+            or getattr(evidence, "patch_sha256", None) != current.patch_sha256
+            or getattr(evidence, "returncode", None) != 0
+            or getattr(evidence, "timed_out", True) is not False
+            or getattr(evidence, "output_truncated", True) is not False
+            or type(getattr(evidence, "output_bytes", None)) is not int
+            or evidence.output_bytes < 0
+        ):
+            raise CodingTaskTransitionError("execution evidence does not prove a successful run of the current patch.")
+        return self._mutate(
+            task_id, expected_version, "approved", "completed",
+            {"review": current.review},
+        )
 
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
                 new_state: str, updates: dict[str, Any]) -> CodingTask:
