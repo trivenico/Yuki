@@ -95,9 +95,10 @@ class SpawnedRuntimeInventoryCollector:
             sender.close()
             if started:
                 # A normally finishing child signals child_finished and waits
-                # for parent cleanup. This keeps its process-group ID alive
-                # while we terminate helpers, avoiding killpg against a reaped
-                # PID that could have been reused.
+                # for parent cleanup. Synchronize with that point before using
+                # its PID as a process-group ID; otherwise a reaped PID could
+                # eventually be reused by an unrelated process.
+                child_finished.wait(timeout=0.25)
                 if process.is_alive():
                     if os.name == "posix":
                         try:
