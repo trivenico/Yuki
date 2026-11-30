@@ -131,6 +131,9 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
         self.assertEqual(snapshot.container_name, CONTAINER_NAME)
         self.assertEqual(snapshot.host_id, "host-1")
         self.assertEqual(snapshot.observed_image_digest, IMAGE_DIGEST)
+        self.assertEqual(snapshot.host_pid, os.getpid())
+        self.assertGreater(snapshot.process_start_time_ticks, 0)
+        self.assertEqual(snapshot.container_restart_count, 0)
         self.assertIs(snapshot.evidence, self.evidence)
 
 
@@ -264,6 +267,7 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
             gate_identity_binder=lambda *_args: None,
             gate_releaser=fail_release,
             evidence_builder=lambda *_args: self.evidence,
+            process_start_time_provider=lambda _pid: 12345,
         )
         with self.assertRaisesRegex(RuntimeInventoryError, "gate channel unavailable"):
             collector("task-1", "worker-1", CONTAINER_NAME, self.spec, self.profile)
