@@ -25,7 +25,7 @@ _RESPONSE_FIELDS = {
 _REQUEST_OPERATION = "runtime_inventory.collect.v1"
 _RESPONSE_OPERATION = "runtime_inventory.result.v1"
 _CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
-_IMAGE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}@sha256:[0-9a-f]{64}")
+_IMAGE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,255}@sha256:[0-9a-f]{64}")
 _REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22,128}")
 
 
