@@ -73,6 +73,19 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         with self.assertRaises(ExecutionGateIdentityError):
             resolver(self.pid)
 
+    def test_rejects_wrong_script_even_with_trusted_interpreter(self):
+        self.write_process(argv=["/usr/local/bin/python", "/tmp/untrusted.py"])
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "configured gate script"):
+            resolver(self.pid)
+
+    def test_rejects_writable_packaged_interpreter(self):
+        interpreter = self.rootfs / "usr/local/bin/python3.11"
+        interpreter.chmod(0o777)
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "permissions are unsafe"):
+            resolver(self.pid)
+
     def test_rejects_interpreter_not_matching_container_rootfs(self):
         impostor = self.root / "impostor-python"
         impostor.write_bytes(b"not the packaged interpreter")
