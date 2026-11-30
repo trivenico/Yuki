@@ -267,3 +267,20 @@ attestation. It does not protect against a privileged host actor, a compromised
 Docker daemon, or changes after evidence collection. Production deployment
 still requires the trusted host observer, authenticated inventory source,
 host preflight, and real Linux Docker/rootless/user-namespace integration tests.
+### Required trusted evidence composition
+
+The production gate-first Linux deployment factory accepts only a
+LinuxHostRuntimeEvidenceBuilder whose boundary observer is a
+LinuxHostBoundaryObserver and whose runtime inventory provider is an
+AuthenticatedRuntimeInventoryProvider. An arbitrary callable evidence builder
+is rejected before the Docker API client or executor is constructed. The
+authenticated provider is intended to be composed with the fixed Unix-socket
+host-agent probe, SO_PEERCRED UID check, HMAC envelope verification, freshness
+validation, and durable nonce store. The operator remains responsible for
+provisioning the agent socket, key material, service identities, nonce database,
+and trusted host observer module through protected deployment configuration.
+
+This structural check prevents accidentally wiring a task-controlled or
+unauthenticated callable into the production factory; it does not prove the
+host process, imported module, service unit, keys, or kernel are uncompromised.
+Host preflight and independent deployment review remain mandatory.
