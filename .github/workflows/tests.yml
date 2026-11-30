@@ -87,3 +87,30 @@ jobs:
         run: python -m pip check
       - name: Launch the native Qt runtime without a display server
         run: python -m ui.desktop.launch --smoke-test
+
+  execution-gate-image:
+    name: Linux execution-gate image packaging smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Build the dedicated gate runtime image
+        run: docker build --file docker/Dockerfile.execution-gate --tag yuki-execution-gate:ci .
+      - name: Verify image entrypoint and non-root runtime identity
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+
+          image = json.loads(subprocess.check_output(
+              ["docker", "image", "inspect", "yuki-execution-gate:ci"],
+              text=True,
+          ))[0]
+          config = image["Config"]
+          assert config["User"] == "10001:10001", config["User"]
+          assert config["Entrypoint"] == ["/usr/local/bin/yuki-execution-gate"], config["Entrypoint"]
+          assert config["Cmd"] is None, config["Cmd"]
+          PY
+      - name: Verify installed gate command starts and exposes its parser
+        run: docker run --rm yuki-execution-gate:ci --help
