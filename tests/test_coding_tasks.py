@@ -65,8 +65,24 @@ class CodingTaskStoreTests(unittest.TestCase):
         task = self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                      review="Human inspected patch and test evidence.")
         self.assertEqual(task.state, "approved")
-        task = self.store.transition(task.task_id, expected_version=task.version, new_state="completed",
-                                     review="Merged separately after CI and human approval.")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="completed",
+                                  review="Attempted direct completion.")
+        from core.coding_task_execution import (
+            CodingTaskExecutionEvidence, CodingTaskExecutionStore,
+        )
+        evidence_store = CodingTaskExecutionStore(str(Path(self.tmp.name) / "execution.sqlite3"))
+        evidence = CodingTaskExecutionEvidence(
+            run_id="run-success-1", task_id=task.task_id, patch_sha256=task.patch_sha256,
+            command_sha256="a" * 64, output_sha256="b" * 64, output_bytes=10,
+            returncode=0, timed_out=False, output_truncated=False,
+            duration_seconds=0.1, created_at="2026-11-30T00:00:00+00:00",
+        )
+        evidence_store.record(evidence)
+        task = self.store.complete_with_execution_evidence(
+            task.task_id, expected_version=task.version, run_id=evidence.run_id,
+            evidence_store=evidence_store,
+        )
         self.assertEqual(task.state, "completed")
 
     def test_invalid_plan_and_patch_bounds(self):
