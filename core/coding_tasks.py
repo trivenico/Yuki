@@ -93,6 +93,20 @@ class CodingTaskStore:
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_no_completed_update
                 BEFORE UPDATE OF state ON coding_tasks WHEN NEW.state = 'completed'
                 BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_review
+                BEFORE UPDATE OF state ON coding_tasks
+                WHEN NEW.state = 'approved' AND trim(COALESCE(NEW.review, '')) = ''
+                BEGIN SELECT RAISE(ABORT, 'coding task approval requires a review record'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
+                BEFORE UPDATE OF goal, workspace, patch, patch_sha256, review ON coding_tasks
+                WHEN OLD.state = 'approved' AND (
+                    NEW.goal IS NOT OLD.goal OR
+                    NEW.workspace IS NOT OLD.workspace OR
+                    NEW.patch IS NOT OLD.patch OR
+                    NEW.patch_sha256 IS NOT OLD.patch_sha256 OR
+                    NEW.review IS NOT OLD.review
+                )
+                BEGIN SELECT RAISE(ABORT, 'approved coding task payload is immutable'); END""")
 
     @contextmanager
     def _connect(self):
