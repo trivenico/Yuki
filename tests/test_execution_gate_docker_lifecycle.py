@@ -117,13 +117,19 @@ class DockerGateContainerClientTests(unittest.TestCase):
         import json
         payload = [{
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
-            "Config": {"Image": IMAGE, "Labels": self.labels},
+            "Config": {"Image": IMAGE, "Labels": self.labels,
+                       "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
+                       "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
+            "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
+                           "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
             "State": {"Running": False, "Status": "created"},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         container = CreatedGateContainer(CONTAINER_NAME, CONTAINER_ID)
         self.client.verify_created_container(
             container=container, expected_image=IMAGE, expected_labels=self.labels,
+            expected_entrypoint="/usr/local/bin/yuki-execution-gate",
+            expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
         )
         self.assertEqual(self.calls[0][0][-3:], ["--type", "container", CONTAINER_ID])
 
@@ -140,7 +146,11 @@ class DockerGateContainerClientTests(unittest.TestCase):
                 self.calls.clear()
                 payload = [{
                     "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
-                    "Config": {"Image": IMAGE, "Labels": self.labels},
+                    "Config": {"Image": IMAGE, "Labels": self.labels,
+                               "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
+                               "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
+                    "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
+                                   "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
                     "State": {"Running": False, "Status": "created"},
                     **overrides,
                 }]
@@ -152,6 +162,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
                     self.client.verify_created_container(
                         container=CreatedGateContainer(CONTAINER_NAME, CONTAINER_ID),
                         expected_image=IMAGE, expected_labels=self.labels,
+                        expected_entrypoint="/usr/local/bin/yuki-execution-gate",
+                        expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
                     )
                 self.assertEqual(self.calls[-2][0][-3:], ["rm", "-f", CONTAINER_ID])
                 self.assertEqual(self.calls[-1][0][-3:], ["--type", "container", CONTAINER_ID])
