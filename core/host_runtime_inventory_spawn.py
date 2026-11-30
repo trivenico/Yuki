@@ -103,15 +103,17 @@ class SpawnedRuntimeInventoryCollector:
                 # its PID as a process-group ID; otherwise a reaped PID could
                 # eventually be reused by an unrelated process.
                 child_finished.wait(timeout=0.25)
-                if process.is_alive():
-                    if os.name == "posix" and session_ready.is_set():
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except (ProcessLookupError, PermissionError):
-                            if process.is_alive():
-                                process.kill()
-                    else:
-                        process.kill()
+                if os.name == "posix" and session_ready.is_set():
+                    # The leader may already have exited while a helper remains
+                    # in its process group. Signal before join/reap so its PID
+                    # cannot have been recycled into an unrelated process.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        if process.is_alive():
+                            process.kill()
+                elif process.is_alive():
+                    process.kill()
                 process.join(timeout=1.0)
             if started and process.is_alive():
                 raise RuntimeInventoryError("isolated host inventory worker could not be reaped.")
