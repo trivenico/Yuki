@@ -136,7 +136,10 @@ class SQLiteOAuthConnectionRegistry:
                     scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
                     generation=oauth_connections.generation+1,
                     credential_generation=COALESCE(excluded.credential_generation, oauth_connections.credential_generation),
-                    disconnect_claim=NULL
+                    disconnect_claim=CASE
+                        WHEN excluded.credential_generation IS NOT NULL
+                         AND excluded.credential_generation != oauth_connections.credential_generation
+                        THEN NULL ELSE oauth_connections.disconnect_claim END
             """, (owner_id, provider_id, account_id, json.dumps(scopes),
                   connected_at, credential_generation))
             row = db.execute(
