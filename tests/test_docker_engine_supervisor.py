@@ -26,7 +26,8 @@ class FakeDockerAPI(DockerEngineAPI):
             "Id": "d" * 64,
             "Name": "/" + CONTAINER_NAME,
             "Image": IMAGE_ID,
-            "State": {"Running": True},
+            "State": {"Running": True, "Pid": os.getpid()},
+            "RestartCount": 0,
             "Config": {"Labels": {
                 "yuki.managed_by": "yuki",
                 "yuki.task_id": "task-1",
@@ -132,6 +133,27 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
         self.assertEqual(snapshot.observed_image_digest, IMAGE_DIGEST)
         self.assertIs(snapshot.evidence, self.evidence)
 
+
+    def test_rejects_process_lifetime_change_during_evidence_collection(self):
+        observed = iter((12345, 54321))
+        collector = DockerEngineSupervisorCollector(
+            api=self.api, host_id_provider=lambda: "host-1",
+            owner_hash_resolver=lambda _task: "e" * 64,
+            evidence_builder=lambda *_: self.evidence,
+            process_start_time_provider=lambda _pid: next(observed),
+        )
+        with self.assertRaisesRegex(RuntimeInventoryError, "process identity changed"):
+            collector("task-1", "worker-1", CONTAINER_NAME, self.spec, self.profile)
+
+    def test_rejects_missing_restart_count_and_host_pid(self):
+        self.api.container.pop("RestartCount", None)
+        with self.assertRaises(RuntimeInventoryError):
+            self.collect()
+        self.api.container["RestartCount"] = 0
+        self.api.container["State"]["Pid"] = 0
+        with self.assertRaises(RuntimeInventoryError):
+            self.collect()
+
     def test_rejects_identity_or_policy_drift_on_final_inspect_before_binding(self):
         import copy
         mutations = (
@@ -143,6 +165,7 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
             lambda item: item["HostConfig"].update({"Memory": 1}),
             lambda item: item["HostConfig"].update({"NanoCpus": 1}),
             lambda item: item["State"].update({"Pid": 9999}),
+            lambda item: item.update({"RestartCount": 1}),
         )
         for mutate in mutations:
             with self.subTest(mutation=mutate):
@@ -169,6 +192,7 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
             gate_identity_binder=lambda *_args: order.append(("bind",)),
             gate_releaser=lambda *args: order.append(("release", args)),
             evidence_builder=lambda *args: (order.append(("evidence", args)) or self.evidence),
+            process_start_time_provider=lambda _pid: 12345,
         )
         snapshot = collector("task-1", "worker-1", CONTAINER_NAME, self.spec, self.profile)
         self.assertEqual(order[0], (
@@ -193,6 +217,7 @@ class DockerEngineSupervisorCollectorTests(unittest.TestCase):
                 ("bind", container_id, pid, inspected["Id"])
             ),
             gate_releaser=lambda *_args: order.append("release"),
+            process_start_time_provider=lambda _pid: 12345,
         )
         collector("task-1", "worker-1", CONTAINER_NAME, self.spec, self.profile)
         self.assertEqual(order, [
