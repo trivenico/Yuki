@@ -86,6 +86,13 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateIdentityError, "permissions are unsafe"):
             resolver(self.pid)
 
+    def test_rejects_writable_packaged_gate_script(self):
+        script = self.rootfs / "usr/local/bin/yuki-execution-gate"
+        script.chmod(0o777)
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "script permissions are unsafe"):
+            resolver(self.pid)
+
     def test_rejects_interpreter_not_matching_container_rootfs(self):
         impostor = self.root / "impostor-python"
         impostor.write_bytes(b"not the packaged interpreter")
