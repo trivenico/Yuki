@@ -51,18 +51,35 @@ class SandboxExecutionResult:
 
 
 def _validate_docker_cli() -> None:
-    """Require the pinned Docker CLI to be a root-owned, non-writable binary."""
+    """Require a trusted path to the pinned, root-owned Docker CLI binary."""
     try:
         info = os.lstat(_DOCKER_CLI)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or info.st_mode & 0o022
+            or not info.st_mode & 0o111
+        ):
+            raise SandboxExecutionError("pinned Docker CLI failed host ownership or permission checks")
+
+        # Every ancestor must be a real, root-owned directory that an
+        # unprivileged process cannot replace by writing to the directory.
+        parent = os.path.dirname(_DOCKER_CLI)
+        while True:
+            directory = os.lstat(parent)
+            if (
+                not stat.S_ISDIR(directory.st_mode)
+                or directory.st_uid != 0
+                or directory.st_mode & 0o022
+            ):
+                raise SandboxExecutionError(
+                    "pinned Docker CLI parent failed host ownership or permission checks"
+                )
+            if parent == os.path.dirname(parent):
+                break
+            parent = os.path.dirname(parent)
     except OSError as exc:
-        raise SandboxExecutionError("pinned Docker CLI is unavailable") from exc
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != 0
-        or info.st_mode & 0o022
-        or not info.st_mode & 0o111
-    ):
-        raise SandboxExecutionError("pinned Docker CLI failed host ownership or permission checks")
+        raise SandboxExecutionError("pinned Docker CLI or parent is unavailable") from exc
 
 
 def _validate_docker_socket(path: str, *, expected_uid: int) -> None:
