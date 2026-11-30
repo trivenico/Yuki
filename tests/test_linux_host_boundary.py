@@ -30,6 +30,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         self.leaf = self.cgroups / "yuki" / "task"
         self.leaf.mkdir(parents=True)
         (self.pid_dir / "cgroup").write_text("0::/yuki/task\n", encoding="ascii")
+        (self.pid_dir / "stat").write_text(
+            "4242 (container process) S " + "0 " * 18 + "12345\n",
+            encoding="ascii",
+        )
         (self.cgroups / "memory.max").write_text(str(1024 * 1024 * 1024), encoding="ascii")
         (self.cgroups / "cpu.max").write_text("200000 100000", encoding="ascii")
         (self.cgroups / "yuki" / "memory.max").write_text(str(512 * 1024 * 1024), encoding="ascii")
@@ -67,6 +71,23 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         self.assertEqual(len(result.workspace_root_id), 64)
         self.assertEqual(len(result.approved_workspace_root_id), 64)
         self.assertGreater(result.disk_free_mb, 0)
+
+    def test_rejects_process_identity_change_during_observation(self):
+        original = self.observer._process_start_time_ticks
+        values = iter((12345, 54321))
+        self.observer._process_start_time_ticks = lambda pid: next(values)
+        with self.assertRaisesRegex(RuntimeInventoryError, "identity changed"):
+            self.observer.observe(
+                container_inspect=self.inspect, expected_container_id="a" * 64,
+            )
+        self.observer._process_start_time_ticks = original
+
+    def test_rejects_malformed_process_stat(self):
+        (self.pid_dir / "stat").write_text("4242 malformed", encoding="ascii")
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer.observe(
+                container_inspect=self.inspect, expected_container_id="a" * 64,
+            )
 
     def test_rejects_wrong_container_identity(self):
         with self.assertRaises(RuntimeInventoryError):
