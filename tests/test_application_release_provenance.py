@@ -163,6 +163,23 @@ class HostReleaseProvenanceStoreTests(unittest.TestCase):
     def publish_fixture(self):
         return self.store.publish(self.record, container_id=self.container_id, hmac_key=KEY)
 
+    def test_release_store_rejects_symlinked_or_group_writable_ancestors(self):
+        parent = os.path.join(self.temp.name, "parent")
+        nested = os.path.join(parent, "store")
+        os.mkdir(parent, 0o700)
+        os.mkdir(nested, 0o700)
+        alias = os.path.join(self.temp.name, "alias")
+        os.symlink(parent, alias)
+        with self.assertRaises(RuntimeInventoryError):
+            ReadOnlyApplicationReleaseProvenanceStore(
+                directory=os.path.join(alias, "store"), expected_uid=os.getuid(),
+            )
+        os.chmod(parent, 0o770)
+        with self.assertRaises(RuntimeInventoryError):
+            ReadOnlyApplicationReleaseProvenanceStore(
+                directory=nested, expected_uid=os.getuid(),
+            )
+
     def test_trusted_launcher_publisher_measures_signs_and_publishes_execution_record(self):
         publisher = build_application_release_record_publisher(
             inventory_collector=lambda *_: {
