@@ -41,6 +41,17 @@ class CodingTaskRunnerTests(unittest.TestCase):
         approve.assert_not_called()
         build.assert_not_called()
 
+    @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
+    def test_remote_docker_endpoint_is_rejected_before_approval(self, build):
+        approve = unittest.mock.Mock(return_value=True)
+        with patch.dict("os.environ", {"DOCKER_HOST": "tcp://docker.example:2376", "DOCKER_CONTEXT": "remote"}):
+            with self.assertRaisesRegex(SandboxExecutionError, "remote Docker endpoints"):
+                run_sandboxed_task(
+                    self.policy, image="python:3.12", workspace=self.tmp.name,
+                    command=["python", "-V"], approve=approve,
+                )
+        approve.assert_not_called()
+        build.assert_called_once()
     @patch("core.coding_task_runner._kill_container")
     @patch("core.coding_task_runner.subprocess.Popen")
     @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
@@ -76,6 +87,9 @@ class CodingTaskRunnerTests(unittest.TestCase):
         self.assertIsInstance(args[0], list)
         self.assertIs(kwargs["shell"], False)
         self.assertIn("--name", args[0])
+        self.assertEqual(args[0][1:3], ["--host", "unix:///var/run/docker.sock"])
+        self.assertNotIn("DOCKER_CONTEXT", kwargs["env"])
+        self.assertNotIn("DOCKER_HOST", kwargs["env"])
         self.assertTrue(kwargs["env"])
         self.assertIsInstance(build.call_args.args[0], SandboxPolicy)
         _kill.assert_called_once()
