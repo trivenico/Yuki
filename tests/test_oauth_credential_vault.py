@@ -174,6 +174,62 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 scopes=[], credential_generation="",
             )
 
+    def test_uncertain_credential_can_be_reauthorized_with_generation_fence(self):
+        self.store()
+        old = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=old.version, expected_refresh_token=old.refresh_token,
+        ))
+        self.assertTrue(self.vault.mark_refresh_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=old.version,
+        ))
+        new_generation = "a" * 64
+        version = self.vault.replace_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=old.version,
+            expected_credential_generation=old.credential_generation,
+            access_token="fresh.access", refresh_token="fresh.refresh",
+            expires_at=2500, scopes=["profile:read"],
+            credential_generation=new_generation,
+        )
+        current = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(version, old.version + 1)
+        self.assertEqual(current.version, version)
+        self.assertEqual(current.access_token, "fresh.access")
+        self.assertEqual(current.refresh_token, "fresh.refresh")
+        self.assertEqual(current.credential_generation, new_generation)
+        self.assertEqual(current.refresh_state, "ready")
+
+    def test_uncertain_reauthorization_rejects_stale_version_or_generation(self):
+        self.store()
+        old = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.vault.begin_refresh(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                                 expected_version=old.version, expected_refresh_token=old.refresh_token)
+        self.vault.mark_refresh_uncertain(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                                          expected_version=old.version)
+        args = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                    expected_version=old.version, expected_credential_generation=old.credential_generation,
+                    access_token="fresh.access", refresh_token=None, expires_at=2500,
+                    scopes=[], credential_generation="b" * 64)
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_uncertain_credential"):
+            self.vault.replace_uncertain(**{**args, "expected_version": old.version + 1})
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_uncertain_credential"):
+            self.vault.replace_uncertain(**{**args, "expected_credential_generation": "c" * 64})
+        self.assertEqual(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").refresh_state,
+                         "uncertain")
+
+    def test_uncertain_reauthorization_rejects_ready_or_in_progress_grant(self):
+        self.store()
+        old = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        args = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                    expected_version=old.version, expected_credential_generation=old.credential_generation,
+                    access_token="fresh.access", refresh_token=None, expires_at=2500,
+                    scopes=[], credential_generation="d" * 64)
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_uncertain_credential"):
+            self.vault.replace_uncertain(**args)
+
     def test_duplicate_store_rejected(self):
         self.store()
         with self.assertRaisesRegex(OAuthCredentialError, "credential_already_exists"):
