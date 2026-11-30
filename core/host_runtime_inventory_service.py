@@ -121,6 +121,7 @@ class HostRuntimeInventoryUnixService:
             self._listener = listener
             self._socket_identity = (endpoint.st_dev, endpoint.st_ino)
             self._stop.clear()
+            self.agent.resume()
         except Exception:
             listener.close()
             self._unlink_owned_socket()
