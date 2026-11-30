@@ -19,10 +19,10 @@ class OAuthDisconnectService:
         self, *, credential_vault, transport, provider_id: str,
         client_id: str, revocation_endpoint: str | None = None,
     ):
-        if not callable(getattr(credential_vault, "get", None)) or not callable(
-            getattr(credential_vault, "disconnect", None)
-        ):
-            raise TypeError("an encrypted credential vault with disconnect support is required")
+        required_vault_methods = ("get", "begin_disconnect", "finish_disconnect")
+        if any(not callable(getattr(credential_vault, name, None))
+               for name in required_vault_methods):
+            raise TypeError("an encrypted credential vault with durable disconnect support is required")
         if revocation_endpoint is not None and not callable(
             getattr(transport, "request_form_status", None)
         ):
