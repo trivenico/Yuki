@@ -25,10 +25,11 @@ class DevicePairingInputValidationTests(unittest.TestCase):
                 self.assertIsNone(self.service.authenticate_device(token))
 
     def test_issued_credentials_still_authenticate(self):
-        self.assertEqual(
-            self.service.authenticate_device(self.credential.token),
-            self.credential.device,
-        )
+        authenticated = self.service.authenticate_device(self.credential.token)
+        self.assertIsNotNone(authenticated)
+        self.assertEqual(authenticated.device_id, self.credential.device.device_id)
+        self.assertEqual(authenticated.owner_id, self.credential.device.owner_id)
+        self.assertEqual(authenticated.name, self.credential.device.name)
 
 
 if __name__ == "__main__":
