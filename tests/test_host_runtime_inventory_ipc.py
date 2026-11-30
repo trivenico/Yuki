@@ -3,6 +3,7 @@ import socket
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,22 @@ from automation.agent_execution_spec import AgentExecutionSpec, ExecutionBudget
 
 KEY = b"yuki-host-agent-test-key-material-at-least-32-bytes"
 NOW = 1_800_000_000
+
+
+def _spawn_test_collector(task_id, worker_id, container_id, image_ref, spec_id):
+    """Module-level fixture required by multiprocessing's spawn start method."""
+    if not all((task_id, worker_id, container_id, image_ref, spec_id)):
+        raise ValueError("test execution identity must be complete")
+    return {
+        "runtime_versions": {"Python": "3.12.2"},
+        "installed_dependencies": {"requests": "2.32.0"},
+    }
+
+
+def _spawn_slow_test_collector(*_args):
+    time.sleep(2)
+    return {"runtime_versions": {}, "installed_dependencies": {}}
+
 
 
 @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(socket, "SO_PEERCRED"), "Linux Unix peer credentials required")
