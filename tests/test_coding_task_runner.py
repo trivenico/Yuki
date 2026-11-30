@@ -42,6 +42,12 @@ class CodingTaskRunnerTests(unittest.TestCase):
         self.addCleanup(listener.close)
         listener.bind(path)
         _validate_docker_socket(path, expected_uid=os.getuid())
+        parent = Path(path).parent
+        original_parent_mode = stat.S_IMODE(parent.stat().st_mode)
+        os.chmod(parent, 0o777)
+        with self.assertRaises(SandboxExecutionError):
+            _validate_docker_socket(path, expected_uid=os.getuid())
+        os.chmod(parent, original_parent_mode)
         os.chmod(path, 0o666)
         with self.assertRaises(SandboxExecutionError):
             _validate_docker_socket(path, expected_uid=os.getuid())
