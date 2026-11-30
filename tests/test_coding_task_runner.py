@@ -102,6 +102,16 @@ class CodingTaskRunnerTests(unittest.TestCase):
                 with self.assertRaises(SandboxExecutionError):
                     _validate_docker_cli()
 
+        for unavailable_path in ("/usr/bin/docker", "/usr/bin", "/usr", "/"):
+            def fail_at_path(path, unavailable_path=unavailable_path):
+                if path == unavailable_path:
+                    raise FileNotFoundError(path)
+                return safe[path]
+
+            with patch("core.coding_task_runner.os.lstat", side_effect=fail_at_path):
+                with self.assertRaises(SandboxExecutionError):
+                    _validate_docker_cli()
+
     @patch("core.coding_task_runner.build_docker_argv")
     def test_actual_nul_byte_is_rejected_before_approval_or_launch(self, build):
         approve = unittest.mock.Mock(return_value=True)
