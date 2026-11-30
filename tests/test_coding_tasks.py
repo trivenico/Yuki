@@ -65,6 +65,14 @@ class CodingTaskStoreTests(unittest.TestCase):
         task = self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                      review="Human inspected patch and test evidence.")
         self.assertEqual(task.state, "approved")
+        # Approval freezes the exact patch and workspace even for direct SQL callers.
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_tasks SET patch='tampered' WHERE task_id=?", (task.task_id,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_tasks SET workspace='/tmp/attacker' WHERE task_id=?", (task.task_id,))
+        self.assertEqual(self.store.get(task.task_id).patch, task.patch)
         # A caller bypassing the Python state machine still cannot mark a task
         # complete through direct SQL while the trusted execution pipeline is disabled.
         import sqlite3
