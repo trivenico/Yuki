@@ -13,6 +13,7 @@ from core.host_runtime_inventory_ipc import (
     UnixSocketRuntimeInventoryProbe,
     load_private_hmac_key,
     build_authenticated_runtime_inventory_provider,
+    _receive_message,
 )
 from core.host_runtime_inventory_service import HostRuntimeInventoryUnixService
 from core.sandbox_executor import SandboxExecutionProfile
@@ -199,6 +200,17 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             client.close()
             service.close()
             server.join(timeout=2)
+
+    def test_ipc_json_decoder_rejects_duplicate_object_keys(self):
+        receiver, sender = socket.socketpair()
+        try:
+            body = b'{"operation":"runtime_inventory.v1","operation":"runtime_inventory.v2"}'
+            sender.sendall(struct.pack("!I", len(body)) + body)
+            with self.assertRaisesRegex(RuntimeInventoryError, "invalid JSON"):
+                _receive_message(receiver)
+        finally:
+            receiver.close()
+            sender.close()
 
     def test_collector_timeout_discards_late_result_and_keeps_capacity_bounded(self):
         entered = threading.Event()
