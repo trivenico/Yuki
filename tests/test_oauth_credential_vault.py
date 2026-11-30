@@ -477,6 +477,21 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 access_token="fresh.access", refresh_token="fresh.refresh",
                 expires_at=2500, scopes=[], credential_generation="d" * 64,
             )
+        self.assertTrue(restarted.resolve_disconnect_outcome(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version,
+            credential_generation=record.credential_generation,
+            remote_outcome="succeeded",
+            resolution_reference="provider-audit-123",
+        ))
+        self.assertIsNone(restarted.get_disconnect_operation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+        restarted.store(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            access_token="fresh.access", refresh_token="fresh.refresh",
+            expires_at=2500, scopes=[], credential_generation="d" * 64,
+        )
 
     def test_remote_success_cannot_be_recorded_before_network_boundary(self):
         self.store()
