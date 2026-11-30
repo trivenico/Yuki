@@ -284,3 +284,22 @@ This structural check prevents accidentally wiring a task-controlled or
 unauthenticated callable into the production factory; it does not prove the
 host process, imported module, service unit, keys, or kernel are uncompromised.
 Host preflight and independent deployment review remain mandatory.
+### Host-agent key-file and service deployment hardening
+
+The host-agent HMAC key loader validates every lexical parent directory as a
+real directory, rejects symlinked or untrusted-owner components, and rejects
+group/world-writable ancestors except root-owned sticky directories. It opens
+the key with O_NOFOLLOW and verifies the opened descriptor's device/inode,
+owner (when configured), regular-file type, private mode, bounded size, and
+single-link property. This reduces pathname substitution and hard-link risks;
+it does not protect against a compromised service UID, root, or kernel.
+
+The example systemd unit is a deployment template, not an enabled service.
+Install the environment file and key files through root-controlled provisioning,
+keep the host-agent service UID separate from the Yuki client UID, and grant
+the client only the socket group permission it needs. CAP_SYS_PTRACE is a
+high-impact host capability required by the documented cross-UID procfs
+observation path; deployments must validate the exact procfs/Yama behavior
+and minimize the service's other privileges. Do not grant this capability to
+the task container or general Yuki client process. The systemd template alone
+does not prove a secure host installation.
