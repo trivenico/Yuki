@@ -1,13 +1,19 @@
+import os
+import sqlite3
+import tempfile
 import unittest
 from unittest.mock import Mock
 
 from automation.workflow_approval import AuthenticatedPrincipal
 from core.coding_task_runner import SandboxExecutionRequest
-from core.sandbox_approval import AuthenticatedSandboxApproval
+from core.sandbox_approval import AuthenticatedSandboxApproval, SandboxApprovalStore
 
 
 class AuthenticatedSandboxApprovalTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.database = os.path.join(self.tmp.name, 'approvals.sqlite3')
+        self.store = SandboxApprovalStore(self.database)
         self.principal = AuthenticatedPrincipal(
             actor_id="operator-1",
             session_id="session-secret",
@@ -24,12 +30,16 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             capabilities=frozenset({"read_workspace"}),
         )
 
+    def tearDown(self):
+        self.tmp.cleanup()
+
     def make_adapter(self, *, resolver=None, authorize=None, confirm=None, context="server-context"):
         return AuthenticatedSandboxApproval(
             request_context=context,
             principal_resolver=resolver or Mock(return_value=self.principal),
             authorize=authorize or Mock(return_value=True),
             confirm=confirm or Mock(return_value=True),
+            store=self.store,
         )
 
     def test_requires_authenticated_permission_authorization_and_confirmation(self):
@@ -37,6 +47,8 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         adapter = self.make_adapter(resolver=resolver, authorize=authorize, confirm=confirm)
         self.assertIs(adapter(self.request), True)
         resolver.assert_called_once_with("server-context")
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM sandbox_approvals').fetchone()[0], 1)
         authorize.assert_called_once_with(self.principal, self.request)
         confirm.assert_called_once_with(self.principal, self.request)
 
@@ -85,7 +97,57 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             AuthenticatedSandboxApproval(
                 request_context="ctx", principal_resolver=None,
                 authorize=lambda p, r: True, confirm=lambda p, r: True,
+                store=self.store,
             )
+
+
+    def test_store_binds_exact_request_and_hashes_session_secret(self):
+        record = self.store.record_approval(
+            request=self.request, actor_id=self.principal.actor_id,
+            session_id=self.principal.session_id,
+        )
+        loaded = self.store.get(record.approval_id)
+        self.assertEqual(loaded, record)
+        import hashlib
+        self.assertEqual(record.request_digest, hashlib.sha256(record.request_json.encode()).hexdigest())
+        self.assertNotIn(self.principal.session_id, record.request_json)
+        self.assertNotEqual(record.session_sha256, self.principal.session_id)
+
+    def test_store_digest_changes_when_workspace_capability_changes(self):
+        write_request = SandboxExecutionRequest(
+            image=self.request.image, workspace=self.request.workspace,
+            command=self.request.command, timeout_seconds=self.request.timeout_seconds,
+            memory_mb=self.request.memory_mb, cpu_millis=self.request.cpu_millis,
+            max_output_bytes=self.request.max_output_bytes,
+            capabilities=frozenset({"write_workspace"}),
+        )
+        read = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        write = self.store.record_approval(
+            request=write_request, actor_id="operator-1", session_id="session-secret",
+        )
+        self.assertNotEqual(read.request_digest, write.request_digest)
+
+    def test_store_records_are_append_only(self):
+        record = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        with sqlite3.connect(self.database) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE sandbox_approvals SET actor_id='forged' WHERE approval_id=?", (record.approval_id,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM sandbox_approvals WHERE approval_id=?", (record.approval_id,))
+
+    def test_store_rejects_corrupt_request_digest_on_read(self):
+        record = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        with sqlite3.connect(self.database) as db:
+            db.execute("DROP TRIGGER sandbox_approvals_no_update")
+            db.execute("UPDATE sandbox_approvals SET request_digest=? WHERE approval_id=?", ("0" * 64, record.approval_id))
+        with self.assertRaises(RuntimeError):
+            self.store.get(record.approval_id)
 
 
 if __name__ == "__main__":
