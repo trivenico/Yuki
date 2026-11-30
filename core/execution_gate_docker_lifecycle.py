@@ -204,6 +204,8 @@ class DockerGateContainerClient:
         expected_cmd: Sequence[str], expected_user: str,
         expected_apparmor_profile: str, expected_memory_mb: int,
         expected_cpu_millis: int, expected_max_processes: int,
+        expected_workspace: str, expected_workspace_writable: bool,
+        expected_gate_directory: str,
     ) -> None:
         """Verify daemon-owned identity and gate process configuration before start."""
         if (
@@ -221,6 +223,9 @@ class DockerGateContainerClient:
             or type(expected_memory_mb) is not int or not 64 <= expected_memory_mb <= 65_536
             or type(expected_cpu_millis) is not int or not 100 <= expected_cpu_millis <= 64_000
             or type(expected_max_processes) is not int or not 1 <= expected_max_processes <= 1024
+            or type(expected_workspace) is not str or not os.path.isabs(expected_workspace)
+            or type(expected_workspace_writable) is not bool
+            or type(expected_gate_directory) is not str or not os.path.isabs(expected_gate_directory)
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
@@ -237,6 +242,23 @@ class DockerGateContainerClient:
             config, state = item.get("Config"), item.get("State")
             labels = config.get("Labels") if type(config) is dict else None
             host_config = item.get("HostConfig")
+            mounts = item.get("Mounts")
+            expected_mounts = {
+                (expected_workspace, "/workspace"): expected_workspace_writable,
+                (expected_gate_directory, "/run/yuki-gate"): True,
+            }
+            actual_mounts = {}
+            if type(mounts) is list:
+                for mount in mounts:
+                    if type(mount) is not dict:
+                        continue
+                    key = (mount.get("Source"), mount.get("Destination"))
+                    if key in actual_mounts:
+                        actual_mounts[key] = None
+                    else:
+                        actual_mounts[key] = (
+                            mount.get("Type") == "bind" and mount.get("RW") is expected_mounts.get(key)
+                        )
             if (
                 item.get("Id") != container.container_id
                 or item.get("Name") not in {container.name, "/" + container.name}
@@ -245,6 +267,7 @@ class DockerGateContainerClient:
                 or config.get("Cmd") != list(expected_cmd)
                 or config.get("User") != expected_user
                 or type(labels) is not dict or labels != expected_labels
+                or actual_mounts != expected_mounts
                 or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
                 or host_config.get("Privileged") is not False
                 or host_config.get("CapDrop") != ["ALL"]
