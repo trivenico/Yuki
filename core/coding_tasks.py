@@ -211,7 +211,12 @@ class CodingTaskStore:
     def _bounded_text(value: Any, name: str, limit: int = _MAX_TEXT) -> str:
         if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
             raise ValueError(f"{name} must be non-empty text within the configured size limit.")
-        return value.strip()
+        value = value.strip()
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{name} must contain valid UTF-8 text.") from exc
+        return value
 
     @staticmethod
     def _record(row) -> CodingTask:
@@ -229,7 +234,7 @@ class CodingTaskStore:
                     not isinstance(step[field], str)
                     or not step[field].strip()
                     or len(step[field]) > limit
-                    or "\\x00" in step[field]
+                    or "\x00" in step[field]
                     for field, limit in (("title", 200), ("description", 2000))
                 )
                 for step in plan
