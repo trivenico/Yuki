@@ -686,18 +686,24 @@ class WorkflowRunStoreTests(unittest.TestCase):
         )
         claimed = self.store.claim_next(worker_id="renew-before-recovery", lease_seconds=60)
         self.assertEqual(claimed.run_id, approved.run_id)
-        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        # The recovery snapshot cutoff is later than the original expiry,
+        # while the lease is still valid at the real renewal time. Renewal
+        # must extend it beyond that captured cutoff before recovery queries.
+        recovery_cutoff = datetime.now(timezone.utc) + timedelta(seconds=10)
+        expiry_before_renewal = (recovery_cutoff - timedelta(seconds=1)).isoformat()
         with self.store._connect() as db:
             db.execute(
                 "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
-                (expired_at, run.run_id),
+                (expiry_before_renewal, run.run_id),
             )
 
         renewed = self.store.renew_lease(
             run.run_id, worker_id="renew-before-recovery",
             expected_version=claimed.version, lease_seconds=60,
         )
-        recovered = self.store.recover_expired_with_events(actor_id="recovery-service")
+        recovered = self.store.recover_expired_with_events(
+            actor_id="recovery-service", now=recovery_cutoff,
+        )
 
         self.assertEqual(renewed.state, "running")
         self.assertEqual(recovered, [])
