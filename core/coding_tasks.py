@@ -41,6 +41,14 @@ _MAX_TEXT = 20_000
 _MAX_PATCH = 256 * 1024
 
 
+def _is_strict_utf8(value: str) -> bool:
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class CodingTask:
     task_id: str
@@ -235,6 +243,7 @@ class CodingTaskStore:
                     or not step[field].strip()
                     or len(step[field]) > limit
                     or "\x00" in step[field]
+                    or not _is_strict_utf8(step[field])
                     for field, limit in (("title", 200), ("description", 2000))
                 )
                 for step in plan
