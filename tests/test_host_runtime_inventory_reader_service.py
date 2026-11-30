@@ -39,6 +39,47 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
         self.thread.join(2)
         self.directory.cleanup()
 
+    def test_refuses_to_replace_symlink_socket_endpoint(self):
+        self.service.close()
+        replacement = Path(self.socket_path + ".target")
+        replacement.write_text("do not replace", encoding="ascii")
+        Path(self.socket_path).symlink_to(replacement)
+        candidate = InventoryReaderUnixService(
+            collector=lambda *args: {},
+            socket_path=self.socket_path,
+            service_uid=os.getuid(),
+            socket_gid=os.getgid(),
+            expected_agent_uid=os.getuid(),
+        )
+        with self.assertRaises(RuntimeInventoryError):
+            candidate.start()
+        self.assertEqual(replacement.read_text(encoding="ascii"), "do not replace")
+
+    def test_recovers_only_an_owned_stale_socket_endpoint(self):
+        self.service.close()
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(self.socket_path)
+        stale.close()
+        candidate = InventoryReaderUnixService(
+            collector=lambda *args: {
+                "runtime_versions": {"python": "3.12"},
+                "installed_dependencies": {},
+            },
+            socket_path=self.socket_path,
+            service_uid=os.getuid(),
+            socket_gid=os.getgid(),
+            expected_agent_uid=os.getuid(),
+            socket_mode=0o600,
+        )
+        candidate.start()
+        try:
+            endpoint = Path(self.socket_path).lstat()
+            self.assertTrue(socket.S_ISSOCK(endpoint.st_mode))
+            self.assertEqual(endpoint.st_uid, os.getuid())
+            self.assertEqual(endpoint.st_mode & 0o777, 0o600)
+        finally:
+            candidate.close()
+
     def test_reader_modules_do_not_import_signing_agent_ipc(self):
         script = (
             "import sys; "
