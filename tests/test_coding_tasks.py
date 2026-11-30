@@ -31,6 +31,15 @@ class CodingTaskStoreTests(unittest.TestCase):
         os.remove(Path(self.tmp.name) / "coding.sqlite3")
         self.assertFalse((Path(self.tmp.name) / "coding.sqlite3").exists())
 
+    def test_reopening_store_does_not_rewrite_current_schema(self):
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            before = db.execute("PRAGMA schema_version").fetchone()[0]
+        CodingTaskStore(self.store.database_path)
+        with sqlite3.connect(self.store.database_path) as db:
+            after = db.execute("PRAGMA schema_version").fetchone()[0]
+        self.assertEqual(after, before)
+
     def test_idempotency_key_payload_mismatch_fails(self):
         self.create()
         with self.assertRaises(CodingTaskConflict):
