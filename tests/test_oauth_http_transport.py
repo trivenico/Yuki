@@ -157,5 +157,59 @@ class PinnedOAuthHTTPTransportTests(unittest.TestCase):
         self.transport._connection_factory = factory
 
 
+    def test_form_status_accepts_empty_success_responses(self):
+        for status in (200, 204):
+            with self.subTest(status=status):
+                self.connections_factory_response(status=status)
+                result = self.transport.request_form_status(
+                    "https://oauth.example.com/revoke",
+                    fields={"token": "opaque-token", "token_type_hint": "refresh_token"},
+                )
+                connection = self.connections[-1]
+                method, target, body, headers = connection.request_args
+                self.assertEqual(result, status)
+                self.assertEqual(method, "POST")
+                self.assertEqual(target, "/revoke")
+                self.assertIn(b"token=opaque-token", body)
+                self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
+                self.assertTrue(connection.closed)
+
+    def test_form_status_rejects_redirects_without_following(self):
+        for status in (301, 302, 307, 308):
+            with self.subTest(status=status):
+                self.connections_factory_response(status=status)
+                before = len(self.connections)
+                with self.assertRaisesRegex(OAuthHTTPError, "oauth_redirect_rejected"):
+                    self.transport.request_form_status(
+                        "https://oauth.example.com/revoke", fields={"token": "opaque-token"}
+                    )
+                self.assertEqual(len(self.connections), before + 1)
+                self.assertTrue(self.connections[-1].closed)
+
+    def test_form_status_rejects_provider_error_statuses(self):
+        for status in (400, 401, 403, 429, 500, 503):
+            with self.subTest(status=status):
+                self.connections_factory_response(status=status)
+                with self.assertRaisesRegex(OAuthHTTPError, "oauth_revocation_rejected"):
+                    self.transport.request_form_status(
+                        "https://oauth.example.com/revoke", fields={"token": "opaque-token"}
+                    )
+                self.assertTrue(self.connections[-1].closed)
+
+    def test_form_status_rejects_invalid_form_before_network_io(self):
+        for fields in (
+            {},
+            {"token": 123},
+            {"bad\\nkey": "value"},
+            {"token": "x" * 9000},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(OAuthHTTPError):
+                self.transport.request_form_status(
+                    "https://oauth.example.com/revoke", fields=fields
+                )
+        self.assertEqual(self.connections, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
