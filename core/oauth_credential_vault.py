@@ -79,30 +79,30 @@ class SQLiteOAuthCredentialVault:
         self._cipher = cipher
         self._hmac_key = bytes(hmac_key)
         self._clock = clock
+        self._enable_wal()
         with self._connect() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("""CREATE TABLE IF NOT EXISTS oauth_credentials (
-                owner_id TEXT NOT NULL,
-                provider_id TEXT NOT NULL,
-                account_id TEXT NOT NULL,
-                access_key_id TEXT NOT NULL,
-                access_ciphertext BLOB NOT NULL,
-                refresh_key_id TEXT,
-                refresh_ciphertext BLOB,
-                refresh_digest TEXT,
-                expires_at INTEGER NOT NULL,
-                scopes_json TEXT NOT NULL,
-                version INTEGER NOT NULL CHECK(version > 0),
-                connected_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                credential_generation TEXT,
-                refresh_state TEXT NOT NULL DEFAULT 'ready' CHECK(refresh_state IN ('ready','in_progress','uncertain')),
-                PRIMARY KEY(owner_id, provider_id, account_id)
-            )""")
-            # Serialize schema inspection and ALTER TABLE operations. Multiple
-            # application workers may initialize the vault simultaneously.
+            # Take the write lock before table creation and all schema migration
+            # work so simultaneous first-start workers cannot race on DDL.
             db.execute("BEGIN IMMEDIATE")
             try:
+                db.execute("""CREATE TABLE IF NOT EXISTS oauth_credentials (
+                    owner_id TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    access_key_id TEXT NOT NULL,
+                    access_ciphertext BLOB NOT NULL,
+                    refresh_key_id TEXT,
+                    refresh_ciphertext BLOB,
+                    refresh_digest TEXT,
+                    expires_at INTEGER NOT NULL,
+                    scopes_json TEXT NOT NULL,
+                    version INTEGER NOT NULL CHECK(version > 0),
+                    connected_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    credential_generation TEXT,
+                    refresh_state TEXT NOT NULL DEFAULT 'ready' CHECK(refresh_state IN ('ready','in_progress','uncertain')),
+                    PRIMARY KEY(owner_id, provider_id, account_id)
+                )""")
                 columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_credentials)")}
                 if "credential_generation" not in columns:
                     db.execute("ALTER TABLE oauth_credentials ADD COLUMN credential_generation TEXT")
@@ -122,6 +122,23 @@ class SQLiteOAuthCredentialVault:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+
+    def _enable_wal(self):
+        """Enable WAL with bounded retry while other workers initialize the vault."""
+        deadline = time.monotonic() + 15.0
+        delay = 0.01
+        while True:
+            try:
+                with self._connect() as db:
+                    mode = db.execute("PRAGMA journal_mode=WAL").fetchone()
+                    if not mode or str(mode[0]).lower() != "wal":
+                        raise sqlite3.OperationalError("could not enable WAL mode")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                delay = min(delay * 2, 0.25)
 
     @contextmanager
     def _connect(self):
