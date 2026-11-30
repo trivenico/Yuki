@@ -246,9 +246,14 @@ class CodingTaskStore:
         # Read back only after the INSERT transaction has committed.
         return self.get(task_id)
 
+    @staticmethod
+    def _validate_task_id(task_id: Any) -> str:
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200 or "\x00" in task_id:
+            raise ValueError("task_id must be non-empty bounded text.")
+        return task_id
+
     def get(self, task_id: str) -> CodingTask:
-        if not isinstance(task_id, str) or not task_id or "\x00" in task_id:
-            raise ValueError("task_id must be a valid string.")
+        task_id = self._validate_task_id(task_id)
         with self._connect() as db:
             row = db.execute("SELECT * FROM coding_tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
@@ -396,6 +401,7 @@ class CodingTaskStore:
 
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
                 new_state: str, updates: dict[str, Any]) -> CodingTask:
+        task_id = self._validate_task_id(task_id)
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         if new_state == "completed":
@@ -428,6 +434,7 @@ class CodingTaskStore:
         return secrets.compare_digest(hashlib.sha256(task.patch.encode("utf-8")).hexdigest(), task.patch_sha256)
 
     def delete(self, task_id: str, *, expected_version: int) -> None:
+        task_id = self._validate_task_id(task_id)
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         with self._connect() as db:
