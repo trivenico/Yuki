@@ -651,10 +651,12 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("""UPDATE oauth_disconnect_operations
-                SET remote_outcome=?,resolution_reference=?,updated_at=?
+                SET state=CASE WHEN state='outcome_unknown' THEN 'remote_result_recorded' ELSE state END,
+                    remote_outcome=?,resolution_reference=?,updated_at=?
                 WHERE owner_id=? AND provider_id=? AND account_id=?
                   AND credential_version=? AND credential_generation=?
-                  AND state='local_deleted' AND remote_outcome='unknown'""",
+                  AND (state='outcome_unknown' OR (state='local_deleted' AND remote_outcome='unknown'))
+                  AND remote_outcome='unknown'""",
                 (remote_outcome, resolution_reference, now, owner, provider, account,
                  expected_version, credential_generation))
             db.execute("COMMIT")
@@ -679,7 +681,7 @@ class SQLiteOAuthCredentialVault:
                       AND credential_version=? AND credential_generation=?
                     ORDER BY rowid DESC LIMIT 1""",
                     (owner, provider, account, expected_version, credential_generation)).fetchone()
-                if operation is None or operation[0] not in ("outcome_unknown", "remote_result_recorded"):
+                if operation is None or operation[0] != "remote_result_recorded":
                     db.execute("ROLLBACK")
                     return False
                 cursor = db.execute("""DELETE FROM oauth_credentials
