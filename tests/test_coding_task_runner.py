@@ -56,20 +56,49 @@ class CodingTaskRunnerTests(unittest.TestCase):
         with self.assertRaises(SandboxExecutionError):
             _validate_docker_socket(path, expected_uid=os.getuid())
 
-    def test_docker_cli_validation_rejects_symlink_nonroot_and_writable_binary(self):
-        regular = os.stat_result((stat.S_IFREG | 0o755, 0, 0, 1, 0, 0, 10, 0, 0, 0))
-        with patch("core.coding_task_runner.os.lstat", return_value=regular):
-            _validate_docker_cli()
-        for mode, owner in (
-            (stat.S_IFLNK | 0o777, 0),
-            (stat.S_IFREG | 0o755, 1000),
-            (stat.S_IFREG | 0o775, 0),
-            (stat.S_IFREG | 0o755, 0),
+    def test_docker_cli_validation_checks_binary_and_every_parent(self):
+        def metadata(mode, owner=0):
+            return os.stat_result((mode, 0, 0, 1, owner, 0, 10, 0, 0, 0))
+
+        binary = metadata(stat.S_IFREG | 0o755)
+        directory = metadata(stat.S_IFDIR | 0o755)
+        safe = {
+            "/usr/bin/docker": binary,
+            "/usr/bin": directory,
+            "/usr": directory,
+            "/": directory,
+        }
+        with patch(
+            "core.coding_task_runner.os.lstat",
+            side_effect=lambda path: safe[path],
         ):
-            invalid = os.stat_result((mode, 0, 0, 1, owner, 0, 10, 0, 0, 0))
-            if mode == (stat.S_IFREG | 0o755) and owner == 0:
-                continue
-            with patch("core.coding_task_runner.os.lstat", return_value=invalid):
+            _validate_docker_cli()
+
+        for invalid_binary in (
+            metadata(stat.S_IFLNK | 0o777),
+            metadata(stat.S_IFREG | 0o755, 1000),
+            metadata(stat.S_IFREG | 0o775),
+            metadata(stat.S_IFREG | 0o644),
+        ):
+            entries = dict(safe, **{"/usr/bin/docker": invalid_binary})
+            with patch(
+                "core.coding_task_runner.os.lstat",
+                side_effect=lambda path, entries=entries: entries[path],
+            ):
+                with self.assertRaises(SandboxExecutionError):
+                    _validate_docker_cli()
+
+        for parent_path, invalid_parent in (
+            ("/usr/bin", metadata(stat.S_IFDIR | 0o777)),
+            ("/usr", metadata(stat.S_IFDIR | 0o755, 1000)),
+            ("/", metadata(stat.S_IFLNK | 0o777)),
+            ("/usr/bin", metadata(stat.S_IFREG | 0o755)),
+        ):
+            entries = dict(safe, **{parent_path: invalid_parent})
+            with patch(
+                "core.coding_task_runner.os.lstat",
+                side_effect=lambda path, entries=entries: entries[path],
+            ):
                 with self.assertRaises(SandboxExecutionError):
                     _validate_docker_cli()
 
