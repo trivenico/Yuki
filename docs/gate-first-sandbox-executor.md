@@ -405,3 +405,14 @@ seccomp/AppArmor policy, and process-tree supervision before treating untrusted
 collector code as isolated. Spawn requires a picklable collector; closures and
 lambdas are not supported by this adapter. No HMAC signing key or signer object
 may be included in the collector's serialized state.
+
+For the SBOM manifest leg, `SpawnableSBOMInventoryCollector` provides a
+configuration-only, module-level callable. It carries the read-only manifest
+directory, expected owner UID, byte and freshness limits, and the dedicated
+SBOM publisher-verification key. The child reconstructs
+`ReadOnlySBOMManifestStore` and `DigestBoundSBOMVerifier` locally for each
+request. The SBOM publisher key is distinct from the host-agent IPC response
+HMAC key; it is still present in the child process and is not protected from
+same-UID inspection. Do not use the adapter as a privilege boundary. The
+runtime-observer leg of the combined SBOM/live-inventory collector must also
+be independently spawn-picklable before enabling the complete pipeline.
