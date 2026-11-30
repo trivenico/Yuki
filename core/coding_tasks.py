@@ -549,7 +549,12 @@ class CodingTaskStore:
         return self.get(task_id)
 
     def patch_integrity_ok(self, task_id: str) -> bool:
-        task = self.get(task_id)
+        try:
+            task = self.get(task_id)
+        except CodingTaskError:
+            # A corrupted persisted record is not an integrity success. Keep
+            # this predicate's bool contract while get() remains fail-closed.
+            return False
         if task.patch is None or task.patch_sha256 is None:
             return False
         return secrets.compare_digest(hashlib.sha256(task.patch.encode("utf-8")).hexdigest(), task.patch_sha256)
