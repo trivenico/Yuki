@@ -69,6 +69,18 @@ class LinuxGateProcessIdentityResolver:
         if not (packaged.st_mode & 0o111) or (packaged.st_mode & 0o022):
             raise ExecutionGateIdentityError("packaged interpreter permissions are unsafe")
 
+    def _verify_gate_script(self, pid_dir: Path) -> None:
+        script = pid_dir / "root" / self.expected_script.lstrip("/")
+        try:
+            metadata = script.lstat()
+        except OSError as exc:
+            raise ExecutionGateIdentityError("could not inspect packaged gate script") from exc
+        import stat
+        if not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
+            raise ExecutionGateIdentityError("packaged gate script is not a regular file")
+        if metadata.st_mode & 0o022:
+            raise ExecutionGateIdentityError("packaged gate script permissions are unsafe")
+
     def resolve_identity(self, gate_pid: int) -> tuple[int, str]:
         if type(gate_pid) is not int or gate_pid <= 0:
             raise ValueError("gate_pid must be a positive integer")
@@ -80,6 +92,7 @@ class LinuxGateProcessIdentityResolver:
             if len(argv) < 2 or argv[1] != self.expected_script:
                 raise ExecutionGateIdentityError("host PID is not running the configured gate script")
             self._verify_interpreter(pid_dir, argv[0])
+            self._verify_gate_script(pid_dir)
             status = (pid_dir / "status").read_text(encoding="ascii")
             uid_line = next((line for line in status.splitlines() if line.startswith("Uid:")), None)
             if uid_line is None:
