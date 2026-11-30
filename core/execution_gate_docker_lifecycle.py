@@ -202,6 +202,8 @@ class DockerGateContainerClient:
         self, *, container: CreatedGateContainer, expected_image: str,
         expected_labels: dict[str, str], expected_entrypoint: str,
         expected_cmd: Sequence[str], expected_user: str,
+        expected_apparmor_profile: str, expected_memory_mb: int,
+        expected_cpu_millis: int, expected_max_processes: int,
     ) -> None:
         """Verify daemon-owned identity and gate process configuration before start."""
         if (
@@ -215,6 +217,10 @@ class DockerGateContainerClient:
             or type(expected_cmd) not in (list, tuple) or not expected_cmd
             or any(type(arg) is not str or not arg or "\x00" in arg for arg in expected_cmd)
             or type(expected_user) is not str or not re.fullmatch(r"[1-9][0-9]*:[0-9]+", expected_user)
+            or type(expected_apparmor_profile) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", expected_apparmor_profile)
+            or type(expected_memory_mb) is not int or not 64 <= expected_memory_mb <= 65_536
+            or type(expected_cpu_millis) is not int or not 100 <= expected_cpu_millis <= 64_000
+            or type(expected_max_processes) is not int or not 1 <= expected_max_processes <= 1024
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
@@ -245,8 +251,14 @@ class DockerGateContainerClient:
                 or host_config.get("CapAdd") not in (None, [])
                 or host_config.get("Devices") not in (None, [])
                 or host_config.get("DeviceRequests") not in (None, [])
-                or "no-new-privileges:true" not in (host_config.get("SecurityOpt") or [])
+                or set(host_config.get("SecurityOpt") or []) != {
+                    "no-new-privileges:true", f"apparmor={expected_apparmor_profile}"
+                }
                 or host_config.get("NetworkMode") != "none"
+                or host_config.get("Memory") != expected_memory_mb * 1024 * 1024
+                or host_config.get("MemorySwap") != expected_memory_mb * 1024 * 1024
+                or host_config.get("NanoCpus") != expected_cpu_millis * 1_000_000
+                or host_config.get("PidsLimit") != expected_max_processes
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
             ):
