@@ -397,14 +397,21 @@ the agent's parent-side schema validation and signing path.
 
 This is process separation, not a complete OS security sandbox. The child runs
 under the same OS identity and ambient filesystem/network permissions as the
-host-agent service. The adapter does not yet impose per-child CPU, memory,
-syscall, or filesystem restrictions, nor does it supervise arbitrary subprocess
-descendants created by collector code. Keep collectors trusted and narrowly
-scoped; use a separately managed helper service with dedicated UID, cgroup,
-seccomp/AppArmor policy, and process-tree supervision before treating untrusted
-collector code as isolated. Spawn requires a picklable collector; closures and
-lambdas are not supported by this adapter. No HMAC signing key or signer object
-may be included in the collector's serialized state.
+host-agent service. The example systemd unit now applies aggregate
+service-cgroup limits (CPUQuota=100%, MemoryMax=256M, MemorySwapMax=0,
+TasksMax=32) and uses KillMode=control-group so systemd shutdown/termination
+covers descendants that remain in that cgroup. These limits cover the agent
+and all its workers together; they are not independent per-request quotas, and
+they do not restrict syscalls or narrow filesystem access. The limits are
+operator starting points and must be load-tested against the deployed collector
+and host capacity before production rollout. Do not claim per-child CPU or
+memory containment from these settings. For independent worker quotas or
+untrusted collector code, use a separately managed transient systemd scope or
+helper service with a dedicated UID, per-worker cgroup limits, seccomp/AppArmor
+policy, and explicit process-tree supervision. Spawn requires a picklable
+collector; closures and lambdas are not supported by this adapter. No HMAC
+signing key or signer object may be included in the collector's serialized
+state.
 
 For the SBOM manifest leg, `SpawnableSBOMInventoryCollector` provides a
 configuration-only, module-level callable. It carries the read-only manifest
