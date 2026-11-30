@@ -150,15 +150,24 @@ class CodingTaskStore:
                 BEGIN SELECT RAISE(ABORT, 'invalid coding task state transition'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
-                WHEN OLD.state IN ('ready_for_review', 'approved') AND (
-                    NEW.goal IS NOT OLD.goal OR
-                    NEW.workspace IS NOT OLD.workspace OR
-                    NEW.base_commit_sha IS NOT OLD.base_commit_sha OR
-                    NEW.patch IS NOT OLD.patch OR
-                    NEW.patch_sha256 IS NOT OLD.patch_sha256 OR
-                    NEW.review IS NOT OLD.review
+                WHEN (
+                    (OLD.state = 'ready_for_review' AND (
+                        NEW.goal IS NOT OLD.goal OR
+                        NEW.workspace IS NOT OLD.workspace OR
+                        NEW.base_commit_sha IS NOT OLD.base_commit_sha OR
+                        NEW.patch IS NOT OLD.patch OR
+                        NEW.patch_sha256 IS NOT OLD.patch_sha256
+                    )) OR
+                    (OLD.state = 'approved' AND (
+                        NEW.goal IS NOT OLD.goal OR
+                        NEW.workspace IS NOT OLD.workspace OR
+                        NEW.base_commit_sha IS NOT OLD.base_commit_sha OR
+                        NEW.patch IS NOT OLD.patch OR
+                        NEW.patch_sha256 IS NOT OLD.patch_sha256 OR
+                        NEW.review IS NOT OLD.review
+                    ))
                 )
-                BEGIN SELECT RAISE(ABORT, 'approved coding task payload is immutable'); END""")
+                BEGIN SELECT RAISE(ABORT, 'reviewed coding task payload is immutable'); END""")
 
     @contextmanager
     def _connect(self):
