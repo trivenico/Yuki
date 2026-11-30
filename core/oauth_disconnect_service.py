@@ -1,9 +1,9 @@
 """Owner-initiated OAuth revocation and local credential disconnect.
 
-Revocation is never automatically retried within an invocation. A durable vault
-claim fences refresh before the provider call; a crash leaves the grant blocked
-until disconnect is resumed or an operator resolves the grant. Local deletion is attempted
-even when the provider is unreachable.
+The vault persists a no-replay boundary before provider I/O. Known outcomes may
+complete local deletion on retry; ambiguous outcomes keep the credential
+unavailable and require trusted operator resolution. Revocation is never replayed
+automatically after an ambiguous provider request.
 """
 from __future__ import annotations
 
