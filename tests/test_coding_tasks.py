@@ -60,6 +60,20 @@ class CodingTaskStoreTests(unittest.TestCase):
                 db.execute("UPDATE coding_tasks SET state='approved', review='review' WHERE task_id=?",
                            (task.task_id,))
 
+    def test_sql_cannot_insert_task_outside_draft(self):
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            for state in ("ready_for_review", "approved", "completed"):
+                with self.subTest(state=state):
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        db.execute(
+                            """INSERT INTO coding_tasks
+                            (task_id, idempotency_key, goal, workspace, state, plan_json,
+                             created_at, updated_at, version)
+                            VALUES (?, ?, 'goal', '/tmp', ?, '[]', 'now', 'now', 0)""",
+                            (f"forged-{state}", f"key-{state}", state),
+                        )
+
     def test_sql_cannot_skip_review_state(self):
         task = self.create()
         import sqlite3
