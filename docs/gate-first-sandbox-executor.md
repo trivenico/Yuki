@@ -324,3 +324,22 @@ and contents, remove only the orphan temporary name, and re-check that the
 final file has one link. Do not automatically delete temporary files while
 publishers may be running. This protocol prioritizes no partial reads and
 no-overwrite semantics over automatic recovery.
+
+### Host inventory collector deadlines and capacity
+
+The host inventory agent runs its trusted collector in a daemon worker with a
+configured deadline (default five seconds) and a fixed concurrency limit
+(default one; maximum eight). If the deadline expires, the IPC request fails
+closed and no envelope is signed or returned. A late collector result is
+discarded.
+
+Python cannot safely terminate an arbitrary stuck thread. Therefore a timed-out
+collector retains its concurrency slot until it actually exits. Further work
+is rejected when all slots are occupied; the service does not create unbounded
+threads or queue unbounded collector jobs. This bounds resource growth and
+request latency, but does not provide hard cancellation of collector code.
+Collectors must themselves use bounded subprocess, socket, and filesystem
+operations. For collectors that may hang in native code or require enforceable
+termination, deploy the collector in a separately supervised process with
+OS-level resource and deadline controls; do not treat this thread deadline as
+a process kill or security sandbox.
