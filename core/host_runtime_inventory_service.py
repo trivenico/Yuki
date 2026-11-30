@@ -69,9 +69,9 @@ class HostRuntimeInventoryUnixService:
             if info.st_mode & 0o022 and not (info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)):
                 raise RuntimeInventoryError("host-agent socket directory ancestry is group/world writable.")
         info = os.stat(parent, follow_symlinks=False)
-        if info.st_uid != self.service_uid or info.st_mode & 0o077:
+        if info.st_uid != self.service_uid or info.st_mode & 0o027:
             raise RuntimeInventoryError(
-                "host-agent socket directory must be service-owned and private (mode 0700 or stricter)."
+                "host-agent socket directory must be service-owned, not group-writable, and inaccessible to world (for example 0700 or 0750)."
             )
 
     def start(self) -> None:
