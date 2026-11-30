@@ -13,7 +13,7 @@ EnvironmentFile=/etc/yuki/host-runtime-inventory.env
 ExecStart=/usr/bin/python3 -m core.host_runtime_inventory_service_cli
 Restart=on-failure
 RestartSec=2
-TimeoutStopSec=5
+TimeoutStopSec=10
 KillSignal=SIGTERM
 
 RuntimeDirectory=yuki-host-inventory
