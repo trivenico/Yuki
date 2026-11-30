@@ -48,7 +48,7 @@ class HostRuntimeInventoryWorkerProtocolTests(unittest.TestCase):
     def test_rejects_control_characters_in_request_identity(self):
         with self.assertRaises(RuntimeInventoryError):
             encode_request(
-                request_id=self.request_id, task_id="task-1\\nforged", worker_id="worker-1",
+                request_id=self.request_id, task_id="task-1\nforged", worker_id="worker-1",
                 container_id=self.container_id, image_ref=self.image_ref, spec_id="spec-1",
             )
 
