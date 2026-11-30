@@ -98,6 +98,28 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             owner_id="owner", provider_id="provider", account_id="account",
         ))
 
+    def test_metadata_reregistration_preserves_claim_for_same_grant(self):
+        credential_generation = "c" * 64
+        self.registry.register(
+            owner_id="owner", provider_id="provider", account_id="account",
+            scopes=("read",), credential_generation=credential_generation,
+        )
+        claim = self.registry.claim_disconnect(
+            owner_id="owner", provider_id="provider", account_id="account",
+            expected_generation=1,
+            expected_credential_generation=credential_generation,
+        )
+        self.assertIsNotNone(claim)
+        updated = self.registry.register(
+            owner_id="owner", provider_id="provider", account_id="account",
+            scopes=("write",),
+        )
+        self.assertEqual(updated.credential_generation, credential_generation)
+        self.assertTrue(self.registry.complete_disconnect_claim(
+            owner_id="owner", provider_id="provider", account_id="account",
+            claim=claim,
+        ))
+
     def test_reregistration_invalidates_inflight_disconnect_claim(self):
         first_generation = "a" * 64
         second_generation = "b" * 64
