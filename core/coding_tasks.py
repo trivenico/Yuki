@@ -129,6 +129,22 @@ class CodingTaskStore:
                     NEW.base_commit_sha GLOB '*[^0-9a-f]*'
                 )
                 BEGIN SELECT RAISE(ABORT, 'approved coding task requires a pinned base commit'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_patch_on_approval
+                BEFORE UPDATE OF state ON coding_tasks
+                WHEN NEW.state = 'approved' AND (
+                    COALESCE(NEW.patch, '') = '' OR
+                    length(COALESCE(NEW.patch_sha256, '')) != 64 OR
+                    NEW.patch_sha256 GLOB '*[^0-9a-f]*'
+                )
+                BEGIN SELECT RAISE(ABORT, 'coding task approval requires a patch and SHA-256 digest'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_enforce_state_machine
+                BEFORE UPDATE OF state ON coding_tasks
+                WHEN NOT (
+                    (OLD.state = 'draft' AND NEW.state IN ('ready_for_review', 'cancelled')) OR
+                    (OLD.state = 'ready_for_review' AND NEW.state IN ('approved', 'rejected', 'cancelled')) OR
+                    (OLD.state = 'approved' AND NEW.state = 'cancelled')
+                )
+                BEGIN SELECT RAISE(ABORT, 'invalid coding task state transition'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
                 WHEN OLD.state = 'approved' AND (
