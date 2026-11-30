@@ -131,7 +131,7 @@ class SQLiteOAuthCredentialVault:
                 db.execute("DROP INDEX IF EXISTS idx_oauth_disconnect_one_unresolved")
                 db.execute("""CREATE UNIQUE INDEX idx_oauth_disconnect_one_unresolved
                     ON oauth_disconnect_operations(owner_id,provider_id,account_id)
-                    WHERE (state <> 'local_deleted' OR remote_outcome='unknown') OR remote_outcome='unknown'""")
+                    WHERE state <> 'local_deleted' OR remote_outcome='unknown'""")
                 db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
                 db.execute("COMMIT")
             except Exception:
