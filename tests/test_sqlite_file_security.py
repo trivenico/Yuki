@@ -48,6 +48,21 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         finally:
             parent.chmod(0o700)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory ownership semantics only")
+    def test_writable_ancestor_is_rejected_even_when_database_parent_is_private(self):
+        ancestor = self.root / "shared"
+        parent = ancestor / "private"
+        parent.mkdir(parents=True, mode=0o700)
+        ancestor.chmod(0o777)
+        try:
+            with self.assertRaisesRegex(
+                SQLitePathSecurityError, "database_parent_directory_unsafe"
+            ):
+                prepare_private_sqlite_path(parent / "private.sqlite3")
+            self.assertFalse((parent / "private.sqlite3").exists())
+        finally:
+            ancestor.chmod(0o700)
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_new_database_is_owner_only(self):
         path = Path(prepare_private_sqlite_path(self.root / "private.sqlite3"))
