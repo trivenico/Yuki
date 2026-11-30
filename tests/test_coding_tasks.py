@@ -151,7 +151,7 @@ class CodingTaskStoreTests(unittest.TestCase):
 
     def test_mutations_reject_invalid_task_identifiers(self):
         task = self.create()
-        invalid_ids = (None, [], "", "x" * 201, "bad\\x00id")
+        invalid_ids = (None, [], "", "x" * 201, "bad\x00id")
         for invalid_id in invalid_ids:
             with self.subTest(task_id=invalid_id):
                 with self.assertRaises(ValueError):
@@ -162,6 +162,21 @@ class CodingTaskStoreTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.store.delete(invalid_id, expected_version=task.version)
         self.assertEqual(self.store.get(task.task_id).state, "draft")
+        self.assertEqual(self.store.get(task.task_id).version, 0)
+
+    def test_text_fields_reject_unpaired_unicode_surrogates(self):
+        with self.assertRaises(ValueError):
+            self.store.create(
+                idempotency_key="surrogate-key",
+                goal="invalid \ud800 text",
+                workspace=str(Path(self.tmp.name)),
+            )
+        task = self.create()
+        with self.assertRaises(ValueError):
+            self.store.update_plan(
+                task.task_id, expected_version=task.version,
+                plan=[{"title": "invalid \ud800", "description": "description"}],
+            )
         self.assertEqual(self.store.get(task.task_id).version, 0)
 
     def test_corrupt_persisted_plan_fails_closed(self):
