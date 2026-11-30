@@ -416,3 +416,20 @@ HMAC key; it is still present in the child process and is not protected from
 same-UID inspection. Do not use the adapter as a privilege boundary. The
 runtime-observer leg of the combined SBOM/live-inventory collector must also
 be independently spawn-picklable before enabling the complete pipeline.
+
+The current `LinuxHostBoundaryObserver` is not that runtime inventory leg:
+it measures cgroup and workspace boundaries, but does not enumerate installed
+packages or runtime versions. Likewise, `LinuxHostRuntimeEvidenceBuilder`
+accepts Docker inspect data, an execution spec and a sandbox profile, whereas
+the host-agent collector contract accepts only five bounded identity strings.
+Do not adapt these interfaces by passing arbitrary Docker inspect dictionaries
+through the IPC request or by executing commands inside the task container.
+
+A production runtime observer needs a separately reviewed contract for
+obtaining package/runtime evidence from a trusted host-side source, binding it
+to the exact daemon-assigned container ID, host PID/process start time and
+immutable image digest, and rechecking container identity after collection.
+Image SBOM equality alone proves the published image inventory, not that the
+running container filesystem has not changed. Until a concrete host-side
+source and trust model are selected, the combined observer remains
+intentionally unimplemented and the spawned adapter stays opt-in.
