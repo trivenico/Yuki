@@ -261,6 +261,9 @@ class CodingTaskStore:
                 or any(ch not in "0123456789abcdef" for ch in patch_sha256)
             ):
                 raise CodingTaskError("Stored coding task patch digest is malformed.")
+            actual_digest = hashlib.sha256(patch_bytes).hexdigest()
+            if not secrets.compare_digest(actual_digest, patch_sha256):
+                raise CodingTaskError("Stored coding task patch digest does not match its content.")
 
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
