@@ -14,7 +14,7 @@ class CodingTaskStoreTests(unittest.TestCase):
         self.store = CodingTaskStore(str(Path(self.tmp.name) / "coding.sqlite3"))
 
     def create(self, key="task-1"):
-        return self.store.create(idempotency_key=key, goal="Fix the bug", workspace=str(Path(self.tmp.name)))
+        return self.store.create(idempotency_key=key, goal="Fix the bug", workspace=str(Path(self.tmp.name)), base_commit_sha="a" * 40)
 
     def test_create_and_idempotent_retry(self):
         first = self.create()
@@ -35,6 +35,15 @@ class CodingTaskStoreTests(unittest.TestCase):
         self.create()
         with self.assertRaises(CodingTaskConflict):
             self.store.create(idempotency_key="task-1", goal="Different goal", workspace=str(Path(self.tmp.name)))
+
+    def test_approval_requires_base_commit_sha(self):
+        task = self.store.create(idempotency_key="missing-base", goal="Fix", workspace=str(Path(self.tmp.name)))
+        task = self.store.attach_patch(task.task_id, expected_version=task.version,
+                                       patch="diff --git a/a b/a\\n")
+        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
+                                  review="Reviewed without a pinned base.")
 
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
