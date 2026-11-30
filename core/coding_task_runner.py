@@ -67,11 +67,11 @@ def _docker_environment() -> dict[str, str]:
     return {key: value for key, value in os.environ.items() if key in allowed}
 
 
-def _kill_container(container_name: str) -> bool:
+def _kill_container(container_name: str, docker_host: str | None = None) -> bool:
     """Return whether Docker confirmed removal of the named container."""
     try:
         completed = subprocess.run(
-            ["docker", "--host", _docker_host_argument(), "rm", "--force", container_name],
+            ["docker", "--host", docker_host or _docker_host_argument(), "rm", "--force", container_name],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -119,6 +119,8 @@ def run_sandboxed_task(
     except (SandboxPolicyError, SandboxRuntimeError, TypeError, ValueError) as exc:
         raise SandboxExecutionError("sandbox request rejected by policy") from exc
 
+    # Resolve daemon selection before approval and reuse it for launch/cleanup.
+    docker_host = _docker_host_argument()
     request = SandboxExecutionRequest(
         image=image,
         workspace=os.path.realpath(workspace),
@@ -137,7 +139,7 @@ def run_sandboxed_task(
 
     container_name = "yuki-task-" + secrets.token_hex(12)
     # Pin the daemon explicitly: remote contexts resolve bind sources elsewhere.
-    argv[1:1] = ["--host", _docker_host_argument()]
+    argv[1:1] = ["--host", docker_host]
     # The runner owns cleanup; disable Docker's --rm so it can confirm removal.
     if "--rm" in argv:
         argv.remove("--rm")
@@ -219,7 +221,7 @@ def run_sandboxed_task(
             reader.join(timeout=1)
         # Cleanup must be confirmed; a failed cleanup must never look successful.
         # docker rm --force also stops a container if its CLI was interrupted.
-        if not _kill_container(container_name):
+        if not _kill_container(container_name, docker_host):
             raise SandboxExecutionError("sandbox container cleanup could not be confirmed")
     if reader_errors:
         raise SandboxExecutionError("failed while collecting bounded sandbox output") from reader_errors[0]
