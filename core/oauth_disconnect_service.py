@@ -19,7 +19,11 @@ class OAuthDisconnectService:
         self, *, credential_vault, transport, provider_id: str,
         client_id: str, revocation_endpoint: str | None = None,
     ):
-        required_vault_methods = ("get", "begin_disconnect", "finish_disconnect")
+        required_vault_methods = (
+            "get", "get_disconnect_operation", "begin_disconnect",
+            "mark_disconnect_outcome_unknown", "record_disconnect_outcome",
+            "finish_disconnect",
+        )
         if any(not callable(getattr(credential_vault, name, None))
                for name in required_vault_methods):
             raise TypeError("an encrypted credential vault with durable disconnect support is required")
@@ -49,16 +53,17 @@ class OAuthDisconnectService:
             credential = self._vault.get(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
             )
+            operation = self._vault.get_disconnect_operation(
+                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+            )
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
 
-        # Registry metadata pins the exact credential generation. Never revoke
-        # a newer credential if reauthorization races this disconnect.
         if credential is None:
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
-                "disconnected": True, "revocation_attempted": False,
-                "remote_revoked": False,
+                "disconnected": operation is None, "revocation_attempted": False,
+                "remote_revoked": bool(operation and operation.get("remote_outcome") == "succeeded"),
             }
         if credential.credential_generation != expected_credential_generation:
             return {
@@ -66,41 +71,96 @@ class OAuthDisconnectService:
                 "disconnected": False, "revocation_attempted": False,
                 "remote_revoked": False,
             }
+
         expected_version = credential.version
-        try:
-            claimed = self._vault.begin_disconnect(
-                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
-                expected_version=expected_version,
-                credential_generation=expected_credential_generation,
-            )
-        except Exception:
-            raise OAuthDisconnectError("disconnect_coordination_failed") from None
-        if not claimed:
+        if operation is not None and (
+            operation.get("credential_generation") != expected_credential_generation
+            or operation.get("credential_version") != expected_version
+        ):
             return {
                 "provider_id": self._provider_id, "account_id": account_id,
                 "disconnected": False, "revocation_attempted": False,
                 "remote_revoked": False,
             }
 
-        remote_revoked = False
-        revocation_attempted = False
-        if credential is not None and self._revocation_endpoint is not None:
-            revocation_attempted = True
+        if operation is None:
             try:
-                self._transport.request_form_status(
-                    self._revocation_endpoint,
-                    fields={
-                        "token": credential.refresh_token or credential.access_token,
-                        "token_type_hint": "refresh_token" if credential.refresh_token else "access_token",
-                        "client_id": self._client_id,
-                    },
+                claimed = self._vault.begin_disconnect(
+                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                    expected_version=expected_version,
+                    credential_generation=expected_credential_generation,
                 )
-                remote_revoked = True
+                if not claimed:
+                    operation = self._vault.get_disconnect_operation(
+                        owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                    )
+                    if operation is None:
+                        return {
+                            "provider_id": self._provider_id, "account_id": account_id,
+                            "disconnected": False, "revocation_attempted": False,
+                            "remote_revoked": False,
+                        }
             except Exception:
-                # Do not retry an ambiguous revocation request. Local deletion
-                # below is still mandatory and does not depend on remote success.
-                remote_revoked = False
+                raise OAuthDisconnectError("disconnect_coordination_failed") from None
 
+        # A pending operation is safe to start: the durable no-replay boundary
+        # has not yet been crossed. Exactly one concurrent caller can advance it.
+        if operation is None or operation.get("state") == "pending":
+            if self._revocation_endpoint is None:
+                try:
+                    recorded = self._vault.record_disconnect_outcome(
+                        owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                        expected_version=expected_version,
+                        credential_generation=expected_credential_generation,
+                        remote_outcome="not_attempted",
+                    )
+                except Exception:
+                    raise OAuthDisconnectError("disconnect_outcome_persistence_failed") from None
+                if not recorded:
+                    operation = self._vault.get_disconnect_operation(
+                        owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                    )
+            else:
+                try:
+                    marked = self._vault.mark_disconnect_outcome_unknown(
+                        owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                        expected_version=expected_version,
+                        credential_generation=expected_credential_generation,
+                    )
+                except Exception:
+                    raise OAuthDisconnectError("disconnect_coordination_failed") from None
+                if marked:
+                    try:
+                        self._transport.request_form_status(
+                            self._revocation_endpoint,
+                            fields={
+                                "token": credential.refresh_token or credential.access_token,
+                                "token_type_hint": "refresh_token" if credential.refresh_token else "access_token",
+                                "client_id": self._client_id,
+                            },
+                        )
+                    except Exception:
+                        # The outcome remains unknown. Never replay a POST whose
+                        # provider-side effect may have occurred.
+                        pass
+                    else:
+                        try:
+                            self._vault.record_disconnect_outcome(
+                                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                                expected_version=expected_version,
+                                credential_generation=expected_credential_generation,
+                                remote_outcome="succeeded",
+                            )
+                        except Exception:
+                            # The persisted outcome_unknown state prevents replay
+                            # after a crash between provider success and this write.
+                            pass
+                operation = self._vault.get_disconnect_operation(
+                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                )
+
+        remote_outcome = operation.get("remote_outcome") if operation else "unknown"
+        revocation_attempted = remote_outcome != "not_attempted"
         try:
             disconnected = self._vault.finish_disconnect(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
@@ -115,5 +175,5 @@ class OAuthDisconnectService:
             "account_id": account_id,
             "disconnected": bool(disconnected),
             "revocation_attempted": revocation_attempted,
-            "remote_revoked": remote_revoked,
+            "remote_revoked": remote_outcome == "succeeded",
         }
