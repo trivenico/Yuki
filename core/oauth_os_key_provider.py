@@ -97,18 +97,59 @@ class OSKeyringOAuthKeyProvider:
         ).hexdigest() + ".lock"
         lock_path = Path(tempfile.gettempdir()) / lock_name
         descriptor = None
+        directory_descriptors = []
         windows_handle = None
         windows_overlapped = None
         locked = False
         try:
             if os.name == "posix":
+                # Never trust an environment-selected temporary directory just
+                # because the lock leaf is owner-only. Walk and pin every path
+                # component without following symlinks, rejecting writable
+                # ancestors except root-owned sticky directories such as /tmp.
+                temp_root = Path(tempfile.gettempdir())
+                if not temp_root.is_absolute() or ".." in temp_root.parts:
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+                directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                directory_flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+                current_fd = os.open(temp_root.anchor, directory_flags)
+                directory_descriptors.append(current_fd)
+                for component in temp_root.parts[1:]:
+                    current_fd = os.open(component, directory_flags, dir_fd=current_fd)
+                    directory_descriptors.append(current_fd)
+                    info = os.fstat(current_fd)
+                    if not stat.S_ISDIR(info.st_mode):
+                        raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+                    writable_by_others = bool(info.st_mode & 0o022)
+                    sticky_root_directory = bool(
+                        info.st_mode & stat.S_ISVTX and info.st_uid == 0
+                    )
+                    if writable_by_others and not sticky_root_directory:
+                        raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+
+                # Place lock files in a dedicated user-owned 0700 directory.
+                # In a sticky shared temp root, other users cannot unlink this
+                # directory; inside it, only this UID can replace lock entries.
+                private_name = f"yuki-oauth-locks-{os.getuid()}"
+                try:
+                    os.mkdir(private_name, 0o700, dir_fd=current_fd)
+                except FileExistsError:
+                    pass
+                private_fd = os.open(private_name, directory_flags, dir_fd=current_fd)
+                directory_descriptors.append(private_fd)
+                private_info = os.fstat(private_fd)
+                if (not stat.S_ISDIR(private_info.st_mode)
+                        or private_info.st_uid != os.getuid()
+                        or private_info.st_mode & 0o077):
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+                os.fchmod(private_fd, 0o700)
+
                 flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
                 flags |= getattr(os, "O_NOFOLLOW", 0)
-                descriptor = os.open(lock_path, flags, 0o600)
+                descriptor = os.open(lock_name, flags, 0o600, dir_fd=private_fd)
                 info = os.fstat(descriptor)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
-                if info.st_uid != os.getuid():
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_uid != os.getuid()):
                     raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
                 os.fchmod(descriptor, 0o600)
                 import fcntl
@@ -195,6 +236,11 @@ class OSKeyringOAuthKeyProvider:
                     except Exception:
                         pass
                 os.close(descriptor)
+            for directory_fd in reversed(directory_descriptors):
+                try:
+                    os.close(directory_fd)
+                except OSError:
+                    pass
             if windows_handle is not None:
                 if locked and windows_overlapped is not None:
                     try:
