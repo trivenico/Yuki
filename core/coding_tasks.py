@@ -97,6 +97,17 @@ class CodingTaskStore:
                 BEFORE UPDATE OF state ON coding_tasks
                 WHEN NEW.state = 'approved' AND trim(COALESCE(NEW.review, '')) = ''
                 BEGIN SELECT RAISE(ABORT, 'coding task approval requires a review record'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_review_on_insert
+                BEFORE INSERT ON coding_tasks
+                WHEN NEW.state = 'approved' AND (
+                    trim(COALESCE(NEW.review, '')) = '' OR
+                    COALESCE(NEW.patch, '') = '' OR
+                    COALESCE(NEW.patch_sha256, '') = ''
+                )
+                BEGIN SELECT RAISE(ABORT, 'approved coding task requires reviewed patch metadata'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_preserve_approved_rows
+                BEFORE DELETE ON coding_tasks WHEN OLD.state IN ('approved', 'completed')
+                BEGIN SELECT RAISE(ABORT, 'approved coding task records cannot be deleted'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, patch, patch_sha256, review ON coding_tasks
                 WHEN OLD.state = 'approved' AND (
