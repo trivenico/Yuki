@@ -80,6 +80,18 @@ class CodingTaskStoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE coding_tasks SET state='completed' WHERE task_id=?", (task.task_id,))
         self.assertEqual(self.store.get(task.task_id).state, "approved")
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM coding_tasks WHERE task_id=?", (task.task_id,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    """INSERT INTO coding_tasks
+                    (task_id, idempotency_key, goal, workspace, state, plan_json, patch,
+                     patch_sha256, review, created_at, updated_at, version)
+                    VALUES ('forged-approved', 'forged-key', 'goal', '/tmp', 'approved',
+                            '[]', NULL, NULL, 'review', 'now', 'now', 0)"""
+                )
+        self.assertEqual(self.store.get(task.task_id).state, "approved")
         with self.assertRaises(CodingTaskTransitionError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="completed",
                                   review="Attempted direct completion.")
