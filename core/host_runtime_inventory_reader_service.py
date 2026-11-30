@@ -13,7 +13,6 @@ import struct
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 from core.host_runtime_inventory import RuntimeInventoryError
 from core.host_runtime_inventory_worker_protocol import (
@@ -58,7 +57,7 @@ class InventoryReaderUnixService:
                             ("expected_agent_uid", expected_agent_uid)):
             if type(value) is not int or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer.")
-        if socket_mode not in (0o600, 0o660):
+        if type(socket_mode) is not int or socket_mode not in (0o600, 0o660):
             raise ValueError("reader socket mode must be 0600 or 0660.")
         if (type(timeout_seconds) not in (int, float) or isinstance(timeout_seconds, bool)
                 or not 0.1 <= timeout_seconds <= 30):
