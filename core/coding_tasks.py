@@ -246,13 +246,27 @@ class CodingTaskStore:
             or evidence.output_bytes < 0
         ):
             raise CodingTaskTransitionError("execution evidence does not prove a successful run of the current patch.")
-        return self._mutate(
-            task_id, expected_version, "approved", "completed",
-            {"review": current.review},
-        )
+        return self._complete_after_evidence(task_id, expected_version, current.review)
+
+    def _complete_after_evidence(
+        self, task_id: str, expected_version: int, review: str | None,
+    ) -> CodingTask:
+        """Internal CAS path used only after persisted evidence has been checked."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            cur = db.execute(
+                "UPDATE coding_tasks SET state='completed', updated_at=?, version=? "
+                "WHERE task_id=? AND version=? AND state='approved'",
+                (now, expected_version + 1, task_id, expected_version),
+            )
+            if cur.rowcount != 1:
+                raise CodingTaskConflict("Task changed concurrently; reload before retrying.")
+        return self.get(task_id)
 
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
                 new_state: str, updates: dict[str, Any]) -> CodingTask:
+        if new_state == "completed":
+            raise CodingTaskTransitionError("completion must use the evidence-verified completion path.")
         now = datetime.now(timezone.utc).isoformat()
         allowed_columns = {"state", "plan_json", "patch", "patch_sha256", "review", "updated_at", "version"}
         if set(updates) - allowed_columns:
