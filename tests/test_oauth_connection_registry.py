@@ -184,8 +184,11 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.assertEqual(errors, [])
         self.assertEqual(len(instances), 4)
-        with sqlite3.connect(legacy_path) as db:
+        db = sqlite3.connect(legacy_path)
+        try:
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_connections)")}
+        finally:
+            db.close()
         self.assertIn("generation", columns)
         self.assertIn("credential_generation", columns)
         self.assertIn("disconnect_claim", columns)
