@@ -310,6 +310,100 @@ class HostRuntimeInventoryAgent:
             response = {**unsigned, "signature": sign_runtime_inventory_envelope(unsigned, self._key)}
         connection.sendall(_encode_message(response))
 
+class SpawnedRuntimeInventoryCollector:
+    """Run a trusted, spawn-picklable collector in a fresh child process.
+
+    The child receives the collector and five identity strings, never the
+    host-agent HMAC key. Results cross the boundary as bounded JSON bytes.
+    """
+    def __init__(self, collector: Callable[..., Mapping[str, Any]], *, timeout_seconds: float = 5.0,
+                 max_result_bytes: int = 24_576) -> None:
+        if not callable(collector):
+            raise TypeError("a trusted collector callable is required.")
+        if (type(timeout_seconds) not in (int, float) or isinstance(timeout_seconds, bool)
+                or not 0.1 <= timeout_seconds <= 30):
+            raise ValueError("timeout_seconds must be between 0.1 and 30.")
+        if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 24_576:
+            raise ValueError("max_result_bytes must be between 256 and 24576.")
+        self._collector = collector
+        self.timeout_seconds = float(timeout_seconds)
+        self.max_result_bytes = max_result_bytes
+
+    def __call__(self, task_id: str, worker_id: str, container_id: str,
+                 image_ref: str, spec_id: str) -> Mapping[str, Any]:
+        import multiprocessing
+        import time as _time
+        args = (task_id, worker_id, container_id, image_ref, spec_id)
+        if any(type(value) is not str or not value or len(value) > 512 for value in args):
+            raise RuntimeInventoryError("collector process identity is invalid.")
+        context = multiprocessing.get_context("spawn")
+        receiver, sender = context.Pipe(duplex=False)
+        process = context.Process(
+            target=_run_inventory_collector_child,
+            args=(sender, self._collector, args, self.max_result_bytes),
+            name="yuki-host-inventory-worker", daemon=True,
+        )
+        started = False
+        try:
+            process.start()
+            started = True
+            sender.close()
+            if not receiver.poll(self.timeout_seconds):
+                raise RuntimeInventoryError("isolated host inventory collector exceeded its deadline.")
+            try:
+                payload = receiver.recv_bytes(self.max_result_bytes)
+            except (EOFError, OSError) as exc:
+                raise RuntimeInventoryError("isolated host inventory worker exited without a result.") from exc
+            process.join(timeout=0.05)
+            if process.is_alive() or process.exitcode != 0:
+                raise RuntimeInventoryError("isolated host inventory worker did not exit cleanly.")
+            try:
+                result = json.loads(payload.decode("ascii"), object_pairs_hook=_reject_duplicate_json_keys)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                raise RuntimeInventoryError("isolated host inventory worker returned invalid JSON.") from exc
+            if (not isinstance(result, dict)
+                    or set(result) != {"runtime_versions", "installed_dependencies"}
+                    or any(not isinstance(result[name], dict) for name in result)):
+                raise RuntimeInventoryError("isolated host inventory worker returned an invalid schema.")
+            for section in result.values():
+                if any(type(k) is not str or type(v) is not str or not k or not v
+                       or len(k) > 256 or len(v) > 512 for k, v in section.items()):
+                    raise RuntimeInventoryError("isolated host inventory worker returned invalid entries.")
+            return result
+        except RuntimeInventoryError:
+            raise
+        except Exception as exc:
+            raise RuntimeInventoryError("isolated host inventory worker could not be started or read.") from exc
+        finally:
+            receiver.close()
+            sender.close()
+            if started and process.is_alive():
+                process.kill()
+            if started:
+                process.join(timeout=1.0)
+            if started and process.is_alive():
+                raise RuntimeInventoryError("isolated host inventory worker could not be reaped.")
+
+
+def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int) -> None:
+    """Spawn target returning only bounded canonical JSON, never exception data."""
+    try:
+        result = collector(*args)
+        if (not isinstance(result, Mapping)
+                or set(result) != {"runtime_versions", "installed_dependencies"}
+                or any(not isinstance(result[name], Mapping) for name in result)):
+            raise ValueError("collector schema invalid")
+        payload = json.dumps(result, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=True, allow_nan=False).encode("ascii")
+        if not payload or len(payload) > max_result_bytes:
+            raise ValueError("collector result too large")
+        connection.send_bytes(payload)
+    except BaseException:
+        pass
+    finally:
+        connection.close()
+
+
 def build_authenticated_runtime_inventory_provider(
     *,
     socket_path: str,
