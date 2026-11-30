@@ -218,6 +218,13 @@ boundary observer independently applies the same ownership, directory, and
 writable-ancestor checks to both the approved root and the daemon-reported
 workspace source.
 
+Before publishing host boundary measurements, the observer also follows
+`/proc/<container-host-pid>/root/workspace` and compares its device/inode
+identity with the canonical Docker-reported host bind source. This checks the
+directory object visible through the live container process root, not only the
+daemon's source pathname. If procfs access or either identity is unavailable,
+or the objects differ, evidence collection fails closed.
+
 Runtime evidence distinguishes the approved-root identity from the actual
 workspace directory identity. Each identity is a SHA-256 digest over the
 canonical path plus the filesystem device and inode observed at collection
