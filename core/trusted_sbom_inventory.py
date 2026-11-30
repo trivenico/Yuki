@@ -264,6 +264,17 @@ class SpawnableSBOMInventoryCollector:
             raise ValueError("SBOM publisher key must contain at least 256 bits.")
         # Keep only primitive, explicitly validated configuration so standard
         # multiprocessing spawn can serialize this object deterministically.
+        # Validate every setting eagerly using the same production constructors.
+        # The child repeats these checks when it reconstructs the objects.
+        ReadOnlySBOMManifestStore(
+            directory=directory, expected_uid=expected_uid,
+            maximum_file_bytes=maximum_file_bytes,
+        )
+        DigestBoundSBOMVerifier(
+            publisher_key=publisher_key,
+            maximum_age_seconds=maximum_age_seconds,
+            maximum_clock_skew_seconds=maximum_clock_skew_seconds,
+        )
         self.directory = directory
         self.expected_uid = expected_uid
         self.publisher_key = bytes(publisher_key)
