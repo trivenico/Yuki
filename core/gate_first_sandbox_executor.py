@@ -215,6 +215,10 @@ class GateFirstDockerSandboxExecutor:
                 expected_entrypoint="/usr/local/bin/yuki-execution-gate",
                 expected_cmd=session.gate_arguments,
                 expected_user=f"{os.getuid()}:{os.getgid()}",
+                expected_apparmor_profile=self.apparmor_profile,
+                expected_memory_mb=profile.policy.memory_mb,
+                expected_cpu_millis=profile.policy.cpu_millis,
+                expected_max_processes=profile.policy.max_processes,
             )
             self.docker_client.start(container)
 
