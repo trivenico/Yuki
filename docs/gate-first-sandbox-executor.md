@@ -303,3 +303,24 @@ observation path; deployments must validate the exact procfs/Yama behavior
 and minimize the service's other privileges. Do not grant this capability to
 the task container or general Yuki client process. The systemd template alone
 does not prove a secure host installation.
+
+### Atomic application-release record publication
+
+The host publisher writes each signed execution record to a uniquely named,
+private temporary file in the pinned store directory, fsyncs the file, and
+publishes the completed inode with an atomic same-directory hard link that
+fails if the immutable destination already exists. It then removes the
+temporary name and fsyncs the directory. Readers open the final name relative
+to the pinned directory descriptor and require a single-link regular file;
+during the short link/unlink interval they fail closed rather than read a
+record in a transitional state.
+
+A process or machine crash after the final link but before temporary-name
+removal can leave both names present. In that case the final record remains
+complete but is rejected because its link count is greater than one. Recovery
+must be performed by an operator after confirming that no publisher is active:
+inspect the exact temporary/final pair, verify the final record's signature
+and contents, remove only the orphan temporary name, and re-check that the
+final file has one link. Do not automatically delete temporary files while
+publishers may be running. This protocol prioritizes no partial reads and
+no-overwrite semantics over automatic recovery.
