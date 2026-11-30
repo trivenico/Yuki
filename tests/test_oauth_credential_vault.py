@@ -395,6 +395,95 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         self.assertTrue(self.vault.finish_disconnect(**kwargs))
         self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
 
+    def test_refresh_uncertainty_cannot_authorize_finish_disconnect(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version, expected_refresh_token=record.refresh_token,
+        ))
+        self.assertTrue(self.vault.mark_refresh_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version,
+        ))
+        self.assertFalse(self.vault.finish_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version, credential_generation=record.credential_generation,
+        ))
+        self.assertIsNotNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+
+    def test_durable_disconnect_operation_blocks_reauthorization_and_generic_delete(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=record.version,
+                      credential_generation=record.credential_generation)
+        self.assertTrue(self.vault.begin_disconnect(**kwargs))
+        operation = self.vault.get_disconnect_operation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        )
+        self.assertEqual(operation["state"], "pending")
+        with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
+            self.vault.disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+            )
+        with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="fresh.access", refresh_token="fresh.refresh",
+                expires_at=2500, scopes=[], credential_generation="b" * 64,
+            )
+        with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
+            self.vault.replace_uncertain(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=record.version,
+                expected_credential_generation=record.credential_generation,
+                access_token="fresh.access", refresh_token="fresh.refresh",
+                expires_at=2500, scopes=[], credential_generation="c" * 64,
+            )
+        self.assertIsNotNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+
+    def test_disconnect_operation_survives_credential_deletion_and_restart(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=record.version,
+                      credential_generation=record.credential_generation)
+        self.assertTrue(self.vault.begin_disconnect(**kwargs))
+        self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
+        self.assertTrue(self.vault.finish_disconnect(**kwargs))
+        restarted = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        self.assertIsNone(restarted.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+        with restarted._connect() as db:
+            row = db.execute("""SELECT state,remote_outcome FROM oauth_disconnect_operations
+                WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()
+        self.assertEqual(row, ("local_deleted", "unknown"))
+
+    def test_authorization_compensation_requires_ready_exact_generation(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertFalse(self.vault.discard_unregistered_grant(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version + 1,
+            credential_generation=record.credential_generation,
+        ))
+        self.assertTrue(self.vault.discard_unregistered_grant(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=record.version,
+            credential_generation=record.credential_generation,
+        ))
+        self.assertIsNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+
     def test_disconnect_claim_cannot_race_an_in_progress_refresh(self):
         self.store()
         record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
