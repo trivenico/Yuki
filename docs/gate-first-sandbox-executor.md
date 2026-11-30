@@ -353,3 +353,10 @@ Python daemon collector threads are not independently cancellable. The
 service must be restarted as a whole after forced termination, and the
 authenticated provider's durable nonce store prevents previously consumed
 responses from being replayed after restart.
+
+On service shutdown, the Unix service now closes the currently accepted client
+connection as well as its listener before unlinking its owned socket. This
+interrupts IPC reads/writes and prevents a collector result from being
+delivered to a client after shutdown begins. It does not forcibly stop the
+collector thread; that work remains bounded by the collector deadline and
+systemd's process-level stop policy.
