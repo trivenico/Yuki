@@ -98,11 +98,12 @@ class CodingTaskStoreTests(unittest.TestCase):
             duration_seconds=0.1, created_at="2026-11-30T00:00:00+00:00",
         )
         evidence_store.record(evidence)
-        task = self.store.complete_with_execution_evidence(
-            task.task_id, expected_version=task.version, run_id=evidence.run_id,
-            evidence_store=evidence_store,
-        )
-        self.assertEqual(task.state, "completed")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.complete_with_execution_evidence(
+                task.task_id, expected_version=task.version, run_id=evidence.run_id,
+                evidence_store=evidence_store,
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "approved")
 
     def test_invalid_plan_and_patch_bounds(self):
         task = self.create()
