@@ -22,20 +22,20 @@ _CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
 
 
 def _validate_private_directory_chain(path: Path, *, expected_uid: int) -> Path:
-    """Validate every host path component before exposing a bind-mount source.
+    """Validate every lexical host path component before exposing a bind mount.
 
     Root-owned sticky ancestors (for example /tmp) are accepted; writable
     ancestors owned by another untrusted principal are rejected. This is a
     point-in-time check and must be paired with an operator-managed parent
     directory that prevents replacement during container creation.
     """
-    try:
-        resolved = path.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise ValueError("private gate directory cannot be resolved") from exc
-    if resolved == Path(resolved.anchor):
-        raise ValueError("private gate directory cannot be a filesystem root")
-    chain = list(reversed((resolved, *resolved.parents)))
+    if not path.is_absolute() or any(part in {".", ".."} for part in path.parts):
+        raise ValueError("private gate directory path must be canonical and absolute")
+    current = Path(path.anchor)
+    chain = [current]
+    for part in path.parts[1:]:
+        current = current / part
+        chain.append(current)
     for component in chain:
         try:
             info = component.lstat()
@@ -43,11 +43,17 @@ def _validate_private_directory_chain(path: Path, *, expected_uid: int) -> Path:
             raise ValueError("private gate directory chain is unavailable") from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
             raise ValueError("private gate directory chain must contain real directories only")
-        writable_by_group_or_other = bool(info.st_mode & 0o022)
-        trusted_sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
-        if writable_by_group_or_other and not trusted_sticky_root:
+        if info.st_mode & 0o022 and not (
+            info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        ):
             raise ValueError("private gate directory chain has an unsafe writable ancestor")
-    leaf = resolved.lstat()
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("private gate directory cannot be resolved") from exc
+    if resolved != path:
+        raise ValueError("private gate directory path changed during validation")
+    leaf = path.lstat()
     if leaf.st_uid != expected_uid or leaf.st_mode & 0o077:
         raise ValueError("private gate directory must be service-owned and mode 0700 or stricter")
     return resolved
