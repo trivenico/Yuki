@@ -177,7 +177,13 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
                 "INSERT INTO sandbox_approvals VALUES (?, ?, ?, ?, ?, ?)",
                 ("a" * 32, "0" * 64, "operator-1", "1" * 64, "{}", "2026-01-01T00:00:00+00:00"),
             )
-        migrated = SandboxApprovalStore(legacy_db)
+        # Multiple processes may start against the same legacy database.
+        # Schema inspection and ALTER TABLE must remain race-free.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            stores = list(pool.map(lambda _: SandboxApprovalStore(legacy_db), range(8)))
+        self.assertEqual(len(stores), 8)
+        migrated = stores[0]
         with sqlite3.connect(legacy_db) as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
             self.assertIn("integrity_sha256", columns)
