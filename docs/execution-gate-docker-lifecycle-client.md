@@ -22,3 +22,21 @@ inspect the daemon-assigned container, collect release evidence, bind the gate
 PID/UID, release authorization, or monitor task execution. Those phases must
 be composed by the separate gate-first supervisor before this path can be
 enabled in production.
+
+
+## Pre-start daemon configuration verification
+
+Before start, the lifecycle inspects the exact daemon-assigned container ID and
+compares the returned configuration with the execution session and sandbox
+profile. The check includes the fixed entrypoint and exact gate arguments,
+non-root UID:GID, immutable image reference, ownership labels, read-only root,
+dropped capabilities, absence of added capabilities/devices/privileged mode,
+network isolation, exact no-new-privileges and AppArmor settings, and memory,
+swap, CPU and PID limits. A mismatch triggers immutable-ID cleanup and fails
+closed if daemon-confirmed removal is unavailable.
+
+These checks validate the Docker daemon's reported configuration; they do
+not prove kernel enforcement, image provenance by themselves, rootless
+user-namespace mapping, bind-mount peer credentials, or host process
+attestation. Those require the separately documented trusted host preflight
+and real-daemon integration tests.
