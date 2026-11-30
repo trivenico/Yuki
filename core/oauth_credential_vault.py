@@ -128,9 +128,10 @@ class SQLiteOAuthCredentialVault:
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )""")
-                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_disconnect_one_unresolved
+                db.execute("DROP INDEX IF EXISTS idx_oauth_disconnect_one_unresolved")
+                db.execute("""CREATE UNIQUE INDEX idx_oauth_disconnect_one_unresolved
                     ON oauth_disconnect_operations(owner_id,provider_id,account_id)
-                    WHERE state <> 'local_deleted'""")
+                    WHERE (state <> 'local_deleted' OR remote_outcome='unknown') OR remote_outcome='unknown'""")
                 db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
                 db.execute("COMMIT")
             except Exception:
@@ -247,7 +248,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
                     (owner, provider, account)).fetchone()
                 if active:
                     raise OAuthCredentialError("disconnect_operation_unresolved")
@@ -311,7 +312,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
                     (owner, provider, account)).fetchone()
                 if active:
                     raise OAuthCredentialError("disconnect_operation_unresolved")
@@ -464,7 +465,7 @@ class SQLiteOAuthCredentialVault:
             row = db.execute("""SELECT operation_id,credential_generation,credential_version,
                 state,remote_outcome,created_at,updated_at
                 FROM oauth_disconnect_operations
-                WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')
                 ORDER BY created_at DESC LIMIT 1""", (owner, provider, account)).fetchone()
         if row is None:
             return None
@@ -489,7 +490,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
                     (owner, provider, account)).fetchone()
                 if active:
                     db.execute("ROLLBACK")
@@ -541,14 +542,19 @@ class SQLiteOAuthCredentialVault:
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
         state = "outcome_unknown" if remote_outcome == "unknown" else "remote_result_recorded"
+        allowed_state = (
+            "state='pending'" if remote_outcome == "not_attempted"
+            else "state='outcome_unknown'" if remote_outcome in {"succeeded", "rejected"}
+            else "state IN ('pending','outcome_unknown')"
+        )
         now = int(self._clock())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            cursor = db.execute("""UPDATE oauth_disconnect_operations
+            cursor = db.execute(f"""UPDATE oauth_disconnect_operations
                 SET state=?,remote_outcome=?,updated_at=?
                 WHERE owner_id=? AND provider_id=? AND account_id=?
                   AND credential_version=? AND credential_generation=?
-                  AND state IN ('pending','outcome_unknown')""",
+                  AND {allowed_state}""",
                 (state, remote_outcome, now, owner, provider, account,
                  expected_version, credential_generation))
             db.execute("COMMIT")
@@ -609,7 +615,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
                     (owner, provider, account)).fetchone()
                 if active:
                     raise OAuthCredentialError("disconnect_operation_unresolved")
@@ -644,7 +650,7 @@ class SQLiteOAuthCredentialVault:
             db.execute("BEGIN IMMEDIATE")
             try:
                 active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
-                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND (state <> 'local_deleted' OR remote_outcome='unknown')""",
                     (owner, provider, account)).fetchone()
                 if active:
                     raise OAuthCredentialError("disconnect_operation_unresolved")
