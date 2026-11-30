@@ -11,7 +11,7 @@ class SandboxPolicyTests(unittest.TestCase):
     def test_default_is_restrictive_and_valid(self):
         policy = default_sandbox_policy()
         self.assertEqual(policy.network_mode, "none")
-        self.assertEqual(policy.capabilities, frozenset())
+        self.assertEqual(policy.capabilities, frozenset({"read_workspace"}))
         self.assertTrue(policy.read_only_root)
         self.assertTrue(policy.run_as_non_root)
 
@@ -23,7 +23,15 @@ class SandboxPolicyTests(unittest.TestCase):
         policy = default_sandbox_policy()
         with self.assertRaises(AttributeError):
             policy.capabilities.add("write_workspace")
-        self.assertEqual(policy.capabilities, frozenset())
+        self.assertEqual(policy.capabilities, frozenset({"read_workspace"}))
+
+    def test_workspace_access_requires_an_explicit_capability(self):
+        with self.assertRaisesRegex(SandboxPolicyError, "workspace access"):
+            SandboxPolicy(capabilities=frozenset()).validate()
+        self.assertIs(
+            SandboxPolicy(capabilities=frozenset({"write_workspace"})).validate().capabilities,
+            frozenset({"write_workspace"}),
+        )
 
     def test_network_requires_explicit_allowlist_capability(self):
         with self.assertRaises(SandboxPolicyError):
