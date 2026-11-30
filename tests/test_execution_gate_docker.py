@@ -88,6 +88,25 @@ class GateDockerCreateArgvTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-symlink"):
             self.build(private_gate_directory=str(link))
 
+    def test_rejects_group_or_world_writable_private_directory_ancestor(self):
+        unsafe_parent = self.root / "unsafe-parent"
+        unsafe_parent.mkdir(mode=0o700)
+        unsafe_parent.chmod(0o777)
+        private = unsafe_parent / "gate"
+        private.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "unsafe writable ancestor"):
+            self.build(private_gate_directory=str(private))
+
+    def test_rejects_symlink_in_private_directory_ancestor_chain(self):
+        real_parent = self.root / "real-parent"
+        real_parent.mkdir(mode=0o700)
+        private = real_parent / "gate"
+        private.mkdir(mode=0o700)
+        alias = self.root / "parent-alias"
+        alias.symlink_to(real_parent, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "real directories only"):
+            self.build(private_gate_directory=str(alias / "gate"))
+
     def test_rejects_untrusted_container_name(self):
         with self.assertRaisesRegex(ValueError, "generated Yuki"):
             self.build(container_name="task-controlled-name")
