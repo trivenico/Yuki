@@ -237,7 +237,7 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.complete_with_execution_evidence(
                 task.task_id, expected_version=task.version,
-                run_id="\\ud800", evidence_store=object(),
+                run_id="\ud800", evidence_store=object(),
             )
 
     def test_record_rejects_state_invariant_corruption(self):
