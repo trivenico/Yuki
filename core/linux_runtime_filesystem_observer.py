@@ -554,13 +554,16 @@ def _read_proc_identity_file(pid_fd: int, name: str, limit: int) -> bytes:
         os.close(fd)
 
 
-def _process_starttime(pid_fd: int) -> bytes:
-    """Extract Linux proc stat field 22 despite spaces or ')' in comm."""
+def _process_starttime(pid_fd: int, expected_pid: int) -> bytes:
+    """Extract Linux proc stat field 22 and verify the pinned proc PID."""
     try:
         raw = _read_proc_identity_file(pid_fd, "stat", 4096)
+        opening = raw.find(b" (")
         closing = raw.rfind(b")")
-        if closing < 0:
-            raise ValueError("missing comm terminator")
+        if opening <= 0 or closing <= opening or not raw[:opening].isdigit():
+            raise ValueError("invalid PID or comm delimiters")
+        if int(raw[:opening]) != expected_pid:
+            raise ValueError("proc stat PID does not match pinned directory")
         fields = raw[closing + 1:].strip().split()
         if len(fields) <= 19 or len(fields[0]) != 1 or not fields[19].isdigit():
             raise ValueError("invalid stat fields")
@@ -625,7 +628,7 @@ class LinuxRuntimeFilesystemObserver:
                     membership = _process_cgroup(pid_fd)
                     if not any(token.search(line) for line in membership.decode("ascii").splitlines()):
                         continue
-                    starttime = _process_starttime(pid_fd)
+                    starttime = _process_starttime(pid_fd, int(entry))
                     try:
                         mountinfo_raw = _read_proc_identity_file(pid_fd, "mountinfo", 1024 * 1024)
                         mounts = parse_container_mountinfo(mountinfo_raw)
@@ -722,7 +725,7 @@ class LinuxRuntimeFilesystemObserver:
             try:
                 # Fail closed if the pinned process exited/reused its PID, moved
                 # cgroups, or changed mount topology during inventory collection.
-                if (_process_starttime(pid_fd) != starttime
+                if (_process_starttime(pid_fd, pid) != starttime
                         or _process_cgroup(pid_fd) != membership
                         or _read_proc_identity_file(pid_fd, "mountinfo", 1024 * 1024) != mountinfo_raw):
                     raise RuntimeInventoryError("container process identity changed during runtime inventory.")
