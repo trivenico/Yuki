@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -18,6 +19,52 @@ class SandboxRuntimeError(RuntimeError):
 
 class SandboxUnavailable(SandboxRuntimeError):
     """No trusted runtime satisfies the requested isolation contract."""
+
+
+def _validate_workspace_directory(workspace: str) -> Path:
+    """Reject symlinked or untrusted path components before a host bind mount.
+
+    Root-owned sticky directories (such as /tmp) are allowed as ancestors.
+    Other components must be owned by root or the current service UID and must
+    not be group/world writable. This is a point-in-time check, not an
+    openat-based path pin; deployments must protect the workspace parent from
+    replacement while Docker resolves the bind source.
+    """
+    if type(workspace) is not str or not os.path.isabs(workspace):
+        raise SandboxRuntimeError("workspace must be an absolute path")
+    if not hasattr(os, "getuid"):
+        raise SandboxRuntimeError("workspace ownership validation requires POSIX UID support")
+    path = Path(workspace).expanduser()
+    if not path.is_absolute() or any(part in {".", ".."} for part in path.parts):
+        raise SandboxRuntimeError("workspace path must be canonical")
+    current = Path(path.anchor)
+    chain = [current]
+    for part in path.parts[1:]:
+        current = current / part
+        chain.append(current)
+    uid = os.getuid()
+    for component in chain:
+        try:
+            info = component.lstat()
+        except OSError as exc:
+            raise SandboxRuntimeError("workspace path component is unavailable") from exc
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise SandboxRuntimeError("workspace path components must be real directories")
+        if info.st_uid not in {0, uid}:
+            raise SandboxRuntimeError("workspace path contains an untrusted owner")
+        if info.st_mode & 0o022 and not (
+            info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        ):
+            raise SandboxRuntimeError("workspace path contains an unsafe writable ancestor")
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise SandboxRuntimeError("workspace cannot be resolved safely") from exc
+    if resolved != path or resolved == Path(resolved.anchor):
+        raise SandboxRuntimeError("workspace path is not canonical or is a filesystem root")
+    if any(char in str(resolved) for char in (",", chr(10), chr(13))):
+        raise SandboxRuntimeError("workspace path is unsafe for Docker mount syntax")
+    return resolved
 
 
 _REQUIRED_NAMESPACES = frozenset({"user", "pid", "mount", "ipc", "network"})
@@ -212,17 +259,7 @@ def build_docker_argv(
         or any(not isinstance(arg, str) or not arg or len(arg) > 4096 or "\x00" in arg for arg in command)
     ):
         raise SandboxRuntimeError("command must be a non-empty sequence of NUL-free strings")
-    if not isinstance(workspace, str) or not os.path.isabs(workspace):
-        raise SandboxRuntimeError("workspace must be an absolute path")
-    path = Path(workspace).expanduser()
-    if path.is_symlink() or not path.exists() or not path.is_dir():
-        raise SandboxRuntimeError("workspace must be an existing non-symlink directory")
-    try:
-        path = path.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise SandboxRuntimeError("workspace cannot be resolved safely") from exc
-    if path == Path(path.anchor) or any(char in str(path) for char in (",", chr(10), chr(13))):
-        raise SandboxRuntimeError("workspace path is unsafe for Docker mount syntax")
+    path = _validate_workspace_directory(workspace)
     if not isinstance(network_allowlist, (list, tuple)) or any(not isinstance(item, str) or not item for item in network_allowlist):
         raise SandboxRuntimeError("network_allowlist must be a sequence of non-empty strings")
     if policy.network_mode == "none":
