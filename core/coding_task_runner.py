@@ -69,13 +69,23 @@ def _validate_docker_socket(path: str, *, expected_uid: int) -> None:
     """Reject missing, substituted, or unexpectedly exposed Docker sockets."""
     try:
         info = os.lstat(path)
+        parent = os.stat(os.path.realpath(os.path.dirname(path)))
     except OSError as exc:
-        raise SandboxExecutionError("approved Docker socket is unavailable") from exc
+        raise SandboxExecutionError("approved Docker socket or parent is unavailable") from exc
+    parent_is_private = (
+        parent.st_uid == expected_uid
+        and not parent.st_mode & 0o077
+    ) if expected_uid != 0 else (
+        parent.st_uid == 0
+        and not parent.st_mode & 0o022
+    )
     if (
         not stat.S_ISSOCK(info.st_mode)
         or info.st_uid != expected_uid
         or info.st_mode & 0o007
         or (expected_uid != 0 and info.st_mode & 0o070)
+        or not stat.S_ISDIR(parent.st_mode)
+        or not parent_is_private
     ):
         raise SandboxExecutionError("Docker socket failed type, ownership, or permission checks")
 
