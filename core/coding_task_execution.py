@@ -53,8 +53,11 @@ class CodingTaskExecutionStore:
         if not isinstance(e, CodingTaskExecutionEvidence):
             raise ValueError("evidence must be a CodingTaskExecutionEvidence record")
         for name, value, limit in (("run_id", e.run_id, 200), ("task_id", e.task_id, 200)):
-            if not isinstance(value, str) or not value.strip() or len(value) > limit or chr(0) in value:
-                raise ValueError(f"{name} must be non-empty bounded text")
+            if (
+                not isinstance(value, str) or not value.strip()
+                or value != value.strip() or len(value) > limit or chr(0) in value
+            ):
+                raise ValueError(f"{name} must be canonical non-empty bounded text")
             try:
                 value.encode("utf-8", errors="strict")
             except UnicodeEncodeError as exc:
@@ -94,6 +97,15 @@ class CodingTaskExecutionStore:
             db.commit()
 
     def get(self, run_id: str) -> CodingTaskExecutionEvidence:
+        if (
+            not isinstance(run_id, str) or not run_id.strip()
+            or run_id != run_id.strip() or len(run_id) > 200 or chr(0) in run_id
+        ):
+            raise ValueError("run_id must be canonical non-empty bounded text")
+        try:
+            run_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("run_id must contain valid UTF-8 text") from exc
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA busy_timeout=5000")
