@@ -41,9 +41,9 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictRealtime=true
-# The signing agent has no host-inspection capability. Only the separate
-# inventory reader receives CAP_SYS_PTRACE when deployment validation proves
-# that procfs access requires it.
+# The signing agent has no host-inspection capability. The reader unit also
+# defaults to no capabilities; operators may opt it into CAP_SYS_PTRACE only
+# after validating procfs access on the deployment kernel and UID mappings.
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX
