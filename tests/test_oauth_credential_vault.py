@@ -392,6 +392,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             expected_version=record.version, expected_refresh_token="refresh.token-1",
         ))
+        self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
         self.assertTrue(self.vault.finish_disconnect(**kwargs))
         self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
 
