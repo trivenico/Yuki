@@ -1,6 +1,8 @@
 import pytest
 
 import core.gate_first_deployment_factory as factory
+from core.authenticated_runtime_inventory import AuthenticatedRuntimeInventoryProvider
+from core.linux_host_boundary import LinuxHostBoundaryObserver, LinuxHostRuntimeEvidenceBuilder
 
 
 def _dependencies(tmp_path):
@@ -13,6 +15,15 @@ def _dependencies(tmp_path):
     private.mkdir()
     private.chmod(0o700)
     callbacks = [lambda *args, **kwargs: True for _ in range(11)]
+    provider = AuthenticatedRuntimeInventoryProvider(
+        probe=lambda *_args: {}, consume_nonce=lambda *_args: True,
+        hmac_key=b"x" * 32, source_id="test-host-agent",
+    )
+    evidence_builder = LinuxHostRuntimeEvidenceBuilder(
+        observer=LinuxHostBoundaryObserver(approved_workspace_root=str(tmp_path)),
+        runtime_inventory_provider=provider,
+        verifier_id="test-host-observer",
+    )
     return {
         "docker_binary": str(docker),
         "expected_docker_sha256": "a" * 64,
@@ -25,7 +36,7 @@ def _dependencies(tmp_path):
         "exec_observer": callbacks[1],
         "host_id_provider": callbacks[2],
         "owner_hash_resolver": callbacks[3],
-        "evidence_builder": callbacks[4],
+        "evidence_builder": evidence_builder,
         "release_record_publisher": callbacks[5],
         "user_namespace_mapping_verifier": callbacks[6],
         "release_publisher_ownership_verifier": callbacks[7],
@@ -92,6 +103,17 @@ def test_composition_wires_read_only_inspector_collector_and_mandatory_preflight
     assert calls["preflight"]["user_namespace_mapping_verifier"] is dependencies["user_namespace_mapping_verifier"]
     assert calls["preflight"]["host_capabilities_verifier"] is dependencies["host_capabilities_verifier"]
 
+
+def test_composition_rejects_untyped_or_unauthenticated_evidence_builder(monkeypatch, tmp_path):
+    constructed = []
+    monkeypatch.setattr(factory, "DockerEngineAPI", lambda **kwargs: constructed.append(kwargs))
+    dependencies = _dependencies(tmp_path)
+    dependencies["evidence_builder"] = lambda *_args: None
+
+    with pytest.raises(TypeError, match="LinuxHostRuntimeEvidenceBuilder"):
+        factory.build_gate_first_sandbox_executor(**dependencies)
+
+    assert constructed == []
 
 def test_composition_rejects_missing_trusted_verifier_before_constructing_docker(monkeypatch, tmp_path):
     constructed = []
