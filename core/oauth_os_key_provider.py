@@ -96,19 +96,18 @@ class OSKeyringOAuthKeyProvider:
             self._service.encode("utf-8")
         ).hexdigest() + ".lock"
         lock_path = Path(tempfile.gettempdir()) / lock_name
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
-        if os.name == "posix":
-            flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = None
+        windows_handle = None
+        windows_overlapped = None
         locked = False
         try:
-            if os.name != "posix" and lock_path.is_symlink():
-                raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
-            descriptor = os.open(lock_path, flags, 0o600)
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
             if os.name == "posix":
+                flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
+                flags |= getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open(lock_path, flags, 0o600)
+                info = os.fstat(descriptor)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
                 if info.st_uid != os.getuid():
                     raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
                 os.fchmod(descriptor, 0o600)
@@ -116,11 +115,58 @@ class OSKeyringOAuthKeyProvider:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
                 locked = True
             elif sys.platform == "win32":
-                import msvcrt
-                if info.st_size == 0:
-                    os.write(descriptor, b"0")
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+                # Open the reparse point itself, not its target. Omitting
+                # FILE_SHARE_DELETE pins the directory entry for this handle's
+                # lifetime, so it cannot be renamed/replaced between validation
+                # and acquisition of the inter-process lock.
+                import ctypes
+                from ctypes import wintypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                create_file = kernel32.CreateFileW
+                create_file.argtypes = (
+                    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                    wintypes.HANDLE,
+                )
+                create_file.restype = wintypes.HANDLE
+                invalid_handle = ctypes.c_void_p(-1).value
+                windows_handle = create_file(
+                    str(lock_path), 0x80000000 | 0x40000000,
+                    0x00000001 | 0x00000002, None, 4,
+                    0x00000080 | 0x00200000, None,
+                )
+                if windows_handle == invalid_handle:
+                    raise OSError(ctypes.get_last_error(), "CreateFileW failed")
+                class FILE_ATTRIBUTE_TAG_INFO(ctypes.Structure):
+                    _fields_ = [("FileAttributes", wintypes.DWORD),
+                                ("ReparseTag", wintypes.DWORD)]
+                tag_info = FILE_ATTRIBUTE_TAG_INFO()
+                if not kernel32.GetFileInformationByHandleEx(
+                    windows_handle, 9, ctypes.byref(tag_info), ctypes.sizeof(tag_info)
+                ):
+                    raise OSError(ctypes.get_last_error(), "file attribute query failed")
+                if tag_info.FileAttributes & 0x00000400:
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+                if kernel32.GetFileType(windows_handle) != 1:
+                    raise OAuthOSKeyStoreError("os_key_provider_lock_unsafe")
+
+                class OVERLAPPED(ctypes.Structure):
+                    _fields_ = [
+                        ("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t),
+                        ("Offset", wintypes.DWORD), ("OffsetHigh", wintypes.DWORD),
+                        ("hEvent", wintypes.HANDLE),
+                    ]
+                windows_overlapped = OVERLAPPED()
+                lock_file = kernel32.LockFileEx
+                lock_file.argtypes = (
+                    wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                    wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(OVERLAPPED),
+                )
+                lock_file.restype = wintypes.BOOL
+                if not lock_file(windows_handle, 0x00000002, 0, 1, 0,
+                                 ctypes.byref(windows_overlapped)):
+                    raise OSError(ctypes.get_last_error(), "LockFileEx failed")
                 locked = True
             else:
                 raise OAuthOSKeyStoreError("unsupported_os_credential_store")
@@ -133,16 +179,32 @@ class OSKeyringOAuthKeyProvider:
             if descriptor is not None:
                 if locked:
                     try:
-                        if os.name == "posix":
-                            import fcntl
-                            fcntl.flock(descriptor, fcntl.LOCK_UN)
-                        elif sys.platform == "win32":
-                            import msvcrt
-                            os.lseek(descriptor, 0, os.SEEK_SET)
-                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                        import fcntl
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
                     except Exception:
                         pass
                 os.close(descriptor)
+            if windows_handle is not None:
+                if locked and windows_overlapped is not None:
+                    try:
+                        import ctypes
+                        from ctypes import wintypes
+                        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                        unlock_file = kernel32.UnlockFileEx
+                        unlock_file.argtypes = (
+                            wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.DWORD, ctypes.POINTER(type(windows_overlapped)),
+                        )
+                        unlock_file.restype = wintypes.BOOL
+                        unlock_file(windows_handle, 0, 1, 0,
+                                    ctypes.byref(windows_overlapped))
+                    except Exception:
+                        pass
+                try:
+                    import ctypes
+                    ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(windows_handle)
+                except Exception:
+                    pass
 
     def _get(self, username: str) -> str | None:
         try:
