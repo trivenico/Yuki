@@ -270,8 +270,10 @@ class CodingTaskStoreTests(unittest.TestCase):
         for value in (True, 0, 201, 1.5):
             with self.assertRaises(ValueError):
                 self.store.list_tasks(limit=value)
-        with self.assertRaises(ValueError):
-            self.store.list_tasks(states=("unknown",))
+        for invalid_states in (("unknown",), ([],), None, "draft"):
+            with self.subTest(states=invalid_states):
+                with self.assertRaises(ValueError):
+                    self.store.list_tasks(states=invalid_states)
 
 
 if __name__ == "__main__":
