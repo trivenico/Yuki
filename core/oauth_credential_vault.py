@@ -236,6 +236,65 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    def replace_uncertain(
+        self, *, owner_id: str, provider_id: str, account_id: str,
+        expected_version: int, expected_credential_generation: str,
+        access_token: str, refresh_token: str | None, expires_at: int,
+        scopes, credential_generation: str,
+    ) -> int:
+        """Replace only the exact grant fenced in an uncertain refresh state.
+
+        This is the explicit recovery path for a user completing a fresh OAuth
+        authorization after an ambiguous refresh. Healthy and in-progress grants
+        remain protected by the normal duplicate-store and refresh-state rules.
+        """
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(expected_credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        if hmac.compare_digest(expected_credential_generation, credential_generation):
+            raise OAuthCredentialError("credential_generation_must_change")
+        access = self._token(access_token, "access_token", required=True)
+        refresh = self._token(refresh_token, "refresh_token", required=False)
+        if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
+            raise OAuthCredentialError("invalid_token_expiry")
+        normalized_scopes = self._scopes(scopes)
+        access_key, access_cipher = self._encrypt(access, self._aad(owner, provider, account, "access"))
+        refresh_key, refresh_cipher = (None, None)
+        if refresh is not None:
+            refresh_key, refresh_cipher = self._encrypt(refresh, self._aad(owner, provider, account, "refresh"))
+        now = int(self._clock())
+        next_version = expected_version + 1
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = db.execute("""UPDATE oauth_credentials SET
+                    access_key_id=?,access_ciphertext=?,refresh_key_id=?,refresh_ciphertext=?,
+                    refresh_digest=?,expires_at=?,scopes_json=?,version=?,connected_at=?,
+                    updated_at=?,credential_generation=?,refresh_state='ready'
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                      AND credential_generation=? AND refresh_state='uncertain'""",
+                    (access_key, sqlite3.Binary(access_cipher), refresh_key,
+                     sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
+                     self._refresh_digest(refresh), expires_at,
+                     json.dumps(normalized_scopes, separators=(",", ":")),
+                     next_version, now, now, credential_generation,
+                     owner, provider, account, expected_version,
+                     expected_credential_generation))
+                if cursor.rowcount != 1:
+                    raise OAuthCredentialError("stale_uncertain_credential")
+                db.execute("COMMIT")
+                return next_version
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
     def get(self, *, owner_id: str, provider_id: str, account_id: str) -> StoredOAuthCredential | None:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
