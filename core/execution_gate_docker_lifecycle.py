@@ -213,8 +213,8 @@ class DockerGateContainerClient:
             or any(type(k) is not str or type(v) is not str for k, v in expected_labels.items())
             or type(expected_entrypoint) is not str or not os.path.isabs(expected_entrypoint)
             or type(expected_cmd) not in (list, tuple) or not expected_cmd
-            or any(type(arg) is not str or not arg or "\\x00" in arg for arg in expected_cmd)
-            or type(expected_user) is not str or not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", expected_user)
+            or any(type(arg) is not str or not arg or "\x00" in arg for arg in expected_cmd)
+            or type(expected_user) is not str or not re.fullmatch(r"[1-9][0-9]*:[0-9]+", expected_user)
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
