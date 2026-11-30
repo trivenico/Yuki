@@ -1,10 +1,39 @@
-"""Administrator-only read API for durable worker operational health."""
+"Administrator-only read API for durable worker operational health."
 from __future__ import annotations
 
 import asyncio
 import json
 
 from automation.worker_registry import WorkerRegistry
+
+
+# Worker metadata is extensible and may contain host-private values. Only these
+# explicitly operational fields are suitable for the administrator health API.
+_SAFE_METADATA_TEXT_FIELDS = frozenset({"role", "worker_type", "parent_worker_id"})
+_SAFE_METADATA_LIST_FIELDS = frozenset({"capabilities"})
+
+
+def _public_worker_metadata(metadata: dict) -> dict:
+    safe = {}
+    for key in _SAFE_METADATA_TEXT_FIELDS:
+        value = metadata.get(key)
+        if (
+            isinstance(value, str) and value and len(value) <= 200
+            and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+        ):
+            safe[key] = value
+    for key in _SAFE_METADATA_LIST_FIELDS:
+        value = metadata.get(key)
+        if (
+            isinstance(value, list) and len(value) <= 64
+            and all(
+                isinstance(item, str) and item and len(item) <= 80
+                and not any(ord(char) < 32 or ord(char) == 127 for char in item)
+                for item in value
+            )
+        ):
+            safe[key] = value
+    return safe
 
 
 class AuthenticatedWorkerHealthAPI:
@@ -50,7 +79,7 @@ class AuthenticatedWorkerHealthAPI:
                     "status": item.status,
                     "started_at": item.started_at,
                     "last_seen_at": item.last_seen_at,
-                    "metadata": item.metadata,
+                    "metadata": _public_worker_metadata(item.metadata),
                 } for item in records],
             }, method)
         except Exception:
