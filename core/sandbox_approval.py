@@ -73,6 +73,7 @@ class SandboxApprovalStore:
                 BEFORE DELETE ON sandbox_approvals
                 BEGIN SELECT RAISE(ABORT, 'sandbox approvals are append-only'); END
             """)
+            db.commit()
 
     @staticmethod
     def _record_digest(
@@ -149,6 +150,8 @@ class SandboxApprovalStore:
         )
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO sandbox_approvals "
                 "(approval_id, request_digest, actor_id, session_sha256, request_json, created_at, integrity_sha256) "
