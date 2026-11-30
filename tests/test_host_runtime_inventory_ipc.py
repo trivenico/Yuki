@@ -186,6 +186,30 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_private_hmac_key(str(key_path), expected_uid=os.getuid())
 
+    def test_managed_service_rejects_group_writable_socket_directory(self):
+        uid, gid = os.getuid(), os.getgid()
+        os.chmod(self.directory.name, 0o770)
+        agent = HostRuntimeInventoryAgent(
+            source_id="host-agent-test", hmac_key=KEY, expected_client_uid=uid,
+            inventory_collector=lambda *_: {"runtime_versions": {}, "installed_dependencies": {}},
+        )
+        service = HostRuntimeInventoryUnixService(
+            agent=agent, socket_path=self.socket_path,
+            service_uid=uid, socket_gid=gid, socket_mode=0o600,
+        )
+        with self.assertRaises(RuntimeInventoryError):
+            service.start()
+
+    def test_key_loader_rejects_group_writable_parent_directory(self):
+        parent = Path(self.directory.name) / "keys"
+        parent.mkdir(mode=0o700)
+        key_path = parent / "agent.key"
+        key_path.write_bytes(KEY)
+        os.chmod(key_path, 0o600)
+        os.chmod(parent, 0o770)
+        with self.assertRaises(ValueError):
+            load_private_hmac_key(str(key_path), expected_uid=os.getuid())
+
     def test_probe_rejects_non_absolute_socket_path(self):
         with self.assertRaises(ValueError):
             UnixSocketRuntimeInventoryProbe(socket_path="relative.sock", expected_agent_uid=os.getuid())
