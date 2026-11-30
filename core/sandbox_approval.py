@@ -37,6 +37,10 @@ class SandboxApprovalStore:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            # Serialize schema inspection and additive migration. Without this
+            # transaction, concurrent processes can both observe a missing
+            # column and race to ALTER TABLE.
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS sandbox_approvals (
                     approval_id TEXT PRIMARY KEY,
