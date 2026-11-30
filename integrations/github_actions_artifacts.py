@@ -163,14 +163,19 @@ class GitHubActionsArtifactVerifier:
             raise GitHubArtifactVerificationError("artifact archive SHA-256 does not match GitHub metadata.")
         report = self._read_report(archive)
         report_digest = sha256(report).hexdigest()
-        report_text = report.decode("utf-8", "replace")
-        test_count_match = re.search(
-            r"^Ran ([0-9]+) tests?(?: in [0-9]+(?:\.[0-9]+)?s)?$",
-            report_text, re.MULTILINE,
+        try:
+            report_text = report.decode("utf-8", "strict")
+        except UnicodeDecodeError as exc:
+            raise GitHubArtifactVerificationError("test report is not valid UTF-8.") from exc
+        # Accept only the final unittest summary. A success-looking block
+        # followed by failure output must never attest a green run.
+        summary = re.search(
+            r"(?:^|\\n)Ran ([0-9]+) tests?(?: in [0-9]+(?:\\.[0-9]+)?s)?\\n+OK(?: \\(.*\\))?\\s*\\Z",
+            report_text,
         )
-        if test_count_match is None or not re.search(r"^OK(?: \(.*\))?$", report_text, re.MULTILINE):
-            raise GitHubArtifactVerificationError("test report does not contain a successful unittest summary.")
-        test_count = int(test_count_match.group(1))
+        if summary is None:
+            raise GitHubArtifactVerificationError("test report does not end with a successful unittest summary.")
+        test_count = int(summary.group(1))
         if test_count < 1:
             raise GitHubArtifactVerificationError("test report contains no executed tests.")
         run_url = "https://github.com/" + repository + "/actions/runs/" + str(run_id)
