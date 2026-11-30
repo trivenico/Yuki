@@ -145,11 +145,25 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
                     with self.provider._process_lock():
                         self.fail("reparse-point lock target must never be acquired")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory ownership semantics only")
+    def test_process_lock_rejects_permissive_non_sticky_temp_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory).chmod(0o777)
+            with patch("core.oauth_os_key_provider.tempfile.gettempdir", return_value=directory):
+                with self.assertRaisesRegex(OAuthOSKeyStoreError, "lock_unsafe"):
+                    with self.provider._process_lock():
+                        self.fail("unsafe temporary directory must never be used")
+            self.assertFalse(
+                (Path(directory) / f"yuki-oauth-locks-{os.getuid()}").exists()
+            )
+
     def test_process_lock_is_owner_private_and_released_after_use(self):
         lock_name = "yuki-oauth-" + hashlib.sha256(
             self.provider._service.encode("utf-8")
         ).hexdigest() + ".lock"
-        lock_path = os.path.join(tempfile.gettempdir(), lock_name)
+        lock_path = os.path.join(
+            tempfile.gettempdir(), f"yuki-oauth-locks-{os.getuid()}", lock_name
+        ) if os.name == "posix" else os.path.join(tempfile.gettempdir(), lock_name)
         with self.provider._process_lock():
             info = os.stat(lock_path)
             self.assertTrue(stat.S_ISREG(info.st_mode))
