@@ -381,3 +381,27 @@ The target architecture for stronger collector isolation is specified in
 That document is a design contract, not an assertion that the separate worker
 service is implemented or deployed. The current collector still runs in a
 bounded daemon thread.
+
+
+### Spawned host inventory collector boundary
+
+`SpawnedRuntimeInventoryCollector` is an opt-in collector adapter for trusted,
+spawn-picklable module-level callables. It uses Python's `spawn` start method so
+the child starts in a fresh interpreter rather than inheriting the live parent
+address space. The child receives only the collector and the five validated
+execution identity strings; the host-agent HMAC key is not passed to it.
+Results return over a one-way multiprocessing pipe as bounded canonical JSON,
+not a pickle payload. The parent enforces a deadline, kills an overdue worker,
+reaps it, rejects malformed/oversized results, and only then returns data to
+the agent's parent-side schema validation and signing path.
+
+This is process separation, not a complete OS security sandbox. The child runs
+under the same OS identity and ambient filesystem/network permissions as the
+host-agent service. The adapter does not yet impose per-child CPU, memory,
+syscall, or filesystem restrictions, nor does it supervise arbitrary subprocess
+descendants created by collector code. Keep collectors trusted and narrowly
+scoped; use a separately managed helper service with dedicated UID, cgroup,
+seccomp/AppArmor policy, and process-tree supervision before treating untrusted
+collector code as isolated. Spawn requires a picklable collector; closures and
+lambdas are not supported by this adapter. No HMAC signing key or signer object
+may be included in the collector's serialized state.
