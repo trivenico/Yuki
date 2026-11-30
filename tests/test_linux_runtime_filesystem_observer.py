@@ -21,6 +21,11 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
             "0::/system.slice/docker-" + self.container_id + ".scope\n",
             encoding="ascii",
         )
+        stat_fields = ["S"] + ["1"] * 18 + ["12345"]
+        (self.pid / "stat").write_text(
+            "4321 (test process with spaces) " + " ".join(stat_fields) + "\n",
+            encoding="ascii",
+        )
         (self.pid / "mountinfo").write_text(
             "1 0 0:1 / / rw,relatime - overlay overlay rw\n"
             "2 1 0:2 / /workspace rw,relatime - ext4 /dev/vdb rw\n"
@@ -386,6 +391,44 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
         (app / "requirements.txt").write_text("requests==2.32.3\\n", encoding="utf-8")
         (app / ".venv").symlink_to(outside, target_is_directory=True)
         with patch.dict(os.environ, {"YUKI_HOST_INVENTORY_APPLICATION_ROOT": "/opt/yuki"}):
+            with self.assertRaises(RuntimeInventoryError):
+                self.observer(
+                    "task-1", "worker-1", self.container_id,
+                    "python@sha256:" + "b" * 64, "spec-1",
+                )
+
+    def test_rejects_process_cgroup_change_during_inventory(self):
+        from core import linux_runtime_filesystem_observer as observer_module
+
+        original = observer_module._walk_python_metadata
+
+        def mutate_cgroup(root_fd, excluded_mountpoints=frozenset()):
+            result = original(root_fd, excluded_mountpoints)
+            (self.pid / "cgroup").write_text("0::/system.slice/other-container.scope\n", encoding="ascii")
+            return result
+
+        with patch.object(observer_module, "_walk_python_metadata", side_effect=mutate_cgroup):
+            with self.assertRaises(RuntimeInventoryError):
+                self.observer(
+                    "task-1", "worker-1", self.container_id,
+                    "python@sha256:" + "b" * 64, "spec-1",
+                )
+
+    def test_rejects_process_starttime_change_during_inventory(self):
+        from core import linux_runtime_filesystem_observer as observer_module
+
+        original = observer_module._walk_python_metadata
+
+        def mutate_starttime(root_fd, excluded_mountpoints=frozenset()):
+            result = original(root_fd, excluded_mountpoints)
+            fields = ["S"] + ["1"] * 18 + ["99999"]
+            (self.pid / "stat").write_text(
+                "4321 (test process with spaces) " + " ".join(fields) + "\n",
+                encoding="ascii",
+            )
+            return result
+
+        with patch.object(observer_module, "_walk_python_metadata", side_effect=mutate_starttime):
             with self.assertRaises(RuntimeInventoryError):
                 self.observer(
                     "task-1", "worker-1", self.container_id,
