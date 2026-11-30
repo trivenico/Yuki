@@ -206,6 +206,21 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskConflict):
             self.store.update_plan(task.task_id, expected_version=0, plan=[])
 
+    def test_patch_integrity_predicate_returns_false_for_corrupt_record(self):
+        task = self.create(key="patch-integrity-corrupt-record")
+        task = self.store.attach_patch(
+            task.task_id, expected_version=task.version, patch="diff --git a/a b/a\\n",
+        )
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE coding_tasks SET patch_sha256=? WHERE task_id=?",
+                ("0" * 64, task.task_id),
+            )
+        self.assertFalse(self.store.patch_integrity_ok(task.task_id))
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
     def test_approval_rejects_patch_digest_tampered_before_review(self):
         task = self.create()
         patch = "diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n"
