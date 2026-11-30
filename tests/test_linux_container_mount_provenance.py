@@ -49,7 +49,7 @@ class ContainerMountProvenanceTests(unittest.TestCase):
 
     def test_decodes_mountinfo_escaped_spaces(self):
         raw = mountinfo(
-            "4 1 0:4 / /var/lib/my\\\\040app rw,relatime - ext4 /dev/vdc rw"
+            "4 1 0:4 / /var/lib/my\\040app rw,relatime - ext4 /dev/vdc rw"
         )
         mounts = parse_container_mountinfo(raw)
         self.assertIn("/var/lib/my app", {item.mountpoint for item in mounts})
