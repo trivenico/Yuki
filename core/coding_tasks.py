@@ -278,6 +278,12 @@ class CodingTaskStore:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
         if new_state == 'approved' and not current.base_commit_sha:
             raise CodingTaskTransitionError('approval requires an immutable base Git commit SHA.')
+        if new_state == "approved" and (
+            not current.patch or not current.patch_sha256 or not self.patch_integrity_ok(task_id)
+        ):
+            raise CodingTaskTransitionError(
+                "approval requires a patch whose stored SHA-256 digest verifies."
+            )
         if new_state not in _TRANSITIONS[current.state]:
             raise CodingTaskTransitionError(f"Transition {current.state!r} -> {new_state!r} is not permitted.")
         updates = {"review": review}
