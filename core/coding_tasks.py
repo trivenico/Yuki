@@ -320,11 +320,17 @@ class CodingTaskStore:
                             {"plan_json": json.dumps(clean, ensure_ascii=True)})
 
     def attach_patch(self, task_id: str, *, expected_version: int, patch: str) -> CodingTask:
-        if not isinstance(patch, str) or not patch or len(patch.encode("utf-8")) > _MAX_PATCH or "\x00" in patch:
+        if not isinstance(patch, str) or not patch or "\x00" in patch:
+            raise ValueError("patch must be non-empty text no larger than 256 KiB and NUL-free.")
+        try:
+            patch_bytes = patch.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("patch must contain valid UTF-8 text.") from exc
+        if len(patch_bytes) > _MAX_PATCH:
             raise ValueError("patch must be non-empty text no larger than 256 KiB and NUL-free.")
         if not patch.startswith("diff --git "):
             raise ValueError("patch must be a unified Git diff beginning with 'diff --git '.")
-        digest = hashlib.sha256(patch.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(patch_bytes).hexdigest()
         return self._mutate(task_id, expected_version, "draft", "draft",
                             {"patch": patch, "patch_sha256": digest, "review": None})
 
