@@ -207,16 +207,30 @@ class GitHubActionsArtifactVerifier:
     def _read_report(self, archive: bytes) -> bytes:
         try:
             with ZipFile(BytesIO(archive)) as zipped:
-                candidates = [info for info in zipped.infolist() if info.filename == "yuki-test-results.log"]
-                if len(zipped.infolist()) > 10 or sum(item.file_size for item in zipped.infolist()) > self._max_report * 2:
-                    raise GitHubArtifactVerificationError("artifact archive contains too many or oversized entries.")
-                if len(candidates) != 1:
-                    raise GitHubArtifactVerificationError("archive must contain exactly one test report.")
-                info = candidates[0]
-                if info.is_dir() or info.file_size < 1 or info.file_size > self._max_report:
-                    raise GitHubArtifactVerificationError("test report size is invalid.")
-                if info.compress_size > self._max_archive:
-                    raise GitHubArtifactVerificationError("compressed report exceeds its size limit.")
-                return zipped.read(info)
-        except BadZipFile as exc:
-            raise GitHubArtifactVerificationError("artifact is not a valid ZIP archive.") from exc
+                entries = zipped.infolist()
+                if len(entries) != 1 or sum(item.file_size for item in entries) > self._max_report:
+                    raise GitHubArtifactVerificationError("artifact must contain exactly one bounded report.")
+                info = entries[0]
+                # No directories, symlinks, encrypted entries, or exotic codecs:
+                # the artifact is a single regular file, never an extraction tree.
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if (
+                    info.filename != "yuki-test-results.log"
+                    or info.is_dir()
+                    or unix_mode not in (0, 0o100000)
+                    or info.flag_bits & 0x1
+                    or info.compress_type not in (0, 8)
+                    or info.file_size < 1
+                    or info.file_size > self._max_report
+                    or info.compress_size < 1
+                    or info.compress_size > self._max_archive
+                ):
+                    raise GitHubArtifactVerificationError("test report ZIP entry is unsafe or malformed.")
+                report = zipped.read(info)
+                if len(report) != info.file_size:
+                    raise GitHubArtifactVerificationError("test report length does not match ZIP metadata.")
+                return report
+        except GitHubArtifactVerificationError:
+            raise
+        except (BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError) as exc:
+            raise GitHubArtifactVerificationError("artifact is not a valid supported ZIP archive.") from exc
