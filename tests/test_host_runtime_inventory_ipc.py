@@ -157,6 +157,47 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertFalse(os.path.exists(self.socket_path))
 
+
+    def test_collector_timeout_discards_late_result_and_keeps_capacity_bounded(self):
+        entered = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        def slow_collector(*_):
+            entered.set()
+            release.wait(timeout=2)
+            finished.set()
+            return {"runtime_versions": {}, "installed_dependencies": {}}
+        agent = HostRuntimeInventoryAgent(
+            source_id="host-agent-test", hmac_key=KEY,
+            expected_client_uid=os.getuid(),
+            inventory_collector=slow_collector,
+            collector_timeout_seconds=0.1,
+            max_concurrent_collectors=1,
+        )
+        args = ("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
+        try:
+            with self.assertRaisesRegex(RuntimeInventoryError, "deadline"):
+                agent._collect_inventory(*args)
+            self.assertTrue(entered.is_set())
+            with self.assertRaisesRegex(RuntimeInventoryError, "capacity"):
+                agent._collect_inventory(*args)
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(timeout=2))
+        result = agent._collect_inventory(*args)
+        self.assertEqual(result, {"runtime_versions": {}, "installed_dependencies": {}})
+
+    def test_collector_configuration_is_bounded(self):
+        base = dict(
+            source_id="host-agent-test", hmac_key=KEY,
+            expected_client_uid=os.getuid(),
+            inventory_collector=lambda *_: {"runtime_versions": {}, "installed_dependencies": {}},
+        )
+        with self.assertRaises(ValueError):
+            HostRuntimeInventoryAgent(**base, collector_timeout_seconds=0)
+        with self.assertRaises(ValueError):
+            HostRuntimeInventoryAgent(**base, max_concurrent_collectors=9)
+
     def test_key_loader_requires_private_regular_file(self):
         key_path = Path(self.directory.name) / "agent.key"
         key_path.write_bytes(KEY)
