@@ -53,9 +53,10 @@ class SpawnedRuntimeInventoryCollector:
             raise RuntimeInventoryError("collector process identity is invalid.")
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
+        child_finished = context.Event()
         process = context.Process(
             target=_run_inventory_collector_child,
-            args=(sender, self._collector, args, self.max_result_bytes),
+            args=(sender, self._collector, args, self.max_result_bytes, child_finished),
             name="yuki-host-inventory-worker", daemon=True,
         )
         started = False
@@ -69,11 +70,6 @@ class SpawnedRuntimeInventoryCollector:
                 payload = receiver.recv_bytes(self.max_result_bytes)
             except (EOFError, OSError) as exc:
                 raise RuntimeInventoryError("isolated host inventory worker exited without a result.") from exc
-            # A successful send closes the child pipe before interpreter exit;
-            # allow normal process teardown rather than racing a 50 ms join.
-            process.join(timeout=1.0)
-            if process.is_alive() or process.exitcode != 0:
-                raise RuntimeInventoryError("isolated host inventory worker did not exit cleanly.")
             try:
                 result = json.loads(payload.decode("ascii"), object_pairs_hook=_reject_duplicate_json_keys)
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
@@ -95,27 +91,25 @@ class SpawnedRuntimeInventoryCollector:
             receiver.close()
             sender.close()
             if started:
-                # The child creates a private POSIX session before invoking
-                # trusted collector code. Kill the whole process group even
-                # after a successful response: a collector may have launched
-                # a helper and then returned normally.
-                if os.name == "posix":
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        if process.is_alive():
-                            process.kill()
-                    except PermissionError:
-                        if process.is_alive():
-                            process.kill()
-                elif process.is_alive():
-                    process.kill()
+                # A normally finishing child signals child_finished and waits
+                # for parent cleanup. This keeps its process-group ID alive
+                # while we terminate helpers, avoiding killpg against a reaped
+                # PID that could have been reused.
+                if process.is_alive():
+                    if os.name == "posix":
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError):
+                            if process.is_alive():
+                                process.kill()
+                    else:
+                        process.kill()
                 process.join(timeout=1.0)
             if started and process.is_alive():
                 raise RuntimeInventoryError("isolated host inventory worker could not be reaped.")
 
 
-def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int) -> None:
+def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int, child_finished) -> None:
     """Spawn target returning only bounded canonical JSON, never exception data."""
     try:
         if os.name == "posix":
@@ -134,3 +128,7 @@ def _run_inventory_collector_child(connection, collector, args, max_result_bytes
         pass
     finally:
         connection.close()
+        # Keep the process-group leader alive until the parent has had an
+        # opportunity to terminate any helpers started by the collector.
+        child_finished.set()
+        child_finished.wait(timeout=2.0)
