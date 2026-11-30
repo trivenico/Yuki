@@ -29,6 +29,8 @@ class Transactions:
 class Vault:
     def __init__(self):
         self.grants = []
+    def get(self, **kwargs):
+        return None
     def store(self, **kwargs):
         self.grants.append(kwargs)
         return 1
