@@ -3,6 +3,7 @@ import socket
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -95,6 +96,41 @@ class UnixSocketInventoryWorkerClientTests(unittest.TestCase):
             )
         thread.join(2)
         self.assertFalse(thread.is_alive())
+
+    def test_enforces_total_deadline_against_slow_trickled_header(self):
+        finished = threading.Event()
+
+        def serve():
+            try:
+                connection, _ = self.listener.accept()
+                with connection:
+                    connection.recv(4096)
+                    for byte in struct.pack("!I", 2):
+                        try:
+                            connection.sendall(bytes([byte]))
+                        except OSError:
+                            break
+                        time.sleep(0.08)
+            finally:
+                finished.set()
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        client = UnixSocketInventoryWorkerClient(
+            socket_path=self.socket_path,
+            expected_worker_uid=os.getuid(),
+            timeout_seconds=0.2,
+        )
+        started = time.monotonic()
+        with self.assertRaises(RuntimeInventoryError):
+            client(
+                "task-deadline", "worker-deadline", "a" * 64,
+                "python@sha256:" + "b" * 64, "spec-deadline",
+            )
+        elapsed = time.monotonic() - started
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(elapsed, 0.5)
 
     def test_rejects_world_accessible_socket(self):
         os.chmod(self.socket_path, 0o666)
