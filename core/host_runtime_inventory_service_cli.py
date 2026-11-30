@@ -6,13 +6,15 @@ by a root/service-managed environment file; it is never task-controlled.
 """
 from __future__ import annotations
 
-import importlib
 import os
 import signal
 import sys
-from collections.abc import Callable
-
 from core.host_runtime_inventory_ipc import HostRuntimeInventoryAgent, load_private_hmac_key
+from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
+from core.application_release_provenance import (
+    ReadOnlyApplicationReleaseProvenanceStore,
+    build_host_agent_release_verified_collector,
+)
 from core.host_runtime_inventory_service import HostRuntimeInventoryUnixService
 
 
@@ -23,31 +25,45 @@ def _required_int(name: str) -> int:
     return int(value)
 
 
-def _load_collector_factory(reference: str) -> Callable[[], object]:
-    module_name, separator, attribute = reference.partition(":")
-    if not separator or not module_name or not attribute:
-        raise RuntimeError("collector factory must use module:callable syntax.")
-    module = importlib.import_module(module_name)
-    factory = getattr(module, attribute, None)
-    if not callable(factory):
-        raise RuntimeError("configured collector factory is not callable.")
-    return factory
-
-
 def main() -> int:
     if sys.platform != "linux":
         raise RuntimeError("the host runtime inventory service requires Linux SO_PEERCRED.")
     socket_path = os.environ["YUKI_HOST_INVENTORY_SOCKET"]
     key_path = os.environ["YUKI_HOST_INVENTORY_KEY_FILE"]
     source_id = os.environ["YUKI_HOST_INVENTORY_SOURCE_ID"]
-    factory_ref = os.environ["YUKI_HOST_INVENTORY_COLLECTOR_FACTORY"]
     service_uid = _required_int("YUKI_HOST_INVENTORY_SERVICE_UID")
     socket_gid = _required_int("YUKI_HOST_INVENTORY_SOCKET_GID")
     client_uid = _required_int("YUKI_HOST_INVENTORY_CLIENT_UID")
+    worker_uid = _required_int("YUKI_HOST_INVENTORY_WORKER_UID")
+    worker_socket = os.environ["YUKI_HOST_INVENTORY_WORKER_SOCKET"]
     key = load_private_hmac_key(key_path, expected_uid=service_uid)
-    collector = _load_collector_factory(factory_ref)()
-    if not callable(collector):
-        raise RuntimeError("collector factory must return a callable trusted inventory collector.")
+    collector = UnixSocketInventoryWorkerClient(
+        socket_path=worker_socket, expected_worker_uid=worker_uid,
+        timeout_seconds=5.0,
+    )
+    release_settings = (
+        "YUKI_HOST_INVENTORY_RELEASE_DIRECTORY",
+        "YUKI_HOST_INVENTORY_RELEASE_KEY_FILE",
+        "YUKI_APPLICATION_VERSION",
+        "YUKI_BUILD_ID",
+    )
+    configured = [name in os.environ for name in release_settings]
+    if any(configured) and not all(configured):
+        raise RuntimeError("application release provenance configuration must be complete.")
+    if all(configured):
+        release_store = ReadOnlyApplicationReleaseProvenanceStore(
+            directory=os.environ[release_settings[0]], expected_uid=service_uid,
+        )
+        release_key = load_private_hmac_key(
+            os.environ[release_settings[1]], expected_uid=service_uid,
+        )
+        collector = build_host_agent_release_verified_collector(
+            inventory_collector=collector,
+            release_record_lookup=release_store,
+            hmac_key=release_key,
+            application_version=os.environ[release_settings[2]],
+            build_id=os.environ[release_settings[3]],
+        )
     agent = HostRuntimeInventoryAgent(
         source_id=source_id,
         hmac_key=key,
