@@ -5,6 +5,7 @@ import subprocess
 import sys
 import socket
 import tempfile
+import time
 import threading
 import unittest
 from pathlib import Path
@@ -14,6 +15,11 @@ from core.host_runtime_inventory_reader_service import InventoryReaderUnixServic
 from core.host_runtime_inventory_reader_factory import build_collector
 from core.host_runtime_inventory_spawn import SpawnedRuntimeInventoryCollector
 from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
+
+
+def _slow_inventory_collector(*args):
+    time.sleep(2.0)
+    return {"runtime_versions": {"python": "3.12"}, "installed_dependencies": {}}
 
 
 class InventoryReaderUnixServiceTests(unittest.TestCase):
@@ -80,6 +86,17 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
             self.assertEqual(endpoint.st_mode & 0o777, 0o600)
         finally:
             candidate.close()
+
+
+    def test_spawned_collector_timeout_kills_and_reaps_child(self):
+        isolated = SpawnedRuntimeInventoryCollector(
+            _slow_inventory_collector, timeout_seconds=0.2, max_result_bytes=1024,
+        )
+        started = time.monotonic()
+        with self.assertRaises(RuntimeInventoryError):
+            isolated("task-timeout", "worker-timeout", "a" * 64,
+                     "python@sha256:" + "b" * 64, "spec-timeout")
+        self.assertLess(time.monotonic() - started, 1.8)
 
     def test_reader_modules_do_not_import_signing_agent_ipc(self):
         script = (
