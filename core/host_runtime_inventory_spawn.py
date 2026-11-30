@@ -55,9 +55,10 @@ class SpawnedRuntimeInventoryCollector:
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
         child_finished = context.Event()
+        session_ready = context.Event()
         process = context.Process(
             target=_run_inventory_collector_child,
-            args=(sender, self._collector, args, self.max_result_bytes, child_finished),
+            args=(sender, self._collector, args, self.max_result_bytes, child_finished, session_ready),
             name="yuki-host-inventory-worker", daemon=True,
         )
         started = False
@@ -66,6 +67,9 @@ class SpawnedRuntimeInventoryCollector:
             process.start()
             started = True
             sender.close()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not session_ready.wait(remaining):
+                raise RuntimeInventoryError("isolated host inventory worker could not establish its process session before the deadline.")
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not receiver.poll(remaining):
                 raise RuntimeInventoryError("isolated host inventory collector exceeded its deadline.")
@@ -100,7 +104,7 @@ class SpawnedRuntimeInventoryCollector:
                 # eventually be reused by an unrelated process.
                 child_finished.wait(timeout=0.25)
                 if process.is_alive():
-                    if os.name == "posix":
+                    if os.name == "posix" and session_ready.is_set():
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
                         except (ProcessLookupError, PermissionError):
@@ -113,11 +117,12 @@ class SpawnedRuntimeInventoryCollector:
                 raise RuntimeInventoryError("isolated host inventory worker could not be reaped.")
 
 
-def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int, child_finished) -> None:
+def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int, child_finished, session_ready) -> None:
     """Spawn target returning only bounded canonical JSON, never exception data."""
     try:
         if os.name == "posix":
             os.setsid()
+        session_ready.set()
         result = collector(*args)
         if (not isinstance(result, Mapping)
                 or set(result) != {"runtime_versions", "installed_dependencies"}
