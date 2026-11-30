@@ -520,8 +520,14 @@ class CodingTaskStore:
         task_id = self._validate_task_id(task_id)
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if not isinstance(expected_state, str) or expected_state not in _STATES:
+            raise ValueError("expected_state must be a supported task state.")
+        if not isinstance(new_state, str) or new_state not in _STATES:
+            raise ValueError("new_state must be a supported task state.")
         if new_state == "completed":
             raise CodingTaskTransitionError("completion must use the evidence-verified completion path.")
+        if not isinstance(updates, dict) or any(not isinstance(key, str) for key in updates):
+            raise ValueError("updates must be a mapping with string keys.")
         now = datetime.now(timezone.utc).isoformat()
         allowed_columns = {"state", "plan_json", "patch", "patch_sha256", "review", "updated_at", "version"}
         if set(updates) - allowed_columns:
