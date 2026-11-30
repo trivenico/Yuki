@@ -54,6 +54,8 @@ class HostRuntimeInventoryUnixService:
         self._listener: socket.socket | None = None
         self._socket_identity: tuple[int, int] | None = None
         self._stop = threading.Event()
+        self._connection_lock = threading.Lock()
+        self._active_connection: socket.socket | None = None
 
     def _validate_parent(self) -> None:
         parent = os.path.dirname(self.socket_path)
@@ -136,6 +138,11 @@ class HostRuntimeInventoryUnixService:
                 if self._stop.is_set():
                     break
                 raise
+            with self._connection_lock:
+                if self._stop.is_set():
+                    connection.close()
+                    break
+                self._active_connection = connection
             try:
                 self.agent.handle_connection(connection)
             except Exception:
@@ -143,6 +150,9 @@ class HostRuntimeInventoryUnixService:
                 # terminate the listener or expose collector/key details.
                 pass
             finally:
+                with self._connection_lock:
+                    if self._active_connection is connection:
+                        self._active_connection = None
                 connection.close()
 
     def _unlink_owned_socket(self) -> None:
@@ -165,6 +175,20 @@ class HostRuntimeInventoryUnixService:
         listener, self._listener = self._listener, None
         if listener is not None:
             listener.close()
+        # Interrupt an accepted client's read/write path immediately. The
+        # collector itself may still run until its own deadline; its late
+        # result is never sent because the connection has been shut down.
+        with self._connection_lock:
+            active, self._active_connection = self._active_connection, None
+        if active is not None:
+            try:
+                active.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                active.close()
+            except OSError:
+                pass
         self._unlink_owned_socket()
 
     def __enter__(self) -> "HostRuntimeInventoryUnixService":
