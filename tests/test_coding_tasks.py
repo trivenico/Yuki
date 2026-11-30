@@ -178,6 +178,12 @@ class CodingTaskStoreTests(unittest.TestCase):
                 plan=[{"title": "invalid \ud800", "description": "description"}],
             )
         self.assertEqual(self.store.get(task.task_id).version, 0)
+        with self.assertRaises(ValueError):
+            self.store.attach_patch(
+                task.task_id, expected_version=task.version,
+                patch="diff --git a/file b/file\n+\ud800",
+            )
+        self.assertIsNone(self.store.get(task.task_id).patch)
 
     def test_corrupt_persisted_plan_fails_closed(self):
         import sqlite3
