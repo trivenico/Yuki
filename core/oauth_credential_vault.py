@@ -116,6 +116,21 @@ class SQLiteOAuthCredentialVault:
                         "UPDATE oauth_credentials SET credential_generation=? WHERE owner_id=? AND provider_id=? AND account_id=?",
                         (secrets.token_hex(32), owner, provider, account),
                     )
+                db.execute("""CREATE TABLE IF NOT EXISTS oauth_disconnect_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    credential_generation TEXT NOT NULL,
+                    credential_version INTEGER NOT NULL CHECK(credential_version > 0),
+                    state TEXT NOT NULL CHECK(state IN ('pending','outcome_unknown','remote_result_recorded','local_deleted')),
+                    remote_outcome TEXT NOT NULL CHECK(remote_outcome IN ('not_attempted','unknown','succeeded','rejected')),
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )""")
+                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_disconnect_one_unresolved
+                    ON oauth_disconnect_operations(owner_id,provider_id,account_id)
+                    WHERE state <> 'local_deleted'""")
                 db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
                 db.execute("COMMIT")
             except Exception:
@@ -231,6 +246,11 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    raise OAuthCredentialError("disconnect_operation_unresolved")
                 row = db.execute(
                     "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                     (owner, provider, account),
@@ -290,6 +310,11 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    raise OAuthCredentialError("disconnect_operation_unresolved")
                 cursor = db.execute("""UPDATE oauth_credentials SET
                     access_key_id=?,access_ciphertext=?,refresh_key_id=?,refresh_ciphertext=?,
                     refresh_digest=?,expires_at=?,scopes_json=?,version=?,connected_at=?,
@@ -430,9 +455,28 @@ class SQLiteOAuthCredentialVault:
                     db.execute("ROLLBACK")
                 raise
 
+    def get_disconnect_operation(self, *, owner_id: str, provider_id: str, account_id: str) -> dict | None:
+        """Return the durable active disconnect operation, if one exists."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            row = db.execute("""SELECT operation_id,credential_generation,credential_version,
+                state,remote_outcome,created_at,updated_at
+                FROM oauth_disconnect_operations
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'
+                ORDER BY created_at DESC LIMIT 1""", (owner, provider, account)).fetchone()
+        if row is None:
+            return None
+        return {
+            "operation_id": row[0], "credential_generation": row[1],
+            "credential_version": row[2], "state": row[3],
+            "remote_outcome": row[4], "created_at": row[5], "updated_at": row[6],
+        }
+
     def begin_disconnect(self, *, owner_id: str, provider_id: str, account_id: str,
                          expected_version: int, credential_generation: str) -> bool:
-        """Fence refresh before remote revocation; only the current grant may claim it."""
+        """Atomically create a durable disconnect operation and fence refresh."""
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -440,18 +484,120 @@ class SQLiteOAuthCredentialVault:
             raise OAuthCredentialError("invalid_expected_version")
         if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
             raise OAuthCredentialError("invalid_credential_generation")
+        now = int(self._clock())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            cursor = db.execute("""UPDATE oauth_credentials SET refresh_state='uncertain',updated_at=?
-                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
-                  AND credential_generation=? AND refresh_state IN ('ready','uncertain')""",
-                (int(self._clock()), owner, provider, account, expected_version, credential_generation))
+            try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    db.execute("ROLLBACK")
+                    return False
+                cursor = db.execute("""UPDATE oauth_credentials SET refresh_state='uncertain',updated_at=?
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                      AND credential_generation=? AND refresh_state IN ('ready','uncertain')""",
+                    (now, owner, provider, account, expected_version, credential_generation))
+                if cursor.rowcount != 1:
+                    db.execute("ROLLBACK")
+                    return False
+                db.execute("""INSERT INTO oauth_disconnect_operations
+                    (operation_id,owner_id,provider_id,account_id,credential_generation,
+                     credential_version,state,remote_outcome,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,'pending','not_attempted',?,?)""",
+                    (secrets.token_hex(32), owner, provider, account,
+                     credential_generation, expected_version, now, now))
+                db.execute("COMMIT")
+                return True
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def mark_disconnect_outcome_unknown(self, *, owner_id: str, provider_id: str, account_id: str,
+                                        expected_version: int, credential_generation: str) -> bool:
+        """Persist the no-replay boundary immediately before the network request."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_disconnect_operations
+                SET state='outcome_unknown',remote_outcome='unknown',updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=?
+                  AND credential_version=? AND credential_generation=? AND state='pending'""",
+                (now, owner, provider, account, expected_version, credential_generation))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    def record_disconnect_outcome(self, *, owner_id: str, provider_id: str, account_id: str,
+                                  expected_version: int, credential_generation: str,
+                                  remote_outcome: str) -> bool:
+        """Record only a sanitized outcome; ambiguous transport failures remain unknown."""
+        if remote_outcome not in {"not_attempted", "unknown", "succeeded", "rejected"}:
+            raise OAuthCredentialError("invalid_disconnect_outcome")
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        state = "outcome_unknown" if remote_outcome == "unknown" else "remote_result_recorded"
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE oauth_disconnect_operations
+                SET state=?,remote_outcome=?,updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=?
+                  AND credential_version=? AND credential_generation=?
+                  AND state IN ('pending','outcome_unknown')""",
+                (state, remote_outcome, now, owner, provider, account,
+                 expected_version, credential_generation))
             db.execute("COMMIT")
             return cursor.rowcount == 1
 
     def finish_disconnect(self, *, owner_id: str, provider_id: str, account_id: str,
                           expected_version: int, credential_generation: str) -> bool:
-        """Delete only the grant whose refresh lane was fenced for disconnect."""
+        """Delete the exact grant only under its durable disconnect operation."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        if not isinstance(credential_generation, str) or not re.fullmatch(r"[0-9a-f]{64}", credential_generation):
+            raise OAuthCredentialError("invalid_credential_generation")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                operation = db.execute("""SELECT state FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=?
+                      AND credential_version=? AND credential_generation=?
+                    ORDER BY created_at DESC LIMIT 1""",
+                    (owner, provider, account, expected_version, credential_generation)).fetchone()
+                if operation is None or operation[0] not in ("outcome_unknown", "remote_result_recorded"):
+                    db.execute("ROLLBACK")
+                    return False
+                cursor = db.execute("""DELETE FROM oauth_credentials
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                      AND credential_generation=? AND refresh_state='uncertain'""",
+                    (owner, provider, account, expected_version, credential_generation))
+                if cursor.rowcount != 1:
+                    db.execute("ROLLBACK")
+                    return False
+                db.execute("""UPDATE oauth_disconnect_operations SET state='local_deleted',updated_at=?
+                    WHERE owner_id=? AND provider_id=? AND account_id=?
+                      AND credential_version=? AND credential_generation=?
+                      AND state IN ('outcome_unknown','remote_result_recorded')""",
+                    (now, owner, provider, account, expected_version, credential_generation))
+                db.execute("COMMIT")
+                return True
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def discard_unregistered_grant(self, *, owner_id: str, provider_id: str, account_id: str,
+                                   expected_version: int, credential_generation: str) -> bool:
+        """Compensate only an exact newly-issued grant when no disconnect is unresolved."""
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -461,17 +607,32 @@ class SQLiteOAuthCredentialVault:
             raise OAuthCredentialError("invalid_credential_generation")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            cursor = db.execute("""DELETE FROM oauth_credentials
-                WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
-                  AND credential_generation=? AND refresh_state='uncertain'""",
-                (owner, provider, account, expected_version, credential_generation))
-            db.execute("COMMIT")
-            return cursor.rowcount == 1
+            try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    raise OAuthCredentialError("disconnect_operation_unresolved")
+                cursor = db.execute("""DELETE FROM oauth_credentials
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                      AND credential_generation=? AND refresh_state='ready'""",
+                    (owner, provider, account, expected_version, credential_generation))
+                db.execute("COMMIT")
+                return cursor.rowcount == 1
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def disconnect(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int | None = None, credential_generation: str | None = None,
     ) -> bool:
+        """Delete only when no durable remote-disconnect operation is unresolved.
+
+        Prefer finish_disconnect for owner-initiated revocation and
+        discard_unregistered_grant for exact authorization compensation.
+        """
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -482,28 +643,31 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                active = db.execute("""SELECT 1 FROM oauth_disconnect_operations
+                    WHERE owner_id=? AND provider_id=? AND account_id=? AND state <> 'local_deleted'""",
+                    (owner, provider, account)).fetchone()
+                if active:
+                    raise OAuthCredentialError("disconnect_operation_unresolved")
                 if expected_version is None and credential_generation is None:
                     cursor = db.execute(
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                         (owner, provider, account),
                     )
                 elif expected_version is not None and credential_generation is not None:
-                    cursor = db.execute(
-                        """DELETE FROM oauth_credentials
-                        WHERE owner_id=? AND provider_id=? AND account_id=?
-                          AND version=? AND credential_generation=?""",
-                        (owner, provider, account, expected_version, credential_generation),
-                    )
+                    cursor = db.execute("""DELETE FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
+                          AND credential_generation=? AND refresh_state='ready'""",
+                        (owner, provider, account, expected_version, credential_generation))
                 elif credential_generation is not None:
-                    cursor = db.execute(
-                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND credential_generation=?",
-                        (owner, provider, account, credential_generation),
-                    )
+                    cursor = db.execute("""DELETE FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=?
+                          AND credential_generation=? AND refresh_state='ready'""",
+                        (owner, provider, account, credential_generation))
                 else:
-                    cursor = db.execute(
-                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
-                        (owner, provider, account, expected_version),
-                    )
+                    cursor = db.execute("""DELETE FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=?
+                          AND version=? AND refresh_state='ready'""",
+                        (owner, provider, account, expected_version))
                 db.execute("COMMIT")
                 return cursor.rowcount == 1
             except Exception:
