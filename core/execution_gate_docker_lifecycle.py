@@ -240,7 +240,11 @@ class DockerGateContainerClient:
                 or config.get("User") != expected_user
                 or type(labels) is not dict or labels != expected_labels
                 or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
+                or host_config.get("Privileged") is not False
                 or host_config.get("CapDrop") != ["ALL"]
+                or host_config.get("CapAdd") != []
+                or host_config.get("Devices") != []
+                or host_config.get("DeviceRequests") != []
                 or "no-new-privileges:true" not in (host_config.get("SecurityOpt") or [])
                 or host_config.get("NetworkMode") != "none"
                 or type(state) is not dict or state.get("Running") is not False
