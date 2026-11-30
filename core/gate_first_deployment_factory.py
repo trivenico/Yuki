@@ -14,6 +14,8 @@ from typing import Callable
 from core.docker_engine_supervisor import DockerEngineAPI, DockerEngineSupervisorCollector
 from core.execution_gate_docker_lifecycle import DockerGateContainerClient
 from core.gate_first_host_preflight import validate_gate_first_host_environment
+from core.authenticated_runtime_inventory import AuthenticatedRuntimeInventoryProvider
+from core.linux_host_boundary import LinuxHostBoundaryObserver, LinuxHostRuntimeEvidenceBuilder
 from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor
 from core.runtime_environment_readiness import RuntimeEnvironmentEvidence
 from core.sandbox_executor import SandboxExecutionResult
@@ -55,6 +57,13 @@ def build_gate_first_sandbox_executor(
     canonical_socket = os.path.realpath(docker_socket_path)
     if type(expected_gate_host_uid) is not int or expected_gate_host_uid <= 0:
         raise ValueError("expected_gate_host_uid must be a non-root service UID")
+    if not isinstance(evidence_builder, LinuxHostRuntimeEvidenceBuilder):
+        raise TypeError("gate-first Linux deployment requires LinuxHostRuntimeEvidenceBuilder.")
+    if not isinstance(evidence_builder.observer, LinuxHostBoundaryObserver):
+        raise TypeError("gate-first evidence builder requires the Linux host boundary observer.")
+    if not isinstance(evidence_builder.runtime_inventory_provider, AuthenticatedRuntimeInventoryProvider):
+        raise TypeError("gate-first evidence builder requires authenticated host-agent runtime inventory.")
+
     required_callables = {
         "uid_resolver": uid_resolver,
         "exec_observer": exec_observer,
