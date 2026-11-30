@@ -148,6 +148,21 @@ class CodingTaskStoreTests(unittest.TestCase):
                     self.store.attach_patch(task.task_id, expected_version=invalid, patch=patch)
         self.assertIsNone(self.store.get(task.task_id).patch)
         self.assertEqual(self.store.get(task.task_id).version, 0)
+
+    def test_mutations_reject_invalid_task_identifiers(self):
+        task = self.create()
+        invalid_ids = (None, [], "", "x" * 201, "bad\\x00id")
+        for invalid_id in invalid_ids:
+            with self.subTest(task_id=invalid_id):
+                with self.assertRaises(ValueError):
+                    self.store.update_plan(
+                        invalid_id, expected_version=task.version,
+                        plan=[{"title": "Inspect", "description": "Validate identifier"}],
+                    )
+                with self.assertRaises(ValueError):
+                    self.store.delete(invalid_id, expected_version=task.version)
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+        self.assertEqual(self.store.get(task.task_id).version, 0)
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
         task = self.store.update_plan(task.task_id, expected_version=task.version,
