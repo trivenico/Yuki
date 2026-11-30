@@ -58,6 +58,14 @@ def _docker_host_argument() -> str:
         or parsed.query or parsed.fragment or chr(0) in parsed.path
     ):
         raise SandboxExecutionError("remote Docker endpoints are not supported for workspace bind mounts")
+    # Do not let an untrusted environment variable redirect privileged Docker
+    # operations to an arbitrary local socket. Support only the system socket
+    # and the conventional per-user rootless socket.
+    allowed_paths = {"/var/run/docker.sock"}
+    if hasattr(os, "getuid"):
+        allowed_paths.add(f"/run/user/{os.getuid()}/docker.sock")
+    if parsed.path not in allowed_paths:
+        raise SandboxExecutionError("Docker socket path is not an approved local endpoint")
     return "unix://" + parsed.path
 
 
