@@ -230,6 +230,15 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthCredentialError, "stale_uncertain_credential"):
             self.vault.replace_uncertain(**args)
 
+        self.assertTrue(self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=old.version, expected_refresh_token=old.refresh_token,
+        ))
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_uncertain_credential"):
+            self.vault.replace_uncertain(**args)
+        current = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(current.refresh_state, "in_progress")
+
     def test_duplicate_store_rejected(self):
         self.store()
         with self.assertRaisesRegex(OAuthCredentialError, "credential_already_exists"):
