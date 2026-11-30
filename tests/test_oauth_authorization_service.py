@@ -232,5 +232,90 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
         self.assertEqual(self.vault.grants, [])
 
 
+    def test_explicit_reauthorization_replaces_only_uncertain_existing_grant(self):
+        from types import SimpleNamespace
+
+        class ExistingVault(Vault):
+            def __init__(self, state):
+                super().__init__()
+                self.record = SimpleNamespace(
+                    version=7, credential_generation="a" * 64, refresh_state=state,
+                )
+                self.replacements = []
+            def get(self, **kwargs):
+                return self.record
+            def replace_uncertain(self, **kwargs):
+                self.replacements.append(kwargs)
+                return 8
+            def store(self, **kwargs):
+                raise RuntimeError("credential_already_exists")
+
+        vault = ExistingVault("uncertain")
+        self.service = OAuthAuthorizationService(
+            transaction_store=self.transactions, credential_vault=vault,
+            transport=self.transport, provider_id="upwork", account_id="owner-account",
+            client_id="public-client", authorization_endpoint="https://auth.example.com/authorize",
+            token_endpoint="https://auth.example.com/token",
+            allowed_authorization_hosts={"auth.example.com"},
+            redirect_uri="https://yuki.example/oauth/callback",
+            issuer="https://auth.example.com", resource="https://api.example.com",
+            scopes=["read"], identity_verifier=self.identity,
+        )
+        started = self.service.begin(owner_id="owner-1", session_id="session-1")
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        callback = "https://yuki.example/oauth/callback?code=code&state=" + state
+        result = self.service.complete(
+            owner_id="owner-1", session_id="session-1", callback_url=callback,
+        )
+        self.assertEqual(result["credential_version"], 8)
+        self.assertEqual(len(vault.replacements), 1)
+        replacement = vault.replacements[0]
+        self.assertEqual(replacement["expected_version"], 7)
+        self.assertEqual(replacement["expected_credential_generation"], "a" * 64)
+        self.assertEqual(replacement["access_token"], "access-token-123")
+        self.assertEqual(replacement["refresh_token"], "refresh-token-456")
+        self.assertNotEqual(replacement["credential_generation"], "a" * 64)
+
+    def test_authorization_does_not_overwrite_ready_or_in_progress_grants(self):
+        from types import SimpleNamespace
+
+        for refresh_state in ("ready", "in_progress"):
+            with self.subTest(refresh_state=refresh_state):
+                transactions = Transactions()
+                class ExistingVault(Vault):
+                    def __init__(self):
+                        super().__init__()
+                        self.record = SimpleNamespace(
+                            version=3, credential_generation="b" * 64,
+                            refresh_state=refresh_state,
+                        )
+                        self.store_attempts = 0
+                    def get(self, **kwargs):
+                        return self.record
+                    def store(self, **kwargs):
+                        self.store_attempts += 1
+                        raise RuntimeError("credential_already_exists")
+                vault = ExistingVault()
+                service = OAuthAuthorizationService(
+                    transaction_store=transactions, credential_vault=vault,
+                    transport=Transport(), provider_id="upwork", account_id="owner-account",
+                    client_id="public-client", authorization_endpoint="https://auth.example.com/authorize",
+                    token_endpoint="https://auth.example.com/token",
+                    allowed_authorization_hosts={"auth.example.com"},
+                    redirect_uri="https://yuki.example/oauth/callback",
+                    issuer="https://auth.example.com", resource="https://api.example.com",
+                    scopes=["read"], identity_verifier=IdentityVerifier(),
+                )
+                started = service.begin(owner_id="owner-1", session_id="session-1")
+                state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+                callback = "https://yuki.example/oauth/callback?code=code&state=" + state
+                with self.assertRaisesRegex(OAuthAuthorizationServiceError, "authorization_exchange_failed"):
+                    service.complete(
+                        owner_id="owner-1", session_id="session-1", callback_url=callback,
+                    )
+                self.assertEqual(vault.store_attempts, 1)
+                self.assertEqual(vault.grants, [])
+
+
 if __name__ == "__main__":
     unittest.main()
