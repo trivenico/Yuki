@@ -221,6 +221,28 @@ class CodingTaskStoreTests(unittest.TestCase):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
 
+    def test_record_rejects_state_invariant_corruption(self):
+        import sqlite3
+
+        task = self.create(key="corrupt-state-invariant")
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("DROP TRIGGER coding_tasks_enforce_state_machine")
+            db.execute("UPDATE coding_tasks SET state='approved' WHERE task_id=?", (task.task_id,))
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
+    def test_record_rejects_update_timestamp_before_creation(self):
+        import sqlite3
+
+        task = self.create(key="corrupt-timestamp-order")
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE coding_tasks SET updated_at='2000-01-01T00:00:00+00:00' WHERE task_id=?",
+                (task.task_id,),
+            )
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
     def test_record_rejects_corrupt_task_metadata(self):
         import sqlite3
 
