@@ -1,7 +1,7 @@
 [Unit]
 Description=Yuki authenticated host runtime inventory agent
-After=local-fs.target
-Wants=network.target
+Requires=yuki-host-inventory-reader.service
+After=local-fs.target yuki-host-inventory-reader.service
 
 [Service]
 Type=simple
@@ -41,10 +41,11 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictRealtime=true
-# Reading /proc/<container-pid>/root across container UIDs requires
-# CAP_SYS_PTRACE. This dedicated service must remain isolated and audited.
-CapabilityBoundingSet=CAP_SYS_PTRACE
-AmbientCapabilities=CAP_SYS_PTRACE
+# The signing agent has no host-inspection capability. Only the separate
+# inventory reader receives CAP_SYS_PTRACE when deployment validation proves
+# that procfs access requires it.
+CapabilityBoundingSet=
+AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX
 
 [Install]
