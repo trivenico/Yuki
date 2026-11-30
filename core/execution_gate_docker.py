@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Sequence
 
@@ -18,6 +19,38 @@ from core.sandbox_runtime import build_docker_argv
 GATE_ENTRYPOINT = "/usr/local/bin/yuki-execution-gate"
 GATE_SOCKET_DIRECTORY = "/run/yuki-gate"
 _CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
+
+
+def _validate_private_directory_chain(path: Path, *, expected_uid: int) -> Path:
+    """Validate every host path component before exposing a bind-mount source.
+
+    Root-owned sticky ancestors (for example /tmp) are accepted; writable
+    ancestors owned by another untrusted principal are rejected. This is a
+    point-in-time check and must be paired with an operator-managed parent
+    directory that prevents replacement during container creation.
+    """
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("private gate directory cannot be resolved") from exc
+    if resolved == Path(resolved.anchor):
+        raise ValueError("private gate directory cannot be a filesystem root")
+    chain = list(reversed((resolved, *resolved.parents)))
+    for component in chain:
+        try:
+            info = component.lstat()
+        except OSError as exc:
+            raise ValueError("private gate directory chain is unavailable") from exc
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("private gate directory chain must contain real directories only")
+        writable_by_group_or_other = bool(info.st_mode & 0o022)
+        trusted_sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        if writable_by_group_or_other and not trusted_sticky_root:
+            raise ValueError("private gate directory chain has an unsafe writable ancestor")
+    leaf = resolved.lstat()
+    if leaf.st_uid != expected_uid or leaf.st_mode & 0o077:
+        raise ValueError("private gate directory must be service-owned and mode 0700 or stricter")
+    return resolved
 
 
 def build_gate_container_create_argv(
@@ -49,14 +82,11 @@ def build_gate_container_create_argv(
     directory = Path(private_gate_directory)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("private gate directory must be an existing non-symlink directory")
-    try:
-        resolved_directory = directory.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise ValueError("private gate directory cannot be resolved") from exc
-    if not hasattr(os, "getuid") or resolved_directory.stat().st_uid != os.getuid():
-        raise ValueError("private gate directory must be owned by the non-root executor")
-    if resolved_directory.stat().st_mode & 0o022:
-        raise ValueError("private gate directory must not be group/world writable")
+    if not hasattr(os, "getuid"):
+        raise ValueError("private gate directory validation requires a non-root POSIX executor")
+    resolved_directory = _validate_private_directory_chain(
+        directory, expected_uid=os.getuid(),
+    )
     if resolved_directory == Path(resolved_directory.anchor) or any(
         char in str(resolved_directory) for char in (",", "\n", "\r")
     ):
