@@ -50,6 +50,37 @@ class CodingTaskExecutionTests(unittest.TestCase):
                 db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
                            (valid.run_id,))
 
+    def test_evidence_rejects_unpaired_surrogates(self):
+        from dataclasses import replace
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        valid = CodingTaskExecutionEvidence(
+            "run-surrogate", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, run_id="bad-\ud800"))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, created_at="bad-\ud800"))
+
+    def test_evidence_get_rejects_corrupt_persisted_boolean_flags(self):
+        import sqlite3
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        evidence = CodingTaskExecutionEvidence(
+            "run-corrupt-flag", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        self.evidence.record(evidence)
+        with sqlite3.connect(self.evidence.database_path) as db:
+            db.execute("DROP TRIGGER coding_execution_evidence_no_update")
+            db.execute(
+                "UPDATE coding_task_execution_evidence SET timed_out=2 WHERE run_id=?",
+                (evidence.run_id,),
+            )
+        with self.assertRaises(CodingTaskExecutionError):
+            self.evidence.get(evidence.run_id)
+
     def test_execution_never_invokes_runner_before_patch_staging(self):
         with self.assertRaisesRegex(CodingTaskExecutionError, "reviewed patch staging"):
             self.call(approve=lambda *_: self.fail("approval must not be requested"))
