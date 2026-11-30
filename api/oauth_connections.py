@@ -111,6 +111,7 @@ class AuthenticatedOAuthConnectionAPI:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
             return await self._respond(send, 200, {
                 "disconnected": True,
+                "local_credential_deleted": result.get("local_credential_deleted") is True,
                 "revocation_attempted": result.get("revocation_attempted") is True,
                 "remote_revoked": result.get("remote_revoked") is True,
             })
