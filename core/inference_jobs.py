@@ -83,7 +83,7 @@ class InferenceJobService:
   values=dict(row)
   values["input_text"]=self._decrypt_text(row,"input")
   values["result_text"]=self._decrypt_text(row,"result")
-  for name in ("lease_token_hash","input_key_id","input_ciphertext","result_key_id","result_ciphertext"): values.pop(name,None)
+  for name in ("lease_token_hash","attempt_count","input_key_id","input_ciphertext","result_key_id","result_ciphertext"): values.pop(name,None)
   values["lease_token"]=lease_token
   return InferenceJob(**values)
  def _device(self,token):
