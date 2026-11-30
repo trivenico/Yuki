@@ -483,8 +483,7 @@ class CodingTaskStore:
         """
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or "\x00" in run_id:
-            raise ValueError("run_id must be non-empty bounded text.")
+        run_id = self._bounded_text(run_id, "run_id", 200)
         current = self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
@@ -497,8 +496,8 @@ class CodingTaskStore:
             raise CodingTaskTransitionError("trusted execution evidence store is required.")
         try:
             evidence = getter(run_id.strip())
-        except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
-            raise CodingTaskTransitionError("successful execution evidence was not found.") from exc
+        except Exception as exc:
+            raise CodingTaskTransitionError("successful execution evidence could not be retrieved.") from exc
         if (
             getattr(evidence, "run_id", None) != run_id.strip()
             or getattr(evidence, "task_id", None) != current.task_id
