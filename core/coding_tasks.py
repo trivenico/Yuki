@@ -158,8 +158,7 @@ class CodingTaskStore:
                     (OLD.state = 'approved' AND NEW.state = 'cancelled')
                 )
                 BEGIN SELECT RAISE(ABORT, 'invalid coding task state transition'); END""")
-            db.execute("DROP TRIGGER IF EXISTS coding_tasks_freeze_approved_payload")
-            db.execute("""CREATE TRIGGER coding_tasks_freeze_approved_payload
+            freeze_trigger_sql = """CREATE TRIGGER coding_tasks_freeze_approved_payload
                 BEFORE UPDATE OF goal, workspace, base_commit_sha, patch, patch_sha256, review ON coding_tasks
                 WHEN (
                     (OLD.state = 'ready_for_review' AND (
@@ -178,7 +177,15 @@ class CodingTaskStore:
                         NEW.review IS NOT OLD.review
                     ))
                 )
-                BEGIN SELECT RAISE(ABORT, 'reviewed coding task payload is immutable'); END""")
+                BEGIN SELECT RAISE(ABORT, 'reviewed coding task payload is immutable'); END"""
+            existing_freeze_trigger = db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+                ("coding_tasks_freeze_approved_payload",),
+            ).fetchone()
+            normalize_sql = lambda value: " ".join(value.split()) if value else ""
+            if not existing_freeze_trigger or normalize_sql(existing_freeze_trigger["sql"]) != normalize_sql(freeze_trigger_sql):
+                db.execute("DROP TRIGGER IF EXISTS coding_tasks_freeze_approved_payload")
+                db.execute(freeze_trigger_sql)
 
     @contextmanager
     def _connect(self):
