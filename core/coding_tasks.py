@@ -341,20 +341,27 @@ class CodingTaskStore:
         if base_commit_sha is not None and (not isinstance(base_commit_sha, str) or len(base_commit_sha) != 40 or any(ch not in "0123456789abcdef" for ch in base_commit_sha)):
             raise ValueError("base_commit_sha must be a 40-character lowercase Git commit SHA.")
         now = datetime.now(timezone.utc).isoformat()
+        task_id = secrets.token_urlsafe(18)
         with self._connect() as db:
-            existing = db.execute("SELECT * FROM coding_tasks WHERE idempotency_key=?", (key,)).fetchone()
-            if existing:
-                task = self._record(existing)
-                if task.goal != goal or task.workspace != workspace or task.base_commit_sha != base_commit_sha:
-                    raise CodingTaskConflict("Idempotency key already used for a different task.")
-                return task
-            task_id = secrets.token_urlsafe(18)
             db.execute(
-                "INSERT INTO coding_tasks (task_id, idempotency_key, goal, workspace, state, plan_json, patch, patch_sha256, review, created_at, updated_at, version, base_commit_sha) VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0, ?)",
+                """INSERT INTO coding_tasks
+                (task_id, idempotency_key, goal, workspace, state, plan_json, patch,
+                 patch_sha256, review, created_at, updated_at, version, base_commit_sha)
+                VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0, ?)
+                ON CONFLICT(idempotency_key) DO NOTHING""",
                 (task_id, key, goal, workspace, now, now, base_commit_sha),
             )
-        # Read back only after the INSERT transaction has committed.
-        return self.get(task_id)
+            row = db.execute(
+                "SELECT * FROM coding_tasks WHERE idempotency_key=?", (key,),
+            ).fetchone()
+            if row is None:
+                raise CodingTaskError("Coding task insert did not produce an idempotency record.")
+            task = self._record(row)
+            if task.goal != goal or task.workspace != workspace or task.base_commit_sha != base_commit_sha:
+                raise CodingTaskConflict("Idempotency key already used for a different task.")
+        # Both newly inserted and concurrent duplicate requests resolve to the
+        # single row committed under the unique idempotency-key constraint.
+        return task
 
     @staticmethod
     def _validate_task_id(task_id: Any) -> str:
