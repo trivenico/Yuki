@@ -1,5 +1,7 @@
 import os
 import socket
+import subprocess
+import sys
 import struct
 import tempfile
 import threading
@@ -55,6 +57,22 @@ def _spawn_pid_test_collector(*_args):
         "runtime_versions": {"collector_pid": str(os.getpid())},
         "installed_dependencies": {},
     }
+
+
+class _SpawnGrandchildTestCollector:
+    def __init__(self, marker_path):
+        self.marker_path = marker_path
+
+    def __call__(self, *_args):
+        code = (
+            "import pathlib,time; time.sleep(0.6); "
+            "pathlib.Path(" + repr(self.marker_path) + ").write_text('escaped')"
+        )
+        child = subprocess.Popen([sys.executable, "-c", code], close_fds=True)
+        return {
+            "runtime_versions": {"grandchild_pid": str(child.pid)},
+            "installed_dependencies": {},
+        }
 
 
 
@@ -504,6 +522,17 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         self.assertNotEqual(child_pid, parent_pid)
         with self.assertRaises(ProcessLookupError):
             os.kill(child_pid, 0)
+
+    def test_spawned_collector_kills_descendants_after_successful_result(self):
+        marker = str(Path(self.directory.name) / "grandchild-survived")
+        collector = SpawnedRuntimeInventoryCollector(
+            _SpawnGrandchildTestCollector(marker), timeout_seconds=3,
+        )
+        result = collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
+        self.assertTrue(result["runtime_versions"]["grandchild_pid"].isdigit())
+        time.sleep(0.8)
+        self.assertFalse(Path(marker).exists(), "collector descendant escaped its process group")
+
 
     def test_spawned_collector_fails_closed_without_serializing_child_exception(self):
         collector = SpawnedRuntimeInventoryCollector(
