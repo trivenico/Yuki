@@ -126,6 +126,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
                            "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
                            "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
                            "PidsLimit": 32},
+            "Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": True},
+            ],
             "State": {"Running": False, "Status": "created"},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
@@ -136,6 +140,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
             expected_apparmor_profile="docker-default", expected_memory_mb=512,
             expected_cpu_millis=1000, expected_max_processes=32,
+            expected_workspace="/workspace-host", expected_workspace_writable=False,
+            expected_gate_directory="/gate-host",
         )
         self.assertEqual(self.calls[0][0][-3:], ["--type", "container", CONTAINER_ID])
 
@@ -174,6 +180,17 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"HostConfig": {**good_host, "NanoCpus": 0}},
             {"HostConfig": {**good_host, "PidsLimit": 0}},
             {"HostConfig": {**good_host, "NetworkMode": "bridge"}},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": True},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": True},
+            ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/attacker-workspace", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": True},
+            ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+            ]},
             {"State": {"Running": True, "Status": "running"}},
         )
         for overrides in cases:
@@ -201,6 +218,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
                         expected_cmd=["--host-uid", "1000"], expected_user="1000:1000",
                         expected_apparmor_profile="docker-default", expected_memory_mb=512,
                         expected_cpu_millis=1000, expected_max_processes=32,
+                        expected_workspace="/workspace-host", expected_workspace_writable=False,
+                        expected_gate_directory="/gate-host",
                     )
                 self.assertEqual(self.calls[-2][0][-3:], ["rm", "-f", CONTAINER_ID])
                 self.assertEqual(self.calls[-1][0][-3:], ["--type", "container", CONTAINER_ID])
