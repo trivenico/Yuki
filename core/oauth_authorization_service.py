@@ -236,7 +236,7 @@ class OAuthAuthorizationService:
         if type(credential_version) is not int or credential_version < 1:
             raise OAuthAuthorizationServiceError("invalid_credential_generation")
         try:
-            return bool(self._vault.disconnect(
+            return bool(self._vault.discard_unregistered_grant(
                 owner_id=owner_id, provider_id=self._provider_id,
                 account_id=account_id, expected_version=credential_version,
                 credential_generation=credential_generation,
