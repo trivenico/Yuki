@@ -135,10 +135,26 @@ class DockerGateContainerClientTests(unittest.TestCase):
 
     def test_verify_created_container_removes_identity_or_state_mismatches(self):
         import json
+        good_config = {
+            "Image": IMAGE, "Labels": self.labels,
+            "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
+            "Cmd": ["--host-uid", "1000"], "User": "1000:1000",
+        }
+        good_host = {
+            "ReadonlyRootfs": True, "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none",
+        }
         cases = (
             {"Name": "/yuki-" + "e" * 32},
             {"Config": {"Image": "python:latest", "Labels": self.labels}},
-            {"Config": {"Image": IMAGE, "Labels": {**self.labels, "yuki.task_id": "other"}}},
+            {"Config": {**good_config, "Labels": {**self.labels, "yuki.task_id": "other"}}},
+            {"Config": {**good_config, "Entrypoint": ["/bin/sh"]}},
+            {"Config": {**good_config, "Cmd": ["--unexpected"]}},
+            {"Config": {**good_config, "User": "0:0"}},
+            {"HostConfig": {**good_host, "ReadonlyRootfs": False}},
+            {"HostConfig": {**good_host, "CapDrop": []}},
+            {"HostConfig": {**good_host, "SecurityOpt": []}},
+            {"HostConfig": {**good_host, "NetworkMode": "bridge"}},
             {"State": {"Running": True, "Status": "running"}},
         )
         for overrides in cases:
