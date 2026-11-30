@@ -59,7 +59,9 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         self.assertTrue(result.workspace_within_approved_root)
         self.assertTrue(result.workspace_symlink_free)
         self.assertTrue(result.workspace_writable)
-        self.assertEqual(result.workspace_root_id, result.approved_workspace_root_id)
+        self.assertNotEqual(result.workspace_root_id, result.approved_workspace_root_id)
+        self.assertEqual(len(result.workspace_root_id), 64)
+        self.assertEqual(len(result.approved_workspace_root_id), 64)
         self.assertGreater(result.disk_free_mb, 0)
 
     def test_rejects_wrong_container_identity(self):
@@ -67,6 +69,20 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
             self.observer.observe(
                 container_inspect=self.inspect, expected_container_id="b" * 64,
             )
+
+    def test_workspace_identity_changes_when_directory_is_replaced_at_same_path(self):
+        first = self.observer.observe(
+            container_inspect=self.inspect, expected_container_id="a" * 64,
+        )
+        replacement = self.approved / "replacement"
+        replacement.mkdir()
+        self.workspace.rename(self.approved / "old-workspace")
+        replacement.rename(self.workspace)
+        second = self.observer.observe(
+            container_inspect=self.inspect, expected_container_id="a" * 64,
+        )
+        self.assertNotEqual(first.workspace_root_id, second.workspace_root_id)
+        self.assertEqual(first.approved_workspace_root_id, second.approved_workspace_root_id)
 
     def test_rejects_workspace_outside_approved_root(self):
         outside = self.root / "outside"
