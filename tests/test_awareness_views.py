@@ -9,8 +9,7 @@ class OperationalAwarenessViewTests(unittest.TestCase):
     def test_awareness_view_renders_only_summary_and_attention_items(self):
         class Service:
             def snapshot(self, *, actor_id, current_goal):
-                self_actor = actor_id
-                if self_actor != "owner-1":
+                if actor_id != "owner-1":
                     raise AssertionError("unexpected actor")
                 if current_goal != "Ship safely":
                     raise AssertionError("unexpected current goal")
@@ -31,8 +30,12 @@ class OperationalAwarenessViewTests(unittest.TestCase):
         self.assertIn("untrusted context", rendered)
 
     def test_awareness_view_rejects_missing_actor_and_bad_service(self):
+        class Service:
+            def snapshot(self, *, actor_id, current_goal):
+                raise AssertionError("snapshot must not be called for missing actor")
+
         with self.assertRaises(ValueError):
-            render_operational_awareness(object(), actor_id="")
+            render_operational_awareness(Service(), actor_id="")
         with self.assertRaises(TypeError):
             render_operational_awareness(object(), actor_id="owner-1")
 
