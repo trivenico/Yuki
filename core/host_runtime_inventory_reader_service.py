@@ -126,7 +126,11 @@ class InventoryReaderUnixService:
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             listener.bind(self.socket_path)
-            os.chown(self.socket_path, self.service_uid, self.socket_gid, follow_symlinks=False)
+            # A service already running under the configured UID/GID must not
+            # need CAP_CHOWN merely to restate ownership it already has.
+            endpoint = os.stat(self.socket_path, follow_symlinks=False)
+            if endpoint.st_uid != self.service_uid or endpoint.st_gid != self.socket_gid:
+                os.chown(self.socket_path, self.service_uid, self.socket_gid, follow_symlinks=False)
             os.chmod(self.socket_path, self.socket_mode, follow_symlinks=False)
             endpoint = os.stat(self.socket_path, follow_symlinks=False)
             if (not stat.S_ISSOCK(endpoint.st_mode) or endpoint.st_uid != self.service_uid
