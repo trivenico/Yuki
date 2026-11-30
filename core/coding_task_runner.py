@@ -20,6 +20,9 @@ from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
 from core.sandbox_runtime import SandboxRuntimeError, build_docker_argv
 
 
+_DOCKER_CLI = "/usr/bin/docker"
+
+
 class SandboxExecutionError(RuntimeError):
     """Execution was refused or the sandbox runtime could not be started."""
 
@@ -79,7 +82,7 @@ def _kill_container(container_name: str, docker_host: str | None = None) -> bool
     """Return whether Docker confirmed removal of the named container."""
     try:
         completed = subprocess.run(
-            ["docker", "--host", docker_host or _docker_host_argument(), "rm", "--force", container_name],
+            [_DOCKER_CLI, "--host", docker_host or _docker_host_argument(), "rm", "--force", container_name],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -146,7 +149,8 @@ def run_sandboxed_task(
         raise SandboxExecutionError("execution requires explicit approval")
 
     container_name = "yuki-task-" + secrets.token_hex(12)
-    # Pin the daemon explicitly: remote contexts resolve bind sources elsewhere.
+    # Pin both executable and daemon: never resolve a CLI from inherited PATH.
+    argv[0] = _DOCKER_CLI
     argv[1:1] = ["--host", docker_host]
     # The runner owns cleanup; disable Docker's --rm so it can confirm removal.
     if "--rm" in argv:
