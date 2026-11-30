@@ -13,10 +13,30 @@ class Vault:
         self.operation = None
 
     def get(self, **kwargs):
+        if self.operation and (
+            self.operation["state"] != "local_deleted"
+            or self.operation["remote_outcome"] == "unknown"
+        ):
+            return None
         return self.credential
 
     def get_disconnect_operation(self, **kwargs):
-        return dict(self.operation) if self.operation is not None else None
+        if self.operation and (
+            self.operation["state"] != "local_deleted"
+            or self.operation["remote_outcome"] == "unknown"
+        ):
+            return dict(self.operation)
+        return None
+
+    def get_for_disconnect(self, *, expected_version, credential_generation, **kwargs):
+        if (
+            self.operation
+            and self.operation["state"] in ("pending", "outcome_unknown", "remote_result_recorded")
+            and self.operation["credential_version"] == expected_version
+            and self.operation["credential_generation"] == credential_generation
+        ):
+            return self.credential
+        return None
 
     def begin_disconnect(self, **kwargs):
         self.begin_disconnect_kwargs = kwargs
