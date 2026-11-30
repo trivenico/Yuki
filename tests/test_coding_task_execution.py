@@ -50,6 +50,19 @@ class CodingTaskExecutionTests(unittest.TestCase):
                 db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
                            (valid.run_id,))
 
+    def test_evidence_duration_rejects_overflow_and_non_finite_values(self):
+        from dataclasses import replace
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        valid = CodingTaskExecutionEvidence(
+            "run-duration", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        for invalid in (10**10000, float("inf"), float("-inf"), float("nan"), -0.1, True):
+            with self.subTest(duration=type(invalid).__name__):
+                with self.assertRaises(ValueError):
+                    self.evidence.record(replace(valid, duration_seconds=invalid))
+
     def test_evidence_integer_fields_must_fit_sqlite_integer_range(self):
         from dataclasses import replace
         from core.coding_task_execution import CodingTaskExecutionEvidence
