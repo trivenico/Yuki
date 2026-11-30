@@ -132,6 +132,16 @@ class CodingTaskStore:
                     NEW.base_commit_sha GLOB '*[^0-9a-f]*'
                 )
                 BEGIN SELECT RAISE(ABORT, 'approved coding task requires a pinned base commit'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_review_ready
+                BEFORE UPDATE OF state ON coding_tasks
+                WHEN NEW.state = 'ready_for_review' AND (
+                    COALESCE(NEW.patch, '') = '' OR
+                    length(COALESCE(NEW.patch_sha256, '')) != 64 OR
+                    NEW.patch_sha256 GLOB '*[^0-9a-f]*' OR
+                    length(COALESCE(NEW.base_commit_sha, '')) != 40 OR
+                    NEW.base_commit_sha GLOB '*[^0-9a-f]*'
+                )
+                BEGIN SELECT RAISE(ABORT, 'review requires a patch digest and pinned base commit'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_require_patch_on_approval
                 BEFORE UPDATE OF state ON coding_tasks
                 WHEN NEW.state = 'approved' AND (
@@ -289,8 +299,20 @@ class CodingTaskStore:
         current = self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
-        if new_state == 'approved' and not current.base_commit_sha:
-            raise CodingTaskTransitionError('approval requires an immutable base Git commit SHA.')
+        if new_state == "ready_for_review" and not current.base_commit_sha:
+            raise CodingTaskTransitionError(
+                "review requires an immutable base Git commit SHA."
+            )
+        if new_state == "ready_for_review" and (
+            not current.patch or not current.patch_sha256 or not self.patch_integrity_ok(task_id)
+        ):
+            raise CodingTaskTransitionError(
+                "review requires a patch whose stored SHA-256 digest verifies."
+            )
+        if new_state == "approved" and not current.base_commit_sha:
+            raise CodingTaskTransitionError(
+                "approval requires an immutable base Git commit SHA."
+            )
         if new_state == "approved" and (
             not current.patch or not current.patch_sha256 or not self.patch_integrity_ok(task_id)
         ):
