@@ -57,7 +57,7 @@ class UnixSocketInventoryWorkerClient:
             current = current / part
             info = current.lstat()
             sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
-            if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, os.getuid()}
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, os.getuid(), expected_worker_uid}
                     or (info.st_mode & 0o022 and not sticky_root)):
                 raise ValueError("inventory reader socket ancestry is untrusted.")
         endpoint = candidate.lstat()
