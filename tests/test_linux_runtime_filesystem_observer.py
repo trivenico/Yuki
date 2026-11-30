@@ -435,6 +435,24 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
                     "python@sha256:" + "b" * 64, "spec-1",
                 )
 
+    def test_rejects_mount_topology_change_during_inventory(self):
+        from core import linux_runtime_filesystem_observer as observer_module
+
+        original = observer_module._walk_python_metadata
+
+        def mutate_mountinfo(root_fd, excluded_mountpoints=frozenset()):
+            result = original(root_fd, excluded_mountpoints)
+            with (self.pid / "mountinfo").open("a", encoding="ascii") as stream:
+                stream.write("4 1 0:4 / /new-mount rw - tmpfs tmpfs rw\\n")
+            return result
+
+        with patch.object(observer_module, "_walk_python_metadata", side_effect=mutate_mountinfo):
+            with self.assertRaises(RuntimeInventoryError):
+                self.observer(
+                    "task-1", "worker-1", self.container_id,
+                    "python@sha256:" + "b" * 64, "spec-1",
+                )
+
     def test_requires_exact_container_cgroup_identity(self):
         (self.pid / "cgroup").write_text("0::/system.slice/docker-" + "c" * 64 + ".scope\n")
         with self.assertRaises(RuntimeInventoryError):
