@@ -3,11 +3,12 @@ import os
 import subprocess
 import stat
 import tempfile
+import socket
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, _validate_docker_cli, run_sandboxed_task
+from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, _validate_docker_cli, _validate_docker_socket, run_sandboxed_task
 from core.sandbox_policy import SandboxPolicy
 
 
@@ -31,6 +32,23 @@ class CodingTaskRunnerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.policy = SandboxPolicy(max_output_bytes=8, timeout_seconds=2)
+        bypass = patch("core.coding_task_runner._validate_docker_socket")
+        bypass.start()
+        self.addCleanup(bypass.stop)
+
+    def test_docker_socket_requires_socket_type_owner_and_safe_permissions(self):
+        path = str(Path(self.tmp.name) / "docker.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(path)
+        _validate_docker_socket(path, expected_uid=os.getuid())
+        os.chmod(path, 0o666)
+        with self.assertRaises(SandboxExecutionError):
+            _validate_docker_socket(path, expected_uid=os.getuid())
+        os.unlink(path)
+        Path(path).write_text("not a socket")
+        with self.assertRaises(SandboxExecutionError):
+            _validate_docker_socket(path, expected_uid=os.getuid())
 
     def test_docker_cli_validation_rejects_symlink_nonroot_and_writable_binary(self):
         regular = os.stat_result((stat.S_IFREG | 0o755, 0, 0, 1, 0, 0, 10, 0, 0, 0))
