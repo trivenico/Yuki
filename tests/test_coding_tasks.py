@@ -204,6 +204,18 @@ class CodingTaskStoreTests(unittest.TestCase):
             )
         self.assertIsNone(self.store.get(task.task_id).patch)
 
+    def test_record_rejects_duplicate_keys_in_persisted_plan(self):
+        import sqlite3
+
+        task = self.create(key="duplicate-plan-json-keys")
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE coding_tasks SET plan_json=? WHERE task_id=?",
+                ('[{"title":"first","title":"second","description":"valid"}]', task.task_id),
+            )
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
     def test_corrupt_persisted_plan_fails_closed(self):
         import sqlite3
         task = self.create()
