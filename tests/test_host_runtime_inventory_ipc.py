@@ -450,6 +450,13 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_spawned_collector_rejects_non_picklable_closure_at_construction(self):
+        captured = object()
+        with self.assertRaisesRegex(TypeError, "spawn-picklable"):
+            SpawnedRuntimeInventoryCollector(
+                lambda *args: {"runtime_versions": {}, "installed_dependencies": captured}
+            )
+
     def test_spawned_collector_returns_bounded_json_without_parent_key(self):
         collector = SpawnedRuntimeInventoryCollector(_spawn_test_collector, timeout_seconds=3)
         result = collector("task-1", "worker-1", "a" * 64, self.profile.image, self.spec.spec_id)
