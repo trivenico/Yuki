@@ -222,12 +222,22 @@ class LinuxHostBoundaryObserver:
         if not 1 <= memory_mb <= 1_048_576 or not 1 <= cpu_millis <= 1_000_000:
             raise RuntimeInventoryError("effective cgroup limits are outside supported bounds.")
 
-        approved_id = hashlib.sha256(str(approved_real).encode("utf-8")).hexdigest()
+        # Bind evidence to the actual directory object, not merely its path.
+        # Device/inode changes when the workspace directory is replaced at the
+        # same pathname. This is an observation identity, not a race-free pin.
+        approved_stat = approved_real.stat()
+        workspace_stat = source_real.stat()
+        approved_id = hashlib.sha256(
+            f"{approved_real}:{approved_stat.st_dev}:{approved_stat.st_ino}".encode("utf-8")
+        ).hexdigest()
+        workspace_id = hashlib.sha256(
+            f"{source_real}:{workspace_stat.st_dev}:{workspace_stat.st_ino}".encode("utf-8")
+        ).hexdigest()
         return LinuxHostBoundaryMeasurements(
             container_id=container_id, process_id=pid, cgroup_path=cgroup_relative,
             cpu_millis=cpu_millis, memory_mb=memory_mb, disk_free_mb=disk_free_mb,
             workspace_source=str(source_real), workspace_target="/workspace",
-            workspace_root_id=approved_id, approved_workspace_root_id=approved_id,
+            workspace_root_id=workspace_id, approved_workspace_root_id=approved_id,
             workspace_within_approved_root=True, workspace_symlink_free=True,
             workspace_writable=writable,
         )
