@@ -120,7 +120,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Config": {"Image": IMAGE, "Labels": self.labels,
                        "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
                        "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
-            "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
+            "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+                           "CapAdd": [], "Devices": [], "DeviceRequests": [],
                            "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
             "State": {"Running": False, "Status": "created"},
         }]
@@ -141,7 +142,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Cmd": ["--host-uid", "1000"], "User": "1000:1000",
         }
         good_host = {
-            "ReadonlyRootfs": True, "CapDrop": ["ALL"],
+            "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+            "CapAdd": [], "Devices": [], "DeviceRequests": [],
             "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none",
         }
         cases = (
@@ -152,7 +154,11 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"Config": {**good_config, "Cmd": ["--unexpected"]}},
             {"Config": {**good_config, "User": "0:0"}},
             {"HostConfig": {**good_host, "ReadonlyRootfs": False}},
+            {"HostConfig": {**good_host, "Privileged": True}},
             {"HostConfig": {**good_host, "CapDrop": []}},
+            {"HostConfig": {**good_host, "CapAdd": ["SYS_ADMIN"]}},
+            {"HostConfig": {**good_host, "Devices": [{"PathOnHost": "/dev/null"}]}},
+            {"HostConfig": {**good_host, "DeviceRequests": [{"Count": -1}]}},
             {"HostConfig": {**good_host, "SecurityOpt": []}},
             {"HostConfig": {**good_host, "NetworkMode": "bridge"}},
             {"State": {"Running": True, "Status": "running"}},
