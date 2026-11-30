@@ -41,8 +41,11 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictRealtime=true
-CapabilityBoundingSet=CAP_SYS_PTRACE
-AmbientCapabilities=CAP_SYS_PTRACE
+# Default deny host-inspection capabilities. After validating procfs access on
+# every supported kernel/container UID mapping, operators may explicitly add
+# CAP_SYS_PTRACE to both directives if it is proven necessary.
+CapabilityBoundingSet=
+AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX
 # Grant read-only access only to the manifest store and dedicated SBOM key.
 ReadOnlyPaths=/etc/yuki/sbom /etc/yuki/sbom-publisher-reader.key
