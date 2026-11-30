@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import signal
 import secrets
 import socket
 import stat
@@ -385,9 +386,22 @@ class SpawnedRuntimeInventoryCollector:
         finally:
             receiver.close()
             sender.close()
-            if started and process.is_alive():
-                process.kill()
             if started:
+                # The child creates a private POSIX session before invoking
+                # trusted collector code. Kill the whole process group even
+                # after a successful response: a collector may have launched
+                # a helper and then returned normally.
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        if process.is_alive():
+                            process.kill()
+                    except PermissionError:
+                        if process.is_alive():
+                            process.kill()
+                elif process.is_alive():
+                    process.kill()
                 process.join(timeout=1.0)
             if started and process.is_alive():
                 raise RuntimeInventoryError("isolated host inventory worker could not be reaped.")
@@ -396,6 +410,8 @@ class SpawnedRuntimeInventoryCollector:
 def _run_inventory_collector_child(connection, collector, args, max_result_bytes: int) -> None:
     """Spawn target returning only bounded canonical JSON, never exception data."""
     try:
+        if os.name == "posix":
+            os.setsid()
         result = collector(*args)
         if (not isinstance(result, Mapping)
                 or set(result) != {"runtime_versions", "installed_dependencies"}
