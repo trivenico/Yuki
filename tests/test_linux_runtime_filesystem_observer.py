@@ -397,6 +397,17 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
                     "python@sha256:" + "b" * 64, "spec-1",
                 )
 
+    def test_rejects_proc_stat_pid_mismatch(self):
+        (self.pid / "stat").write_text(
+            "9999 (test process with spaces) " + " ".join(["S"] + ["1"] * 18 + ["12345"]) + "\\n",
+            encoding="ascii",
+        )
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer(
+                "task-1", "worker-1", self.container_id,
+                "python@sha256:" + "b" * 64, "spec-1",
+            )
+
     def test_rejects_process_cgroup_change_during_inventory(self):
         from core import linux_runtime_filesystem_observer as observer_module
 
