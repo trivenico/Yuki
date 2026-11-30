@@ -178,7 +178,7 @@ class LinuxGateExecTransitionObserverTests(unittest.TestCase):
             b"\x00".join(item.encode() for item in argv) + b"\x00"
         )
         (self.pid_dir / "status").write_text(
-            f"Name:\\ttask\\nUid:\\t{uid}\\t{uid}\\t{uid}\\t{uid}\\n",
+            f"Name:\ttask\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
             encoding="ascii",
         )
 
