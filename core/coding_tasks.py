@@ -309,6 +309,12 @@ class CodingTaskStore:
             raise CodingTaskTransitionError(
                 "review requires a patch whose stored SHA-256 digest verifies."
             )
+        if new_state == "approved":
+            if review is None:
+                raise CodingTaskTransitionError(
+                    "approval requires a non-empty human review record."
+                )
+            review = self._bounded_text(review, "review", 8000)
         if new_state == "approved" and not current.base_commit_sha:
             raise CodingTaskTransitionError(
                 "approval requires an immutable base Git commit SHA."
