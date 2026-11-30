@@ -84,8 +84,13 @@ module name, Python expression, or caller-selected collector configuration.
 
 **Identity trust boundary:** `container_id` and `image_ref` are supplied by the
 trusted host agent, not by an untrusted task payload. The reader independently
-matches the full container ID against procfs cgroup membership and validates
-that `image_ref` is digest-pinned, but it does not query Docker/containerd and
+matches the full container ID against procfs cgroup membership, pins the PID
+directory, and rechecks process start time, cgroup membership, and mountinfo
+after the inventory scan. These before/after checks detect ordinary process
+exit/reuse, cgroup moves, and mount-topology changes during collection; they
+are not a continuous kernel-level snapshot and cannot prove that a hostile
+privileged process did not change state and restore it between checks. The
+reader validates that `image_ref` is digest-pinned, but it does not query Docker/containerd and
 does not independently prove that the running process uses that image digest.
 The trusted supervisor/agent must bind the immutable container ID, running
 state, host PID, process start time, and image digest before requesting an
