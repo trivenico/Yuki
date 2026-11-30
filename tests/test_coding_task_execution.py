@@ -50,6 +50,23 @@ class CodingTaskExecutionTests(unittest.TestCase):
                 db.execute("DELETE FROM coding_task_execution_evidence WHERE run_id=?",
                            (valid.run_id,))
 
+    def test_evidence_identifiers_must_be_canonical(self):
+        from dataclasses import replace
+        from core.coding_task_execution import CodingTaskExecutionEvidence
+        valid = CodingTaskExecutionEvidence(
+            "run-canonical", self.task.task_id, self.task.patch_sha256,
+            "a" * 64, "b" * 64, 0, 0, False, False, 0.0,
+            "2026-11-30T00:00:00+00:00",
+        )
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, run_id=" run-canonical "))
+        with self.assertRaises(ValueError):
+            self.evidence.record(replace(valid, task_id=" " + self.task.task_id))
+        with self.assertRaises(ValueError):
+            self.evidence.get(" run-canonical ")
+        with self.assertRaises(ValueError):
+            self.evidence.get("\ud800")
+
     def test_evidence_rejects_unpaired_surrogates(self):
         from dataclasses import replace
         from core.coding_task_execution import CodingTaskExecutionEvidence
