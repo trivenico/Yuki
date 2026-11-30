@@ -39,6 +39,7 @@ class SandboxExecutionRequest:
     memory_mb: int
     cpu_millis: int
     max_output_bytes: int
+    capabilities: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,7 @@ def run_sandboxed_task(
         memory_mb=policy.memory_mb,
         cpu_millis=policy.cpu_millis,
         max_output_bytes=policy.max_output_bytes,
+        capabilities=policy.capabilities,
     )
     try:
         approved = approve(request)
