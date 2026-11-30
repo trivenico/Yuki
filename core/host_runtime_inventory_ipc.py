@@ -229,6 +229,18 @@ class HostRuntimeInventoryAgent:
         self.validity_seconds = validity_seconds
         self.collector_timeout_seconds = float(collector_timeout_seconds)
         self._collector_slots = threading.BoundedSemaphore(max_concurrent_collectors)
+        self._lifecycle_lock = threading.Lock()
+        self._closed = False
+
+    def resume(self) -> None:
+        """Allow requests after the owning service has successfully started."""
+        with self._lifecycle_lock:
+            self._closed = False
+
+    def stop(self) -> None:
+        """Fence outstanding requests before the service closes client sockets."""
+        with self._lifecycle_lock:
+            self._closed = True
 
     def _collect_inventory(self, task_id: str, worker_id: str, container_id: str,
                            image_ref: str, spec_id: str) -> Mapping[str, Any]:
@@ -279,18 +291,23 @@ class HostRuntimeInventoryAgent:
         inventory = self._collect_inventory(task_id, worker_id, container_id, image_ref, spec_id)
         if not isinstance(inventory, Mapping) or set(inventory) != {"runtime_versions", "installed_dependencies"}:
             raise RuntimeInventoryError("host inventory collector returned an invalid schema.")
-        issued_at = self._clock()
-        if type(issued_at) not in (int, float) or isinstance(issued_at, bool) or issued_at <= 0:
-            raise RuntimeInventoryError("host-agent clock is invalid.")
-        unsigned = {
-            "source_id": self.source_id, "task_id": task_id, "worker_id": worker_id,
-            "container_id": container_id, "image_ref": image_ref, "spec_id": spec_id,
-            "issued_at": int(issued_at), "expires_at": int(issued_at) + self.validity_seconds,
-            "nonce": secrets.token_urlsafe(24),
-            "runtime_versions": inventory["runtime_versions"],
-            "installed_dependencies": inventory["installed_dependencies"],
-        }
-        response = {**unsigned, "signature": sign_runtime_inventory_envelope(unsigned, self._key)}
+        # Serialize the final lifecycle check and signing operation with stop().
+        # If shutdown wins this lock, no result is signed after the shutdown fence.
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeInventoryError("host-agent is shutting down; inventory result discarded.")
+            issued_at = self._clock()
+            if type(issued_at) not in (int, float) or isinstance(issued_at, bool) or issued_at <= 0:
+                raise RuntimeInventoryError("host-agent clock is invalid.")
+            unsigned = {
+                "source_id": self.source_id, "task_id": task_id, "worker_id": worker_id,
+                "container_id": container_id, "image_ref": image_ref, "spec_id": spec_id,
+                "issued_at": int(issued_at), "expires_at": int(issued_at) + self.validity_seconds,
+                "nonce": secrets.token_urlsafe(24),
+                "runtime_versions": inventory["runtime_versions"],
+                "installed_dependencies": inventory["installed_dependencies"],
+            }
+            response = {**unsigned, "signature": sign_runtime_inventory_envelope(unsigned, self._key)}
         connection.sendall(_encode_message(response))
 
 def build_authenticated_runtime_inventory_provider(
