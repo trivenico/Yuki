@@ -6,6 +6,7 @@ import time
 import stat
 import tempfile
 import unittest
+from pathlib import Path
 import sys
 from unittest.mock import patch
 
@@ -131,7 +132,7 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
             lock_name = "yuki-oauth-" + hashlib.sha256(
                 self.provider._service.encode("utf-8")
             ).hexdigest() + ".lock"
-            root = __import__("pathlib").Path(directory)
+            root = Path(directory)
             target = root / "target.lock"
             target.write_bytes(b"not the lock")
             link = root / lock_name
