@@ -109,6 +109,66 @@ def test_zero_cooldown_creates_distinct_outbox_events_for_same_second(tmp_path):
     assert first["notification_id"] != second["notification_id"]
     assert len(store.notification_history(owner_id="owner-a")) == 2
 
+
+def test_observation_prunes_only_old_terminal_outbox_rows_for_same_owner(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "alerts.sqlite3"
+    store = ProactiveAlertStore(path)
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            """
+            INSERT INTO proactive_notification_outbox
+                (notification_id, owner_id, fingerprint, category, subject,
+                 message, created_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'delivered')
+            """,
+            [
+                (f"{index:064x}", "owner-a", f"{index:064x}",
+                 "task.failed", f"task-{index}", "Done.",
+                 f"2026-01-{(index % 28) + 1:02d}T00:00:{index % 60:02d}+00:00")
+                for index in range(1001)
+            ],
+        )
+        db.execute(
+            """
+            INSERT INTO proactive_notification_outbox
+                (notification_id, owner_id, fingerprint, category, subject,
+                 message, created_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+            """,
+            ("f" * 64, "owner-a", "f" * 64, "task.failed",
+             "pending-task", "Pending.", "2026-02-01T00:00:00+00:00"),
+        )
+        db.execute(
+            """
+            INSERT INTO proactive_notification_outbox
+                (notification_id, owner_id, fingerprint, category, subject,
+                 message, created_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'delivered')
+            """,
+            ("e" * 64, "owner-b", "e" * 64, "task.failed",
+             "other-owner", "Other.", "2026-01-01T00:00:00+00:00"),
+        )
+
+    store.observe(
+        owner_id="owner-a", category="task.failed", subject="trigger",
+        message="Trigger retention.", notifications_enabled=False,
+    )
+
+    with sqlite3.connect(path) as db:
+        owner_a = db.execute(
+            "SELECT status, COUNT(*) FROM proactive_notification_outbox "
+            "WHERE owner_id = 'owner-a' GROUP BY status"
+        ).fetchall()
+        owner_b_count = db.execute(
+            "SELECT COUNT(*) FROM proactive_notification_outbox WHERE owner_id = 'owner-b'"
+        ).fetchone()[0]
+    counts = dict(owner_a)
+    assert counts == {"delivered": 1000, "pending": 1}
+    assert owner_b_count == 1
+
+
 def test_alert_acknowledgement_and_resolution_are_version_fenced_and_audited(tmp_path):
     store = ProactiveAlertStore(tmp_path / "alerts.sqlite3")
     observed = store.observe(
