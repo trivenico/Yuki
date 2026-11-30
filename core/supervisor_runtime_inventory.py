@@ -31,6 +31,9 @@ class SupervisorRuntimeSnapshot:
     observed_image_digest: str
     observed_policy_sha256: str
     container_name: str | None = None
+    host_pid: int | None = None
+    process_start_time_ticks: int | None = None
+    container_restart_count: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.evidence, RuntimeEnvironmentEvidence):
@@ -41,6 +44,16 @@ class SupervisorRuntimeSnapshot:
                 raise ValueError(f"{field} must be a bounded supervisor identifier.")
         if self.container_name is not None and (type(self.container_name) is not str or not _ID.fullmatch(self.container_name)):
             raise ValueError("container_name must be a bounded supervisor identifier when supplied.")
+        if (
+            type(self.host_pid) is not int or self.host_pid <= 0
+            or type(self.process_start_time_ticks) is not int or self.process_start_time_ticks <= 0
+            or type(self.container_restart_count) is not int or self.container_restart_count < 0
+        ):
+            raise ValueError(
+                "host PID, process start-time and container restart count are required supervisor evidence."
+            )
+        if self.container_restart_count != 0:
+            raise ValueError("a restarted sandbox container cannot reuse pre-restart runtime evidence.")
         if type(self.observed_image_digest) is not str or not _DIGEST.fullmatch(self.observed_image_digest):
             raise ValueError("observed_image_digest must be an immutable sha256 digest.")
         if type(self.observed_policy_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", self.observed_policy_sha256):
