@@ -115,6 +115,16 @@ terminated by its service supervisor, or a dedicated per-request subprocess
 whose parent can reliably reap it. Do not claim hard cancellation merely
 because the client timed out.
 
+The current spawned adapter starts its child in a fresh POSIX session and
+terminates that process group during cleanup, including after a successful
+response. This cleans up ordinary subprocess descendants that inherit the
+group. It is not a security boundary against trusted code that deliberately
+calls `setsid()`, changes process groups, or delegates work elsewhere. The
+collector must remain operator-trusted; systemd `KillMode=control-group` is
+the service-level process-tree cleanup boundary. A per-request systemd scope
+or separate worker service with its own cgroup is still required for a strong,
+independently enforced worker lifetime and resource budget.
+
 The agent should tolerate worker restart and fail closed while the worker is
 unavailable. The next request must use a new request ID. A worker response
 from an earlier connection must not be accepted for a later request. Agent
