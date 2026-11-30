@@ -490,21 +490,6 @@ class DockerGateContainerClient:
                 ) from last_error
         raise ExecutionGateDockerLifecycleError("Docker container removal is unverified") from last_error
 
-    def remove(self, *, container_name: str) -> bool:
-        if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
-            raise ValueError("container_name must be a generated Yuki container name")
-        try:
-            result = self._run([self.docker_binary, "rm", "-f", container_name])
-        except ExecutionGateDockerLifecycleError:
-            return False
-        if getattr(result, "returncode", None) == 0:
-            return True
-        diagnostic = self._diagnostic(result)
-        return (
-            getattr(result, "returncode", None) == 1
-            and "no such container" in diagnostic
-        )
-
 
 def _bounded_subprocess_run(
     argv, *, stdin, stdout, stderr, close_fds, timeout, check, env,
