@@ -43,13 +43,29 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
             # even when the final file itself has mode 0600.
             directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
             directory_flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-            parent_descriptor = os.open(parent, directory_flags)
-            parent_info = os.fstat(parent_descriptor)
-            if (not stat.S_ISDIR(parent_info.st_mode)
-                    or parent_info.st_uid != os.getuid()
-                    or parent_info.st_mode & 0o022):
+            # Walk from the filesystem root with dir_fd-relative opens. This
+            # prevents an untrusted ancestor from swapping a path component
+            # between validation and opening the final parent directory.
+            parent_descriptor = os.open(parent.anchor, directory_flags)
+            for component in parent.parts[1:]:
+                next_descriptor = os.open(
+                    component, directory_flags, dir_fd=parent_descriptor,
+                )
                 os.close(parent_descriptor)
-                parent_descriptor = None
+                parent_descriptor = next_descriptor
+                ancestor_info = os.fstat(parent_descriptor)
+                if not stat.S_ISDIR(ancestor_info.st_mode):
+                    raise SQLitePathSecurityError("database_parent_directory_unsafe")
+                writable_by_others = bool(ancestor_info.st_mode & 0o022)
+                sticky_root_directory = bool(
+                    ancestor_info.st_mode & stat.S_ISVTX
+                    and ancestor_info.st_uid == 0
+                )
+                if writable_by_others and not sticky_root_directory:
+                    raise SQLitePathSecurityError("database_parent_directory_unsafe")
+            parent_info = os.fstat(parent_descriptor)
+            if (parent_info.st_uid != os.getuid()
+                    or parent_info.st_mode & 0o022):
                 raise SQLitePathSecurityError("database_parent_directory_unsafe")
             flags |= getattr(os, "O_NOFOLLOW", 0)
         elif target.is_symlink():
