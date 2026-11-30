@@ -195,3 +195,14 @@ Each registered parallel child has a distinct registry session and a guard that 
 ## Process-level Docker log follower regression coverage
 
 The Docker lifecycle tests now execute a controlled fake Docker CLI as a real subprocess for the `logs --follow` path. They exercise process-group termination on cancellation and deadline expiry, plus live output-ceiling enforcement, and assert retained output never exceeds the configured bound. These tests cover the host-side follower mechanics and child-process cleanup; they do not contact a Docker daemon or prove daemon-side container termination. Real rootful and rootless daemon integration remains a separate deployment-gated requirement.
+
+
+The executor validates the complete lexical ancestry of the configured private
+directory root before creating per-task directories. Every component must be a
+real directory rather than a symlink; writable ancestors are rejected except
+root-owned sticky directories such as `/tmp`. The root itself must be owned by
+the worker service and mode 0700 or stricter. Per-task directories are created
+with exclusive `mkdtemp` allocation beneath that protected root. This reduces
+path substitution risk from other local users, but does not defend against a
+compromised process running as the same service UID or replace real daemon
+mount and user-namespace integration tests.
