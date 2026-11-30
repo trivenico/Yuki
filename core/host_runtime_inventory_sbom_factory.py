@@ -9,6 +9,7 @@ import importlib
 import os
 
 from core.host_runtime_inventory_ipc import load_private_hmac_key
+from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
 from core.application_release_provenance import (
     ReadOnlyApplicationReleaseProvenanceStore,
     build_host_agent_release_verified_collector,
@@ -86,21 +87,22 @@ def build_collector():
 
 
 def build_release_record_publisher():
-    """Build the trusted pre-evidence publisher for the Docker supervisor.
+    """Build the trusted pre-evidence publisher through the isolated reader.
 
-    This factory is imported only by operator-controlled host composition.
-    It requires the same protected SBOM/live-observer and release settings as
-    the host agent. The calling launcher must run as the configured service
-    UID because the immutable release store accepts writes only from its owner.
+    The Docker supervisor runs as the host-agent UID. It requests the same
+    reader-observed inventory over the peer-authenticated worker socket, then
+    publishes an immutable release record using the agent-owned release key.
+    No procfs capability or SBOM publisher key is loaded in this process.
     """
     try:
         service_uid_text = os.environ["YUKI_HOST_INVENTORY_SERVICE_UID"]
-        if not service_uid_text.isascii() or not service_uid_text.isdigit():
+        worker_uid_text = os.environ["YUKI_HOST_INVENTORY_WORKER_UID"]
+        if (not service_uid_text.isascii() or not service_uid_text.isdigit()
+                or not worker_uid_text.isascii() or not worker_uid_text.isdigit()):
             raise ValueError
         service_uid = int(service_uid_text)
-        sbom_directory = os.environ["YUKI_HOST_INVENTORY_SBOM_DIRECTORY"]
-        sbom_key_path = os.environ["YUKI_HOST_INVENTORY_SBOM_PUBLISHER_KEY_FILE"]
-        observer_ref = os.environ["YUKI_HOST_INVENTORY_RUNTIME_OBSERVER"]
+        worker_uid = int(worker_uid_text)
+        worker_socket = os.environ["YUKI_HOST_INVENTORY_WORKER_SOCKET"]
         release_directory = os.environ["YUKI_HOST_INVENTORY_RELEASE_DIRECTORY"]
         release_key_path = os.environ["YUKI_HOST_INVENTORY_RELEASE_KEY_FILE"]
         application_version = os.environ["YUKI_APPLICATION_VERSION"]
@@ -113,34 +115,19 @@ def build_release_record_publisher():
             "trusted Docker launcher must run as YUKI_HOST_INVENTORY_SERVICE_UID."
         )
 
-    sbom_key = load_private_hmac_key(sbom_key_path, expected_uid=service_uid)
-    sbom_store = ReadOnlySBOMManifestStore(
-        directory=sbom_directory, expected_uid=service_uid,
-    )
-    sbom_verifier = DigestBoundSBOMVerifier(publisher_key=sbom_key)
-    sbom_collector = build_sbom_inventory_collector(
-        manifest_lookup=sbom_store, verifier=sbom_verifier,
-    )
-    module_name, separator, attribute = observer_ref.partition(":")
-    if not separator or not module_name or not attribute:
-        raise RuntimeError("runtime observer must use trusted module:callable syntax.")
-    module = importlib.import_module(module_name)
-    observer_factory = getattr(module, attribute, None)
-    if not callable(observer_factory):
-        raise RuntimeError("configured live runtime observer factory is not callable.")
-    runtime_observer = observer_factory()
-    if not callable(runtime_observer):
-        raise RuntimeError("configured live runtime observer factory returned a non-callable observer.")
-    inventory_collector = build_sbom_runtime_inventory_collector(
-        sbom_collector=sbom_collector,
-        runtime_observer=runtime_observer,
+    inventory_client = UnixSocketInventoryWorkerClient(
+        socket_path=worker_socket,
+        expected_worker_uid=worker_uid,
+        timeout_seconds=5.0,
     )
     release_store = ReadOnlyApplicationReleaseProvenanceStore(
         directory=release_directory, expected_uid=service_uid,
     )
-    release_key = load_private_hmac_key(release_key_path, expected_uid=service_uid)
+    release_key = load_private_hmac_key(
+        release_key_path, expected_uid=service_uid,
+    )
     return build_application_release_record_publisher(
-        inventory_collector=inventory_collector,
+        inventory_collector=inventory_client,
         record_store=release_store,
         hmac_key=release_key,
         application_version=application_version,
