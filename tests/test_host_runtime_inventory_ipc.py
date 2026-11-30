@@ -14,6 +14,7 @@ from core.host_runtime_inventory_ipc import (
     load_private_hmac_key,
     build_authenticated_runtime_inventory_provider,
     _receive_message,
+    _encode_message,
 )
 from core.host_runtime_inventory_service import HostRuntimeInventoryUnixService
 from core.sandbox_executor import SandboxExecutionProfile
@@ -397,6 +398,55 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
             service.close()
             thread.join(timeout=2)
         self.assertFalse(thread.is_alive())
+
+
+    def test_shutdown_fence_discards_collector_result_before_signing(self):
+        entered = threading.Event()
+        release = threading.Event()
+        failures = []
+        agent = HostRuntimeInventoryAgent(
+            source_id="host-agent-test", hmac_key=KEY,
+            expected_client_uid=os.getuid(),
+            inventory_collector=lambda *_: (
+                entered.set(),
+                release.wait(timeout=2),
+                {"runtime_versions": {}, "installed_dependencies": {}},
+            )[2],
+            collector_timeout_seconds=1,
+        )
+        server, client = socket.socketpair()
+        request = {
+            "operation": "runtime_inventory.v1",
+            "task_id": "task-1", "worker_id": "worker-1",
+            "container_id": "a" * 64, "image_ref": self.profile.image,
+            "spec_id": self.spec.spec_id,
+        }
+
+        def serve():
+            try:
+                agent.handle_connection(server)
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                server.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            client.sendall(_encode_message(request))
+            self.assertTrue(entered.wait(timeout=2))
+            agent.stop()
+            release.set()
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(failures)
+            self.assertRegex(str(failures[0]), "shutting down")
+            self.assertEqual(client.recv(64), b"")
+        finally:
+            release.set()
+            client.close()
+            server.close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":
