@@ -394,6 +394,8 @@ class CodingTaskStore:
 
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
                 new_state: str, updates: dict[str, Any]) -> CodingTask:
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
         if new_state == "completed":
             raise CodingTaskTransitionError("completion must use the evidence-verified completion path.")
         now = datetime.now(timezone.utc).isoformat()
