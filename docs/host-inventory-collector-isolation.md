@@ -2,12 +2,13 @@
 
 ## Status
 
-This document specifies the next security boundary. It is an implementation
-contract, not evidence that a separate worker service is already deployed.
-The current host inventory agent still invokes its collector in a bounded
-daemon thread. Do not describe the collector as process-isolated until the
-worker service, client adapter, systemd policy, and integration tests are merged
-and exercised on Linux.
+The reader-side service, CLI, reader-only factory, agent-side client wiring,
+and split systemd examples are now committed on the feature branch. They have
+not yet been executed in Linux integration tests or deployed. The agent still
+uses a bounded daemon thread for its outbound client call, while the actual
+inventory observer runs in a spawned child under the reader service UID.
+Do not describe the architecture as production-validated privilege separation
+until the OS-level tests below pass.
 
 ## Security objective
 
@@ -140,34 +141,53 @@ responses to a request ID, validate digest-pinned image references, and bound
 inventory entry counts and sizes. Focused unit tests are present in
 `tests/test_host_runtime_inventory_worker_protocol.py`.
 
-The agent-side transport adapter now exists in
-`core/host_runtime_inventory_worker_client.py`. It validates the configured
+The agent-side transport adapter in
+`core/host_runtime_inventory_worker_client.py` validates the configured
 socket endpoint and parent chain, authenticates the connected server UID with
 Linux `SO_PEERCRED`, sends one bounded identity-only request, enforces a
 socket deadline, and accepts only a response correlated to the fresh request
-ID. Focused client tests cover the successful protocol round trip, wrong
-expected peer UID, and world-accessible socket rejection. These tests are
-committed but have not yet been executed.
+ID. The agent service CLI now uses this adapter instead of loading the
+inventory observer in the signing process. Its optional release-provenance
+verification remains on the agent side.
 
-This is only the protocol layer. It is not yet connected to either service:
-the current host agent still loads a collector factory in its own process, and
-the systemd example still grants `CAP_SYS_PTRACE` to that same service. The
-separate reader UID, worker socket, peer-credential checks, adapter, and split
-systemd deployment remain unimplemented. Do not deploy this as privilege
-separation until those pieces are complete and Linux integration-tested.
+The reader-side service in `core/host_runtime_inventory_reader_service.py`
+authenticates the agent UID using `SO_PEERCRED`, validates the exact canonical
+request schema, invokes only the configured trusted collector, and returns a
+bounded correlated response. `core/host_runtime_inventory_reader_cli.py`
+runs the service; it wraps the collector in the existing spawned-process
+adapter with a four-second collection deadline and bounded result frame.
+`core/host_runtime_inventory_reader_factory.py` loads only the dedicated SBOM
+publisher key and read-only manifest store, constructs the live procfs observer
+inside the spawned child, and has no configuration path for the agent evidence
+signing key.
+
+Separate reader and agent systemd examples and environment examples are now
+present. The agent example drops all capabilities and requires the reader
+service. The reader example defaults to an empty capability set; operators
+must not add `CAP_SYS_PTRACE` unless procfs access testing on the target
+kernel and container UID mappings proves it is necessary. The reader's SBOM
+publisher key is a separate symmetric key; because it is HMAC-based, the
+reader is trusted code and could forge an in-memory SBOM assertion if
+compromised. A future asymmetric verification key would reduce that trust.
+
+Focused tests cover client/server round trips, wrong peer UID configuration,
+collector failure without partial responses, socket permission rejection, and
+spawn-picklability of the reader collector. These tests are committed but have
+not yet been executed. The systemd examples are deployment templates, not
+proof of an installed or running service.
 
 ## Required implementation and verification
 
 Before enabling this architecture in production:
 
-- Add an agent-side Unix-socket collector adapter with expected worker UID,
-  socket ownership/ancestry validation, request correlation, and monotonic
-  deadline handling.
-- Add a separately runnable collector service/CLI that loads only its own
-  read-only inventory configuration and verification keys.
-- Split systemd units and environment examples; remove `CAP_SYS_PTRACE` from
-  the agent unit and grant it to the worker only if the observer demonstrably
-  requires it.
+- Run the committed agent/reader pair under distinct Linux UIDs and verify
+  real `SO_PEERCRED`, socket group permissions, startup ordering and restart.
+- Verify that the reader cannot read the agent IPC key and that the agent has
+  no host-inspection capability; validate procfs access with the reader's
+  default empty capability set before considering a narrowly scoped
+  `CAP_SYS_PTRACE` exception.
+- Validate release-record publication and lookup across the new service
+  boundary; preserve the agent-side release-provenance verification.
 - Add tests for wrong peer UID, symlinked socket paths, malformed/oversized
   frames, duplicate JSON keys, stale request IDs, invalid image references,
   worker crash/restart, worker hangs, timeout followed by a fresh request,
@@ -178,6 +198,8 @@ Before enabling this architecture in production:
   restrictions on each supported distribution. Unit tests alone do not prove
   OS-level isolation.
 
-Until these requirements are implemented and independently tested, retain the
-current thread-based collector deadline as defense-in-depth and describe the
-worker-process design as planned, not active.
+Until these requirements are executed and independently reviewed, treat the
+split-service implementation as feature-branch code only. Do not deploy it as
+a production security boundary. The current agent-side thread deadline and
+reader-side spawned-child deadline are defense-in-depth, not proof of kernel
+isolation.
