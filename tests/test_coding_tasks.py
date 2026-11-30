@@ -149,6 +149,25 @@ class CodingTaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.get(task.task_id).patch)
         self.assertEqual(self.store.get(task.task_id).version, 0)
 
+    def test_create_idempotency_key_reuses_existing_record(self):
+        first = self.create(key="same-idempotency-key")
+        second = self.store.create(
+            idempotency_key="same-idempotency-key",
+            goal=first.goal, workspace=first.workspace,
+            base_commit_sha=first.base_commit_sha,
+        )
+        self.assertEqual(second.task_id, first.task_id)
+        self.assertEqual(second.version, first.version)
+
+    def test_create_idempotency_key_rejects_different_payload(self):
+        first = self.create(key="same-key-different-payload")
+        with self.assertRaises(CodingTaskConflict):
+            self.store.create(
+                idempotency_key="same-key-different-payload",
+                goal="different goal", workspace=first.workspace,
+                base_commit_sha=first.base_commit_sha,
+            )
+
     def test_mutations_reject_invalid_task_identifiers(self):
         task = self.create()
         invalid_ids = (None, [], "", "x" * 201, "bad\x00id")
