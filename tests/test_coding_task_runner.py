@@ -145,6 +145,20 @@ class CodingTaskRunnerTests(unittest.TestCase):
                 )
         approve.assert_not_called()
         build.assert_called_once()
+    @patch("core.coding_task_runner._validate_docker_cli")
+    @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
+    def test_approval_request_binds_workspace_capabilities(self, _build, _validate):
+        captured = []
+        with self.assertRaises(SandboxExecutionError):
+            run_sandboxed_task(
+                SandboxPolicy(capabilities=frozenset({"write_workspace"})),
+                image="python:3.12", workspace=self.tmp.name,
+                command=["python", "-V"],
+                approve=lambda request: captured.append(request) or False,
+            )
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].capabilities, frozenset({"write_workspace"}))
+
     @patch("core.coding_task_runner._kill_container")
     @patch("core.coding_task_runner.subprocess.Popen")
     @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
