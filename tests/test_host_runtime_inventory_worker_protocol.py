@@ -37,6 +37,20 @@ class HostRuntimeInventoryWorkerProtocolTests(unittest.TestCase):
                 container_id=self.container_id, image_ref="python:latest", spec_id="spec-1",
             )
 
+    def test_rejects_image_reference_with_multiple_at_signs(self):
+        with self.assertRaises(RuntimeInventoryError):
+            encode_request(
+                request_id=self.request_id, task_id="task-1", worker_id="worker-1",
+                container_id=self.container_id,
+                image_ref="python@tag@sha256:" + "b" * 64, spec_id="spec-1",
+            )
+
+    def test_rejects_control_characters_in_request_identity(self):
+        with self.assertRaises(RuntimeInventoryError):
+            encode_request(
+                request_id=self.request_id, task_id="task-1\\nforged", worker_id="worker-1",
+                container_id=self.container_id, image_ref=self.image_ref, spec_id="spec-1",
+            )
     def test_round_trips_correlated_inventory_response(self):
         frame = encode_response(
             request_id=self.request_id,
