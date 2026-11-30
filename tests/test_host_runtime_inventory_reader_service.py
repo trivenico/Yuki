@@ -126,6 +126,33 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
                 "python@sha256:" + "d" * 64, "spec-2",
             )
 
+
+    def test_enforces_total_deadline_against_slow_trickled_request_header(self):
+        called = threading.Event()
+        self.service.collector = lambda *args: called.set() or {
+            "runtime_versions": {}, "installed_dependencies": {},
+        }
+        self.service.timeout_seconds = 0.2
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(1)
+        started = time.monotonic()
+        client.connect(self.socket_path)
+        try:
+            for byte in (0, 0, 0, 2):
+                try:
+                    client.sendall(bytes([byte]))
+                except OSError:
+                    break
+                time.sleep(0.08)
+            try:
+                self.assertEqual(client.recv(1), b"")
+            except ConnectionResetError:
+                pass
+            self.assertLess(time.monotonic() - started, 0.6)
+            self.assertFalse(called.is_set())
+        finally:
+            client.close()
+
     def test_collector_failure_returns_no_partial_response(self):
         self.service.collector = lambda *args: (_ for _ in ()).throw(RuntimeError("private detail"))
         client = UnixSocketInventoryWorkerClient(
