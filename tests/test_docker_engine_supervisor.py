@@ -28,7 +28,7 @@ class FakeDockerAPI(DockerEngineAPI):
             "Image": IMAGE_ID,
             "State": {"Running": True, "Pid": os.getpid()},
             "RestartCount": 0,
-            "Config": {"Labels": {
+            "Config": {"Image": "python@" + IMAGE_DIGEST, "Labels": {
                 "yuki.managed_by": "yuki",
                 "yuki.task_id": "task-1",
                 "yuki.worker_id": "worker-1",
@@ -405,21 +405,21 @@ class DockerEngineAPIUnixHTTPTests(unittest.TestCase):
             try:
                 connection.settimeout(1)
                 request_bytes = bytearray()
-                while b"\\r\\n\\r\\n" not in request_bytes:
+                while b"\r\n\r\n" not in request_bytes:
                     chunk = connection.recv(4096)
                     if not chunk:
                         return
                     request_bytes.extend(chunk)
-                self.request_line = bytes(request_bytes).split(b"\\r\\n", 1)[0]
+                self.request_line = bytes(request_bytes).split(b"\r\n", 1)[0]
                 if delay_close:
                     time.sleep(0.3)
                 else:
                     reason = "OK" if status == 200 else "ERROR"
                     headers = (
-                        f"HTTP/1.1 {status} {reason}\\r\\n"
-                        f"Content-Type: application/json\\r\\n"
-                        f"Content-Length: {len(body)}\\r\\n"
-                        "Connection: close\\r\\n\\r\\n"
+                        f"HTTP/1.1 {status} {reason}\r\n"
+                        f"Content-Type: application/json\r\n"
+                        f"Content-Length: {len(body)}\r\n"
+                        "Connection: close\r\n\r\n"
                     ).encode("ascii")
                     connection.sendall(headers + body)
             finally:
