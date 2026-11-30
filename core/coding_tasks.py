@@ -274,11 +274,52 @@ class CodingTaskStore:
             if not secrets.compare_digest(actual_digest, patch_sha256):
                 raise CodingTaskError("Stored coding task patch digest does not match its content.")
 
+        text_fields = (
+            ("task_id", 200), ("idempotency_key", 200), ("goal", 4000),
+            ("workspace", 4096),
+        )
+        for field, limit in text_fields:
+            value = row[field]
+            if (
+                not isinstance(value, str) or not value.strip()
+                or len(value) > limit or "\\x00" in value
+                or not _is_strict_utf8(value)
+            ):
+                raise CodingTaskError(f"Stored coding task field {field} is invalid.")
+
+        base_commit_sha = row["base_commit_sha"]
+        if base_commit_sha is not None and (
+            not isinstance(base_commit_sha, str)
+            or len(base_commit_sha) != 40
+            or any(ch not in "0123456789abcdef" for ch in base_commit_sha)
+        ):
+            raise CodingTaskError("Stored coding task base commit SHA is malformed.")
+        state = row["state"]
+        if not isinstance(state, str) or state not in _STATES:
+            raise CodingTaskError("Stored coding task state is invalid.")
+        version = row["version"]
+        if type(version) is not int or version < 0:
+            raise CodingTaskError("Stored coding task version is invalid.")
+        review = row["review"]
+        if review is not None and (
+            not isinstance(review, str) or not review.strip()
+            or len(review) > 8000 or "\\x00" in review
+            or not _is_strict_utf8(review)
+        ):
+            raise CodingTaskError("Stored coding task review is invalid.")
+        timestamps = (row["created_at"], row["updated_at"])
+        try:
+            parsed_timestamps = [datetime.fromisoformat(value) for value in timestamps]
+        except (TypeError, ValueError) as exc:
+            raise CodingTaskError("Stored coding task timestamps are malformed.") from exc
+        if any(value.tzinfo is None or value.utcoffset() is None for value in parsed_timestamps):
+            raise CodingTaskError("Stored coding task timestamps must include a timezone.")
+
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
-            goal=row["goal"], workspace=row["workspace"], base_commit_sha=row["base_commit_sha"], state=row["state"],
+            goal=row["goal"], workspace=row["workspace"], base_commit_sha=base_commit_sha, state=state,
             plan=plan, patch=patch,
-            patch_sha256=patch_sha256, review=row["review"],
+            patch_sha256=patch_sha256, review=review,
             created_at=row["created_at"], updated_at=row["updated_at"],
             version=row["version"],
         )
