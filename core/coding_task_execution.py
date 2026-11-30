@@ -124,6 +124,14 @@ def execute_approved_coding_task(
     executable = Path(command[0]).name
     if executable not in allowed_executables or command[0] != executable:
         raise CodingTaskExecutionError("command executable is not in the configured allowlist")
+    # Fail closed until the reviewed diff is applied to an isolated, disposable
+    # workspace and the resulting workspace snapshot is bound into evidence.
+    # Running checks against the caller-supplied workspace would otherwise
+    # create misleading evidence for code that was never reviewed.
+    raise CodingTaskExecutionError(
+        "execution disabled: reviewed patch staging and workspace-digest verification are not implemented"
+    )
+
     if not callable(approve):
         raise CodingTaskExecutionError("trusted approval adapter is required")
     def bound_approval(request: SandboxExecutionRequest) -> bool:
