@@ -243,6 +243,7 @@ class ReadOnlySBOMManifestStoreTests(unittest.TestCase):
             "installed_dependencies": {"Requests": "2.32.0"},
         }
         manifest = {**unsigned, "signature": sign_sbom_manifest(unsigned, KEY)}
+        os.chmod(self.file_path, 0o600)
         self.file_path.write_text(json.dumps(manifest), encoding="ascii")
         os.chmod(self.file_path, 0o400)
         collector = SpawnableSBOMInventoryCollector(
