@@ -67,6 +67,67 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         persisted = self.registry.get(owner_id="o", provider_id="p", account_id="a")
         self.assertEqual(persisted.credential_generation, generation)
 
+    def test_disconnect_claim_is_fenced_by_registry_and_credential_generation(self):
+        credential_generation = "a" * 64
+        self.registry.register(
+            owner_id="owner", provider_id="provider", account_id="account",
+            scopes=("read",), credential_generation=credential_generation,
+        )
+        kwargs = dict(
+            owner_id="owner", provider_id="provider", account_id="account",
+            expected_generation=1,
+            expected_credential_generation=credential_generation,
+        )
+        claim = self.registry.claim_disconnect(**kwargs)
+        self.assertRegex(claim, r"^[0-9a-f]{64}$")
+        self.assertIsNone(self.registry.claim_disconnect(**kwargs))
+        self.assertFalse(self.registry.release_disconnect_claim(
+            owner_id="owner", provider_id="provider", account_id="account",
+            claim="c" * 64,
+        ))
+        self.assertTrue(self.registry.release_disconnect_claim(
+            owner_id="owner", provider_id="provider", account_id="account",
+            claim=claim,
+        ))
+        claim = self.registry.claim_disconnect(**kwargs)
+        self.assertTrue(self.registry.complete_disconnect_claim(
+            owner_id="owner", provider_id="provider", account_id="account",
+            claim=claim,
+        ))
+        self.assertIsNone(self.registry.get(
+            owner_id="owner", provider_id="provider", account_id="account",
+        ))
+
+    def test_reregistration_invalidates_inflight_disconnect_claim(self):
+        first_generation = "a" * 64
+        second_generation = "b" * 64
+        self.registry.register(
+            owner_id="owner", provider_id="provider", account_id="account",
+            scopes=("read",), credential_generation=first_generation,
+        )
+        claim = self.registry.claim_disconnect(
+            owner_id="owner", provider_id="provider", account_id="account",
+            expected_generation=1,
+            expected_credential_generation=first_generation,
+        )
+        self.assertIsNotNone(claim)
+        updated = self.registry.register(
+            owner_id="owner", provider_id="provider", account_id="account",
+            scopes=("write",), credential_generation=second_generation,
+        )
+        self.assertEqual(updated.generation, 2)
+        self.assertEqual(updated.credential_generation, second_generation)
+        self.assertFalse(self.registry.complete_disconnect_claim(
+            owner_id="owner", provider_id="provider", account_id="account",
+            claim=claim,
+        ))
+        replacement_claim = self.registry.claim_disconnect(
+            owner_id="owner", provider_id="provider", account_id="account",
+            expected_generation=2,
+            expected_credential_generation=second_generation,
+        )
+        self.assertIsNotNone(replacement_claim)
+
     def test_concurrent_legacy_schema_migration_is_serialized(self):
         import sqlite3
         import threading
@@ -105,6 +166,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_connections)")}
         self.assertIn("generation", columns)
         self.assertIn("credential_generation", columns)
+        self.assertIn("disconnect_claim", columns)
 
     def test_creates_missing_database_parent_directory(self):
         nested = str(Path(self.temp.name) / "nested" / "registry.sqlite3")
