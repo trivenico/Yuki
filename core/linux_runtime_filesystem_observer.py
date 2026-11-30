@@ -538,7 +538,15 @@ def _read_proc_identity_file(pid_fd: int, name: str, limit: int) -> bytes:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise RuntimeInventoryError("procfs identity file is not regular.")
-        raw = os.read(fd, limit + 1)
+        chunks = []
+        remaining = limit + 1
+        while remaining:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
         if len(raw) > limit:
             raise RuntimeInventoryError("procfs identity file exceeds its byte ceiling.")
         return raw
