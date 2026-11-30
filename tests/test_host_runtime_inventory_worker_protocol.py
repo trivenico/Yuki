@@ -51,6 +51,7 @@ class HostRuntimeInventoryWorkerProtocolTests(unittest.TestCase):
                 request_id=self.request_id, task_id="task-1\\nforged", worker_id="worker-1",
                 container_id=self.container_id, image_ref=self.image_ref, spec_id="spec-1",
             )
+
     def test_round_trips_correlated_inventory_response(self):
         frame = encode_response(
             request_id=self.request_id,
