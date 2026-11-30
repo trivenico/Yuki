@@ -1,4 +1,5 @@
 import os
+import stat
 import pickle
 import subprocess
 import sys
@@ -74,7 +75,7 @@ class InventoryReaderUnixServiceTests(unittest.TestCase):
         candidate.start()
         try:
             endpoint = Path(self.socket_path).lstat()
-            self.assertTrue(socket.S_ISSOCK(endpoint.st_mode))
+            self.assertTrue(stat.S_ISSOCK(endpoint.st_mode))
             self.assertEqual(endpoint.st_uid, os.getuid())
             self.assertEqual(endpoint.st_mode & 0o777, 0o600)
         finally:
