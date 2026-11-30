@@ -1,11 +1,13 @@
 import io
+import os
 import subprocess
+import stat
 import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, run_sandboxed_task
+from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, _validate_docker_cli, run_sandboxed_task
 from core.sandbox_policy import SandboxPolicy
 
 
@@ -29,6 +31,23 @@ class CodingTaskRunnerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.policy = SandboxPolicy(max_output_bytes=8, timeout_seconds=2)
+
+    def test_docker_cli_validation_rejects_symlink_nonroot_and_writable_binary(self):
+        regular = os.stat_result((stat.S_IFREG | 0o755, 0, 0, 1, 0, 0, 10, 0, 0, 0))
+        with patch("core.coding_task_runner.os.lstat", return_value=regular):
+            _validate_docker_cli()
+        for mode, owner in (
+            (stat.S_IFLNK | 0o777, 0),
+            (stat.S_IFREG | 0o755, 1000),
+            (stat.S_IFREG | 0o775, 0),
+            (stat.S_IFREG | 0o755, 0),
+        ):
+            invalid = os.stat_result((mode, 0, 0, 1, owner, 0, 10, 0, 0, 0))
+            if mode == (stat.S_IFREG | 0o755) and owner == 0:
+                continue
+            with patch("core.coding_task_runner.os.lstat", return_value=invalid):
+                with self.assertRaises(SandboxExecutionError):
+                    _validate_docker_cli()
 
     @patch("core.coding_task_runner.build_docker_argv")
     def test_actual_nul_byte_is_rejected_before_approval_or_launch(self, build):
