@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import secrets
 from contextlib import contextmanager
 from pathlib import Path
 import time
@@ -50,6 +51,7 @@ class SQLiteOAuthConnectionRegistry:
                         connected_at INTEGER NOT NULL,
                         generation INTEGER NOT NULL DEFAULT 1,
                         credential_generation TEXT,
+                        disconnect_claim TEXT,
                         PRIMARY KEY(owner_id, provider_id, account_id)
                     )
                 """)
@@ -58,6 +60,8 @@ class SQLiteOAuthConnectionRegistry:
                     db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
                 if "credential_generation" not in columns:
                     db.execute("ALTER TABLE oauth_connections ADD COLUMN credential_generation TEXT")
+                if "disconnect_claim" not in columns:
+                    db.execute("ALTER TABLE oauth_connections ADD COLUMN disconnect_claim TEXT")
                 db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
                 db.execute("COMMIT")
             except Exception:
@@ -126,12 +130,13 @@ class SQLiteOAuthConnectionRegistry:
             db.execute("""
                 INSERT INTO oauth_connections(
                     owner_id, provider_id, account_id, scopes_json, connected_at,
-                    generation, credential_generation
-                ) VALUES(?,?,?,?,?,1,?)
+                    generation, credential_generation, disconnect_claim
+                ) VALUES(?,?,?,?,?,1,?,NULL)
                 ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
                     scopes_json=excluded.scopes_json, connected_at=excluded.connected_at,
                     generation=oauth_connections.generation+1,
-                    credential_generation=COALESCE(excluded.credential_generation, oauth_connections.credential_generation)
+                    credential_generation=COALESCE(excluded.credential_generation, oauth_connections.credential_generation),
+                    disconnect_claim=NULL
             """, (owner_id, provider_id, account_id, json.dumps(scopes),
                   connected_at, credential_generation))
             row = db.execute(
@@ -142,6 +147,58 @@ class SQLiteOAuthConnectionRegistry:
             provider_id, account_id, scopes, connected_at,
             row["generation"], row["credential_generation"],
         )
+
+    def claim_disconnect(self, *, owner_id, provider_id, account_id,
+                         expected_generation, expected_credential_generation):
+        """Atomically reserve the exact registry generation before revocation."""
+        owner_id = self._identifier(owner_id, "owner_id")
+        provider_id = self._identifier(provider_id, "provider_id")
+        account_id = self._identifier(account_id, "account_id")
+        if type(expected_generation) is not int or expected_generation < 1:
+            raise ValueError("expected_generation is invalid")
+        if (not isinstance(expected_credential_generation, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected_credential_generation)):
+            raise ValueError("expected_credential_generation is invalid")
+        claim = secrets.token_hex(32)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE oauth_connections SET disconnect_claim=?
+                WHERE owner_id=? AND provider_id=? AND account_id=?
+                  AND generation=? AND credential_generation=?
+                  AND disconnect_claim IS NULL
+            """, (claim, owner_id, provider_id, account_id, expected_generation,
+                  expected_credential_generation))
+            db.execute("COMMIT")
+        return claim if cursor.rowcount == 1 else None
+
+    def release_disconnect_claim(self, *, owner_id, provider_id, account_id, claim):
+        """Release only the caller's claim; a newer registration clears old claims."""
+        owner_id = self._identifier(owner_id, "owner_id")
+        provider_id = self._identifier(provider_id, "provider_id")
+        account_id = self._identifier(account_id, "account_id")
+        if not isinstance(claim, str) or not re.fullmatch(r"[0-9a-f]{64}", claim):
+            raise ValueError("disconnect_claim is invalid")
+        with self._connection() as db:
+            cursor = db.execute("""
+                UPDATE oauth_connections SET disconnect_claim=NULL
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND disconnect_claim=?
+            """, (owner_id, provider_id, account_id, claim))
+            return cursor.rowcount == 1
+
+    def complete_disconnect_claim(self, *, owner_id, provider_id, account_id, claim):
+        """Delete only the exact row reserved by this disconnect operation."""
+        owner_id = self._identifier(owner_id, "owner_id")
+        provider_id = self._identifier(provider_id, "provider_id")
+        account_id = self._identifier(account_id, "account_id")
+        if not isinstance(claim, str) or not re.fullmatch(r"[0-9a-f]{64}", claim):
+            raise ValueError("disconnect_claim is invalid")
+        with self._connection() as db:
+            cursor = db.execute("""
+                DELETE FROM oauth_connections
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND disconnect_claim=?
+            """, (owner_id, provider_id, account_id, claim))
+            return cursor.rowcount == 1
 
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
