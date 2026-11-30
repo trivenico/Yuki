@@ -5,6 +5,7 @@ import os
 import stat
 from pathlib import Path
 
+
 def load_private_hmac_key(path: str, *, expected_uid: int | None = None) -> bytes:
     """Load a private key through a validated directory chain and pinned FD."""
     if type(path) is not str or not os.path.isabs(path):
