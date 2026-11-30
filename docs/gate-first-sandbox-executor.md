@@ -218,6 +218,12 @@ boundary observer independently applies the same ownership, directory, and
 writable-ancestor checks to both the approved root and the daemon-reported
 workspace source.
 
+Supervisor runtime snapshots must carry the host PID, that process's
+start-time ticks, and the Docker restart count. Snapshots from containers with
+any restart are rejected; callers must collect fresh evidence for a newly
+created container identity. The snapshot verifier remains responsible for
+authenticating these fields against the live host/container control plane.
+
 The observer reads Linux `/proc/<pid>/stat` start-time (field 22) before
 and after collection. If the process start-time changes, collection fails closed;
 this detects PID recycling during the observation window. It is a process-lifetime
