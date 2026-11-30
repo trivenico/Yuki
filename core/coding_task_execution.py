@@ -55,6 +55,10 @@ class CodingTaskExecutionStore:
         for name, value, limit in (("run_id", e.run_id, 200), ("task_id", e.task_id, 200)):
             if not isinstance(value, str) or not value.strip() or len(value) > limit or chr(0) in value:
                 raise ValueError(f"{name} must be non-empty bounded text")
+            try:
+                value.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise ValueError(f"{name} must contain valid UTF-8 text") from exc
         for name, value in (("patch_sha256", e.patch_sha256), ("command_sha256", e.command_sha256),
                             ("output_sha256", e.output_sha256)):
             if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
@@ -69,6 +73,10 @@ class CodingTaskExecutionStore:
             raise ValueError("duration_seconds must be a finite non-negative number")
         if not isinstance(e.created_at, str):
             raise ValueError("created_at must be timezone-aware ISO-8601 text")
+        try:
+            e.created_at.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("created_at must contain valid UTF-8 text") from exc
         try:
             created = datetime.fromisoformat(e.created_at)
         except ValueError as exc:
@@ -92,9 +100,21 @@ class CodingTaskExecutionStore:
             row = db.execute("SELECT * FROM coding_task_execution_evidence WHERE run_id=?", (run_id,)).fetchone()
         if row is None:
             raise KeyError("Execution evidence not found")
-        return CodingTaskExecutionEvidence(row["run_id"],row["task_id"],row["patch_sha256"],
-            row["command_sha256"],row["output_sha256"],row["output_bytes"],row["returncode"],
-            bool(row["timed_out"]),bool(row["output_truncated"]),row["duration_seconds"],row["created_at"])
+        if type(row["timed_out"]) is not int or row["timed_out"] not in (0, 1):
+            raise CodingTaskExecutionError("stored execution evidence has an invalid timeout flag")
+        if type(row["output_truncated"]) is not int or row["output_truncated"] not in (0, 1):
+            raise CodingTaskExecutionError("stored execution evidence has an invalid truncation flag")
+        evidence = CodingTaskExecutionEvidence(
+            row["run_id"], row["task_id"], row["patch_sha256"],
+            row["command_sha256"], row["output_sha256"], row["output_bytes"],
+            row["returncode"], bool(row["timed_out"]), bool(row["output_truncated"]),
+            row["duration_seconds"], row["created_at"],
+        )
+        try:
+            self._validate(evidence)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise CodingTaskExecutionError("stored execution evidence is malformed") from exc
+        return evidence
 
 def execute_approved_coding_task(
     task_store: CodingTaskStore, evidence_store: CodingTaskExecutionStore, policy: SandboxPolicy, *,
