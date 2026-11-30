@@ -1,7 +1,7 @@
 """Resolve the host-visible identity of an image-owned, waiting execution gate.
 
 This resolver is intentionally Linux-specific. It reads procfs from the host
-namespace, requires a fixed gate argv[0], and checks process start time before
+namespace, verifies the Python interpreter against the container rootfs and the gate script argument, then checks process start time before
 and after inspection to reduce PID-reuse races. Deployments must configure the
 exact image-owned gate executable path and test UID mapping for their daemon.
 """
@@ -34,7 +34,7 @@ class LinuxGateProcessIdentityResolver:
             ("expected_interpreter_argv0", expected_interpreter_argv0),
             ("expected_script", expected_script),
         ):
-            if type(value) is not str or not value.startswith("/") or "\\x00" in value:
+            if type(value) is not str or not value.startswith("/") or "\x00" in value:
                 raise ValueError(f"{name} must be an absolute image-owned path")
         if type(proc_root) is not str or not os.path.isabs(proc_root):
             raise ValueError("proc_root must be absolute")
@@ -75,7 +75,7 @@ class LinuxGateProcessIdentityResolver:
         pid_dir = self.proc_root / str(gate_pid)
         try:
             start_before = self._start_time(pid_dir)
-            raw_argv = (pid_dir / "cmdline").read_bytes().split(b"\\x00")
+            raw_argv = (pid_dir / "cmdline").read_bytes().split(b"\x00")
             argv = [part.decode("utf-8", errors="strict") for part in raw_argv if part]
             if len(argv) < 2 or argv[1] != self.expected_script:
                 raise ExecutionGateIdentityError("host PID is not running the configured gate script")
@@ -188,7 +188,7 @@ class LinuxGateExecTransitionObserver:
             raise ValueError("expected_uid must be non-negative")
         if type(expected_argv) not in (list, tuple) or not expected_argv or len(expected_argv) > 64:
             raise ValueError("expected_argv must be a bounded non-empty sequence")
-        if any(type(arg) is not str or not arg or len(arg) > 4096 or "\\x00" in arg for arg in expected_argv):
+        if any(type(arg) is not str or not arg or len(arg) > 4096 or "\x00" in arg for arg in expected_argv):
             raise ValueError("expected_argv contains an invalid argument")
         if type(timeout_seconds) not in (int, float) or isinstance(timeout_seconds, bool) or not 0.05 <= timeout_seconds <= 10:
             raise ValueError("timeout_seconds must be between 0.05 and 10 seconds")
