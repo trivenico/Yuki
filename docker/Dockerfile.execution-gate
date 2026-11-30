@@ -11,21 +11,25 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 WORKDIR /src
 COPY . .
-RUN python -m pip install --no-cache-dir --no-deps .
+RUN python -m pip install --no-cache-dir --no-deps --target /opt/yuki-gate .
 
 FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/yuki-gate
 RUN groupadd --gid 10001 yuki \
     && useradd --uid 10001 --gid 10001 --no-create-home \
        --home-dir /nonexistent --shell /usr/sbin/nologin yuki \
-    && install -d -o 10001 -g 10001 -m 0750 /workspace /run/yuki-gate
+    && install -d -o 10001 -g 10001 -m 0750 /workspace /run/yuki-gate \
+    && rm -rf /usr/local/lib/python3.11/site-packages/pip \
+       /usr/local/lib/python3.11/site-packages/pip-*.dist-info \
+       /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.11
 
-# Copy only the installed application packages and the console entrypoint;
-# do not carry pip, build tooling, compilers, or the source checkout forward.
-COPY --from=build /usr/local/lib/python3.11/site-packages/ /usr/local/lib/python3.11/site-packages/
-COPY --from=build /usr/local/bin/yuki-execution-gate /usr/local/bin/yuki-execution-gate
+# Copy only the installed application and generated console entrypoint. Do not
+# carry the source checkout, pip, build tooling, or compilers into the runtime.
+COPY --from=build /opt/yuki-gate /opt/yuki-gate
+COPY --from=build /opt/yuki-gate/bin/yuki-execution-gate /usr/local/bin/yuki-execution-gate
 RUN chmod 0555 /usr/local/bin/yuki-execution-gate
 
 WORKDIR /workspace
