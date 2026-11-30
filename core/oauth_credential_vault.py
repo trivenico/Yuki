@@ -649,10 +649,9 @@ class SQLiteOAuthCredentialVault:
                 if active:
                     raise OAuthCredentialError("disconnect_operation_unresolved")
                 if expected_version is None and credential_generation is None:
-                    cursor = db.execute(
-                        "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
-                        (owner, provider, account),
-                    )
+                    cursor = db.execute("""DELETE FROM oauth_credentials
+                        WHERE owner_id=? AND provider_id=? AND account_id=? AND refresh_state='ready'""",
+                        (owner, provider, account))
                 elif expected_version is not None and credential_generation is not None:
                     cursor = db.execute("""DELETE FROM oauth_credentials
                         WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?
