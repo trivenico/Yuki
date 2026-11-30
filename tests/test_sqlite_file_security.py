@@ -34,6 +34,20 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.addCleanup(self.tempdir.cleanup)
         self.root = Path(self.tempdir.name)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory ownership semantics only")
+    def test_group_or_world_writable_parent_directory_is_rejected(self):
+        parent = self.root / "shared"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o777)
+        try:
+            with self.assertRaisesRegex(
+                SQLitePathSecurityError, "database_parent_directory_unsafe"
+            ):
+                prepare_private_sqlite_path(parent / "private.sqlite3")
+            self.assertFalse((parent / "private.sqlite3").exists())
+        finally:
+            parent.chmod(0o700)
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_new_database_is_owner_only(self):
         path = Path(prepare_private_sqlite_path(self.root / "private.sqlite3"))
