@@ -188,16 +188,35 @@ class OAuthAuthorizationService:
             # trusted host configuration before persisting any credential.
             self._identity_verifier.verify(access_token=grant.access_token)
             credential_generation = secrets.token_hex(32)
-            version = self._vault.store(
+            existing = self._vault.get(
                 owner_id=owner_id,
                 provider_id=self._provider_id,
                 account_id=self._account_id,
+            )
+            credential_values = dict(
                 access_token=grant.access_token,
                 refresh_token=grant.refresh_token,
                 expires_at=grant.expires_at,
                 scopes=grant.granted_scopes,
                 credential_generation=credential_generation,
             )
+            if existing is not None and existing.refresh_state == "uncertain":
+                version = self._vault.replace_uncertain(
+                    owner_id=owner_id,
+                    provider_id=self._provider_id,
+                    account_id=self._account_id,
+                    expected_version=existing.version,
+                    expected_credential_generation=existing.credential_generation,
+                    **credential_values,
+                )
+            else:
+                # Healthy or in-progress grants are never silently overwritten.
+                version = self._vault.store(
+                    owner_id=owner_id,
+                    provider_id=self._provider_id,
+                    account_id=self._account_id,
+                    **credential_values,
+                )
         except Exception:
             raise OAuthAuthorizationServiceError("authorization_exchange_failed") from None
 
