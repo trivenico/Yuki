@@ -51,13 +51,14 @@ class CodingTaskStoreTests(unittest.TestCase):
                            ("b" * 40, task.task_id))
         self.assertEqual(self.store.get(task.task_id).patch, task.patch)
 
-    def test_sql_cannot_approve_without_patch_metadata(self):
+    def test_review_requires_patch_and_pinned_base(self):
         task = self.create()
-        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
         import sqlite3
         with sqlite3.connect(self.store.database_path) as db:
             with self.assertRaises(sqlite3.IntegrityError):
-                db.execute("UPDATE coding_tasks SET state='approved', review='review' WHERE task_id=?",
+                db.execute("UPDATE coding_tasks SET state='ready_for_review' WHERE task_id=?",
                            (task.task_id,))
 
     def test_sql_cannot_insert_task_outside_draft(self):
@@ -91,10 +92,8 @@ class CodingTaskStoreTests(unittest.TestCase):
         task = self.store.create(idempotency_key="missing-base", goal="Fix", workspace=str(Path(self.tmp.name)))
         task = self.store.attach_patch(task.task_id, expected_version=task.version,
                                        patch="diff --git a/a b/a\\n")
-        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
         with self.assertRaises(CodingTaskTransitionError):
-            self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
-                                  review="Reviewed without a pinned base.")
+            self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
 
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
