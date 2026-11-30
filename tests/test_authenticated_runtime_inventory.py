@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from dataclasses import replace
 
@@ -164,6 +165,21 @@ class AuthenticatedRuntimeInventoryProviderTests(unittest.TestCase):
             self.assertFalse(second.consume("yuki-host-agent-1", "abcdefghijklmnopqrstuvwx", NOW + 30, now=NOW))
             self.assertTrue(second.consume("yuki-host-agent-1", "zyxwvutsrqponmlkjihgfedc", NOW + 30, now=NOW))
             self.assertTrue(second.consume("yuki-host-agent-1", "abcdefghijklmnopqrstuvwx", NOW + 60, now=NOW + 31))
+
+
+    def test_sqlite_nonce_store_atomically_fences_concurrent_replay_across_instances(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / "runtime-nonces.sqlite3")
+            stores = [SQLiteRuntimeInventoryNonceStore(database) for _ in range(4)]
+            def consume(index):
+                return stores[index % len(stores)].consume(
+                    "yuki-host-agent-1", "abcdefghijklmnopqrstuvwx",
+                    NOW + 30, now=NOW,
+                )
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                results = list(pool.map(consume, range(12)))
+            self.assertEqual(results.count(True), 1)
+            self.assertEqual(results.count(False), 11)
 
     def test_sqlite_nonce_store_rejects_invalid_expiry_and_identity(self):
         with tempfile.TemporaryDirectory() as directory:
