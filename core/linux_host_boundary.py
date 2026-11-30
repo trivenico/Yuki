@@ -173,11 +173,30 @@ class LinuxHostBoundaryObserver:
         if source_real == approved_real:
             raise RuntimeInventoryError("workspace must not mount the entire approved host root.")
         try:
-            mode = source_real.stat().st_mode
+            source_stat = source_real.stat()
+            # /proc/<pid>/root is intentionally followed: it is the kernel's
+            # process-root handle into the live container mount namespace.
+            # Compare the object visible at /workspace with the host bind
+            # source, rather than trusting Docker's reported Source string.
+            container_workspace = self.proc_root / str(pid) / "root" / "workspace"
+            container_workspace_stat = container_workspace.stat()
+            if (
+                not stat.S_ISDIR(container_workspace_stat.st_mode)
+                or (source_stat.st_dev, source_stat.st_ino)
+                != (container_workspace_stat.st_dev, container_workspace_stat.st_ino)
+            ):
+                raise RuntimeInventoryError(
+                    "container /workspace does not resolve to the inspected host bind-source directory."
+                )
+            mode = source_stat.st_mode
             writable = rw and os.access(source_real, os.W_OK) and bool(mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
             disk_free_mb = os.statvfs(source_real).f_bavail * os.statvfs(source_real).f_frsize // (1024 * 1024)
+        except RuntimeInventoryError:
+            raise
         except OSError as exc:
-            raise RuntimeInventoryError("workspace filesystem measurements are unavailable.") from exc
+            raise RuntimeInventoryError(
+                "workspace host or container mount identity measurement is unavailable."
+            ) from exc
         if not 1 <= disk_free_mb <= 16_777_216:
             raise RuntimeInventoryError("workspace free disk measurement is outside supported bounds.")
 
