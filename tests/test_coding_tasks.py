@@ -95,6 +95,16 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskTransitionError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
 
+    def test_approval_requires_nonempty_review_in_application_layer(self):
+        task = self.create()
+        task = self.store.attach_patch(task.task_id, expected_version=task.version,
+                                       patch="diff --git a/a b/a\\n")
+        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="approved")
+        with self.assertRaises(ValueError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state="approved", review="   ")
+        self.assertEqual(self.store.get(task.task_id).state, "ready_for_review")
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
         task = self.store.update_plan(task.task_id, expected_version=task.version,
