@@ -215,10 +215,11 @@ class CodingTaskStoreTests(unittest.TestCase):
         with sqlite3.connect(self.store.database_path) as db:
             db.execute("UPDATE coding_tasks SET patch_sha256=? WHERE task_id=?",
                        ("0" * 64, task.task_id))
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
         with self.assertRaises(CodingTaskTransitionError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved",
                                   review="Reviewed tampered metadata.")
-        self.assertEqual(self.store.get(task.task_id).state, "ready_for_review")
 
     def test_record_rejects_malformed_persisted_patch_metadata(self):
         import sqlite3
