@@ -266,7 +266,7 @@ class ReadOnlyApplicationReleaseProvenanceStore:
         return digest + ".json"
 
     def publish(self, record: Mapping[str, object], *, container_id: str, hmac_key: bytes) -> str:
-        """Atomically publish a new signed record; existing execution keys cannot be replaced."""
+        """Publish a complete immutable record atomically without replacing an existing key."""
         if os.geteuid() != self.expected_uid:
             raise RuntimeInventoryError("release publisher must run as the configured store owner.")
         if not isinstance(record, Mapping):
@@ -289,15 +289,16 @@ class ReadOnlyApplicationReleaseProvenanceStore:
         body = _canonical_bytes(record)
         directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
         directory_fd = os.open(self.directory, directory_flags)
+        temporary_name = None
         try:
             info = os.fstat(directory_fd)
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid != self.expected_uid or info.st_mode & 0o022):
                 raise RuntimeInventoryError("release provenance directory security changed.")
+            # A same-directory temporary file ensures readers never observe a partial final record.
+            import secrets
+            temporary_name = ".yuki-release-" + secrets.token_hex(16) + ".tmp"
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-            try:
-                fd = os.open(filename, flags, 0o600, dir_fd=directory_fd)
-            except FileExistsError as exc:
-                raise RuntimeInventoryError("release record already exists and cannot be overwritten.") from exc
+            fd = os.open(temporary_name, flags, 0o600, dir_fd=directory_fd)
             try:
                 view = memoryview(body)
                 while view:
@@ -308,8 +309,23 @@ class ReadOnlyApplicationReleaseProvenanceStore:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+            # link() is atomic and fails if filename already exists; unlike replace/rename,
+            # it cannot overwrite a prior execution record. The brief two-link interval
+            # is fail-closed for readers (which require st_nlink == 1).
+            try:
+                os.link(temporary_name, filename, src_dir_fd=directory_fd,
+                        dst_dir_fd=directory_fd, follow_symlinks=False)
+            except FileExistsError as exc:
+                raise RuntimeInventoryError("release record already exists and cannot be overwritten.") from exc
+            os.unlink(temporary_name, dir_fd=directory_fd)
+            temporary_name = None
             os.fsync(directory_fd)
         finally:
+            if temporary_name is not None:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
             os.close(directory_fd)
         return filename
 
