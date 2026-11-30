@@ -393,6 +393,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             expected_version=record.version, expected_refresh_token="refresh.token-1",
         ))
         self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
+        self.assertTrue(self.vault.record_disconnect_outcome(**kwargs, remote_outcome="succeeded"))
         self.assertTrue(self.vault.finish_disconnect(**kwargs))
         self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
 
@@ -470,6 +471,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                       credential_generation=record.credential_generation)
         self.assertTrue(self.vault.begin_disconnect(**kwargs))
         self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
+        self.assertTrue(self.vault.record_disconnect_outcome(**kwargs, remote_outcome="succeeded"))
         self.assertTrue(self.vault.finish_disconnect(**kwargs))
         restarted = SQLiteOAuthCredentialVault(
             self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
@@ -480,11 +482,27 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         with restarted._connect() as db:
             row = db.execute("""SELECT state,remote_outcome FROM oauth_disconnect_operations
                 WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()
-        self.assertEqual(row, ("local_deleted", "unknown"))
-        operation = restarted.get_disconnect_operation(
+        self.assertEqual(row, ("local_deleted", "succeeded"))
+        self.assertIsNone(restarted.get_disconnect_operation(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+
+    def test_unknown_disconnect_requires_operator_resolution_before_local_delete_and_reauth(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=record.version,
+                      credential_generation=record.credential_generation)
+        self.assertTrue(self.vault.begin_disconnect(**kwargs))
+        self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
+        self.assertFalse(self.vault.finish_disconnect(**kwargs))
+        restarted = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
         )
-        self.assertEqual(operation["state"], "local_deleted")
+        self.assertIsNone(restarted.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        ))
+        self.assertIsNotNone(restarted.get_for_disconnect(**kwargs))
         with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
             restarted.store(
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1",
@@ -492,19 +510,17 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 expires_at=2500, scopes=[], credential_generation="d" * 64,
             )
         self.assertTrue(restarted.resolve_disconnect_outcome(
-            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
-            expected_version=record.version,
-            credential_generation=record.credential_generation,
-            remote_outcome="succeeded",
+            **kwargs, remote_outcome="succeeded",
             resolution_reference="provider-audit-123",
         ))
+        self.assertTrue(restarted.finish_disconnect(**kwargs))
         self.assertIsNone(restarted.get_disconnect_operation(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1"
         ))
         restarted.store(
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             access_token="fresh.access", refresh_token="fresh.refresh",
-            expires_at=2500, scopes=[], credential_generation="d" * 64,
+            expires_at=2500, scopes=[], credential_generation="e" * 64,
         )
 
     def test_remote_success_cannot_be_recorded_before_network_boundary(self):
