@@ -66,10 +66,10 @@ class CodingTaskExecutionStore:
                             ("output_sha256", e.output_sha256)):
             if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
                 raise ValueError(f"{name} must be a lowercase SHA-256 digest")
-        if type(e.output_bytes) is not int or e.output_bytes < 0:
-            raise ValueError("output_bytes must be a non-negative integer")
-        if type(e.returncode) is not int:
-            raise ValueError("returncode must be an integer")
+        if type(e.output_bytes) is not int or not 0 <= e.output_bytes <= (2**63 - 1):
+            raise ValueError("output_bytes must be a non-negative SQLite-safe integer")
+        if type(e.returncode) is not int or not -(2**63) <= e.returncode <= (2**63 - 1):
+            raise ValueError("returncode must be a SQLite-safe integer")
         if type(e.timed_out) is not bool or type(e.output_truncated) is not bool:
             raise ValueError("timeout and truncation flags must be booleans")
         if isinstance(e.duration_seconds, bool) or not isinstance(e.duration_seconds, (int, float)) or not math.isfinite(e.duration_seconds) or e.duration_seconds < 0:
