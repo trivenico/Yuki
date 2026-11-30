@@ -133,7 +133,7 @@ class InferencePayloadEncryptionTests(unittest.TestCase):
         claimed = self.jobs.claim_next(self.device.token)
         self.jobs.complete_job(self.device.token, job.job_id,
             lease_token=claimed.lease_token, result_text="private result")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db:
             row = db.execute("SELECT input_text,result_text,input_ciphertext,result_ciphertext FROM inference_jobs WHERE job_id=?",
                 (job.job_id,)).fetchone()
         self.assertEqual(row[0], "")
@@ -151,7 +151,7 @@ class InferencePayloadEncryptionTests(unittest.TestCase):
             device_id=self.device.device.device_id, input_text="first private prompt")
         second = self.jobs.create_job("owner", model_id="local/model",
             device_id=self.device.device.device_id, input_text="second private prompt")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db:
             one = db.execute("SELECT input_ciphertext FROM inference_jobs WHERE job_id=?", (first.job_id,)).fetchone()[0]
             db.execute("UPDATE inference_jobs SET input_ciphertext=? WHERE job_id=?", (one, second.job_id))
             db.commit()
@@ -166,7 +166,7 @@ class InferencePayloadEncryptionTests(unittest.TestCase):
         )
         migrated = InferenceJobService(self.database, self.pairing, cipher=self.cipher)
         self.assertEqual(migrated.get_job("owner", job.job_id).input_text, "legacy prompt")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db:
             row = db.execute("SELECT input_text,input_ciphertext FROM inference_jobs WHERE job_id=?", (job.job_id,)).fetchone()
         self.assertEqual(row[0], "")
         self.assertIsNotNone(row[1])
