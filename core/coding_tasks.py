@@ -314,6 +314,16 @@ class CodingTaskStore:
             raise CodingTaskError("Stored coding task timestamps are malformed.") from exc
         if any(value.tzinfo is None or value.utcoffset() is None for value in parsed_timestamps):
             raise CodingTaskError("Stored coding task timestamps must include a timezone.")
+        if parsed_timestamps[1] < parsed_timestamps[0]:
+            raise CodingTaskError("Stored coding task update timestamp precedes its creation timestamp.")
+
+        if state in {"ready_for_review", "approved", "completed"}:
+            if (
+                base_commit_sha is None or patch is None or patch_sha256 is None
+            ):
+                raise CodingTaskError("Stored reviewed coding task is missing its pinned patch metadata.")
+        if state in {"approved", "completed"} and review is None:
+            raise CodingTaskError("Stored approved coding task is missing its human review record.")
 
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
