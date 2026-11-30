@@ -96,6 +96,7 @@ class CodingTaskRunnerTests(unittest.TestCase):
         self.assertIn(result.returncode, (-9, 0))  # output reader and process exit may race
         args, kwargs = popen.call_args
         self.assertIsInstance(args[0], list)
+        self.assertEqual(args[0][0], "/usr/bin/docker")
         self.assertIs(kwargs["shell"], False)
         self.assertIn("--name", args[0])
         self.assertEqual(args[0][1:3], ["--host", "unix:///var/run/docker.sock"])
