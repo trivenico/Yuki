@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -60,11 +61,13 @@ class SpawnedRuntimeInventoryCollector:
             name="yuki-host-inventory-worker", daemon=True,
         )
         started = False
+        deadline = time.monotonic() + self.timeout_seconds
         try:
             process.start()
             started = True
             sender.close()
-            if not receiver.poll(self.timeout_seconds):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not receiver.poll(remaining):
                 raise RuntimeInventoryError("isolated host inventory collector exceeded its deadline.")
             try:
                 payload = receiver.recv_bytes(self.max_result_bytes)
