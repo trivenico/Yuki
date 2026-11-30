@@ -83,6 +83,16 @@ class CodingTaskStore:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_coding_tasks_state ON coding_tasks(state, updated_at)")
+            # Defense in depth: application methods are not the only way a
+            # process with database access can issue writes. Completion stays
+            # impossible at the storage layer until the trusted staging and
+            # execution pipeline is implemented.
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_no_completed_insert
+                BEFORE INSERT ON coding_tasks WHEN NEW.state = 'completed'
+                BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS coding_tasks_no_completed_update
+                BEFORE UPDATE OF state ON coding_tasks WHEN NEW.state = 'completed'
+                BEGIN SELECT RAISE(ABORT, 'coding task completion is disabled'); END""")
 
     @contextmanager
     def _connect(self):
