@@ -168,15 +168,23 @@ class ReadOnlySBOMManifestStore:
         if type(maximum_file_bytes) is not int or not 1 <= maximum_file_bytes <= _MAX_MANIFEST_BYTES:
             raise ValueError("SBOM manifest file ceiling is invalid.")
         target = Path(directory)
+        if any(part in {".", ".."} for part in target.parts):
+            raise ValueError("store directory path must not contain dot components.")
         current = Path(target.anchor)
         for part in target.parts[1:]:
             current = current / part
-            info = os.stat(current, follow_symlinks=False)
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                raise RuntimeInventoryError("SBOM store path contains a symlink or non-directory.")
-        info = os.stat(target, follow_symlinks=False)
+            try:
+                info = current.lstat()
+            except OSError as exc:
+                raise RuntimeInventoryError("store directory path is missing or unreadable.") from exc
+            if (not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid not in {0, expected_uid}):
+                raise RuntimeInventoryError("store directory ancestry contains an untrusted component.")
+            if info.st_mode & 0o022 and not (info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)):
+                raise RuntimeInventoryError("store directory ancestry is group/world writable.")
+        info = target.lstat()
         if info.st_uid != expected_uid or info.st_mode & 0o022:
-            raise RuntimeInventoryError("SBOM store directory must be service-owned and not group/world writable.")
+            raise RuntimeInventoryError("store directory must be service-owned and not group/world writable.")
         self.directory = str(target)
         self.expected_uid = expected_uid
         self.maximum_file_bytes = maximum_file_bytes
