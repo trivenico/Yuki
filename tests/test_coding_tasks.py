@@ -36,6 +36,21 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskConflict):
             self.store.create(idempotency_key="task-1", goal="Different goal", workspace=str(Path(self.tmp.name)))
 
+    def test_sql_cannot_change_patch_while_awaiting_review(self):
+        task = self.create()
+        task = self.store.attach_patch(task.task_id, expected_version=task.version,
+                                       patch="diff --git a/a b/a\\n")
+        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_tasks SET patch=? WHERE task_id=?",
+                           ("diff --git a/evil b/evil\\n", task.task_id))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_tasks SET base_commit_sha=? WHERE task_id=?",
+                           ("b" * 40, task.task_id))
+        self.assertEqual(self.store.get(task.task_id).patch, task.patch)
+
     def test_sql_cannot_approve_without_patch_metadata(self):
         task = self.create()
         task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
