@@ -111,7 +111,7 @@ class GitHubActionsArtifactVerifierTests(unittest.TestCase):
 
     def test_rejects_success_summary_followed_by_failure(self):
         self.add_ci_evidence()
-        report = b"Ran 3 tests in 0.01s\\nOK\\nFAILED (failures=1)\\n"
+        report = b"Ran 3 tests in 0.01s\nOK\nFAILED (failures=1)\n"
         stream = io.BytesIO()
         with ZipFile(stream, "w") as zipped:
             zipped.writestr("yuki-test-results.log", report)
@@ -122,9 +122,37 @@ class GitHubActionsArtifactVerifierTests(unittest.TestCase):
                 repository="acme/yuki", run_id=77, task_id="task-1", task_version=3,
             )
 
+    def test_rejects_extra_archive_entries(self):
+        self.add_ci_evidence()
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as zipped:
+            zipped.writestr("yuki-test-results.log", self.report)
+            zipped.writestr("unexpected.txt", b"extra")
+        archive = stream.getvalue()
+        artifact = dict(self.artifact, digest="sha256:" + hashlib.sha256(archive).hexdigest(), size_in_bytes=len(archive))
+        with self.assertRaises(GitHubArtifactVerificationError):
+            self.build(artifact=artifact, archive=archive).verify(
+                repository="acme/yuki", run_id=77, task_id="task-1", task_version=3,
+            )
+
+    def test_rejects_symlink_report_entry(self):
+        self.add_ci_evidence()
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as zipped:
+            info = __import__("zipfile").ZipInfo("yuki-test-results.log")
+            info.create_system = 3
+            info.external_attr = (0o120777 << 16)
+            zipped.writestr(info, self.report)
+        archive = stream.getvalue()
+        artifact = dict(self.artifact, digest="sha256:" + hashlib.sha256(archive).hexdigest(), size_in_bytes=len(archive))
+        with self.assertRaises(GitHubArtifactVerificationError):
+            self.build(artifact=artifact, archive=archive).verify(
+                repository="acme/yuki", run_id=77, task_id="task-1", task_version=3,
+            )
+
     def test_rejects_non_utf8_test_report(self):
         self.add_ci_evidence()
-        report = b"Ran 3 tests\\nOK\\n\\xff"
+        report = b"Ran 3 tests\nOK\n\xff"
         stream = io.BytesIO()
         with ZipFile(stream, "w") as zipped:
             zipped.writestr("yuki-test-results.log", report)
