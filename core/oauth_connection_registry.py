@@ -35,25 +35,24 @@ class SQLiteOAuthConnectionRegistry:
             raise ValueError("clock must be callable")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._clock = clock
+        self._enable_wal()
         with self._connection() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS oauth_connections (
-                    owner_id TEXT NOT NULL,
-                    provider_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL,
-                    scopes_json TEXT NOT NULL,
-                    connected_at INTEGER NOT NULL,
-                    generation INTEGER NOT NULL DEFAULT 1,
-                    credential_generation TEXT,
-                    PRIMARY KEY(owner_id, provider_id, account_id)
-                )
-            """)
-            # Serialize schema inspection and ALTER TABLE across workers. Without
-            # this write lock, two first-start processes can both observe a missing
-            # column and race to add it.
+            # Acquire the writer lock before any DDL. This serializes first-start
+            # table creation, schema inspection, and ALTER TABLE across processes.
             db.execute("BEGIN IMMEDIATE")
             try:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS oauth_connections (
+                        owner_id TEXT NOT NULL,
+                        provider_id TEXT NOT NULL,
+                        account_id TEXT NOT NULL,
+                        scopes_json TEXT NOT NULL,
+                        connected_at INTEGER NOT NULL,
+                        generation INTEGER NOT NULL DEFAULT 1,
+                        credential_generation TEXT,
+                        PRIMARY KEY(owner_id, provider_id, account_id)
+                    )
+                """)
                 columns = {row["name"] for row in db.execute("PRAGMA table_info(oauth_connections)")}
                 if "generation" not in columns:
                     db.execute("ALTER TABLE oauth_connections ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
@@ -65,6 +64,23 @@ class SQLiteOAuthConnectionRegistry:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+
+    def _enable_wal(self):
+        """Enable WAL with bounded retry for concurrent first-start processes."""
+        deadline = time.monotonic() + 15.0
+        delay = 0.01
+        while True:
+            try:
+                with self._connection() as db:
+                    mode = db.execute("PRAGMA journal_mode=WAL").fetchone()
+                    if not mode or str(mode[0]).lower() != "wal":
+                        raise sqlite3.OperationalError("could not enable WAL mode")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                delay = min(delay * 2, 0.25)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
