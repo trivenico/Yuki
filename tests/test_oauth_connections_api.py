@@ -99,6 +99,24 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(self.registry.records, {})
         self.assertEqual(self.disconnect.calls, [("owner", "account", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")])
 
+    def test_unknown_remote_outcome_disables_registry_but_retains_vault_evidence(self):
+        self.disconnect.result = {
+            "disconnected": True,
+            "local_credential_deleted": False,
+            "revocation_attempted": True,
+            "remote_revoked": False,
+        }
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account",
+            "valid-session-credential-123",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(body["disconnected"])
+        self.assertFalse(body["local_credential_deleted"])
+        self.assertTrue(body["revocation_attempted"])
+        self.assertFalse(body["remote_revoked"])
+        self.assertEqual(self.registry.records, {})
+
     def test_duplicate_authorization_headers_are_rejected(self):
         status, _ = self.request(
             "GET", "/v1/integrations/oauth/connections",
