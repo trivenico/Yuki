@@ -542,10 +542,16 @@ class CodingTaskStore:
             raise ValueError("new_state must be a supported task state.")
         if new_state == "completed":
             raise CodingTaskTransitionError("completion must use the evidence-verified completion path.")
+        if expected_state != new_state and new_state not in _TRANSITIONS[expected_state]:
+            raise CodingTaskTransitionError(
+                f"Transition {expected_state!r} -> {new_state!r} is not permitted."
+            )
         if not isinstance(updates, dict) or any(not isinstance(key, str) for key in updates):
             raise ValueError("updates must be a mapping with string keys.")
         now = datetime.now(timezone.utc).isoformat()
-        allowed_columns = {"state", "plan_json", "patch", "patch_sha256", "review", "updated_at", "version"}
+        # State, version, and timestamps are controlled exclusively here;
+        # callers may update only the task payload fields.
+        allowed_columns = {"plan_json", "patch", "patch_sha256", "review"}
         if set(updates) - allowed_columns:
             raise ValueError("Unsupported update field.")
         with self._connect() as db:
