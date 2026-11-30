@@ -68,6 +68,8 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskTransitionError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="completed",
                                   review="Attempted direct completion.")
+        with self.assertRaises(CodingTaskTransitionError):
+            self.store._mutate(task.task_id, task.version, "approved", "completed", {})
         from core.coding_task_execution import (
             CodingTaskExecutionEvidence, CodingTaskExecutionStore,
         )
