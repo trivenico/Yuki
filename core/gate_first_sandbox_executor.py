@@ -195,11 +195,12 @@ class GateFirstDockerSandboxExecutor:
                 "yuki.profile_id": profile.spec_id,
                 "yuki.image_digest": profile.image.rsplit("@", 1)[-1],
             }
+            workspace_path = profile.workspace_resolver(task)
             create_argv = build_gate_container_create_argv(
                 docker_binary=self.docker_binary,
                 policy=profile.policy,
                 image=profile.image,
-                workspace=profile.workspace_resolver(task),
+                workspace=workspace_path,
                 gate_arguments=session.gate_arguments,
                 private_gate_directory=session.private_gate_directory,
                 container_name=container_name,
@@ -219,6 +220,9 @@ class GateFirstDockerSandboxExecutor:
                 expected_memory_mb=profile.policy.memory_mb,
                 expected_cpu_millis=profile.policy.cpu_millis,
                 expected_max_processes=profile.policy.max_processes,
+                expected_workspace=str(Path(workspace_path).resolve(strict=True)),
+                expected_workspace_writable="write_workspace" in profile.policy.capabilities,
+                expected_gate_directory=str(Path(session.private_gate_directory).resolve(strict=True)),
             )
             self.docker_client.start(container)
 
