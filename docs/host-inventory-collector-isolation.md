@@ -131,12 +131,26 @@ from an earlier connection must not be accepted for a later request. Agent
 evidence freshness, one-time nonce generation, HMAC signing, and durable
 consumer-side nonce replay protection remain unchanged.
 
+## Implementation progress
+
+The strict protocol primitives now exist in
+`core/host_runtime_inventory_worker_protocol.py`. They encode/decode bounded
+length-prefixed canonical JSON, reject duplicate keys and extra fields, bind
+responses to a request ID, validate digest-pinned image references, and bound
+inventory entry counts and sizes. Focused unit tests are present in
+`tests/test_host_runtime_inventory_worker_protocol.py`.
+
+This is only the protocol layer. It is not yet connected to either service:
+the current host agent still loads a collector factory in its own process, and
+the systemd example still grants `CAP_SYS_PTRACE` to that same service. The
+separate reader UID, worker socket, peer-credential checks, adapter, and split
+systemd deployment remain unimplemented. Do not deploy this as privilege
+separation until those pieces are complete and Linux integration-tested.
+
 ## Required implementation and verification
 
 Before enabling this architecture in production:
 
-- Add a strict protocol module with exact schemas, duplicate-key rejection,
-  canonical encoding, bounded frame sizes, and input/output validation.
 - Add an agent-side Unix-socket collector adapter with expected worker UID,
   socket ownership/ancestry validation, request correlation, and monotonic
   deadline handling.
