@@ -246,6 +246,57 @@ class ReadOnlySBOMManifestStore:
         return value
 
 
+
+class SpawnableSBOMInventoryCollector:
+    """Picklable, configuration-only SBOM collector for a spawned worker.
+
+    The child reconstructs the read-only manifest store and verifier locally.
+    Only the dedicated SBOM publisher key is carried in this configuration;
+    the host-agent IPC signing key is never accepted or referenced here.
+    """
+    def __init__(
+        self, *, directory: str, expected_uid: int, publisher_key: bytes,
+        maximum_file_bytes: int = _MAX_MANIFEST_BYTES,
+        maximum_age_seconds: int = 7 * 24 * 60 * 60,
+        maximum_clock_skew_seconds: int = 300,
+    ) -> None:
+        if type(publisher_key) is not bytes or len(publisher_key) < 32:
+            raise ValueError("SBOM publisher key must contain at least 256 bits.")
+        # Keep only primitive, explicitly validated configuration so standard
+        # multiprocessing spawn can serialize this object deterministically.
+        self.directory = directory
+        self.expected_uid = expected_uid
+        self.publisher_key = bytes(publisher_key)
+        self.maximum_file_bytes = maximum_file_bytes
+        self.maximum_age_seconds = maximum_age_seconds
+        self.maximum_clock_skew_seconds = maximum_clock_skew_seconds
+        # Fail during construction, not after a production request arrives.
+        import pickle
+        try:
+            pickle.dumps(self, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception as exc:
+            raise TypeError("SBOM collector configuration must be spawn-picklable.") from exc
+
+    def __call__(
+        self, _task_id: str, _worker_id: str, _container_id: str,
+        image_ref: str, _spec_id: str,
+    ) -> dict[str, dict[str, str]]:
+        store = ReadOnlySBOMManifestStore(
+            directory=self.directory, expected_uid=self.expected_uid,
+            maximum_file_bytes=self.maximum_file_bytes,
+        )
+        verifier = DigestBoundSBOMVerifier(
+            publisher_key=self.publisher_key,
+            maximum_age_seconds=self.maximum_age_seconds,
+            maximum_clock_skew_seconds=self.maximum_clock_skew_seconds,
+        )
+        try:
+            manifest = store(image_ref)
+        except Exception as exc:
+            raise RuntimeInventoryError("trusted SBOM manifest lookup failed.") from exc
+        return verifier.verify(manifest, expected_image_ref=image_ref)
+
+
 def build_sbom_runtime_inventory_collector(
     *,
     sbom_collector: Callable[[str, str, str, str, str], Mapping[str, Mapping[str, str]]],
