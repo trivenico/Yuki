@@ -1,3 +1,4 @@
+import errno
 import os
 import socket
 import subprocess
@@ -76,6 +77,13 @@ service.serve_forever()
                         )
                         break
                     except (FileNotFoundError, ValueError):
+                        time.sleep(0.05)
+                    except OSError as exc:
+                        # The pathname may appear just before listen() completes.
+                        # Retry only expected startup races; fail on permission,
+                        # protocol, or other unexpected socket errors.
+                        if exc.errno not in {errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN}:
+                            raise
                         time.sleep(0.05)
                 self.assertIsNotNone(client, "reader socket did not become ready")
                 result = client(
