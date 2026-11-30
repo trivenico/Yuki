@@ -282,7 +282,7 @@ class CodingTaskStore:
             value = row[field]
             if (
                 not isinstance(value, str) or not value.strip()
-                or len(value) > limit or "\\x00" in value
+                or len(value) > limit or "\x00" in value
                 or not _is_strict_utf8(value)
             ):
                 raise CodingTaskError(f"Stored coding task field {field} is invalid.")
@@ -303,7 +303,7 @@ class CodingTaskStore:
         review = row["review"]
         if review is not None and (
             not isinstance(review, str) or not review.strip()
-            or len(review) > 8000 or "\\x00" in review
+            or len(review) > 8000 or "\x00" in review
             or not _is_strict_utf8(review)
         ):
             raise CodingTaskError("Stored coding task review is invalid.")
@@ -321,7 +321,7 @@ class CodingTaskStore:
             plan=plan, patch=patch,
             patch_sha256=patch_sha256, review=review,
             created_at=row["created_at"], updated_at=row["updated_at"],
-            version=row["version"],
+            version=version,
         )
 
     def create(self, *, idempotency_key: str, goal: str, workspace: str, base_commit_sha: str | None = None) -> CodingTask:
