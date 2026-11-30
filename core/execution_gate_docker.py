@@ -43,6 +43,8 @@ def _validate_private_directory_chain(path: Path, *, expected_uid: int) -> Path:
             raise ValueError("private gate directory chain is unavailable") from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
             raise ValueError("private gate directory chain must contain real directories only")
+        if info.st_uid not in {0, expected_uid}:
+            raise ValueError("private gate directory chain contains an untrusted owner")
         if info.st_mode & 0o022 and not (
             info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
         ):
