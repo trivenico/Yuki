@@ -200,9 +200,10 @@ class DockerGateContainerClient:
 
     def verify_created_container(
         self, *, container: CreatedGateContainer, expected_image: str,
-        expected_labels: dict[str, str],
+        expected_labels: dict[str, str], expected_entrypoint: str,
+        expected_cmd: Sequence[str], expected_user: str,
     ) -> None:
-        """Verify daemon-owned identity and immutable configuration before start."""
+        """Verify daemon-owned identity and gate process configuration before start."""
         if (
             not isinstance(container, CreatedGateContainer)
             or not _CONTAINER_NAME.fullmatch(container.name)
@@ -210,6 +211,10 @@ class DockerGateContainerClient:
             or type(expected_image) is not str or "@sha256:" not in expected_image
             or type(expected_labels) is not dict or not expected_labels
             or any(type(k) is not str or type(v) is not str for k, v in expected_labels.items())
+            or type(expected_entrypoint) is not str or not os.path.isabs(expected_entrypoint)
+            or type(expected_cmd) not in (list, tuple) or not expected_cmd
+            or any(type(arg) is not str or not arg or "\\x00" in arg for arg in expected_cmd)
+            or type(expected_user) is not str or not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", expected_user)
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
@@ -225,15 +230,23 @@ class DockerGateContainerClient:
             item = payload[0]
             config, state = item.get("Config"), item.get("State")
             labels = config.get("Labels") if type(config) is dict else None
+            host_config = item.get("HostConfig")
             if (
                 item.get("Id") != container.container_id
                 or item.get("Name") not in {container.name, "/" + container.name}
                 or config.get("Image") != expected_image
+                or config.get("Entrypoint") != [expected_entrypoint]
+                or config.get("Cmd") != list(expected_cmd)
+                or config.get("User") != expected_user
                 or type(labels) is not dict or labels != expected_labels
+                or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
+                or host_config.get("CapDrop") != ["ALL"]
+                or "no-new-privileges:true" not in (host_config.get("SecurityOpt") or [])
+                or host_config.get("NetworkMode") != "none"
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
             ):
-                raise ValueError("daemon identity, image, labels, or created state mismatch")
+                raise ValueError("daemon identity, gate command, user, isolation config, labels, or created state mismatch")
         except BaseException as verification_error:
             try:
                 removed = self.remove_container(container_id=container.container_id)
