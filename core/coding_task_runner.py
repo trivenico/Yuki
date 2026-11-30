@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from typing import Callable, Sequence
+from urllib.parse import urlsplit
 
 from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
 from core.sandbox_runtime import SandboxRuntimeError, build_docker_argv
@@ -45,13 +46,24 @@ class SandboxExecutionResult:
     duration_seconds: float
 
 
+def _docker_host_argument() -> str:
+    """Accept only a local Unix socket; remote daemons cannot bind local paths."""
+    configured = os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock")
+    try:
+        parsed = urlsplit(configured)
+    except ValueError as exc:
+        raise SandboxExecutionError("Docker must use a local Unix socket") from exc
+    if (
+        parsed.scheme != "unix" or parsed.netloc or not parsed.path.startswith("/")
+        or parsed.query or parsed.fragment or chr(0) in parsed.path
+    ):
+        raise SandboxExecutionError("remote Docker endpoints are not supported for workspace bind mounts")
+    return "unix://" + parsed.path
+
+
 def _docker_environment() -> dict[str, str]:
-    """Pass only OS basics and Docker connection settings to the Docker CLI."""
-    allowed = {
-        "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
-        "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY",
-        "DOCKER_CERT_PATH",
-    }
+    """Pass only OS basics; Docker endpoint selection is pinned via --host."""
+    allowed = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE"}
     return {key: value for key, value in os.environ.items() if key in allowed}
 
 
@@ -59,7 +71,7 @@ def _kill_container(container_name: str) -> bool:
     """Return whether Docker confirmed removal of the named container."""
     try:
         completed = subprocess.run(
-            ["docker", "rm", "--force", container_name],
+            ["docker", "--host", _docker_host_argument(), "rm", "--force", container_name],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -124,6 +136,8 @@ def run_sandboxed_task(
         raise SandboxExecutionError("execution requires explicit approval")
 
     container_name = "yuki-task-" + secrets.token_hex(12)
+    # Pin the daemon explicitly: remote contexts resolve bind sources elsewhere.
+    argv[1:1] = ["--host", _docker_host_argument()]
     # The runner owns cleanup; disable Docker's --rm so it can confirm removal.
     if "--rm" in argv:
         argv.remove("--rm")
