@@ -8,7 +8,6 @@ import time
 import unittest
 from pathlib import Path
 
-from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient
 
 
 @unittest.skipUnless(
@@ -76,9 +75,19 @@ service.serve_forever()
                         stderr = process.stderr.read() if process.stderr else ""
                         self.fail(f"reader subprocess exited early: {stderr}")
                     if Path(socket_path).exists():
-                        break
+                        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        try:
+                            probe.settimeout(0.2)
+                            probe.connect(socket_path)
+                            break
+                        except OSError as exc:
+                            if exc.errno not in {errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN}:
+                                raise
+                        finally:
+                            probe.close()
                     time.sleep(0.05)
-                self.assertTrue(Path(socket_path).exists(), "reader socket did not become ready")
+                else:
+                    self.fail("reader socket did not become ready")
                 client_script = (
                     "import json; "
                     "from core.host_runtime_inventory_worker_client import UnixSocketInventoryWorkerClient; "
