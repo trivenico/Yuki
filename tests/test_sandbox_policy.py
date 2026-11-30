@@ -28,7 +28,7 @@ class SandboxPolicyTests(unittest.TestCase):
     def test_workspace_access_requires_an_explicit_capability(self):
         with self.assertRaisesRegex(SandboxPolicyError, "workspace access"):
             SandboxPolicy(capabilities=frozenset()).validate()
-        self.assertIs(
+        self.assertEqual(
             SandboxPolicy(capabilities=frozenset({"write_workspace"})).validate().capabilities,
             frozenset({"write_workspace"}),
         )
