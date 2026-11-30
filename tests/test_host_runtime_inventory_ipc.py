@@ -184,6 +184,8 @@ class UnixSocketRuntimeInventoryTests(unittest.TestCase):
         finally:
             release.set()
         self.assertTrue(finished.wait(timeout=2))
+        self.assertTrue(agent._collector_slots.acquire(timeout=2))
+        agent._collector_slots.release()
         result = agent._collect_inventory(*args)
         self.assertEqual(result, {"runtime_versions": {}, "installed_dependencies": {}})
 
