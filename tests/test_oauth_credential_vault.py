@@ -467,6 +467,36 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             row = db.execute("""SELECT state,remote_outcome FROM oauth_disconnect_operations
                 WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()
         self.assertEqual(row, ("local_deleted", "unknown"))
+        operation = restarted.get_disconnect_operation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        )
+        self.assertEqual(operation["state"], "local_deleted")
+        with self.assertRaisesRegex(OAuthCredentialError, "disconnect_operation_unresolved"):
+            restarted.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="fresh.access", refresh_token="fresh.refresh",
+                expires_at=2500, scopes=[], credential_generation="d" * 64,
+            )
+
+    def test_remote_success_cannot_be_recorded_before_network_boundary(self):
+        self.store()
+        record = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        kwargs = dict(owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                      expected_version=record.version,
+                      credential_generation=record.credential_generation)
+        self.assertTrue(self.vault.begin_disconnect(**kwargs))
+        self.assertFalse(self.vault.record_disconnect_outcome(
+            **kwargs, remote_outcome="succeeded"
+        ))
+        self.assertTrue(self.vault.mark_disconnect_outcome_unknown(**kwargs))
+        self.assertTrue(self.vault.record_disconnect_outcome(
+            **kwargs, remote_outcome="succeeded"
+        ))
+        operation = self.vault.get_disconnect_operation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1"
+        )
+        self.assertEqual(operation["remote_outcome"], "succeeded")
+        self.assertTrue(self.vault.finish_disconnect(**kwargs))
 
     def test_authorization_compensation_requires_ready_exact_generation(self):
         self.store()
