@@ -36,6 +36,28 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(CodingTaskConflict):
             self.store.create(idempotency_key="task-1", goal="Different goal", workspace=str(Path(self.tmp.name)))
 
+    def test_sql_cannot_approve_without_patch_metadata(self):
+        task = self.create()
+        task = self.store.transition(task.task_id, expected_version=task.version, new_state="ready_for_review")
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE coding_tasks SET state='approved', review='review' WHERE task_id=?",
+                           (task.task_id,))
+
+    def test_sql_cannot_skip_review_state(self):
+        task = self.create()
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    """UPDATE coding_tasks SET state='approved', review='review',
+                       patch='diff --git a/a b/a', patch_sha256=?, version=version+1
+                       WHERE task_id=?""",
+                    ("a" * 64, task.task_id),
+                )
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+
     def test_approval_requires_base_commit_sha(self):
         task = self.store.create(idempotency_key="missing-base", goal="Fix", workspace=str(Path(self.tmp.name)))
         task = self.store.attach_patch(task.task_id, expected_version=task.version,
