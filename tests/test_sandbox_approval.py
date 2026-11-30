@@ -191,5 +191,20 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             self.assertIn("sandbox_approvals_no_delete", triggers)
 
 
+    def test_concurrent_approval_writes_are_serialized_without_lost_records(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def record_one(_):
+            return self.store.record_approval(
+                request=self.request, actor_id="operator-1", session_id="session-secret",
+            )
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            records = list(pool.map(record_one, range(24)))
+        self.assertEqual(len({record.approval_id for record in records}), 24)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sandbox_approvals").fetchone()[0], 24)
+
+
 if __name__ == "__main__":
     unittest.main()
