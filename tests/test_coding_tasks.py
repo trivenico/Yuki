@@ -220,6 +220,24 @@ class CodingTaskStoreTests(unittest.TestCase):
                                   review="Reviewed tampered metadata.")
         self.assertEqual(self.store.get(task.task_id).state, "ready_for_review")
 
+    def test_record_rejects_malformed_persisted_patch_metadata(self):
+        import sqlite3
+
+        task = self.create()
+        patch = "diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n"
+        task = self.store.attach_patch(task.task_id, expected_version=task.version, patch=patch)
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE coding_tasks SET patch_sha256=NULL WHERE task_id=?", (task.task_id,))
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
+        task = self.create()
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE coding_tasks SET patch=?, patch_sha256=? WHERE task_id=?",
+                       ("not a diff", "0" * 64, task.task_id))
+        with self.assertRaises(CodingTaskError):
+            self.store.get(task.task_id)
+
     def test_patch_must_be_diff_and_integrity_is_checked(self):
         task = self.create()
         patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-a\n+b\n"
