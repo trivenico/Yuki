@@ -72,7 +72,13 @@ class CodingTaskExecutionStore:
             raise ValueError("returncode must be a SQLite-safe integer")
         if type(e.timed_out) is not bool or type(e.output_truncated) is not bool:
             raise ValueError("timeout and truncation flags must be booleans")
-        if isinstance(e.duration_seconds, bool) or not isinstance(e.duration_seconds, (int, float)) or not math.isfinite(e.duration_seconds) or e.duration_seconds < 0:
+        if isinstance(e.duration_seconds, bool) or not isinstance(e.duration_seconds, (int, float)):
+            raise ValueError("duration_seconds must be a finite non-negative number")
+        try:
+            duration_seconds = float(e.duration_seconds)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("duration_seconds must fit a finite SQLite REAL value") from exc
+        if not math.isfinite(duration_seconds) or duration_seconds < 0:
             raise ValueError("duration_seconds must be a finite non-negative number")
         if not isinstance(e.created_at, str):
             raise ValueError("created_at must be timezone-aware ISO-8601 text")
@@ -93,7 +99,7 @@ class CodingTaskExecutionStore:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("INSERT INTO coding_task_execution_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (e.run_id,e.task_id,e.patch_sha256,e.command_sha256,e.output_sha256,e.output_bytes,
-                 e.returncode,int(e.timed_out),int(e.output_truncated),e.duration_seconds,e.created_at))
+                 e.returncode,int(e.timed_out),int(e.output_truncated),float(e.duration_seconds),e.created_at))
             db.commit()
 
     def get(self, run_id: str) -> CodingTaskExecutionEvidence:
