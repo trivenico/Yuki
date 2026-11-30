@@ -116,6 +116,19 @@ class CodingTaskStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.transition(task.task_id, expected_version=task.version, new_state="approved", review="   ")
         self.assertEqual(self.store.get(task.task_id).state, "ready_for_review")
+    def test_transition_rejects_invalid_expected_version_types(self):
+        task = self.create()
+        for invalid in (True, -1, 0.5, "0"):
+            with self.subTest(expected_version=invalid):
+                with self.assertRaises(ValueError):
+                    self.store.transition(task.task_id, expected_version=invalid, new_state="cancelled")
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+
+    def test_transition_rejects_non_string_state(self):
+        task = self.create()
+        with self.assertRaises(ValueError):
+            self.store.transition(task.task_id, expected_version=task.version, new_state=[])
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
     def test_plan_is_bounded_and_versioned(self):
         task = self.create()
         task = self.store.update_plan(task.task_id, expected_version=task.version,
