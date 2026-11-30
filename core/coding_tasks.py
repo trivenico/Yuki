@@ -241,11 +241,32 @@ class CodingTaskStore:
             )
         ):
             raise CodingTaskError("Stored coding task plan does not match the validated plan schema.")
+
+        patch = row["patch"]
+        patch_sha256 = row["patch_sha256"]
+        if (patch is None) != (patch_sha256 is None):
+            raise CodingTaskError("Stored coding task patch and digest must be present together.")
+        if patch is not None:
+            if not isinstance(patch, str) or not patch or "\x00" in patch or not patch.startswith("diff --git "):
+                raise CodingTaskError("Stored coding task patch does not match the validated patch schema.")
+            try:
+                patch_bytes = patch.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise CodingTaskError("Stored coding task patch is not valid UTF-8 text.") from exc
+            if len(patch_bytes) > _MAX_PATCH:
+                raise CodingTaskError("Stored coding task patch exceeds the configured size limit.")
+            if (
+                not isinstance(patch_sha256, str)
+                or len(patch_sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in patch_sha256)
+            ):
+                raise CodingTaskError("Stored coding task patch digest is malformed.")
+
         return CodingTask(
             task_id=row["task_id"], idempotency_key=row["idempotency_key"],
             goal=row["goal"], workspace=row["workspace"], base_commit_sha=row["base_commit_sha"], state=row["state"],
-            plan=plan, patch=row["patch"],
-            patch_sha256=row["patch_sha256"], review=row["review"],
+            plan=plan, patch=patch,
+            patch_sha256=patch_sha256, review=row["review"],
             created_at=row["created_at"], updated_at=row["updated_at"],
             version=row["version"],
         )
