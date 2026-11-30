@@ -64,22 +64,51 @@ class AuthenticatedOAuthConnectionAPI:
             if getattr(record, "credential_generation", None) is None:
                 return await self._respond(send, 409, {"error": "connection_requires_reauthorization"})
             try:
+                claim = await asyncio.to_thread(
+                    self.registry.claim_disconnect,
+                    owner_id=user.user_id, provider_id=provider_id, account_id=account_id,
+                    expected_generation=getattr(record, "generation", 1),
+                    expected_credential_generation=record.credential_generation,
+                )
+            except Exception:
+                return await self._respond(send, 502, {"error": "disconnect_failed"})
+            if claim is None:
+                return await self._respond(send, 409, {"error": "connection_generation_changed"})
+            try:
                 service = self._disconnect_for_provider(provider_id)
                 result = await asyncio.to_thread(
                     service.disconnect, owner_id=user.user_id, account_id=account_id,
                     expected_credential_generation=record.credential_generation,
                 )
+                if not isinstance(result, dict) or result.get("disconnected") is not True:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                    return await self._respond(send, 502, {"error": "disconnect_failed"})
+                removed = await asyncio.to_thread(
+                    self.registry.complete_disconnect_claim,
+                    owner_id=user.user_id, provider_id=provider_id,
+                    account_id=account_id, claim=claim,
+                )
+                if not removed:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                    return await self._respond(send, 409, {"error": "connection_generation_changed"})
             except Exception:
+                try:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                except Exception:
+                    pass
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
-            if not isinstance(result, dict) or result.get("disconnected") is not True:
-                return await self._respond(send, 502, {"error": "disconnect_failed"})
-            removed = await asyncio.to_thread(
-                self.registry.remove, owner_id=user.user_id,
-                provider_id=provider_id, account_id=account_id,
-                expected_generation=getattr(record, "generation", 1),
-            )
-            if not removed:
-                return await self._respond(send, 409, {"error": "connection_generation_changed"})
             return await self._respond(send, 200, {
                 "disconnected": True,
                 "revocation_attempted": result.get("revocation_attempted") is True,
