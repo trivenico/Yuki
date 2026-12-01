@@ -227,8 +227,12 @@ class WorkerRegistry:
             return
         parent_id = metadata.get("parent_worker_id")
         parent_hash = metadata.get("parent_session_hash")
+        try:
+            validated_parent_id = _validate_worker_id(parent_id)
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise WorkerSessionError("child worker parent session binding is invalid.") from exc
         if (
-            type(parent_id) is not str or not parent_id.strip()
+            validated_parent_id != parent_id
             or type(parent_hash) is not str
             or len(parent_hash) != 64
             or any(char not in "0123456789abcdef" for char in parent_hash)
