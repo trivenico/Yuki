@@ -38,6 +38,7 @@ class ExecutionGateAuthorizationSession:
         worker_id: str,
         spec_id: str,
         image: str,
+        expected_command: Sequence[str],
         expected_host_uid: int,
         uid_resolver: Callable[[int], int],
         exec_observer: Callable[..., bool],
@@ -61,6 +62,14 @@ class ExecutionGateAuthorizationSession:
             r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[0-9a-f]{64}", image
         ):
             raise ValueError("image must be pinned by an immutable sha256 digest")
+        if type(expected_command) not in (tuple, list) or not 1 <= len(expected_command) <= 64:
+            raise ValueError("expected_command must be a bounded argv sequence")
+        if any(
+            type(argument) is not str or not argument
+            or len(argument.encode("utf-8")) > 4096 or "\\x00" in argument
+            for argument in expected_command
+        ):
+            raise ValueError("expected_command entries must be bounded non-empty UTF-8 strings")
         if type(expected_host_uid) is not int or expected_host_uid <= 0:
             raise ValueError("expected_host_uid must be a non-root UID")
         # The listener is created by this host service, so SO_PEERCRED at the
@@ -80,6 +89,7 @@ class ExecutionGateAuthorizationSession:
         self.private_gate_directory = str(resolved)
         self.socket_path = str(resolved / "authorization.sock")
         self.binding_fields = (task_id, worker_id, spec_id, image)
+        self.expected_command = tuple(expected_command)
         self.expected_host_uid = expected_host_uid
         self.exec_observer = exec_observer
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
@@ -134,7 +144,6 @@ class ExecutionGateAuthorizationSession:
         container_id: str,
         spec_id: str,
         image: str,
-        command: Sequence[str],
     ) -> None:
         if self._closing or self._closed or self._released or self._key is None:
             raise ExecutionGateSessionError("gate authorization session is unavailable or already consumed")
@@ -149,7 +158,7 @@ class ExecutionGateAuthorizationSession:
             spec_id=spec_id, image=image,
         )
         token = issue_execution_gate_authorization(
-            key=self._key, binding=binding, command=command,
+            key=self._key, binding=binding, command=self.expected_command,
         )
         key = self._key
         self._key = None
@@ -162,7 +171,7 @@ class ExecutionGateAuthorizationSession:
             observed = self.exec_observer(
                 self._gate_pid,
                 expected_uid=self._gate_uid,
-                expected_argv=tuple(command),
+                expected_argv=self.expected_command,
                 timeout_seconds=self.exec_observation_timeout_seconds,
                 expected_start_time=self._gate_start_time,
             )
