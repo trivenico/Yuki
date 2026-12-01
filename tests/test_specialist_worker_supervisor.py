@@ -223,6 +223,10 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(snapshot["recovery_state"], "failed")
         self.assertEqual(snapshot["last_recovery_error"], "OSError")
         self.assertEqual(snapshot["last_recovery_count"], 0)
+        self.assertEqual(snapshot["lifecycle_state"], "closed")
+        # Preserve the terminal recovery failure instead of reporting a clean stop.
+        self.assertEqual(snapshot["health_state"], "degraded")
+        self.assertTrue(snapshot["closed"])
         self.assertTrue(worker.health_snapshot()["closed"])
 
     def test_health_snapshot_tracks_inflight_recovery_during_shutdown(self):
