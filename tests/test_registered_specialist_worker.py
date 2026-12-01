@@ -411,6 +411,55 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertFalse(registered._thread)
 
+    def test_heartbeat_thread_self_close_defers_registry_cleanup(self):
+        registered = RegisteredSpecialistWorker(
+            self.worker, self.registry, heartbeat_interval=0.1,
+        )
+        original_heartbeat = self.registry.heartbeat
+        original_set_status = self.registry.set_status
+        self_close_errors = []
+        statuses = []
+        heartbeat_finished = Event()
+
+        def self_closing_heartbeat(worker_id, *, session_token):
+            try:
+                registered.close()
+            except RuntimeError as exc:
+                self_close_errors.append(str(exc))
+            result = original_heartbeat(worker_id, session_token=session_token)
+            heartbeat_finished.set()
+            return result
+
+        def record_status(worker_id, *, session_token, status):
+            statuses.append(status)
+            return original_set_status(
+                worker_id, session_token=session_token, status=status,
+            )
+
+        with patch.object(
+            self.registry, "heartbeat", side_effect=self_closing_heartbeat,
+        ), patch.object(self.registry, "set_status", side_effect=record_status):
+            registered.start()
+            self.assertTrue(heartbeat_finished.wait(2))
+            thread = registered._thread
+            self.assertIsNotNone(thread)
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(
+                self_close_errors,
+                ["worker registry heartbeat cannot close itself."],
+            )
+            self.assertEqual(statuses, [])
+            self.assertTrue(registered.health_snapshot()["closed"])
+            self.assertEqual(self.registry.list_workers()[0].status, "active")
+
+            # The external owner can safely finish cleanup after the heartbeat
+            # has returned and the thread has exited.
+            registered.close()
+            self.assertEqual(statuses, ["stopping", "stopped"])
+
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+
     def test_shutdown_database_lock_failure_retains_session_for_retry(self):
         registered = RegisteredSpecialistWorker(self.worker, self.registry)
         registered.start()
