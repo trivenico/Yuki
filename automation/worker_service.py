@@ -78,14 +78,33 @@ def build_configured_supervisor(
                 raise ValueError(
                     "worker recovery callback and registered workers must share one TaskRuntime."
                 )
-            if require_active_approval_sessions and not getattr(
-                getattr(runtime, "store", None),
-                "require_active_approval_sessions",
-                False,
-            ):
-                raise ValueError(
-                    "deployment requires active approval-session checks on every worker TaskRuntime."
-                )
+            if require_active_approval_sessions:
+                store = getattr(runtime, "store", None)
+                if not getattr(store, "require_active_approval_sessions", False):
+                    raise ValueError(
+                        "deployment requires active approval-session checks on every worker TaskRuntime."
+                    )
+                # Validate the complete SQLite authority chain before the
+                # supervisor starts any adapter. RegisteredSpecialistWorker
+                # repeats this check at start, but that is too late to prevent
+                # a partially registered multi-worker deployment.
+                registry = getattr(registered, "registry", None)
+                store_path = getattr(store, "database_path", None)
+                registry_path = getattr(registry, "database_path", None)
+                try:
+                    import os
+                    shared_database = (
+                        isinstance(store_path, (str, bytes, os.PathLike))
+                        and isinstance(registry_path, (str, bytes, os.PathLike))
+                        and os.path.samefile(store_path, registry_path)
+                    )
+                except OSError:
+                    shared_database = False
+                if not shared_database:
+                    raise ValueError(
+                        "strict approval-session deployments require each worker registry "
+                        "and workflow store to share the same SQLite database."
+                    )
         if mode == "gate_first":
             from automation.gate_first_worker_deployment import validate_gate_first_supervisor
             supervisor = validate_gate_first_supervisor(supervisor)
