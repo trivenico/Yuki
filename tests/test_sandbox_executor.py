@@ -245,6 +245,32 @@ class DockerSandboxExecutorTests(unittest.TestCase):
         cleanup.assert_called_once()
         self.assertEqual(cleanup.call_args.args[0][-2:], ["-f", "a" * 64])
 
+    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    def test_name_collision_never_triggers_cleanup_by_generated_name(self, _uid, _gid):
+        class NameCollisionProcess:
+            def __init__(self, *args, **kwargs):
+                self.stdout = io.BytesIO(b"")
+                self.stderr = io.BytesIO(b"container name is already in use")
+                self.returncode = 125
+                self.pid = 12346
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        with patch("core.sandbox_executor.subprocess.Popen", side_effect=NameCollisionProcess), patch(
+            "core.sandbox_executor.subprocess.run"
+        ) as docker_cleanup:
+            with self.assertRaisesRegex(SandboxRuntimeError, "cleanup could not be verified"):
+                self.executor.execute(
+                    policy=self.policy, image=IMAGE, workspace=str(self.workspace),
+                    command=["python", "--version"],
+                )
+        docker_cleanup.assert_not_called()
+
     def test_cleanup_refuses_to_guess_container_by_name_when_cidfile_missing(self):
         missing = self.root / "missing-container-id"
         with patch("core.sandbox_executor.subprocess.run") as docker:
