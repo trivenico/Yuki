@@ -212,5 +212,39 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
 
 
+    def test_authenticated_task_runtime_factory_enforces_shared_session_authority(self):
+        from automation.authenticated_task_runtime import build_authenticated_task_runtime
+
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
+        runtime = build_authenticated_task_runtime(
+            self.auth,
+            authorize=lambda actor, action, task_id: True,
+        )
+        self.assertTrue(runtime.store.require_active_approval_sessions)
+        self.assertTrue(
+            __import__("os").path.samefile(
+                runtime.store.database_path, self.auth.database_path,
+            )
+        )
+        run = runtime.store.create(
+            idempotency_key="factory-shared-session-authority",
+            workflow_name="protected-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release",
+                         "requires_approval": True}],
+            owner_id=admin.user_id,
+        )
+        service = WorkflowApprovalService(
+            runtime.store,
+            principal_resolver=workflow_principal_resolver(self.auth),
+        )
+        service.approve(
+            run.run_id, request_context=session.token, expected_version=run.version,
+        )
+        self.assertTrue(self.auth.revoke_session(session.token))
+        self.assertIsNone(runtime.store.claim_next(worker_id="factory-worker"))
+        self.assertEqual(runtime.store.get(run.run_id).state, "queued")
+
+
 if __name__ == "__main__":
     unittest.main()
