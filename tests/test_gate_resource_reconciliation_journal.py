@@ -267,3 +267,50 @@ def test_reconciler_fails_closed_when_owner_procfs_identity_is_inaccessible(tmp_
     with pytest.raises(GateResourceJournalError):
         reconciler.reconcile_one(intent.execution_id)
     assert journal.get(intent.execution_id).state == "intent"
+
+
+
+def test_reconciliation_lock_rejects_concurrent_operator(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            return False
+
+        def remove_container(self, *, container_id):
+            return False
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    with reconciler._reconciliation_lock():
+        with pytest.raises(GateResourceJournalError, match="another operator"):
+            with reconciler._reconciliation_lock():
+                pass
+
+
+def test_reconciliation_lock_rejects_symlink_lock_path(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    target = root / "target"
+    target.write_text("not a lock")
+    (root / ".gate-resource-reconciliation.lock").symlink_to(target)
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            return False
+
+        def remove_container(self, *, container_id):
+            return False
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    with pytest.raises(GateResourceJournalError):
+        with reconciler._reconciliation_lock():
+            pass
