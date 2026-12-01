@@ -300,6 +300,16 @@ class RegisteredSpecialistWorker:
                 "last_registry_heartbeat": self._last_heartbeat,
                 "registry_error": self._heartbeat_error,
                 "closed": self._closed,
+                # A closed adapter can still retain credentials when durable
+                # registry cleanup failed or its heartbeat thread has not exited.
+                # Expose that retryable state separately from active registration.
+                "shutdown_pending": self._closed and self._session is not None,
+                "lifecycle_state": (
+                    "shutdown_pending" if self._closed and self._session is not None
+                    else "closed" if self._closed
+                    else "registered" if self._started
+                    else "not_started"
+                ),
                 "learning_observer_error": self._learning_error,
             }
 
