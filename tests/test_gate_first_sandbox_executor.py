@@ -371,3 +371,46 @@ def test_post_exec_monitor_fails_closed_when_cancelled_container_removal_is_unve
             started_at=__import__("time").monotonic(),
             cancellation_check=lambda: True,
         )
+
+
+def test_gate_first_preflight_blocks_startup_when_reconciliation_remains_pending(tmp_path):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    docker_binary = tmp_path / "docker"
+    docker_binary.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    docker_binary.chmod(0o700)
+    client = _docker_client(tmp_path)
+    report = {
+        "platform": "linux",
+        "user_namespace_mapping_verified": True,
+        "release_publisher_ownership_verified": True,
+        "trusted_observer_configuration_verified": True,
+        "host_procfs_visibility_verified": True,
+        "host_capabilities_verified": True,
+        "trusted_identity_callbacks": True,
+        "trusted_supervisor_collector": True,
+        "trusted_evidence_builder": True,
+        "service_uid": 1000,
+        "docker_binary": str(docker_binary.resolve()),
+        "docker_socket": "/tmp/docker.sock",
+    }
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=client,
+        docker_binary=str(docker_binary),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+        host_preflight=lambda: report,
+    )
+    executor.resource_journal.begin(
+        task_id="task-orphan", worker_id="worker-old",
+        private_directory=str(private_root / ("yuki-gate-" + "a" * 32)),
+        container_name="yuki-" + "b" * 32,
+    )
+    with pytest.raises(GateFirstExecutionError, match="unresolved gate resources"):
+        executor.validate_deployment_host()
+    assert len(executor.resource_journal.pending()) == 1
