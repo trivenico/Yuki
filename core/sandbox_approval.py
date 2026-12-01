@@ -136,7 +136,14 @@ class SandboxApprovalStore:
             "capabilities": sorted(request.capabilities),
         }
         try:
-            return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            encoded = json.dumps(
+                payload, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+            # Validate the canonical representation at this boundary rather
+            # than deferring malformed Unicode rejection to database writes.
+            encoded.encode("utf-8", errors="strict")
+            return encoded
         except (TypeError, ValueError, UnicodeEncodeError) as exc:
             raise ValueError("sandbox request cannot be canonically encoded") from exc
 
