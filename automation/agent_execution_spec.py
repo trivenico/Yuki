@@ -25,19 +25,29 @@ _ALLOWED_APPROVAL_POLICIES = frozenset({"required", "per_action", "not_requested
 
 
 def _identifier(value: Any, field: str) -> str:
-    if not isinstance(value, str) or not _ID.fullmatch(value):
+    if type(value) is not str or not _ID.fullmatch(value):
         raise ValueError(f"{field} must be a bounded identifier.")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{field} must contain valid UTF-8 text.") from exc
     return value
 
 
 def _freeze_json(value: Any) -> Any:
     if isinstance(value, Mapping):
-        if any(not isinstance(key, str) for key in value):
-            raise ValueError("JSON object keys must be strings.")
+        if any(type(key) is not str for key in value):
+            raise ValueError("JSON object keys must be built-in strings.")
         return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_json(item) for item in value)
-    if value is None or isinstance(value, (str, bool, int)):
+    if type(value) is str:
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("JSON strings must contain valid UTF-8 text.") from exc
+        return value
+    if value is None or type(value) in (bool, int):
         return value
     if isinstance(value, float) and __import__("math").isfinite(value):
         return value
@@ -63,7 +73,11 @@ def _json_object(value: Any, field: str, limit: int) -> Mapping[str, Any]:
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field} must contain finite JSON-compatible values.") from exc
-    if len(encoded.encode("utf-8")) > limit:
+    try:
+        encoded_bytes = encoded.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{field} must contain valid UTF-8 text.") from exc
+    if len(encoded_bytes) > limit:
         raise ValueError(f"{field} exceeds its {limit}-byte limit.")
     return frozen
 
@@ -109,8 +123,12 @@ class AgentExecutionSpec:
     def __post_init__(self) -> None:
         _identifier(self.spec_id, "spec_id")
         _identifier(self.role, "role")
-        if not isinstance(self.instructions, str) or not self.instructions.strip() or len(self.instructions) > _MAX_INSTRUCTIONS or "\x00" in self.instructions:
+        if type(self.instructions) is not str or not self.instructions.strip() or len(self.instructions) > _MAX_INSTRUCTIONS or "\x00" in self.instructions:
             raise ValueError("instructions must be non-empty bounded text.")
+        try:
+            self.instructions.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("instructions must contain valid UTF-8 text.") from exc
         if type(self.version) is not int or not 1 <= self.version <= 1_000_000:
             raise ValueError("execution spec version must be between 1 and 1000000.")
         if not isinstance(self.budget, ExecutionBudget):
@@ -122,8 +140,13 @@ class AgentExecutionSpec:
         ):
             if not isinstance(values, tuple) or len(values) > maximum:
                 raise ValueError(f"{field} must be a bounded tuple.")
-            if any(not isinstance(item, str) for item in values):
-                raise ValueError(f"{field} entries must be strings.")
+            if any(type(item) is not str for item in values):
+                raise ValueError(f"{field} entries must be built-in strings.")
+            for item in values:
+                try:
+                    item.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(f"{field} entries must contain valid UTF-8 text.") from exc
             if len(set(values)) != len(values):
                 raise ValueError(f"{field} must not contain duplicates.")
         if any(not isinstance(item, str) or not _CAPABILITY.fullmatch(item) for item in self.capabilities):
@@ -134,9 +157,9 @@ class AgentExecutionSpec:
             raise ValueError("a spec cannot depend on itself.")
         if not self.output_types or any(item not in _ALLOWED_OUTPUTS for item in self.output_types):
             raise ValueError("output_types must use the supported output contract types.")
-        if not isinstance(self.approval_policy, str) or self.approval_policy not in _ALLOWED_APPROVAL_POLICIES:
+        if type(self.approval_policy) is not str or self.approval_policy not in _ALLOWED_APPROVAL_POLICIES:
             raise ValueError("unsupported approval_policy.")
-        if not isinstance(self.retry_policy, str) or self.retry_policy not in _ALLOWED_RETRY_POLICIES:
+        if type(self.retry_policy) is not str or self.retry_policy not in _ALLOWED_RETRY_POLICIES:
             raise ValueError("unsupported retry_policy.")
         if self.input_contract is not None:
             object.__setattr__(
@@ -165,7 +188,11 @@ class AgentExecutionSpec:
             },
         }
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        if len(encoded.encode("utf-8")) > _MAX_SPEC_BYTES:
+        try:
+            encoded_bytes = encoded.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("execution spec must contain valid UTF-8 text.") from exc
+        if len(encoded_bytes) > _MAX_SPEC_BYTES:
             raise ValueError("execution spec exceeds the 16384-byte limit.")
         return value
 
