@@ -184,7 +184,9 @@ class GateFirstDockerSandboxExecutor:
             self.resource_journal.mark_directory_ready(intent.execution_id)
         except BaseException as setup_error:
             try:
-                if os.path.isdir(private_dir) and not os.path.islink(private_dir):
+                if os.path.lexists(private_dir):
+                    if os.path.islink(private_dir) or not os.path.isdir(private_dir):
+                        raise GateFirstExecutionError("partial private gate path changed identity during setup")
                     os.rmdir(private_dir)
                 self.resource_journal.mark_container_absent(intent.execution_id)
                 self.resource_journal.mark_directory_absent(intent.execution_id)
