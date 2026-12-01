@@ -108,7 +108,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 (self.pid_dir / "cgroup").write_text(
-                    "0::" + path + "\\n", encoding="ascii",
+                    "0::" + path + "\n", encoding="ascii",
                 )
                 with self.assertRaisesRegex(
                     ExecutionGateIdentityError, "expected Docker container",
