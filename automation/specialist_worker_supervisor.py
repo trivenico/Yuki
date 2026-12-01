@@ -113,11 +113,11 @@ class SpecialistWorkerSupervisor:
             if self._running:
                 raise RuntimeError("worker supervisor is already running.")
             self._running = True
-        started = []
         try:
             for worker in self.workers:
+                if self._shutdown.is_set():
+                    break
                 worker.start()
-                started.append(worker)
             while not self._shutdown.is_set():
                 self._run_recovery_if_due()
                 if self._shutdown.is_set():
@@ -132,7 +132,10 @@ class SpecialistWorkerSupervisor:
                     continue
         finally:
             errors = []
-            for worker in reversed(started):
+            # Close every configured adapter, not only workers recorded in
+            # the local started list. A failure/interrupt can occur after an
+            # adapter has persisted its registration but before startup bookkeeping.
+            for worker in reversed(self.workers):
                 try:
                     worker.close()
                 except Exception:
