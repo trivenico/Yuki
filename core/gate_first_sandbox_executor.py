@@ -24,7 +24,7 @@ from core.execution_gate_docker import (
 )
 from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
 from core.execution_gate_session import ExecutionGateAuthorizationSession
-from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor
+from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor\nfrom core.gate_resource_reconciliation_journal import GateResourceReconciliationJournal
 from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResult
 from core.sandbox_policy import SandboxPolicy
 
@@ -164,23 +164,30 @@ class GateFirstDockerSandboxExecutor:
             raise GateFirstExecutionError("sandbox profile does not satisfy the execution budget")
         profile.policy.validate()
 
-        private_dir = tempfile.mkdtemp(prefix="yuki-gate-", dir=self.private_directory_root)
+        private_dir = str(Path(self.private_directory_root) / ("yuki-gate-" + uuid.uuid4().hex))
+        container_name = "yuki-" + uuid.uuid4().hex
+        intent = self.resource_journal.begin(
+            task_id=task_id, worker_id=worker_id,
+            private_directory=private_dir, container_name=container_name,
+        )
         try:
+            os.mkdir(private_dir, 0o700)
             os.chmod(private_dir, 0o700)
+            self.resource_journal.mark_directory_ready(intent.execution_id)
         except BaseException as setup_error:
-            # Directory creation precedes the main execution/finally block;
-            # reconcile this partial setup here so chmod failure cannot leak it.
             try:
-                os.rmdir(private_dir)
-            except FileNotFoundError:
-                pass
+                if os.path.isdir(private_dir) and not os.path.islink(private_dir):
+                    os.rmdir(private_dir)
+                self.resource_journal.mark_container_absent(intent.execution_id)
+                self.resource_journal.mark_directory_absent(intent.execution_id)
+                self.resource_journal.complete(intent.execution_id)
             except BaseException as cleanup_error:
                 raise GateFirstExecutionError(
-                    "private gate directory setup failed and its partial resource could not be removed"
+                    "private gate directory setup failed and durable reconciliation is required"
                 ) from cleanup_error
             raise setup_error
-        container_name = "yuki-" + uuid.uuid4().hex
         container: CreatedGateContainer | None = None
+        create_attempted = False
         session = None
         cleanup_ok = True
         started = time.monotonic()
@@ -223,7 +230,7 @@ class GateFirstDockerSandboxExecutor:
             )
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task was cancelled before gate container creation")
-            container = self.docker_client.create(argv=create_argv, container_name=container_name)
+            create_attempted = True\n            container = self.docker_client.create(argv=create_argv, container_name=container_name)\n            self.resource_journal.record_container(intent.execution_id, container.container_id)
             self.docker_client.verify_created_container(
                 container=container, expected_image=profile.image,
                 expected_labels=labels,
@@ -294,17 +301,33 @@ class GateFirstDockerSandboxExecutor:
                     session.close()
                 except BaseException:
                     cleanup_ok = False
+            container_absent = not create_attempted
             if container is not None:
                 try:
-                    cleanup_ok = self.docker_client.remove_container(container_id=container.container_id) and cleanup_ok
+                    container_absent = self.docker_client.remove_container(container_id=container.container_id)
+                except BaseException:
+                    container_absent = False
+            if container_absent:
+                try:
+                    self.resource_journal.mark_container_absent(intent.execution_id)
                 except BaseException:
                     cleanup_ok = False
+            else:
+                cleanup_ok = False
+            directory_absent = False
             try:
                 shutil.rmtree(private_dir)
+                directory_absent = True
             except FileNotFoundError:
-                pass
+                directory_absent = True
             except BaseException:
                 cleanup_ok = False
+            if directory_absent and container_absent:
+                try:
+                    self.resource_journal.mark_directory_absent(intent.execution_id)
+                    self.resource_journal.complete(intent.execution_id)
+                except BaseException:
+                    cleanup_ok = False
             if not cleanup_ok:
                 # Never publish a terminal lifecycle event while the daemon may
                 # still own a live container. Cleanup uncertainty is not exit.
