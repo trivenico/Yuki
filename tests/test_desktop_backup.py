@@ -752,10 +752,6 @@ class DesktopBackupTests(unittest.TestCase):
                 create_encrypted_backup(link, root / "backup", "a sufficiently long passphrase")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_schema_three_includes_approved_native_root_file_and_restores_canonically(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -789,3 +785,7 @@ if __name__ == "__main__":
                     "a sufficiently long passphrase",
                     additional_files={"arbitrary.json": arbitrary},
                 )
+
+
+if __name__ == "__main__":
+    unittest.main()
