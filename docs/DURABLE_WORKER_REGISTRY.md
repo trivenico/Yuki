@@ -596,20 +596,21 @@ intended authentication tables or that revocation behavior is correct.
 
 ### Coordinator composition boundary
 
-`SpecialistAgentCoordinator` is a separate planning/dispatch component; it is
-not owned by `SpecialistWorkerSupervisor`. The generic `yuki-workers`
-preflight can verify exact `TaskRuntime` identity for each registered worker
-and the recovery callback, but it cannot discover a coordinator held privately
-inside an operator factory or another application process.
+`SpecialistAgentCoordinator` is an optional explicit composition dependency
+of `SpecialistWorkerSupervisor`. When supplied as `coordinator=...`, the
+packaged `yuki-workers` preflight verifies that its `runtime` is the exact
+same object as the recovery callback runtime. Each registered worker is
+independently checked against that runtime before any worker adapter starts.
+A mismatch closes the supervisor and rejects startup.
 
-When a deployment composes a coordinator with the supervised workers, the
-factory must pass the same `TaskRuntime` object to the coordinator and every
-worker. Add an integration assertion before returning the supervisor:
+Factories that use the coordinator should construct the supervisor as follows:
 
 ```python
-assert coordinator.runtime is runtime
-assert all(registered.worker.runtime is runtime for registered in workers)
-assert recovery_callback.runtime is runtime
+supervisor = SpecialistWorkerSupervisor(
+    workers,
+    recovery_callback=runtime.build_recovery_callback("worker-service"),
+    coordinator=coordinator,
+)
 ```
 
 The coordinator's own `database_path` stores planning/agent-registry metadata;
@@ -617,10 +618,12 @@ it is not a substitute for the workflow/worker-registry SQLite authority file.
 Do not require those metadata tables to share the workflow database merely
 because the coordinator shares the `TaskRuntime` object.
 
-Repository audit at this revision found no built-in production
-`YUKI_WORKER_SUPERVISOR_FACTORY` implementation. The packaged launcher is
-intentionally operator-composed. Therefore coordinator/runtime identity remains
-a deployment-factory contract, not a guarantee enforced by the generic
-supervisor. A deployment must not claim end-to-end composition verification
-until its actual factory and packaged-launcher integration test exercise this
-assertion with the real coordinator, workers, and recovery callback.
+The coordinator argument is optional for deployments that do not use
+`SpecialistAgentCoordinator`. A coordinator hidden inside an operator factory
+or another application process cannot be discovered automatically; such a
+deployment must pass the actual coordinator instance into the supervisor to
+receive this preflight protection. Repository audit still found no built-in
+production `YUKI_WORKER_SUPERVISOR_FACTORY` implementation, so this contract
+does not by itself prove a deployed factory is using the intended instance.
+A real packaged-launcher integration test with the deployment's factory
+remains necessary.
