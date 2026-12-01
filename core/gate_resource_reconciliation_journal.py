@@ -8,6 +8,7 @@ continues allocating or releasing resources.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
 import os
 from pathlib import Path
 import re
@@ -110,8 +111,20 @@ class GateResourceReconciliationJournal:
             raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
             fields = raw.rsplit(")", 1)[1].split()
             return fields[19] if len(fields) > 19 else None
-        except (OSError, IndexError):
+        except FileNotFoundError:
             return None
+        except ProcessLookupError:
+            return None
+        except OSError as exc:
+            # Permission and procfs errors are not proof of process death.
+            # Fail closed so an inaccessible live owner cannot be reaped.
+            raise GateResourceJournalError(
+                "cannot verify gate resource owner process identity"
+            ) from exc
+        except IndexError as exc:
+            raise GateResourceJournalError(
+                "gate resource owner process identity is malformed"
+            ) from exc
 
     @classmethod
     def _current_process_start_time(cls) -> str:
