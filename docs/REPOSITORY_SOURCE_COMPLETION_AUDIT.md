@@ -276,3 +276,13 @@ The current desktop backup call path was traced end-to-end:
 - Restore publishes the package as a YUKI_HOME-style directory containing `.yuki/` and `workspace/`; it does not rewrite arbitrary native JSON files or merge them with desktop encrypted memory.
 
 No archive-format change was made in this pass. The next implementation must version the backup manifest and explicitly enumerate the native root-level state files, validate each file's type/size/permissions and integrity, and restore them to their canonical root-relative locations. It must also define collision handling and cross-version compatibility before rollout. The current desktop backup UI must not be described as backing up every native CLI data store.
+
+
+### Versioned native CLI backup coverage (1 December 2026)
+
+- Desktop backup creation now explicitly enumerates the four approved native root-level JSON stores: `yuki_memory.json`, `yuki_tasks.json`, `yuki_learning.json`, and `yuki_audit.json`. It does not recursively include arbitrary files from the Yuki data root.
+- New backups use manifest schema v3. Root-level paths are accepted only when they match that fixed allowlist; existing `.yuki/` and `workspace/` package paths remain supported.
+- Restore accepts schema v1 and v2 unchanged and schema v3 with the explicit native-root allowlist. Native JSON files are restored at the YUKI_HOME root, not under `.yuki/`.
+- Added focused tests for canonical native-root restoration and rejection of unapproved root-level files. These tests are committed but have not been executed in this environment.
+- Native JSON memory remains plaintext at rest in the live data root. The encrypted archive protects backup contents, not the original files at rest. No claim is made that this closes native-store encryption, migration, or unified identity/retention gaps.
+- Additional review still required for source-file race resistance, permission policy, and restore collision/transaction semantics before calling this production-ready.
