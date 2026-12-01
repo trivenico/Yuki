@@ -66,7 +66,7 @@ class ExecutionGateAuthorizationSession:
             raise ValueError("expected_command must be a bounded argv sequence")
         if any(
             type(argument) is not str or not argument
-            or len(argument.encode("utf-8")) > 4096 or "\\x00" in argument
+            or len(argument.encode("utf-8")) > 4096 or "\x00" in argument
             for argument in expected_command
         ):
             raise ValueError("expected_command entries must be bounded non-empty UTF-8 strings")
