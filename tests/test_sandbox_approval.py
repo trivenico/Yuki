@@ -84,6 +84,8 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             ("operator-1", "\\ud800"),
             ("operator-\\ud800", "session-secret"),
             ("operator-1", "s" * 513),
+            ("operator-1", " session-secret"),
+            ("operator-1", "session-secret "),
             ("o" * 201, "session-secret"),
         )
         for actor_id, session_id in malformed_identities:
