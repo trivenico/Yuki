@@ -88,6 +88,62 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_child_cleanup_failure_does_not_mask_worker_error(self):
+        from unittest.mock import patch
+
+        worker = self.worker({})
+        worker._registry_session = ("worker-a", "parent-session-token")
+
+        def fail_cleanup(_worker_id, _session):
+            raise OSError("private registry cleanup detail")
+
+        with patch.object(
+            SpecialistTaskWorker, "run_once",
+            side_effect=ValueError("primary worker failure"),
+        ):
+            with self.assertRaisesRegex(ValueError, "primary worker failure") as raised:
+                worker.run_concurrently(
+                    max_workers=1,
+                    max_tasks=1,
+                    worker_session_factory=lambda worker_id: (
+                        worker_id, "child-session-token",
+                    ),
+                    worker_session_cleanup=fail_cleanup,
+                    worker_session_guard=lambda: None,
+                    worker_session_assertion=lambda worker_id, session: None,
+                    worker_session_heartbeat=lambda worker_id, session: None,
+                    worker_session_heartbeat_interval=300,
+                )
+
+        self.assertTrue(
+            any("child worker cleanup also failed: OSError" in note
+                for note in getattr(raised.exception, "__notes__", ()))
+        )
+
+    def test_child_cleanup_error_propagates_when_worker_succeeds(self):
+        from unittest.mock import patch
+
+        worker = self.worker({})
+        worker._registry_session = ("worker-a", "parent-session-token")
+
+        def fail_cleanup(_worker_id, _session):
+            raise OSError("private registry cleanup detail")
+
+        with patch.object(SpecialistTaskWorker, "run_once", return_value=None):
+            with self.assertRaisesRegex(OSError, "private registry cleanup detail"):
+                worker.run_concurrently(
+                    max_workers=1,
+                    max_tasks=1,
+                    worker_session_factory=lambda worker_id: (
+                        worker_id, "child-session-token",
+                    ),
+                    worker_session_cleanup=fail_cleanup,
+                    worker_session_guard=lambda: None,
+                    worker_session_assertion=lambda worker_id, session: None,
+                    worker_session_heartbeat=lambda worker_id, session: None,
+                    worker_session_heartbeat_interval=300,
+                )
+
     def test_child_session_is_not_stopped_if_heartbeat_thread_did_not_join(self):
         from unittest.mock import patch
 
