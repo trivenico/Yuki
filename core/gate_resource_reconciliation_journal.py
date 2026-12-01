@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sqlite3
 import threading
 import time
@@ -280,7 +281,7 @@ class GateResourceReconciler:
             descriptor = os.open(lock_path, flags, 0o600)
             info = os.fstat(descriptor)
             if (
-                not os.path.isfile(lock_path)
+                not stat.S_ISREG(info.st_mode)
                 or info.st_uid != os.getuid()
                 or info.st_nlink != 1
                 or info.st_mode & 0o077
