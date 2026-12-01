@@ -745,5 +745,51 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(calls["count"], 2)
 
 
+    def test_cancel_plan_recovers_detached_dispatch_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-detached-dispatch",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='dispatching' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        detached = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-researcher-collect",
+            steps=[{
+                "name": "collect", "action": self.agents[0].action,
+                "argument": "Collect evidence", "requires_approval": False,
+            }],
+            dependencies=(),
+        )
+
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+        self.assertIsNone(cancelled.subtasks[0].task_id)
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=detached.task_id).state, "cancelled")
+
+    def test_cancel_plan_recovers_detached_retry_task(self):
+        plan, failed = self._failed_plan_subtask("cancel-detached-retry")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='retrying' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        detached = self.runtime.retry_failed(
+            actor_id="alice", task_id=failed.task_id,
+            expected_version=failed.version,
+        )
+
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+        self.assertEqual(cancelled.subtasks[0].task_id, failed.task_id)
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=detached.task_id).state, "cancelled")
+
+
 if __name__ == "__main__":
     unittest.main()
