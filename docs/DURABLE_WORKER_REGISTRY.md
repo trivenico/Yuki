@@ -742,3 +742,15 @@ shapes, invalid task references, and unknown lifecycle states raise a bounded
 This is fail-closed validation, not a database-wide repair or migration tool:
 operators must preserve the database, inspect the affected row, and repair it
 through a reviewed migration or restore before resuming coordinator operations.
+
+
+
+### Coordinator schema initialization and migrations
+
+Coordinator construction acquires an SQLite `BEGIN IMMEDIATE` transaction
+before inspecting or changing its schema. This serializes additive migrations
+across processes sharing the same database and ensures a failed migration is
+rolled back rather than leaving a partially applied sequence of DDL changes.
+SQLite's configured busy timeout bounds lock waiting; deployments should still
+treat initialization lock timeouts as startup failures and investigate database
+contention rather than starting with a partially initialized coordinator.
