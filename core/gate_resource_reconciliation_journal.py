@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import stat
 import threading
 import time
 import uuid
@@ -213,7 +212,8 @@ class GateResourceReconciliationJournal:
         with self._thread_lock, self._connect() as db:
             rows = db.execute(
                 """SELECT execution_id, task_id, worker_id, private_directory,
-                   container_name, container_id, state, created_at, updated_at
+                   container_name, container_id, state, created_at, updated_at,
+                   owner_pid, owner_start_time
                    FROM gate_resource_intents WHERE state != 'directory_absent'
                    ORDER BY created_at LIMIT ?""",
                 (limit,),
