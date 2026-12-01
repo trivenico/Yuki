@@ -697,3 +697,10 @@ idempotency lookup and validates the existing task's name, definition, and
 dependency edges against the persisted plan. It may attach that already-created
 task, but it does not create new work for a disabled specialist. If cancellation
 wins the attachment race, the detached task is compensated by cancellation.
+
+
+The plan status refresh intentionally skips `retrying` rows. While a retry is
+being created, the row still points to the original failed task; copying that
+task's `failed` state back into the plan would erase the retry reservation and
+cause the retry caller to compensate a valid replacement run. The reservation
+remains authoritative until retry attachment or cancellation resolves it.
