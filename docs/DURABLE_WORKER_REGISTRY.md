@@ -527,3 +527,45 @@ argument, existing API deployments are unchanged.
 Recovery health is scoped to one `SpecialistWorkerSupervisor` process instance. Attempt counters and UTC attempt/success timestamps are in-memory operational telemetry; they reset when a replacement supervisor process is constructed and are not a durable recovery audit. The durable task event journal remains the source of truth for task interruption and recovery outcomes.
 
 Recovery callback failures are fail-fast: the supervisor records the exception class (not its potentially sensitive message), marks recovery as `failed`, and unwinds the run loop while closing registered worker sessions. Its terminal snapshot intentionally reports `lifecycle_state="closed"` together with `health_state="degraded"` so operators can distinguish a failed recovery shutdown from a clean `health_state="stopped"`. The failed callback is not automatically retried by that supervisor instance. A new process may construct a new supervisor, but operators should investigate the failure and reconcile task state before restarting service; expired task leases are still recovered as durable `interrupted` events and are never automatically replayed.
+
+
+## Authenticated approval-session enforcement in worker deployments
+
+The generic `yuki-workers` launcher does not construct authentication, task,
+registry, coordinator, or worker objects. It imports the configured
+`YUKI_WORKER_SUPERVISOR_FACTORY` and validates the returned supervisor's
+recovery callback and shared `TaskRuntime`; it cannot infer which database
+the factory selected or whether approval-session claim fencing is enabled.
+
+For deployments that use `BuiltInAuthService` and require approval-session
+revocation to fence queued work, the trusted factory must explicitly construct
+its task runtime with
+`automation.authenticated_task_runtime.build_authenticated_task_runtime(auth_service, authorize=...)`.
+That helper binds `WorkflowRunStore` to `auth_service.database_path` and
+unconditionally enables `require_active_approval_sessions=True`. The factory
+must then pass that exact runtime object to the coordinator, every specialist
+worker, and `runtime.build_recovery_callback(actor_id=...)`, and configure
+`WorkerRegistry` against the same SQLite file for atomic worker-session claim
+fencing. The normal worker factory permission checks still apply; the helper
+does not grant service-actor permissions.
+
+Do not treat the helper's existence or its unit test as proof that a deployment
+uses it. Before enabling the service, inspect the actual configured factory and
+verify at startup/integration-test time that:
+
+1. the auth service, workflow store, and worker registry resolve to the same
+   SQLite file;
+2. `runtime.store.require_active_approval_sessions` is literally true;
+3. all workers, the coordinator, and the recovery callback reference the exact
+   same `TaskRuntime` instance;
+4. an approval created by a real authenticated session becomes unclaimable
+   after that session is revoked or expires; and
+5. the service starts and shuts down through the packaged launcher without
+   bypassing its preflight checks.
+
+No built-in deployment factory is supplied by the generic launcher. Until an
+operator's actual factory passes these checks, describe active approval-session
+claim fencing as deployment-unverified, not as an end-to-end worker-service
+guarantee. Deployments using a different authentication system need a separately
+reviewed transactional session-authority design; do not point the helper at a
+different database or weaken strict mode to make startup succeed.
