@@ -45,6 +45,32 @@ class DesktopBackupTests(unittest.TestCase):
                 "interrupted backup must not leave a published or temporary artifact",
             )
 
+    def test_restore_reports_publication_when_staging_cleanup_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "data"
+            source.mkdir()
+            (source / "profile.json").write_text('{"owner": true}', encoding="utf-8")
+            backup = root / "complete.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+            )
+            destination = root / "restored"
+            with patch(
+                "tempfile.TemporaryDirectory._rmtree",
+                side_effect=OSError("simulated staging cleanup failure"),
+            ):
+                with self.assertRaisesRegex(
+                    BackupError, "was published.*cleanup failed",
+                ):
+                    restore_encrypted_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                    )
+            self.assertEqual(
+                (destination / "profile.json").read_text(encoding="utf-8"),
+                '{"owner": true}',
+            )
+
     def test_interrupted_restore_cleans_staging_and_preserves_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
