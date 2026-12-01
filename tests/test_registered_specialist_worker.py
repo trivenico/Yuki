@@ -170,6 +170,38 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertIsNone(self.worker._registry_session)
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_startup_cleanup_failure_preserves_primary_error_and_can_be_retried(self):
+        class BrokenThread:
+            def __init__(self, **kwargs):
+                pass
+            def start(self):
+                raise RuntimeError("thread start failed")
+
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        original_set_status = self.registry.set_status
+        calls = []
+
+        def fail_first_cleanup(*args, **kwargs):
+            calls.append(True)
+            if len(calls) == 1:
+                raise OSError("registry temporarily unavailable")
+            return original_set_status(*args, **kwargs)
+
+        with patch.object(self.registry, "set_status", side_effect=fail_first_cleanup):
+            with patch("automation.registered_specialist_worker.Thread", BrokenThread):
+                with self.assertRaisesRegex(RuntimeError, "thread start failed") as raised:
+                    registered.start()
+            self.assertTrue(registered.health_snapshot()["closed"])
+            self.assertTrue(any(
+                "cleanup after heartbeat startup failure also failed: OSError" in note
+                for note in getattr(raised.exception, "__notes__", ())
+            ))
+            self.assertEqual(self.registry.list_workers()[0].status, "active")
+            registered.close()
+
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertTrue(registered.health_snapshot()["closed"])
+
     def test_shutdown_timeout_keeps_worker_fenced_and_can_be_retried(self):
         class ControlledThread:
             def __init__(self, **_kwargs):
