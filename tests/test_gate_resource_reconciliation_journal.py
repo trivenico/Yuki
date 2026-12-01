@@ -77,3 +77,62 @@ def test_journal_bounds_pending_limit(tmp_path, limit):
     _, journal = _journal(tmp_path)
     with pytest.raises(ValueError):
         journal.pending(limit=limit)
+
+
+def test_reconciler_resolves_unknown_create_outcome_by_generated_name(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    directory = root / ("yuki-gate-" + "a" * 32)
+    directory.mkdir(mode=0o700)
+    intent = journal.begin(
+        task_id="task-1", worker_id="worker-1",
+        private_directory=str(directory), container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+    calls = []
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            calls.append(container_name)
+            return True
+
+        def remove_container(self, *, container_id):
+            raise AssertionError("no container ID was recorded")
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    assert reconciler.reconcile_one(intent.execution_id) is True
+    assert calls == [intent.container_name]
+    assert not directory.exists()
+    assert journal.pending() == []
+
+
+def test_reconciler_retains_intent_when_docker_absence_is_unverified(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    directory = root / ("yuki-gate-" + "a" * 32)
+    directory.mkdir(mode=0o700)
+    intent = journal.begin(
+        task_id="task-1", worker_id="worker-1",
+        private_directory=str(directory), container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            return False
+
+        def remove_container(self, *, container_id):
+            return False
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    assert reconciler.reconcile_one(intent.execution_id) is False
+    assert directory.is_dir()
+    assert journal.get(intent.execution_id).state == "directory_ready"
