@@ -25,7 +25,7 @@ class ExecutionGateSessionError(RuntimeError):
 class ExecutionGateAuthorizationSession:
     """Own the gate handoff after an upstream supervisor authorizes execution.
 
-    This class enforces prepared identity and one-shot transport invariants. It
+    This class enforces prepared identity, exact argv, and one-shot transport invariants. It
     does not decide task policy or approval; the trusted caller must complete
     those checks before invoking release().
     """
