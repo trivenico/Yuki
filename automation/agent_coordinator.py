@@ -486,7 +486,7 @@ class SpecialistAgentCoordinator:
         by_id = {row["subtask_id"]: row for row in rows}
 
         for row in rows:
-            if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
+            if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked", "cancelling"}:
                 continue
             dependencies = json.loads(row["dependencies_json"])
             dependency_states = []
@@ -495,7 +495,7 @@ class SpecialistAgentCoordinator:
             blocked = False
             for dep_id in dependencies:
                 dep = by_id[dep_id]
-                if dep["status"] in {"cancelled", "blocked"}:
+                if dep["status"] in {"cancelled", "blocked", "cancelling"}:
                     blocked = True
                     break
                 if dep["status"] == "failed":
@@ -605,7 +605,7 @@ class SpecialistAgentCoordinator:
                             persisted is not None
                             and persisted["task_id"] == existing.task_id
                             and persisted["status"] not in {
-                                "cancelled", "failed", "succeeded", "blocked",
+                                "cancelling", "cancelled", "failed", "succeeded", "blocked",
                             }
                         ):
                             current = self.runtime.get(
@@ -661,7 +661,7 @@ class SpecialistAgentCoordinator:
                 if (
                     persisted is not None
                     and persisted["task_id"] == task.task_id
-                    and persisted["status"] not in {"cancelled", "failed", "succeeded", "blocked"}
+                    and persisted["status"] not in {"cancelling", "cancelled", "failed", "succeeded", "blocked"}
                 ):
                     attached = True
             if not attached:
@@ -690,7 +690,7 @@ class SpecialistAgentCoordinator:
             # the original failed task. Its state must not overwrite the
             # in-flight "retrying" intent while a replacement run is created.
             if row["task_id"] is None or row["status"] in {
-                "blocked", "failed", "cancelled", "retrying",
+                "blocked", "failed", "cancelled", "cancelling", "retrying",
             }:
                 continue
             task = self.runtime.get(actor_id=actor_id, task_id=row["task_id"])
@@ -778,12 +778,12 @@ class SpecialistAgentCoordinator:
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        """Atomically reserve cancellation before cancelling attached runtime tasks.
+        """Durably reserve and resume cancellation of every non-terminal subtask.
 
-        The reservation fences dispatch/retry attachment: if cancellation wins,
-        their conditional attachment fails and their callers compensate any
-        task they created. If attachment wins first, cancellation reads and
-        cancels that newly attached task rather than a stale task ID.
+        The intermediate cancelling state fences dispatch/retry attachment but
+        remains recoverable after a process exits before TaskRuntime.cancel.
+        Repeated authorized calls resume runtime cancellation and finalize the
+        plan row as cancelled only after the runtime operation is settled.
         """
         if not self._allowed(actor_id, "agent:cancel", plan_id):
             raise PermissionError("agent plan cancellation is not authorized.")
@@ -792,52 +792,58 @@ class SpecialistAgentCoordinator:
             subtask_ids = [
                 row["subtask_id"] for row in db.execute(
                     "SELECT subtask_id FROM agent_plan_subtasks "
-                    "WHERE plan_id=? ORDER BY subtask_id",
-                    (plan_id,),
+                    "WHERE plan_id=? ORDER BY subtask_id", (plan_id,),
                 ).fetchall()
             ]
 
         for subtask_id in subtask_ids:
-            # Serialize the read/claim against dispatch and retry attachment.
-            # BEGIN IMMEDIATE makes the selected task_id the one cancellation
-            # actually fences, even when a retry swaps it concurrently.
+            # Serialize task-id selection against retry attachment. Existing
+            # cancelling rows are intentionally resumable after process restart.
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 current = db.execute(
                     "SELECT task_id, status FROM agent_plan_subtasks "
-                    "WHERE plan_id=? AND subtask_id=?",
-                    (plan_id, subtask_id),
+                    "WHERE plan_id=? AND subtask_id=?", (plan_id, subtask_id),
                 ).fetchone()
                 if current is None or current["status"] in {
                     "succeeded", "failed", "cancelled", "blocked",
                 }:
                     continue
                 task_id = current["task_id"]
-                cursor = db.execute(
-                    "UPDATE agent_plan_subtasks SET status='cancelled' "
-                    "WHERE plan_id=? AND subtask_id=? AND status=?",
-                    (plan_id, subtask_id, current["status"]),
-                )
-                if cursor.rowcount != 1:
-                    continue
-
-            # Cancellation intent is now durable. A dispatcher/retrier that
-            # has not attached yet will lose its status CAS and compensate.
-            if task_id is None:
-                continue
-            try:
-                task = self.runtime.get(actor_id=actor_id, task_id=task_id)
-                if task.state not in {
-                    "succeeded", "failed", "cancelled", "interrupted", "blocked",
-                }:
-                    self.runtime.cancel(
-                        actor_id=actor_id, task_id=task_id,
-                        expected_version=task.version,
+                if current["status"] != "cancelling":
+                    cursor = db.execute(
+                        "UPDATE agent_plan_subtasks SET status='cancelling' "
+                        "WHERE plan_id=? AND subtask_id=? AND status=?",
+                        (plan_id, subtask_id, current["status"]),
                     )
-            except WorkflowConflict:
-                # A worker may have completed concurrently. The plan remains
-                # cancelled: cancellation intent must not reopen downstream work.
-                pass
+                    if cursor.rowcount != 1:
+                        continue
+
+            # With no attached task, dispatch/retry loses its status CAS and
+            # must compensate any task it creates.
+            if task_id is not None:
+                try:
+                    task = self.runtime.get(actor_id=actor_id, task_id=task_id)
+                    if task.state not in {
+                        "succeeded", "failed", "cancelled", "interrupted", "blocked",
+                    }:
+                        self.runtime.cancel(
+                            actor_id=actor_id, task_id=task_id,
+                            expected_version=task.version,
+                        )
+                except WorkflowConflict:
+                    # A concurrent worker transition may have made it terminal.
+                    pass
+
+            # Unexpected runtime errors leave cancelling durable for a later
+            # authorized invocation; never finalize a cancellation prematurely.
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE agent_plan_subtasks SET status='cancelled' "
+                    "WHERE plan_id=? AND subtask_id=? AND status='cancelling'",
+                    (plan_id, subtask_id),
+                )
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
