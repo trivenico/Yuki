@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,7 +43,7 @@ class FakeIdentityResolver:
         return self.resolve_identity(pid)[0]
 
     def resolve_identity(self, pid):
-        return 1000, "123456"
+        return os.getuid(), "123456"
 
 
 class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
@@ -67,7 +68,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
             worker_id="worker-1",
             spec_id="profile-1",
             image=IMAGE,
-            expected_host_uid=1000,
+            expected_host_uid=os.getuid(),
             uid_resolver=FakeIdentityResolver(),
             exec_observer=lambda pid, **kwargs: (
                 self.observations.append((pid, kwargs)) or True
@@ -87,7 +88,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
             session.gate_arguments,
             (
                 "--socket", "/run/yuki-gate/authorization.sock",
-                "--host-uid", "1000",
+                "--host-uid", str(os.getuid()),
                 "--task-id", "task-1",
                 "--worker-id", "worker-1",
                 "--spec-id", "profile-1",
@@ -106,7 +107,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         self.assertTrue(token)
         self.assertEqual(key, b"k" * 32)
         self.assertEqual(self.observations[0][0], 4321)
-        self.assertEqual(self.observations[0][1]["expected_uid"], 1000)
+        self.assertEqual(self.observations[0][1]["expected_uid"], os.getuid())
         self.assertEqual(
             self.observations[0][1]["expected_argv"],
             ("/usr/bin/python3", "-m", "worker"),
@@ -155,6 +156,10 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         session.close()
         self.assertEqual(len(attempts), 2)
+
+    def test_rejects_host_uid_that_does_not_match_listener_owner(self):
+        with self.assertRaisesRegex(ValueError, "match the host service UID"):
+            self.build(expected_host_uid=os.getuid() + 1)
 
     def test_release_before_identity_binding_fails_closed(self):
         session = self.build()
