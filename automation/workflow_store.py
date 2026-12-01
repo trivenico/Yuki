@@ -155,6 +155,10 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
+            # Serialize schema creation and additive migrations across processes.
+            # Without this reservation, concurrent starters can both observe a
+            # missing column and race to ALTER TABLE, causing one startup to fail.
+            db.execute("BEGIN IMMEDIATE")
             # The workflow and worker registry share one SQLite database so
             # session checks can participate in the same BEGIN IMMEDIATE transaction.
             db.execute("""
