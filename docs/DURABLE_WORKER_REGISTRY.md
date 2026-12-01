@@ -656,5 +656,6 @@ TaskRuntime's version-scoped retry idempotency key converges them on one new
 task. The coordinator attaches that task only while the subtask remains
 `retrying`. If plan cancellation changes the row first, the retry operation
 cancels the newly created run as compensation rather than replacing the
-cancelled/terminal plan state. A retry reservation left by a process crash can
+cancelled/terminal plan state. Cancellation treats a `retrying` row as a
+cancellation intent even though its original task is already failed. A retry reservation left by a process crash can
 be resumed safely using the same runtime idempotency key.
