@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.portable_paths import data_root
 
-TASKS_FILE = Path(__file__).with_name("yuki_tasks.json")
+TASKS_FILE = data_root() / "yuki_tasks.json"
 
 
 def _load_tasks_unlocked():
