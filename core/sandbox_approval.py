@@ -59,19 +59,9 @@ class SandboxApprovalStore:
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
             if "integrity_sha256" not in columns:
-                db.execute("DROP TRIGGER IF EXISTS sandbox_approvals_no_update")
-                db.execute("DROP TRIGGER IF EXISTS sandbox_approvals_no_delete")
+                # Preserve the legacy column for schema compatibility only.
+                # Do not retroactively label old rows as authenticated.
                 db.execute("ALTER TABLE sandbox_approvals ADD COLUMN integrity_sha256 TEXT")
-                rows = db.execute(
-                    "SELECT approval_id, request_digest, actor_id, session_sha256, request_json, created_at "
-                    "FROM sandbox_approvals"
-                ).fetchall()
-                for row in rows:
-                    digest = self._record_digest(*row)
-                    db.execute(
-                        "UPDATE sandbox_approvals SET integrity_sha256=? WHERE approval_id=?",
-                        (digest, row[0]),
-                    )
             if "integrity_hmac" not in columns:
                 db.execute("ALTER TABLE sandbox_approvals ADD COLUMN integrity_hmac TEXT")
             db.execute("""
