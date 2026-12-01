@@ -145,10 +145,10 @@ class SandboxApprovalStore:
     ) -> SandboxApprovalRecord:
         request_json = self.canonical_request(request)
         if (
-            not isinstance(actor_id, str) or not actor_id.strip()
+            type(actor_id) is not str or not actor_id
             or actor_id != actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id
-            or not isinstance(session_id, str) or not session_id.strip()
-            or len(session_id) > 512 or chr(0) in session_id
+            or type(session_id) is not str or not session_id
+            or session_id != session_id.strip() or len(session_id) > 512 or chr(0) in session_id
         ):
             raise ValueError("approval actor and session must be canonical bounded text")
         try:
