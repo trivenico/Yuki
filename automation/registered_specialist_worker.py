@@ -98,11 +98,10 @@ class RegisteredSpecialistWorker:
             )
             try:
                 self._thread.start()
-            except Exception:
+            except Exception as startup_error:
                 # A failed thread start must not strand an active registry row.
                 self.worker._registry_session = None
                 self.worker._registry_session_guard = None
-                self._session = None
                 self._thread = None
                 self._started = False
                 try:
@@ -115,7 +114,22 @@ class RegisteredSpecialistWorker:
                         status="stopped",
                     )
                 except WorkerSessionError:
-                    pass
+                    # A replacement session owns the row; the old token cannot
+                    # mutate it and there is no cleanup left for this adapter.
+                    self._session = None
+                except Exception as cleanup_error:
+                    # Retain the old credentials only for a later close() retry.
+                    # Fence this adapter so start()/claims cannot reuse the row.
+                    self._session = session
+                    self._closed = True
+                    self._stop.set()
+                    if hasattr(startup_error, "add_note"):
+                        startup_error.add_note(
+                            "worker registry cleanup after heartbeat startup failure "
+                            f"also failed: {type(cleanup_error).__name__}"
+                        )
+                else:
+                    self._session = None
                 raise
 
     def _heartbeat_loop(self) -> None:
