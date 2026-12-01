@@ -670,6 +670,8 @@ class SpecialistTaskWorker:
                             last_conflict = exc
                     raise RuntimeError("could not append sandbox lifecycle event after version races.") from last_conflict
 
+                if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
+                    raise RuntimeError("task approval is inactive before sandbox launch.")
                 sandbox_result = self.sandbox_executor.execute_authorized_task(
                     task=claimed, execution_spec=execution_spec, profile=profile,
                     actor_id=self.service_actor_id, worker_id=self.worker_id,
