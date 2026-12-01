@@ -685,10 +685,18 @@ class WorkflowRunStore:
 
     def approve(self, run_id: str, *, actor_id: str, session_id: str, expected_version: int) -> WorkflowRun:
         """Persist approval for this exact definition; caller must authenticate actor_id."""
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
-        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
+        if type(session_id) is not str or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+            actor_id.encode("utf-8", errors="strict")
+            session_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("approval identifiers must contain valid UTF-8 text.") from exc
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
@@ -1427,6 +1435,17 @@ class WorkflowRunStore:
         expected_worker_session: tuple[str, str] | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+            actor_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("transition identifiers must contain valid UTF-8 text.") from exc
+        if type(event_kind) is not str:
+            raise ValueError("event_kind must be built-in text.")
         if to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         terminal_events = {
@@ -1488,10 +1507,14 @@ class WorkflowRunStore:
                         raise WorkflowConflict("the exact worker session that claimed this task is required.")
                     session_worker_id, session_token = expected_worker_session
                     if (
-                        not isinstance(session_token, str) or not session_token
+                        type(session_token) is not str or not session_token
                         or len(session_token) > 256 or chr(0) in session_token
                     ):
                         raise ValueError("worker session token must be bounded non-empty text.")
+                    try:
+                        session_token.encode("utf-8", errors="strict")
+                    except UnicodeEncodeError as exc:
+                        raise ValueError("worker session token must contain valid UTF-8 text.") from exc
                     session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
                     if session_hash != row["lease_session_hash"]:
                         raise WorkflowConflict("worker session does not own this task lease.")
