@@ -85,15 +85,18 @@ def main() -> None:
         mode = parse_execution_mode(os.environ.get("YUKI_SANDBOX_EXECUTION_MODE"))
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    factory = load_supervisor_factory(spec)
-    supervisor = build_configured_supervisor(factory, mode)
-
     previous_handlers = {}
+    supervisor = None
+    pending_signal = [None]
 
     def request_shutdown(signum, _frame):
-        # Do not acquire supervisor/worker locks or join heartbeat threads from
-        # a Python signal callback. Raising unwinds the run loop through its
-        # existing finally block, which performs the normal session fencing.
+        # Before the factory returns, remember the signal without interrupting
+        # construction; the returned supervisor can then close any sessions.
+        # Once available, unwind the run loop so cleanup happens outside this
+        # callback rather than acquiring locks or joining heartbeat threads here.
+        if supervisor is None:
+            pending_signal[0] = signum
+            return
         if signum == signal.SIGINT:
             raise KeyboardInterrupt
         raise SystemExit(128 + signum)
@@ -101,6 +104,14 @@ def main() -> None:
     try:
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[signum] = signal.signal(signum, request_shutdown)
+
+        factory = load_supervisor_factory(spec)
+        supervisor = build_configured_supervisor(factory, mode)
+        if pending_signal[0] is not None:
+            # The signal arrived while importing or constructing the factory.
+            # Perform session fencing now, on the service thread.
+            supervisor.request_shutdown()
+
         try:
             supervisor.run_until_shutdown()
         except BaseException as run_error:
@@ -121,7 +132,6 @@ def main() -> None:
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
-
 
 if __name__ == "__main__":
     main()
