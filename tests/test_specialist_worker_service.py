@@ -28,6 +28,69 @@ class SpecialistWorkerServiceEntryTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 main()
 
+    def test_signal_handlers_defer_shutdown_to_supervisor_cleanup(self):
+        from unittest.mock import Mock, patch
+        import signal
+
+        supervisor = Mock()
+        handlers = {}
+        restored = []
+
+        def fake_signal(signum, handler):
+            if callable(handler):
+                handlers[signum] = handler
+                return signal.SIG_DFL
+            restored.append(signum)
+            return signal.SIG_DFL
+
+        def interrupt_run_loop():
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        supervisor.run_until_shutdown.side_effect = interrupt_run_loop
+        with patch.dict(
+            os.environ,
+            {"YUKI_WORKER_SUPERVISOR_FACTORY": "trusted_module:create_supervisor"},
+            clear=True,
+        ), patch("automation.worker_service.load_supervisor_factory", return_value=lambda: None), patch(
+            "automation.worker_service.build_configured_supervisor", return_value=supervisor
+        ), patch("automation.worker_service.signal.signal", side_effect=fake_signal):
+            with self.assertRaises(SystemExit) as caught:
+                main()
+
+        self.assertEqual(caught.exception.code, 128 + signal.SIGTERM)
+        supervisor.request_shutdown.assert_not_called()
+        supervisor.close.assert_called_once()
+        self.assertCountEqual(restored, [signal.SIGINT, signal.SIGTERM])
+
+    def test_sigint_uses_keyboard_interrupt_and_still_closes_supervisor(self):
+        from unittest.mock import Mock, patch
+        import signal
+
+        supervisor = Mock()
+        handlers = {}
+
+        def fake_signal(signum, handler):
+            if callable(handler):
+                handlers[signum] = handler
+            return signal.SIG_DFL
+
+        def interrupt_run_loop():
+            handlers[signal.SIGINT](signal.SIGINT, None)
+
+        supervisor.run_until_shutdown.side_effect = interrupt_run_loop
+        with patch.dict(
+            os.environ,
+            {"YUKI_WORKER_SUPERVISOR_FACTORY": "trusted_module:create_supervisor"},
+            clear=True,
+        ), patch("automation.worker_service.load_supervisor_factory", return_value=lambda: None), patch(
+            "automation.worker_service.build_configured_supervisor", return_value=supervisor
+        ), patch("automation.worker_service.signal.signal", side_effect=fake_signal):
+            with self.assertRaises(KeyboardInterrupt):
+                main()
+
+        supervisor.request_shutdown.assert_not_called()
+        supervisor.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
