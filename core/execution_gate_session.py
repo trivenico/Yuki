@@ -79,8 +79,11 @@ class ExecutionGateAuthorizationSession:
             raise ValueError("expected_host_uid must match the host service UID")
         if not callable(uid_resolver) or not callable(exec_observer):
             raise TypeError("trusted UID resolver and exec observer are required")
-        if type(listener_timeout_seconds) not in (int, float) or isinstance(listener_timeout_seconds, bool) or not 0.1 <= listener_timeout_seconds <= 120:
-            raise ValueError("listener_timeout_seconds must be between 0.1 and 120")
+        # ExecutionGateAuthorizationListener accepts at most 30 seconds;
+        # validate at this boundary so configuration errors fail before the
+        # session allocates key material or creates transport resources.
+        if type(listener_timeout_seconds) not in (int, float) or isinstance(listener_timeout_seconds, bool) or not 0.1 <= listener_timeout_seconds <= 30:
+            raise ValueError("listener_timeout_seconds must be between 0.1 and 30")
         if type(exec_observation_timeout_seconds) not in (int, float) or isinstance(exec_observation_timeout_seconds, bool) or not 0.05 <= exec_observation_timeout_seconds <= 10:
             raise ValueError("exec observation timeout must be between 0.05 and 10")
         key = key_factory(32)
