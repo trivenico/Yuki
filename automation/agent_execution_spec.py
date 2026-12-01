@@ -131,7 +131,7 @@ class AgentExecutionSpec:
             raise ValueError("instructions must contain valid UTF-8 text.") from exc
         if type(self.version) is not int or not 1 <= self.version <= 1_000_000:
             raise ValueError("execution spec version must be between 1 and 1000000.")
-        if not isinstance(self.budget, ExecutionBudget):
+        if type(self.budget) is not ExecutionBudget:
             raise TypeError("budget must be an ExecutionBudget.")
         for field, values, maximum in (
             ("capabilities", self.capabilities, _MAX_CAPABILITIES),
@@ -209,7 +209,7 @@ class AgentExecutionSpec:
             raise ValueError("execution spec contains unsupported fields.")
         def tuple_field(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
             raw = value.get(name, default)
-            if not isinstance(raw, (list, tuple)) or any(not isinstance(item, str) for item in raw):
+            if type(raw) not in (list, tuple) or any(type(item) is not str for item in raw):
                 raise ValueError(f"{name} must be an array of strings.")
             return tuple(raw)
 
@@ -237,11 +237,11 @@ class AgentExecutionSpec:
 
 def validate_execution_graph(specs: tuple[AgentExecutionSpec, ...]) -> tuple[str, ...]:
     """Validate dependency references and cycles; return a deterministic topological order."""
-    if not isinstance(specs, tuple) or not 1 <= len(specs) <= 64:
+    if type(specs) is not tuple or not 1 <= len(specs) <= 64:
         raise ValueError("specs must be a tuple containing 1-64 execution specs.")
     by_id = {}
     for spec in specs:
-        if not isinstance(spec, AgentExecutionSpec):
+        if type(spec) is not AgentExecutionSpec:
             raise TypeError("every graph entry must be an AgentExecutionSpec.")
         if spec.spec_id in by_id:
             raise ValueError("execution spec IDs must be unique.")
