@@ -62,6 +62,37 @@ class SpecialistWorkerServiceEntryTests(unittest.TestCase):
         supervisor.close.assert_called_once()
         self.assertCountEqual(restored, [signal.SIGINT, signal.SIGTERM])
 
+
+    def test_signal_exit_is_not_masked_by_final_cleanup_failure(self):
+        from unittest.mock import Mock, patch
+        import signal
+
+        supervisor = Mock()
+        supervisor.close.side_effect = OSError("cleanup unavailable")
+        handlers = {}
+
+        def fake_signal(signum, handler):
+            if callable(handler):
+                handlers[signum] = handler
+            return signal.SIG_DFL
+
+        def interrupt_run_loop():
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        supervisor.run_until_shutdown.side_effect = interrupt_run_loop
+        with patch.dict(
+            os.environ,
+            {"YUKI_WORKER_SUPERVISOR_FACTORY": "trusted_module:create_supervisor"},
+            clear=True,
+        ), patch("automation.worker_service.load_supervisor_factory", return_value=lambda: None), patch(
+            "automation.worker_service.build_configured_supervisor", return_value=supervisor
+        ), patch("automation.worker_service.signal.signal", side_effect=fake_signal):
+            with self.assertRaises(SystemExit) as caught:
+                main()
+
+        self.assertEqual(caught.exception.code, 128 + signal.SIGTERM)
+        supervisor.close.assert_called_once()
+
     def test_sigint_uses_keyboard_interrupt_and_still_closes_supervisor(self):
         from unittest.mock import Mock, patch
         import signal
