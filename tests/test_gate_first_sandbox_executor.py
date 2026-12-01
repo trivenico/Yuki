@@ -239,11 +239,17 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(
         ["task.sandbox.started", "container_removed", "task.sandbox.failed"]
         if cleanup_verified else ["task.sandbox.started", "container_removed"]
     )
-    assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
+    gate_directories = [
+        path for path in private_root.iterdir()
+        if path.name.startswith("yuki-gate-")
+    ]
+    assert bool(gate_directories) is (not cleanup_verified)
     pending = executor.resource_journal.pending()
     assert len(pending) == (0 if cleanup_verified else 1)
     if pending:
         assert pending[0].container_id == container.container_id
+        assert pending[0].state == "container_created"
+        assert pending[0].private_directory in {str(path) for path in gate_directories}
 
 def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
     calls = []
