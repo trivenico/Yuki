@@ -154,7 +154,7 @@ class SandboxApprovalStore:
         record = SandboxApprovalRecord(
             approval_id=approval_id, request_digest=request_digest, actor_id=actor_id,
             session_sha256=session_sha256, request_json=request_json,
-            created_at=created_at, integrity_sha256=integrity_sha256,
+            created_at=created_at, integrity_hmac=integrity_hmac,
         )
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
@@ -184,7 +184,7 @@ class SandboxApprovalStore:
         record = SandboxApprovalRecord(
             row["approval_id"], row["request_digest"], row["actor_id"],
             row["session_sha256"], row["request_json"], row["created_at"],
-            row["integrity_sha256"],
+            row["integrity_hmac"],
         )
         try:
             raw = record.request_json.encode("utf-8", errors="strict")
@@ -195,7 +195,7 @@ class SandboxApprovalStore:
                 record.session_sha256, record.request_json, record.created_at,
             )
             if not isinstance(record.integrity_hmac, str) or not secrets.compare_digest(
-                expected_integrity, record.integrity_sha256,
+                expected_integrity, record.integrity_hmac,
             ):
                 raise ValueError("approval record integrity mismatch")
             payload = json.loads(record.request_json)
