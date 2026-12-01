@@ -783,3 +783,11 @@ The coordinator suite separately verifies connection-level foreign-key
 enforcement and checks its persisted plan tables for violations. These are
 test-time integrity assertions; they do not replace operational database
 backup, restore, and integrity-check procedures.
+
+
+Workflow recovery also has regression coverage for an abrupt interruption
+(`KeyboardInterrupt`) while appending the corresponding audit event. The test
+asserts that closing the interrupted SQLite connection rolls back the lease
+state transition and leaves no partial interruption event. This exercises
+connection-level rollback behavior; it is not a substitute for process-kill
+and filesystem/power-loss testing on the deployment storage stack.
