@@ -1,14 +1,16 @@
 """Resolve the host-visible identity of an image-owned, waiting execution gate.
 
 This resolver is intentionally Linux-specific. It reads procfs from the host
-namespace, requires a fixed gate argv[0], and checks process start time before
-and after inspection to reduce PID-reuse races. Deployments must configure the
-exact image-owned gate executable path and test UID mapping for their daemon.
+namespace, verifies the running Python interpreter against the container rootfs
+and the gate script argument, then checks process start time before and after
+inspection to reduce PID-reuse races. Deployments must configure the exact
+image-owned paths and test UID mapping for their daemon.
 """
 from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 
 
@@ -17,17 +19,29 @@ class ExecutionGateIdentityError(RuntimeError):
 
 
 class LinuxGateProcessIdentityResolver:
-    """Return the host-visible effective UID for one exact gate process."""
+    """Resolve the host UID of the Python gate using procfs and rootfs identity.
+
+    Python console scripts are shebang launchers: Linux exposes the interpreter
+    as argv[0] and the script path as argv[1]. Verify the interpreter executable
+    against the inode inside this container's root filesystem, not just its
+    mutable displayed argument vector.
+    """
 
     def __init__(
-        self, *, expected_argv0: str = "/usr/local/bin/yuki-execution-gate",
+        self, *, expected_interpreter_argv0: str = "/usr/local/bin/python",
+        expected_script: str = "/usr/local/bin/yuki-execution-gate",
         proc_root: str = "/proc",
     ) -> None:
-        if type(expected_argv0) is not str or not expected_argv0.startswith("/") or "\x00" in expected_argv0:
-            raise ValueError("expected_argv0 must be an absolute image-owned gate path")
+        for name, value in (
+            ("expected_interpreter_argv0", expected_interpreter_argv0),
+            ("expected_script", expected_script),
+        ):
+            if type(value) is not str or not value.startswith("/") or "\x00" in value:
+                raise ValueError(f"{name} must be an absolute image-owned path")
         if type(proc_root) is not str or not os.path.isabs(proc_root):
             raise ValueError("proc_root must be absolute")
-        self.expected_argv0 = expected_argv0
+        self.expected_interpreter_argv0 = expected_interpreter_argv0
+        self.expected_script = expected_script
         self.proc_root = Path(proc_root)
 
     def _start_time(self, pid_dir: Path) -> str:
@@ -41,16 +55,45 @@ class LinuxGateProcessIdentityResolver:
             raise ExecutionGateIdentityError("proc start time is unavailable")
         return fields[19]
 
+    def _verify_interpreter(self, pid_dir: Path, argv0: str) -> None:
+        if argv0 != self.expected_interpreter_argv0:
+            raise ExecutionGateIdentityError("gate argv does not name the configured Python interpreter")
+        executable = pid_dir / "exe"
+        container_interpreter = pid_dir / "root" / self.expected_interpreter_argv0.lstrip("/")
+        try:
+            running = executable.stat()
+            packaged = container_interpreter.stat()
+        except OSError as exc:
+            raise ExecutionGateIdentityError("could not inspect gate interpreter executable") from exc
+        if not stat.S_ISREG(running.st_mode):
+            raise ExecutionGateIdentityError("gate interpreter is not a regular executable")
+        if (running.st_dev, running.st_ino) != (packaged.st_dev, packaged.st_ino):
+            raise ExecutionGateIdentityError("running interpreter does not match the container root filesystem")
+        if not (packaged.st_mode & 0o111) or (packaged.st_mode & 0o022):
+            raise ExecutionGateIdentityError("packaged interpreter permissions are unsafe")
+
+    def _verify_gate_script(self, pid_dir: Path, *, process_uid: int) -> None:
+        script = pid_dir / "root" / self.expected_script.lstrip("/")
+        try:
+            metadata = script.lstat()
+        except OSError as exc:
+            raise ExecutionGateIdentityError("could not inspect packaged gate script") from exc
+        if not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
+            raise ExecutionGateIdentityError("packaged gate script is not a regular file")
+        if metadata.st_mode & 0o022 or metadata.st_uid == process_uid:
+            raise ExecutionGateIdentityError("packaged gate script permissions or ownership are unsafe")
+
     def resolve_identity(self, gate_pid: int) -> tuple[int, str]:
         if type(gate_pid) is not int or gate_pid <= 0:
             raise ValueError("gate_pid must be a positive integer")
         pid_dir = self.proc_root / str(gate_pid)
         try:
             start_before = self._start_time(pid_dir)
-            argv = (pid_dir / "cmdline").read_bytes().split(b"\x00")
-            argv = [part.decode("utf-8", errors="strict") for part in argv if part]
-            if not argv or argv[0] != self.expected_argv0:
-                raise ExecutionGateIdentityError("host PID is not running the configured image-owned gate")
+            raw_argv = (pid_dir / "cmdline").read_bytes().split(b"\x00")
+            argv = [part.decode("utf-8", errors="strict") for part in raw_argv if part]
+            if len(argv) < 2 or argv[1] != self.expected_script:
+                raise ExecutionGateIdentityError("host PID is not running the configured gate script")
+            self._verify_interpreter(pid_dir, argv[0])
             status = (pid_dir / "status").read_text(encoding="ascii")
             uid_line = next((line for line in status.splitlines() if line.startswith("Uid:")), None)
             if uid_line is None:
@@ -61,6 +104,7 @@ class LinuxGateProcessIdentityResolver:
             real_uid, effective_uid, saved_uid, fs_uid = (int(value) for value in values)
             if len({real_uid, effective_uid, saved_uid, fs_uid}) != 1:
                 raise ExecutionGateIdentityError("gate process has inconsistent UID credentials")
+            self._verify_gate_script(pid_dir, process_uid=effective_uid)
             start_after = self._start_time(pid_dir)
             if start_before != start_after:
                 raise ExecutionGateIdentityError("host PID was reused during identity inspection")
