@@ -201,15 +201,16 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         with sqlite3.connect(legacy_db) as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
             self.assertIn("integrity_sha256", columns)
-            self.assertIsNotNone(db.execute(
-                "SELECT integrity_sha256 FROM sandbox_approvals WHERE approval_id=?", ("a" * 32,)
+            self.assertIsNone(db.execute(
+                "SELECT integrity_hmac FROM sandbox_approvals WHERE approval_id=?", ("a" * 32,)
             ).fetchone()[0])
             triggers = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='trigger'"
             )}
             self.assertIn("sandbox_approvals_no_update", triggers)
             self.assertIn("sandbox_approvals_no_delete", triggers)
-
+        with self.assertRaises(RuntimeError):
+            migrated.get("a" * 32)
 
     def test_concurrent_approval_writes_are_serialized_without_lost_records(self):
         from concurrent.futures import ThreadPoolExecutor
