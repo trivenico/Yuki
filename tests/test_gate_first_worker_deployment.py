@@ -20,9 +20,9 @@ def _supervisor(executor, profiles, recovery_callback="valid"):
     registered.worker = worker
     if recovery_callback == "valid":
         recovery_callback = object.__new__(TaskRecoveryCallback)
-        recovery_callback.runtime = runtime
-        recovery_callback.actor_id = "recovery-service"
-        recovery_callback.limit = 50
+        object.__setattr__(recovery_callback, "runtime", runtime)
+        object.__setattr__(recovery_callback, "actor_id", "recovery-service")
+        object.__setattr__(recovery_callback, "limit", 50)
     return SpecialistWorkerSupervisor((registered,), recovery_callback=recovery_callback)
 
 
@@ -65,9 +65,9 @@ def test_gate_first_deployment_rejects_recovery_runtime_mismatch():
     supervisor = _supervisor(_valid_adapter(), _valid_profiles())
     other_runtime = object()
     callback = object.__new__(TaskRecoveryCallback)
-    callback.runtime = other_runtime
-    callback.actor_id = "recovery-service"
-    callback.limit = 50
+    object.__setattr__(callback, "runtime", other_runtime)
+    object.__setattr__(callback, "actor_id", "recovery-service")
+    object.__setattr__(callback, "limit", 50)
     supervisor.recovery_callback = callback
     with pytest.raises(RuntimeError, match="share one TaskRuntime"):
         validate_gate_first_supervisor(supervisor)
