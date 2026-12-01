@@ -77,6 +77,14 @@ class AuthenticatedRuntimeInventoryProviderTests(unittest.TestCase):
         self.assertEqual(result["runtime_versions"], {"python": "3.12.2"})
         self.assertEqual(result["installed_dependencies"], {"requests": "2.32.0"})
 
+    def test_rejects_profile_bound_to_different_execution_spec(self):
+        mismatched = replace(self.profile, spec_id="different-spec")
+        with self.assertRaises(RuntimeInventoryError):
+            self.provider(
+                "task-1", "worker-1", CONTAINER, {"Id": CONTAINER},
+                self.spec, mismatched,
+            )
+
     def test_rejects_signature_tampering(self):
         def tampered(*_):
             unsigned = dict(self.envelope)
