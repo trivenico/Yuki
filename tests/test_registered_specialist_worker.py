@@ -3,6 +3,7 @@ import time
 import unittest
 from threading import Event
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from automation.specialist_worker import SpecialistTaskWorker
@@ -25,6 +26,29 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.registry = WorkerRegistry(str(Path(self.tmp.name) / "workers.sqlite3"))
         self.worker = make_worker()
+
+    def test_shared_database_check_uses_filesystem_identity(self):
+        self.worker.runtime = SimpleNamespace(
+            store=SimpleNamespace(database_path="alternate-spelling.sqlite3"),
+        )
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        with patch("automation.registered_specialist_worker.os.path.samefile", return_value=True) as samefile:
+            registered.start()
+        samefile.assert_called_once_with(
+            "alternate-spelling.sqlite3", self.registry.database_path,
+        )
+        registered.close()
+
+    def test_start_rejects_distinct_database_files(self):
+        other_database = str(Path(self.tmp.name) / "other.sqlite3")
+        WorkflowRunStore(other_database)
+        self.worker.runtime = SimpleNamespace(
+            store=SimpleNamespace(database_path=other_database),
+        )
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        with self.assertRaisesRegex(RuntimeError, "must share one SQLite database"):
+            registered.start()
+        self.assertEqual(self.registry.list_workers(), [])
 
     def test_start_registers_and_heartbeat_updates_health(self):
         registered = RegisteredSpecialistWorker(
