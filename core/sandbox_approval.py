@@ -258,6 +258,19 @@ class AuthenticatedSandboxApproval:
         self._confirm = confirm
         self._store = store
 
+    @staticmethod
+    def _valid_principal_text(value: Any, *, limit: int, canonical: bool = False) -> bool:
+        if (
+            type(value) is not str or not value or len(value) > limit
+            or chr(0) in value or (canonical and value != value.strip())
+        ):
+            return False
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError:
+            return False
+        return True
+
     def __call__(self, request: SandboxExecutionRequest) -> bool:
         if not isinstance(request, SandboxExecutionRequest):
             raise PermissionError("sandbox approval request is invalid")
@@ -266,13 +279,13 @@ class AuthenticatedSandboxApproval:
             if not isinstance(principal, AuthenticatedPrincipal):
                 raise PermissionError("no trusted sandbox principal was resolved")
             if (
-                type(principal.actor_id) is not str or not principal.actor_id.strip()
-                or principal.actor_id != principal.actor_id.strip()
-                or len(principal.actor_id) > 200 or chr(0) in principal.actor_id
-                or type(principal.session_id) is not str or not principal.session_id.strip()
-                or len(principal.session_id) > 512 or chr(0) in principal.session_id
+                not self._valid_principal_text(principal.actor_id, limit=200, canonical=True)
+                or not self._valid_principal_text(principal.session_id, limit=512)
                 or type(principal.permissions) is not frozenset
-                or any(type(permission) is not str for permission in principal.permissions)
+                or any(
+                    not self._valid_principal_text(permission, limit=128, canonical=True)
+                    for permission in principal.permissions
+                )
             ):
                 raise PermissionError("authenticated sandbox principal is incomplete")
             if self.EXECUTE_PERMISSION not in principal.permissions:
