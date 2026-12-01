@@ -165,7 +165,7 @@ class SandboxApprovalStore:
                 "(approval_id, request_digest, actor_id, session_sha256, request_json, created_at, integrity_hmac) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (record.approval_id, record.request_digest, record.actor_id,
-                 record.session_sha256, record.request_json, record.created_at, record.integrity_sha256),
+                 record.session_sha256, record.request_json, record.created_at, record.integrity_hmac),
             )
             db.commit()
         return record
@@ -194,7 +194,7 @@ class SandboxApprovalStore:
                 record.approval_id, record.request_digest, record.actor_id,
                 record.session_sha256, record.request_json, record.created_at,
             )
-            if not isinstance(record.integrity_sha256, str) or not secrets.compare_digest(
+            if not isinstance(record.integrity_hmac, str) or not secrets.compare_digest(
                 expected_integrity, record.integrity_sha256,
             ):
                 raise ValueError("approval record integrity mismatch")
