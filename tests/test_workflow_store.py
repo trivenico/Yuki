@@ -1110,6 +1110,23 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.list_queued_approved_by_session("a" * 64, after=("2026-01-01T00:00:00+00:00", type("TextSubclass", (str,), {})("cursor")))
         self.assertEqual(self.store.get(run.run_id).run_id, run.run_id)
 
+    def test_recovery_rejects_hostile_actor_and_datetime_before_mutation(self):
+        run = self.create(key="strict-recovery-boundary")
+        self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="worker", lease_seconds=1,
+        )
+        running = self.store.get(run.run_id)
+        hostile_actor = type("ActorSubclass", (str,), {})("scheduler")
+        with self.assertRaises(ValueError):
+            self.store.recover_expired_with_events(actor_id=hostile_actor)
+        with self.assertRaises(ValueError):
+            self.store.recover_expired_with_events(actor_id="scheduler", now=type("DateSubclass", (datetime,), {})())
+        persisted = self.store.get(run.run_id)
+        self.assertEqual(persisted.state, "running")
+        self.assertEqual(persisted.version, running.version)
+
+
     def test_transition_with_event_rejects_state_and_error_subclasses_before_mutation(self):
         run = self.create(key="strict-event-state")
         with self.assertRaises(ValueError):
