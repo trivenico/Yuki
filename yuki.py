@@ -61,7 +61,7 @@ _DURABLE_TASK_DB = desktop_data_root() / 'durable_tasks.sqlite3'
 
 
 def _get_durable_task_engine():
-    _DURABLE_TASK_DB.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(_DURABLE_TASK_DB.parent)
     return DurableTaskEngine(_DURABLE_TASK_DB)
 
 
@@ -78,7 +78,7 @@ def _build_approved_skill_runtime():
 
 def _get_skill_approval_store():
     from core.approved_skill_wiring import SkillApprovalStore
-    _SKILL_APPROVAL_DB.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(_SKILL_APPROVAL_DB.parent)
     return SkillApprovalStore(_SKILL_APPROVAL_DB)
 
 
