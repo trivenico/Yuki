@@ -1108,6 +1108,7 @@ class DesktopBackupTests(unittest.TestCase):
 
 
     def test_failed_publication_reports_keyring_rollback_failure(self):
+        from unittest.mock import patch
         from companion.secure_memory import EncryptedMemoryStore
         from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
 
