@@ -137,6 +137,14 @@ class RegisteredSpecialistWorker:
                     self._session = session
                     self._closed = True
                     self._stop.set()
+                    # Keep the worker-level claim fence installed. Clearing it
+                    # before cleanup succeeds would let direct worker access
+                    # bypass the adapter's closed state while the durable row
+                    # may still be active.
+                    self.worker._registry_session = (
+                        session.worker_id, session.session_token,
+                    )
+                    self.worker._registry_session_guard = self._ensure_current_session
                     if hasattr(startup_error, "add_note"):
                         startup_error.add_note(
                             "worker registry cleanup after heartbeat startup failure "
