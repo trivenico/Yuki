@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+
+import pytest
+
+from core.gate_resource_reconciliation_journal import (
+    GateResourceJournalError,
+    GateResourceReconciliationJournal,
+)
+
+
+def _journal(tmp_path):
+    root = tmp_path / "private"
+    root.mkdir(mode=0o700)
+    root.chmod(0o700)
+    return root, GateResourceReconciliationJournal(
+        database_path=str(root / "gate-resources.sqlite3")
+    )
+
+
+def test_journal_persists_intent_and_container_identity_across_instances(tmp_path):
+    root, journal = _journal(tmp_path)
+    private_dir = str(root / "yuki-gate-" + "a" * 32)
+    intent = journal.begin(
+        task_id="task-1", worker_id="worker-1",
+        private_directory=private_dir, container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+    journal.record_container(intent.execution_id, "c" * 64)
+
+    reopened = GateResourceReconciliationJournal(
+        database_path=str(root / "gate-resources.sqlite3")
+    )
+    pending = reopened.pending()
+    assert len(pending) == 1
+    assert pending[0].execution_id == intent.execution_id
+    assert pending[0].container_id == "c" * 64
+    assert pending[0].state == "container_created"
+    assert os.stat(root / "gate-resources.sqlite3").st_mode & 0o777 == 0o600
+
+
+def test_journal_requires_ordered_cleanup_before_record_removal(tmp_path):
+    _, journal = _journal(tmp_path)
+    intent = journal.begin(
+        task_id="task-1", worker_id="worker-1",
+        private_directory=str(tmp_path / "private" / "gate"),
+        container_name="yuki-" + "b" * 32,
+    )
+    with pytest.raises(GateResourceJournalError):
+        journal.complete(intent.execution_id)
+    journal.mark_container_absent(intent.execution_id)
+    journal.mark_directory_absent(intent.execution_id)
+    journal.complete(intent.execution_id)
+    assert journal.pending() == []
+
+
+def test_journal_rejects_container_identity_replacement(tmp_path):
+    _, journal = _journal(tmp_path)
+    intent = journal.begin(
+        task_id="task-1", worker_id="worker-1",
+        private_directory=str(tmp_path / "private" / "gate"),
+        container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+    journal.record_container(intent.execution_id, "c" * 64)
+    with pytest.raises(GateResourceJournalError):
+        journal._transition(
+            intent.execution_id, allowed=("container_created",),
+            state="container_created", container_id="d" * 64,
+        )
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1001, True])
+def test_journal_bounds_pending_limit(tmp_path, limit):
+    _, journal = _journal(tmp_path)
+    with pytest.raises(ValueError):
+        journal.pending(limit=limit)
