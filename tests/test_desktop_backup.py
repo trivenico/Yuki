@@ -754,3 +754,38 @@ class DesktopBackupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_schema_three_includes_approved_native_root_file_and_restores_canonically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / ".yuki"
+            desktop.mkdir()
+            native_memory = root / "yuki_memory.json"
+            native_memory.write_text('{"notes": ["private"]}', encoding="utf-8")
+            backup = root / "backup.yukibak"
+            create_encrypted_backup(
+                desktop, backup, "a sufficiently long passphrase",
+                additional_files={"yuki_memory.json": native_memory},
+            )
+            destination = root / "restored"
+            restore_encrypted_backup(backup, destination, "a sufficiently long passphrase")
+            self.assertEqual(
+                (destination / "yuki_memory.json").read_text(encoding="utf-8"),
+                '{"notes": ["private"]}',
+            )
+            self.assertFalse((destination / ".yuki" / "yuki_memory.json").exists())
+
+    def test_schema_three_rejects_unapproved_root_level_additional_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / ".yuki"
+            desktop.mkdir()
+            arbitrary = root / "arbitrary.json"
+            arbitrary.write_text("not allowlisted", encoding="utf-8")
+            with self.assertRaisesRegex(BackupError, "approved Yuki profile"):
+                create_encrypted_backup(
+                    desktop, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                    additional_files={"arbitrary.json": arbitrary},
+                )
