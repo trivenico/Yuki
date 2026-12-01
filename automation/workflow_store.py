@@ -1524,12 +1524,16 @@ class WorkflowRunStore:
     ):
         """Atomically append a bounded task event under the exact worker lease."""
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
-        if kind not in _EVENT_KINDS:
+        if type(kind) is not str or kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
+        if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
-        if not isinstance(payload, dict):
-            raise ValueError("task event payload must be an object.")
+        try:
+            actor_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("actor_id must contain valid UTF-8 text.") from exc
+        if type(payload) is not dict:
+            raise ValueError("task event payload must be a built-in object.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         lease_bound_kinds = {
@@ -1549,21 +1553,27 @@ class WorkflowRunStore:
                 raise WorkflowConflict("task version changed; reload before appending an event.")
             if expected_lease_owner is not None:
                 if (
-                    not isinstance(expected_lease_owner, str)
+                    type(expected_lease_owner) is not str
                     or not expected_lease_owner.strip()
                     or len(expected_lease_owner) > 200
                     or chr(0) in expected_lease_owner
                 ):
                     raise ValueError("expected_lease_owner must be non-empty bounded text.")
+                try:
+                    expected_lease_owner.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("expected_lease_owner must contain valid UTF-8 text.") from exc
                 if row["state"] != "running" or row["lease_owner"] != expected_lease_owner.strip():
                     raise WorkflowConflict("task lease is no longer owned by this worker.")
                 if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
                     raise WorkflowConflict("task lease expired before lifecycle event was recorded.")
                 if row["lease_session_hash"] is not None:
                     if (
-                        not isinstance(expected_worker_session, tuple)
+                        type(expected_worker_session) is not tuple
                         or len(expected_worker_session) != 2
+                        or type(expected_worker_session[0]) is not str
                         or expected_worker_session[0] != expected_lease_owner.strip()
+                        or type(expected_worker_session[1]) is not str
                     ):
                         raise WorkflowConflict("the exact worker session that claimed this task is required.")
                     session_worker_id, session_token = expected_worker_session
