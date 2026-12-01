@@ -559,6 +559,15 @@ class SpecialistAgentCoordinator:
                 # Re-check immediately before dispatch; never create a task with
                 # an incomplete or ambiguous prerequisite set.
                 continue
+            # Claim dispatch with a compare-and-set. Cancellation can win this
+            # race; if it does, no task is created. Multiple dispatchers may
+            # observe "dispatching", but TaskRuntime's stable idempotency key
+            # ensures they converge on the same task.
+            if not self._set_subtask(
+                plan_id, row["subtask_id"], status="dispatching",
+                expected_statuses=("pending", "dispatching"),
+            ):
+                continue
             task = self.runtime.enqueue(
                 actor_id=actor_id,
                 idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
@@ -570,7 +579,23 @@ class SpecialistAgentCoordinator:
                 }],
                 dependencies=prerequisite_task_ids,
             )
-            self._set_subtask(plan_id, row["subtask_id"], task_id=task.task_id, status=task.state)
+            attached = self._set_subtask(
+                plan_id, row["subtask_id"], task_id=task.task_id,
+                status=task.state, expected_statuses=("dispatching",),
+            )
+            if not attached:
+                # Cancellation won after enqueue. Compensate rather than leave
+                # an executable task detached from a cancelled plan.
+                current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    try:
+                        self.runtime.cancel(
+                            actor_id=actor_id, task_id=task.task_id,
+                            expected_version=current.version,
+                        )
+                    except WorkflowConflict:
+                        pass
+                continue
             row["task_id"] = task.task_id
             row["status"] = task.state
 
@@ -676,18 +701,32 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
-    def _set_subtask(self, plan_id: str, subtask_id: str, *, status: str, task_id: str | None = None) -> None:
+    def _set_subtask(
+        self, plan_id: str, subtask_id: str, *, status: str,
+        task_id: str | None = None,
+        expected_statuses: tuple[str, ...] | None = None,
+    ) -> bool:
+        """Atomically update a subtask, optionally only from observed states."""
         with self._connect() as db:
+            where = "plan_id=? AND subtask_id=?"
+            params: tuple = (plan_id, subtask_id)
+            if expected_statuses is not None:
+                if not expected_statuses:
+                    return False
+                placeholders = ",".join("?" for _ in expected_statuses)
+                where += f" AND status IN ({placeholders})"
+                params += expected_statuses
             if task_id is None:
-                db.execute(
-                    "UPDATE agent_plan_subtasks SET status=? WHERE plan_id=? AND subtask_id=?",
-                    (status, plan_id, subtask_id),
+                cursor = db.execute(
+                    f"UPDATE agent_plan_subtasks SET status=? WHERE {where}",
+                    (status, *params),
                 )
             else:
-                db.execute(
-                    "UPDATE agent_plan_subtasks SET task_id=?, status=? WHERE plan_id=? AND subtask_id=?",
-                    (task_id, status, plan_id, subtask_id),
+                cursor = db.execute(
+                    f"UPDATE agent_plan_subtasks SET task_id=?, status=? WHERE {where}",
+                    (task_id, status, *params),
                 )
+            return cursor.rowcount == 1
 
     def required_capabilities_for_tasks(
         self, *, actor_id: str, task_ids: Iterable[str],
