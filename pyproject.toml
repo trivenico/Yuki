@@ -51,7 +51,7 @@ yuki-workers = "automation.worker_service:main"
 yuki-execution-gate = "core.execution_gate:main"
 
 [tool.setuptools]
-py-modules = ["yuki_cli"]
+py-modules = ["yuki_cli", "yuki"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
