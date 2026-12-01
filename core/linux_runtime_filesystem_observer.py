@@ -359,12 +359,22 @@ def _walk_python_metadata(root_fd: int, excluded_mountpoints: frozenset[str] = f
             if candidate_path in excluded_mountpoints:
                 continue
             child = _open_dir_at(fd, name)
+            path = prefix + (name,)
+            match = _PYTHON_DIR.fullmatch(name)
+            is_python_lib = bool(match and path[-2:] in {("lib", name), ("lib64", name)})
             if child is None:
+                if is_python_lib:
+                    try:
+                        entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    except OSError as exc:
+                        raise RuntimeInventoryError("Python runtime directory changed or became unreadable during inventory.") from exc
+                    if stat.S_ISLNK(entry.st_mode):
+                        raise RuntimeInventoryError("symlinked Python runtime directory is not trusted.")
+                    if stat.S_ISDIR(entry.st_mode):
+                        raise RuntimeInventoryError("Python runtime directory is inaccessible.")
                 continue
             try:
-                path = prefix + (name,)
-                match = _PYTHON_DIR.fullmatch(name)
-                if match and path[-2:] in {("lib", name), ("lib64", name)}:
+                if is_python_lib:
                     version = _find_python_version(child)
                     if version:
                         previous = runtimes.get("python")
@@ -374,11 +384,22 @@ def _walk_python_metadata(root_fd: int, excluded_mountpoints: frozenset[str] = f
                     _collect_dist_info(child, packages)
                     for site_name in ("site-packages", "dist-packages"):
                         site_fd = _open_dir_at(child, site_name)
-                        if site_fd is not None:
+                        if site_fd is None:
                             try:
-                                _collect_dist_info(site_fd, packages)
-                            finally:
-                                os.close(site_fd)
+                                site_entry = os.stat(site_name, dir_fd=child, follow_symlinks=False)
+                            except FileNotFoundError:
+                                continue
+                            except OSError as exc:
+                                raise RuntimeInventoryError("Python package directory changed or became unreadable.") from exc
+                            if stat.S_ISLNK(site_entry.st_mode):
+                                raise RuntimeInventoryError("symlinked Python package directory is not trusted.")
+                            if stat.S_ISDIR(site_entry.st_mode):
+                                raise RuntimeInventoryError("Python package directory is inaccessible.")
+                            continue
+                        try:
+                            _collect_dist_info(site_fd, packages)
+                        finally:
+                            os.close(site_fd)
                 if depth < _MAX_DEPTH:
                     visit(child, depth + 1, path)
             finally:
