@@ -51,6 +51,19 @@ class SandboxPolicyTests(unittest.TestCase):
                 with self.assertRaises(SandboxPolicyError):
                     SandboxPolicy(timeout_seconds=value).validate()
 
+    def test_integer_subclasses_are_rejected_for_resource_limits(self):
+        class CustomInt(int):
+            def __lt__(self, other):
+                return False
+
+            def __le__(self, other):
+                return True
+
+        for value in (CustomInt(30),):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(SandboxPolicyError, "must be an integer"):
+                    SandboxPolicy(timeout_seconds=value).validate()
+
     def test_out_of_range_limits_are_rejected(self):
         for value in (0, 3601):
             with self.subTest(value=value):
