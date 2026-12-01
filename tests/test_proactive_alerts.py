@@ -84,6 +84,16 @@ def test_rejects_invalid_alert_metadata_and_policy(tmp_path, kwargs):
         store.observe(**values)
 
 
+@pytest.mark.parametrize("value", ["bad-" + chr(0xD800), type("TextSubclass", (str,), {})("owner-a")])
+def test_rejects_malformed_unicode_and_string_subclasses(tmp_path, value):
+    store = ProactiveAlertStore(tmp_path / "alerts.sqlite3")
+    with pytest.raises(ValueError):
+        store.observe(
+            owner_id=value, category="task.failed", subject="task-1",
+            message="Task failed.", notifications_enabled=False,
+        )
+
+
 def test_requires_timezone_aware_observation_time(tmp_path):
     store = ProactiveAlertStore(tmp_path / "alerts.sqlite3")
     with pytest.raises(ValueError):
