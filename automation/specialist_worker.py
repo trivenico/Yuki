@@ -308,6 +308,21 @@ class SpecialistTaskWorker:
                     name="yuki-specialist-child-heartbeat",
                     daemon=True,
                 )
+            def cleanup_child_session() -> None:
+                heartbeat_stop.set()
+                heartbeat_join_failed = False
+                if heartbeat_started and heartbeat_thread is not None and heartbeat_thread is not current_thread():
+                    heartbeat_thread.join(timeout=5.0)
+                    heartbeat_join_failed = heartbeat_thread.is_alive()
+                if heartbeat_join_failed:
+                    # Do not persist a terminal child-session status while its
+                    # heartbeat may still be in flight. The parent session
+                    # already fences child claims; leave this row non-terminal
+                    # rather than allowing a late heartbeat after "stopped".
+                    raise RuntimeError("child worker registry heartbeat did not stop.")
+                if session is not None and worker_session_cleanup is not None:
+                    worker_session_cleanup(worker_id, session)
+
             try:
                 if heartbeat_thread is not None:
                     heartbeat_thread.start()
@@ -323,20 +338,22 @@ class SpecialistTaskWorker:
                         return
                     with results_lock:
                         results.append(result)
-            finally:
-                heartbeat_stop.set()
-                heartbeat_join_failed = False
-                if heartbeat_started and heartbeat_thread is not None and heartbeat_thread is not current_thread():
-                    heartbeat_thread.join(timeout=5.0)
-                    heartbeat_join_failed = heartbeat_thread.is_alive()
-                if heartbeat_join_failed:
-                    # Do not persist a terminal child-session status while its
-                    # heartbeat may still be in flight. The parent session
-                    # already fences child claims; leave this row non-terminal
-                    # rather than allowing a late heartbeat after "stopped".
-                    raise RuntimeError("child worker registry heartbeat did not stop.")
-                if session is not None and worker_session_cleanup is not None:
-                    worker_session_cleanup(worker_id, session)
+            except BaseException as primary_error:
+                try:
+                    cleanup_child_session()
+                except BaseException as cleanup_error:
+                    # Preserve the task/worker failure as the observable error;
+                    # retain a bounded diagnostic about the secondary teardown
+                    # failure for logs and debuggers.
+                    add_note = getattr(primary_error, "add_note", None)
+                    if callable(add_note):
+                        add_note(
+                            "child worker cleanup also failed: "
+                            f"{type(cleanup_error).__name__}"
+                        )
+                raise
+            else:
+                cleanup_child_session()
 
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="yuki-specialist") as pool:
             futures = [pool.submit(drain, index) for index in range(max_workers)]
