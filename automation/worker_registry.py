@@ -58,15 +58,25 @@ def _timestamp(value: datetime) -> str:
     return value.isoformat()
 
 
+def _parse_aware_timestamp(value: Any) -> datetime:
+    if type(value) is not str:
+        raise WorkerSessionError("worker registry timestamp is invalid.")
+    try:
+        value.encode("utf-8", errors="strict")
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("timestamp must include a timezone")
+        return parsed
+    except (UnicodeEncodeError, TypeError, ValueError, OverflowError) as exc:
+        raise WorkerSessionError("worker registry timestamp is invalid.") from exc
+
+
 def _assert_session_fresh(last_seen_at: str, *, now: datetime | None = None) -> None:
     """Reject a stale process session; a delayed heartbeat cannot revive it."""
-    try:
-        last_seen = datetime.fromisoformat(last_seen_at)
-    except (TypeError, ValueError) as exc:
-        raise WorkerSessionError("worker session heartbeat timestamp is invalid.") from exc
+    last_seen = _parse_aware_timestamp(last_seen_at)
     current = now or _utc_now()
-    if last_seen.tzinfo is None:
-        raise WorkerSessionError("worker session heartbeat timestamp is invalid.")
+    if type(current) is not datetime or current.tzinfo is None or current.utcoffset() is None:
+        raise WorkerSessionError("current worker registry time is invalid.")
     age = (current - last_seen).total_seconds()
     if age > _WORKER_SESSION_STALE_AFTER_SECONDS or age < -5:
         raise WorkerSessionError("worker session heartbeat is stale.")
@@ -343,17 +353,18 @@ class WorkerRegistry:
         status = row["status"]
         if type(status) is not str or status not in {"active", "stopping", "stopped"}:
             raise WorkerSessionError("worker registry status is invalid.")
-        for field in ("worker_id", "started_at", "last_seen_at"):
-            value = row[field]
-            if type(value) is not str:
-                raise WorkerSessionError("worker registry record is invalid.")
-            try:
-                value.encode("utf-8", errors="strict")
-            except UnicodeEncodeError as exc:
-                raise WorkerSessionError("worker registry record is invalid.") from exc
+        worker_id = row["worker_id"]
+        if type(worker_id) is not str:
+            raise WorkerSessionError("worker registry record is invalid.")
+        try:
+            _validate_worker_id(worker_id)
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise WorkerSessionError("worker registry record is invalid.") from exc
+        _parse_aware_timestamp(row["started_at"])
+        last_seen = _parse_aware_timestamp(row["last_seen_at"])
         if stale_after_seconds is not None and status in {"active", "stopping"}:
             cutoff = _timestamp(_utc_now() - timedelta(seconds=stale_after_seconds))
-            if row["last_seen_at"] < cutoff:
+            if last_seen < datetime.fromisoformat(cutoff):
                 status = "stale"
         return WorkerRecord(
             worker_id=row["worker_id"],
