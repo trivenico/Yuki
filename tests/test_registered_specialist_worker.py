@@ -317,8 +317,18 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_invalid_heartbeat_interval_rejected(self):
-        with self.assertRaises(ValueError):
-            RegisteredSpecialistWorker(self.worker, self.registry, heartbeat_interval=0)
+        for interval in (0, 60, 300):
+            with self.subTest(interval=interval):
+                with self.assertRaises(ValueError):
+                    RegisteredSpecialistWorker(
+                        self.worker, self.registry, heartbeat_interval=interval,
+                    )
+
+    def test_heartbeat_interval_stays_below_registry_stale_deadline(self):
+        registered = RegisteredSpecialistWorker(
+            self.worker, self.registry, heartbeat_interval=30,
+        )
+        self.assertEqual(registered.heartbeat_interval, 30.0)
 
 
 if __name__ == "__main__":
