@@ -1499,6 +1499,25 @@ class WorkflowRunStoreTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 0)
 
+    def test_release_intent_committed_before_approval_revocation_wins_ordering(self):
+        store, _registry, _session, claimed, args, approval_hash = (
+            self._prepared_release_fixture(strict_sessions=True)
+        )
+        intent = store.create_execution_release_intent(**args)
+        with store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), approval_hash),
+            )
+            row = db.execute(
+                "SELECT state, task_id, task_version FROM execution_release_intents "
+                "WHERE intent_id=?", (intent["intent_id"],),
+            ).fetchone()
+        self.assertEqual(row["state"], "authorized")
+        self.assertEqual(row["task_id"], claimed.run_id)
+        self.assertEqual(row["task_version"], claimed.version)
+        self.assertFalse(store.execution_approval_is_active(claimed.run_id))
+
     def test_execution_release_intent_fences_replaced_worker_session(self):
         store, registry, session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
