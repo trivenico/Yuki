@@ -25,9 +25,9 @@ def test_parse_execution_mode_rejects_unknown_values(value):
 
 def _callback(runtime=None):
     callback = object.__new__(TaskRecoveryCallback)
-    callback.runtime = runtime if runtime is not None else object()
-    callback.actor_id = "recovery-service"
-    callback.limit = 50
+    object.__setattr__(callback, "runtime", runtime if runtime is not None else object())
+    object.__setattr__(callback, "actor_id", "recovery-service")
+    object.__setattr__(callback, "limit", 50)
     return callback
 
 
