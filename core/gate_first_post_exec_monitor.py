@@ -117,6 +117,7 @@ class DockerGatePostExecMonitor:
             state = self.docker_client.inspect_container(container_id=container.container_id)
             if (
                 state["running"] is not False
+                or state["status"] != "exited"
                 or state["name"] not in {container.name, "/" + container.name}
                 or state["image"] != profile.image
                 or state["restart_policy"] not in {"", "no"}
