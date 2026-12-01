@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.worker_registry import WorkerRegistry
+from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 from automation.registered_specialist_worker import RegisteredSpecialistWorker
 
 
@@ -123,6 +124,24 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertTrue(registered.health_snapshot()["closed"])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_shutdown_retains_revoked_credentials_so_racing_claim_fails_closed(self):
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        registered.start()
+        session = self.worker._registry_session
+        self.assertIsNotNone(session)
+
+        registered.close()
+
+        # The wrapper's closed flag blocks new calls, while an in-flight
+        # SpecialistTaskWorker claim must still present the stale token.
+        self.assertEqual(self.worker._registry_session, session)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.worker._registry_session_guard()
+        store = WorkflowRunStore(self.registry.database_path)
+        with self.assertRaises(WorkflowTransitionError):
+            store.claim_next(worker_id="specialist-1", worker_session=session)
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+
     def test_replaced_session_fails_closed_before_new_claims(self):
         registered = RegisteredSpecialistWorker(
             self.worker, self.registry, heartbeat_interval=0.1,
@@ -175,7 +194,7 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
             registered.close(join_timeout=0)
 
         self.assertTrue(registered.health_snapshot()["closed"])
-        self.assertIsNone(self.worker._registry_session)
+        self.assertIsNotNone(self.worker._registry_session)
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
     def test_invalid_heartbeat_interval_rejected(self):
