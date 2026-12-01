@@ -745,6 +745,36 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(calls["count"], 2)
 
 
+    def test_cancel_plan_keeps_reservation_on_nonterminal_version_conflict(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-version-conflict",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = dispatched.subtasks[0].task_id
+        original_cancel = self.runtime.cancel
+        calls = {"count": 0}
+
+        def conflict_once(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise WorkflowConflict("simulated stale task version")
+            return original_cancel(**kwargs)
+
+        self.runtime.cancel = conflict_once
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+
+        pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(pending.subtasks[0].status, "cancelling")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "queued")
+
+        recovered = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].status, "cancelled")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+        self.assertEqual(calls["count"], 2)
+
+
     def test_cancel_plan_recovers_detached_dispatch_task(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="cancel-detached-dispatch",
