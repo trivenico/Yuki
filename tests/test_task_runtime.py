@@ -110,6 +110,42 @@ class TaskRuntimeTests(unittest.TestCase):
                 retry_of_task_id=failed.task_id,
             )
 
+    def test_retry_requires_fresh_approval_for_approval_gated_task(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="retry-fresh-approval",
+            name="approval-gated-task",
+            steps=[{"name": "deploy", "action": "emit", "argument": "deploy",
+                    "requires_approval": True}],
+        )
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=task.task_id,
+            session_id="original-approval-session", expected_version=task.version,
+        )
+        claimed = self.store.claim_next(worker_id="approval-worker")
+        self.assertEqual(claimed.run_id, task.task_id)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="approval-worker",
+            error_code="transient_failure",
+        )
+
+        retry = self.runtime.retry_failed(
+            actor_id="alice", task_id=failed.task_id,
+            expected_version=failed.version,
+        )
+        self.assertIsNone(retry.approved_by)
+        self.assertIsNone(retry.approved_at)
+        self.assertIsNone(retry.approved_session_hash)
+        self.assertIsNone(self.store.claim_next(worker_id="retry-worker"))
+
+        fresh_approval = self.runtime.approve(
+            actor_id="alice", task_id=retry.task_id,
+            session_id="fresh-retry-approval-session", expected_version=retry.version,
+        )
+        self.assertEqual(fresh_approval.approved_by, "alice")
+        retry_claim = self.store.claim_next(worker_id="retry-worker")
+        self.assertEqual(retry_claim.run_id, retry.task_id)
+
     def test_retry_preserves_its_own_prerequisite_edges(self):
         root = self.runtime.enqueue(
             actor_id="alice", idempotency_key="retry-edge-root",
