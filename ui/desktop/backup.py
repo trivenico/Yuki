@@ -19,6 +19,7 @@ import stat
 import sqlite3
 import tarfile
 import tempfile
+import unicodedata
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Mapping
@@ -246,7 +247,7 @@ _WINDOWS_FORBIDDEN = set('<>:"\\\\|?*')
 
 def _portable_archive_key(path: PurePosixPath) -> tuple[str, ...]:
     """Normalize a validated path for case-insensitive Windows collision checks."""
-    return tuple(part.casefold() for part in path.parts)
+    return tuple(unicodedata.normalize("NFKC", part).casefold() for part in path.parts)
 
 
 def _safe_archive_path(raw_name: str) -> PurePosixPath:
@@ -761,11 +762,18 @@ def restore_encrypted_backup(
                     seen.add(member.name)
                     seen_portable.add(portable_name)
                     if member.name == "YUKI_BACKUP_MANIFEST.json":
-                        if not member.isfile():
-                            raise BackupError("Backup manifest is not a regular file.")
+                        if not member.isfile() or member.size > 2 * 1024 * 1024:
+                            raise BackupError("Backup manifest is not a bounded regular file.")
                         stream = archive.extractfile(member)
-                        manifest = json.loads(stream.read(2 * 1024 * 1024).decode("utf-8"))
+                        if stream is None:
+                            raise BackupError("Backup manifest could not be read.")
+                        metadata = stream.read(2 * 1024 * 1024 + 1)
+                        if len(metadata) != member.size or len(metadata) > 2 * 1024 * 1024:
+                            raise BackupError("Backup manifest exceeds the metadata size limit.")
+                        manifest = json.loads(metadata.decode("utf-8"))
                         continue
+                    if member.name.casefold() == "yuki_backup_manifest.json":
+                        raise BackupError("Backup contains a non-canonical reserved manifest path.")
                     if _portable_archive_key(name) == (".yuki", "memory_key_export.json"):
                         if member.name != ".yuki/memory_key_export.json":
                             raise BackupError("Portable memory key export path is not canonical.")
