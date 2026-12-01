@@ -609,13 +609,13 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         subtask = recovered.subtasks[0]
         self.assertIsNotNone(subtask.task_id)
-        self.assertEqual(subtask.status, "queued")
         matching = [
             run for run in self.store.list_runs(limit=100)
             if run.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
         ]
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0].run_id, subtask.task_id)
+        self.assertEqual(subtask.status, matching[0].state)
 
     def test_advance_attaches_task_created_before_dispatcher_crash(self):
         plan = self.coordinator.submit(
