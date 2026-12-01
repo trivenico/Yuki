@@ -53,7 +53,8 @@ class SandboxApprovalStore:
                     session_sha256 TEXT NOT NULL,
                     request_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    integrity_sha256 TEXT
+                    integrity_sha256 TEXT,
+                    integrity_hmac TEXT
                 )
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(sandbox_approvals)")}
@@ -71,6 +72,8 @@ class SandboxApprovalStore:
                         "UPDATE sandbox_approvals SET integrity_sha256=? WHERE approval_id=?",
                         (digest, row[0]),
                     )
+            if "integrity_hmac" not in columns:
+                db.execute("ALTER TABLE sandbox_approvals ADD COLUMN integrity_hmac TEXT")
             db.execute("""
                 CREATE TRIGGER IF NOT EXISTS sandbox_approvals_no_update
                 BEFORE UPDATE ON sandbox_approvals
@@ -83,9 +86,8 @@ class SandboxApprovalStore:
             """)
             db.commit()
 
-    @staticmethod
     def _record_digest(
-        approval_id: str, request_digest: str, actor_id: str,
+        self, approval_id: str, request_digest: str, actor_id: str,
         session_sha256: str, request_json: str, created_at: str,
     ) -> str:
         payload = {
@@ -99,7 +101,7 @@ class SandboxApprovalStore:
         encoded = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         ).encode("utf-8", errors="strict")
-        return hashlib.sha256(encoded).hexdigest()
+        return hmac.new(self._integrity_key, encoded, hashlib.sha256).hexdigest()
 
     @staticmethod
     def canonical_request(request: SandboxExecutionRequest) -> str:
