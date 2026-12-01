@@ -179,6 +179,16 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"Mounts": [
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
             ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+                {"Type": "bind", "Source": "/unexpected-host", "Destination": "/etc/hosts", "RW": False},
+            ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+            ]},
             {"State": {"Running": True, "Status": "running"}},
         )
         for overrides in cases:
