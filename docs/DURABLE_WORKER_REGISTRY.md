@@ -798,3 +798,10 @@ after `TaskRuntime.enqueue` has durably created a task but before the coordinato
 attaches its task ID. A subsequent authorized `advance()` must discover the
 owner-scoped idempotent task, attach that same run, and leave exactly one run
 for the plan/subtask key.
+
+
+A cancellation-vs-dispatch regression test pauses the dispatcher after the
+runtime has durably created its idempotent task but before the coordinator
+attaches the task ID. The test cancels the plan during that window, then lets
+the dispatcher resume. Cancellation must remain terminal, the detached runtime
+task must be cancelled, and the dispatcher must not attach or resurrect it.
