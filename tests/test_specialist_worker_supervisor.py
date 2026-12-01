@@ -148,6 +148,27 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "list or tuple"):
             supervisor.run_until_shutdown()
         self.assertTrue(worker.health_snapshot()["closed"])
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot["recovery_state"], "failed")
+        self.assertEqual(snapshot["last_recovery_error"], "TypeError")
+
+    def test_supervisor_exposes_recovery_callback_exception(self):
+        worker = self.make_registered("specialist-recovery-exception")
+
+        def fail_recovery():
+            raise OSError("private storage detail")
+
+        supervisor = SpecialistWorkerSupervisor(
+            [worker], recovery_callback=fail_recovery,
+        )
+        with self.assertRaisesRegex(OSError, "private storage detail"):
+            supervisor.run_until_shutdown()
+
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot["recovery_state"], "failed")
+        self.assertEqual(snapshot["last_recovery_error"], "OSError")
+        self.assertEqual(snapshot["last_recovery_count"], 0)
+        self.assertTrue(worker.health_snapshot()["closed"])
 
     def test_supervisor_recovery_configuration_is_validated(self):
         worker = self.make_registered("specialist-recovery-config")
