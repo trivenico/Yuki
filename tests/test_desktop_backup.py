@@ -902,6 +902,20 @@ class DesktopBackupTests(unittest.TestCase):
                     additional_files={"yuki_memory.json": native},
                 )
 
+    def test_additional_backup_reader_accepts_relative_private_path(self):
+        from unittest.mock import patch
+        from ui.desktop.backup import _read_additional_backup_file
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "native.json"
+            source.write_text('{"relative": true}', encoding="utf-8")
+            if os.name == "posix":
+                source.chmod(0o600)
+            with patch("pathlib.Path.cwd", return_value=root):
+                payload = _read_additional_backup_file(Path("native.json"))
+            self.assertEqual(payload, b'{"relative": true}')
+
     def test_additional_native_source_rejects_symbolic_link(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
