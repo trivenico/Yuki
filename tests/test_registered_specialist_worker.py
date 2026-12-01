@@ -192,10 +192,11 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "thread start failed") as raised:
                     registered.start()
             self.assertTrue(registered.health_snapshot()["closed"])
-            self.assertTrue(any(
-                "cleanup after heartbeat startup failure also failed: OSError" in note
-                for note in getattr(raised.exception, "__notes__", ())
-            ))
+            if hasattr(raised.exception, "add_note"):
+                self.assertTrue(any(
+                    "cleanup after heartbeat startup failure also failed: OSError" in note
+                    for note in getattr(raised.exception, "__notes__", ())
+                ))
             self.assertEqual(self.registry.list_workers()[0].status, "active")
             registered.close()
 
