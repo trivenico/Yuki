@@ -64,7 +64,9 @@ class SandboxPolicy:
         }
         for name, (value, minimum, maximum) in limits.items():
             # bool is an int subclass; reject it explicitly.
-            if isinstance(value, bool) or not isinstance(value, int):
+            # Require a built-in int, not a subclass with overloaded
+            # comparison/conversion behavior at a security boundary.
+            if type(value) is not int:
                 raise SandboxPolicyError(f"{name} must be an integer")
             if not minimum <= value <= maximum:
                 raise SandboxPolicyError(f"{name} is outside the permitted range")
