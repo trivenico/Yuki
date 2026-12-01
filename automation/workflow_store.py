@@ -984,6 +984,8 @@ class WorkflowRunStore:
                     session_metadata = json.loads(active_session["metadata_json"])
                 except (TypeError, ValueError):
                     raise WorkflowConflict("worker registry metadata is invalid.")
+                if type(session_metadata) is not dict:
+                    raise WorkflowConflict("worker registry metadata is invalid.")
                 if session_metadata.get("role") == "specialist_pool_child":
                     parent_id = session_metadata.get("parent_worker_id")
                     parent_hash = session_metadata.get("parent_session_hash")
@@ -1058,6 +1060,8 @@ class WorkflowRunStore:
             try:
                 metadata = json.loads(active["metadata_json"])
             except (TypeError, ValueError):
+                return False
+            if type(metadata) is not dict:
                 return False
             if metadata.get("role") != "specialist_pool_child":
                 return True
@@ -1407,12 +1411,18 @@ class WorkflowRunStore:
         Expiry is inclusive: a lease is no longer valid when its expiration
         timestamp is equal to the transaction's UTC cutoff.
         """
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
+        if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
+        try:
+            actor_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("actor_id must contain valid UTF-8 text.") from exc
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
-        now_dt = now or datetime.now(timezone.utc)
-        if now_dt.tzinfo is None:
+        if now is not None and type(now) is not datetime:
+            raise ValueError("now must be a built-in datetime.")
+        now_dt = now if now is not None else datetime.now(timezone.utc)
+        if now_dt.tzinfo is None or now_dt.utcoffset() is None:
             raise ValueError("now must be timezone-aware.")
         cutoff = now_dt.astimezone(timezone.utc).isoformat()
         changed: list[WorkflowRun] = []
