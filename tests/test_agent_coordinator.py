@@ -264,9 +264,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         with self.coordinator._connect() as db:
             db.execute(
-                "UPDATE agent_plan_subtasks SET capabilities_json='[\\"research\\"]', status='mystery' "
+                "UPDATE agent_plan_subtasks SET capabilities_json=?, status=? "
                 "WHERE plan_id=? AND subtask_id='collect'",
-                (plan.plan_id,),
+                ('["research"]', "mystery", plan.plan_id),
             )
         with self.assertRaises(AgentPlanError):
             self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
