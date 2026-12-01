@@ -584,6 +584,22 @@ class SpecialistAgentCoordinator:
                 status=task.state, expected_statuses=("dispatching",),
             )
             if not attached:
+                # A concurrent dispatcher may already have attached this same
+                # idempotent task. Accept that winner, but never resurrect a
+                # row that cancellation has made terminal.
+                with self._connect() as db:
+                    persisted = db.execute(
+                        "SELECT task_id, status FROM agent_plan_subtasks "
+                        "WHERE plan_id=? AND subtask_id=?",
+                        (plan_id, row["subtask_id"]),
+                    ).fetchone()
+                if (
+                    persisted is not None
+                    and persisted["task_id"] == task.task_id
+                    and persisted["status"] not in {"cancelled", "failed", "succeeded", "blocked"}
+                ):
+                    attached = True
+            if not attached:
                 # Cancellation won after enqueue. Compensate rather than leave
                 # an executable task detached from a cancelled plan.
                 current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
