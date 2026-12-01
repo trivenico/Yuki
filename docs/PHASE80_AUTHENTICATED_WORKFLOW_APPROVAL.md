@@ -39,3 +39,10 @@ Before enabling it in a deployment, the trusted composition factory must either:
 2. provide a separately reviewed transactional session-authority design that gives the claim transaction an equally strong revocation/expiry fence.
 
 The factory must fail startup if it cannot prove the selected topology and enforcement mode. Add a composition-level integration test that revokes/expires an approval session and proves the worker cannot claim the queued task. Separate-database deployments must remain explicitly unsupported for this guarantee until option 2 exists.
+## Trusted task-runtime composition helper
+
+`automation.authenticated_task_runtime.build_authenticated_task_runtime(auth_service, authorize=...)` is the supported composition primitive for a worker host that uses built-in authentication. It creates `WorkflowRunStore` using the exact `auth_service.database_path`, always enables `require_active_approval_sessions=True`, and returns a `TaskRuntime` with the caller's explicit task authorizer. It rejects a missing/invalid auth service or authorizer; callers cannot pass a second workflow database path or disable strict claim fencing.
+
+Use this helper inside the operator-trusted `YUKI_WORKER_SUPERVISOR_FACTORY` implementation, then pass the returned runtime to the coordinator, workers, and recovery callback. The helper does not start a worker, choose service-actor permissions, construct a supervisor, or configure the API process. The host must still provide least-privilege authorization and prove that every worker/recovery component shares this exact `TaskRuntime`.
+
+The composition helper now has a regression test that approves a protected task, revokes the approving session, and verifies the queued task remains unclaimable. This is a composition-level unit/integration boundary for the shared SQLite runtime; it does not prove that a particular deployment's operator factory actually calls the helper. Deployment verification must inspect that factory and exercise its real worker startup path.
