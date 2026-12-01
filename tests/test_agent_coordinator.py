@@ -499,5 +499,137 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(retry_runs[0].state, "cancelled")
 
 
+
+    def test_advance_recovers_dispatching_reservation_after_process_crash(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-crash-before-enqueue",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='dispatching' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        subtask = recovered.subtasks[0]
+        self.assertIsNotNone(subtask.task_id)
+        self.assertEqual(subtask.status, "queued")
+        tasks = [
+            task for task in self.store.list_tasks(owner_id="alice", limit=100)
+            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+        ]
+        self.assertEqual(len(tasks), 1)
+
+    def test_advance_attaches_task_created_before_dispatcher_crash(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-crash-after-enqueue",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        existing = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-research-collect",
+            steps=[{
+                "name": "collect", "action": "emit",
+                "argument": "Collect evidence", "requires_approval": True,
+            }],
+            dependencies=(),
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='dispatching', task_id=NULL "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].task_id, existing.task_id)
+        self.assertEqual(recovered.subtasks[0].status, existing.state)
+        matching = [
+            task for task in self.store.list_tasks(owner_id="alice", limit=100)
+            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+        ]
+        self.assertEqual(len(matching), 1)
+
+    def _failed_plan_subtask(self, key):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key=key,
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        claimed = self.store.claim_next(worker_id=f"worker-{key}")
+        self.assertEqual(claimed.run_id, dispatched.subtasks[0].task_id)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=claimed.run_id, expected_version=claimed.version,
+            worker_id=f"worker-{key}", error_code="transient_failure",
+        )
+        return plan, failed
+
+    def test_retrying_reservation_recovers_after_crash_before_retry_creation(self):
+        plan, failed = self._failed_plan_subtask("retry-crash-before-create")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='retrying' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        recovered = self.coordinator.retry_subtask(
+            actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+        )
+        subtask = recovered.subtasks[0]
+        self.assertNotEqual(subtask.task_id, failed.task_id)
+        self.assertEqual(subtask.status, "queued")
+        retries = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"retry:{failed.task_id}:{failed.version}"
+        ]
+        self.assertEqual(len(retries), 1)
+        self.assertEqual(retries[0].run_id, subtask.task_id)
+
+    def test_retrying_reservation_reuses_retry_created_before_crash(self):
+        plan, failed = self._failed_plan_subtask("retry-crash-after-create")
+        existing_retry = self.runtime.retry_failed(
+            actor_id="alice", task_id=failed.task_id, expected_version=failed.version,
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='retrying' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        recovered = self.coordinator.retry_subtask(
+            actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+        )
+        self.assertEqual(recovered.subtasks[0].task_id, existing_retry.task_id)
+        retries = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"retry:{failed.task_id}:{failed.version}"
+        ]
+        self.assertEqual(len(retries), 1)
+
+    def test_cancelled_retry_reservation_is_never_resumed(self):
+        plan, failed = self._failed_plan_subtask("retry-cancelled-reservation")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='cancelled' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.retry_subtask(
+                actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+            )
+        retries = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"retry:{failed.task_id}:{failed.version}"
+        ]
+        self.assertEqual(retries, [])
+
+
 if __name__ == "__main__":
     unittest.main()
