@@ -48,6 +48,12 @@ class _RestoreTemporaryDirectory(tempfile.TemporaryDirectory):
         try:
             return super().__exit__(exc_type, exc, traceback)
         except Exception as cleanup_error:
+            if self._publication_state["published"] and exc is not None:
+                raise BackupError(
+                    "Restore was published, but a post-publication operation and "
+                    "temporary staging cleanup both failed; verify the destination "
+                    "and inspect the private staging directory before retrying."
+                ) from cleanup_error
             if self._publication_state["published"]:
                 raise BackupError(
                     "Restore was published, but temporary staging cleanup failed; "
