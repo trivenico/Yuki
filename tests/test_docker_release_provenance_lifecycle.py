@@ -120,5 +120,22 @@ class DockerReleaseLifecycleTests(unittest.TestCase):
         self.assertEqual(published, [])
 
 
+    def test_accepts_executor_daemon_container_id_as_started_reference(self):
+        api = FakeDockerAPI()
+        published = []
+        callback = build_docker_release_record_lifecycle_callback(
+            docker_api=api,
+            release_record_publisher=lambda *args: published.append(args),
+            task_id="task-1", worker_id="worker-1", image_ref=IMAGE,
+            spec_id="spec-1",
+        )
+        callback("task.sandbox.started", CONTAINER_ID, None)
+        self.assertEqual(api.paths, ["/containers/" + CONTAINER_ID + "/json"])
+        self.assertEqual(
+            published,
+            [("task-1", "worker-1", CONTAINER_ID, IMAGE, "spec-1")],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
