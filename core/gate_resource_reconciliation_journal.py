@@ -285,6 +285,7 @@ class GateResourceReconciler:
         """Serialize operators across processes sharing this private resource root."""
         lock_path = self.private_directory_root / ".gate-resource-reconciliation.lock"
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = None
         try:
             descriptor = os.open(lock_path, flags, 0o600)
             info = os.fstat(descriptor)
@@ -294,12 +295,19 @@ class GateResourceReconciler:
                 or info.st_nlink != 1
                 or info.st_mode & 0o077
             ):
-                os.close(descriptor)
                 raise GateResourceJournalError("reconciliation lock file ownership or mode is unsafe")
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
+            if descriptor is not None:
+                os.close(descriptor)
             raise GateResourceReconciliationBusy("another operator is already reconciling this resource root") from exc
+        except GateResourceJournalError:
+            if descriptor is not None:
+                os.close(descriptor)
+            raise
         except OSError as exc:
+            if descriptor is not None:
+                os.close(descriptor)
             raise GateResourceJournalError("could not safely acquire reconciliation lock") from exc
         try:
             yield
