@@ -916,6 +916,35 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(calls["count"], 2)
 
 
+    def test_cancel_plan_recovers_after_runtime_cancel_before_finalization(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-crash-after-runtime-cancel",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = dispatched.subtasks[0].task_id
+        original_cancel = self.runtime.cancel
+        calls = {"count": 0}
+
+        def cancel_then_interrupt(**kwargs):
+            calls["count"] += 1
+            original_cancel(**kwargs)
+            raise KeyboardInterrupt("simulated termination after runtime cancellation")
+
+        with patch.object(self.runtime, "cancel", side_effect=cancel_then_interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+
+        interrupted = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(interrupted.subtasks[0].status, "cancelling")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+
+        recovered = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].status, "cancelled")
+        self.assertEqual(recovered.subtasks[0].task_id, task_id)
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+        self.assertEqual(calls["count"], 1)
+
     def test_cancel_plan_recovers_detached_dispatch_task(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="cancel-detached-dispatch",
