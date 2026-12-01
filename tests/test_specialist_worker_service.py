@@ -63,6 +63,36 @@ class SpecialistWorkerServiceEntryTests(unittest.TestCase):
         self.assertCountEqual(restored, [signal.SIGINT, signal.SIGTERM])
 
 
+
+    def test_signal_during_factory_loading_is_deferred_until_supervisor_exists(self):
+        from unittest.mock import Mock, patch
+        import signal
+
+        supervisor = Mock()
+        handlers = {}
+
+        def fake_signal(signum, handler):
+            if callable(handler):
+                handlers[signum] = handler
+            return signal.SIG_DFL
+
+        def load_factory(_spec):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return lambda: None
+
+        with patch.dict(
+            os.environ,
+            {"YUKI_WORKER_SUPERVISOR_FACTORY": "trusted_module:create_supervisor"},
+            clear=True,
+        ), patch("automation.worker_service.load_supervisor_factory", side_effect=load_factory), patch(
+            "automation.worker_service.build_configured_supervisor", return_value=supervisor
+        ), patch("automation.worker_service.signal.signal", side_effect=fake_signal):
+            main()
+
+        supervisor.request_shutdown.assert_called_once()
+        supervisor.run_until_shutdown.assert_called_once()
+        supervisor.close.assert_called_once()
+
     def test_signal_exit_is_not_masked_by_final_cleanup_failure(self):
         from unittest.mock import Mock, patch
         import signal
