@@ -167,7 +167,7 @@ def run_cli(
         # native CLI. Provider setup and generation remain optional commands.
         try:
             from yuki import main as native_main
-            return int(native_main() or 0)
+            return int(native_main(input_fn=input_fn, output_fn=output_fn) or 0)
         except Exception as exc:
             output_fn(f"Yuki native mode could not start ({type(exc).__name__}).")
             return 2
