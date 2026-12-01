@@ -458,9 +458,10 @@ class SpecialistTaskWorker:
                         except WorkflowConflict:
                             if attempt == 2:
                                 raise
-                except Exception:
-                    # A worker that cannot prove lease ownership must stop using
-                    # the result. Sandbox execution observes this event and cancels.
+                except BaseException:
+                    # This runs on a daemon thread: even an unexpected thread-level
+                    # termination must fence result publication. No exception from
+                    # lease renewal is safe to interpret as continued ownership.
                     lease_lost.set()
                     return
 
