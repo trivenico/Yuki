@@ -101,13 +101,26 @@ def main() -> None:
     try:
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[signum] = signal.signal(signum, request_shutdown)
-        supervisor.run_until_shutdown()
-    finally:
         try:
+            supervisor.run_until_shutdown()
+        except BaseException as run_error:
+            try:
+                supervisor.close()
+            except BaseException as cleanup_error:
+                add_note = getattr(run_error, "add_note", None)
+                if callable(add_note):
+                    add_note(
+                        "Worker service cleanup also failed "
+                        f"({type(cleanup_error).__name__})."
+                    )
+                else:
+                    run_error.__context__ = cleanup_error
+            raise
+        else:
             supervisor.close()
-        finally:
-            for signum, handler in previous_handlers.items():
-                signal.signal(signum, handler)
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
 
 
 if __name__ == "__main__":
