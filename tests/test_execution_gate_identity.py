@@ -14,8 +14,8 @@ class FakeListener:
     def __init__(self):
         self.bound = []
 
-    def bind_gate_identity(self, *, gate_pid, gate_uid):
-        self.bound.append((gate_pid, gate_uid))
+    def bind_gate_identity(self, *, gate_pid, gate_uid, gate_start_time):
+        self.bound.append((gate_pid, gate_uid, gate_start_time))
 
 
 class FakeIdentityResolver:
@@ -85,7 +85,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         container_id = "a" * 64
         inspected = {"Id": container_id, "State": {"Running": True, "Pid": self.pid}}
         binder(container_id, self.pid, inspected)
-        self.assertEqual(listener.bound, [(self.pid, 100123)])
+        self.assertEqual(listener.bound, [(self.pid, 100123, "987654")])
         self.assertEqual(binder.start_time, "987654")
         with self.assertRaises(ExecutionGateIdentityError):
             binder(container_id, self.pid, inspected)
