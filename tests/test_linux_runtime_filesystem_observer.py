@@ -485,6 +485,48 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
                 "python@sha256:" + "b" * 64, "spec-1",
             )
 
+    def test_rejects_symlinked_python_runtime_directory_instead_of_omitting_it(self):
+        image = self.root / "container-root"
+        outside = self.root / "outside-python"
+        config = outside / "config-3.11-x86_64-linux-gnu"
+        site = outside / "site-packages"
+        config.mkdir(parents=True)
+        (config / "Makefile").write_text("VERSION=3.11.9\\n", encoding="ascii")
+        dist = site / "hidden-package-1.0.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\\nName: hidden-package\\nVersion: 1.0\\n",
+            encoding="utf-8",
+        )
+        alias = image / "usr/lib/python3.11"
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer(
+                "task-1", "worker-1", self.container_id,
+                "python@sha256:" + "b" * 64, "spec-1",
+            )
+
+    def test_rejects_symlinked_python_site_packages_instead_of_omitting_it(self):
+        image = self.root / "container-root"
+        python_lib = image / "usr/lib/python3.11"
+        config = python_lib / "config-3.11-x86_64-linux-gnu"
+        config.mkdir(parents=True)
+        (config / "Makefile").write_text("VERSION=3.11.9\\n", encoding="ascii")
+        outside = self.root / "outside-site-packages"
+        dist = outside / "hidden-package-1.0.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\\nName: hidden-package\\nVersion: 1.0\\n",
+            encoding="utf-8",
+        )
+        (python_lib / "site-packages").symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(RuntimeInventoryError):
+            self.observer(
+                "task-1", "worker-1", self.container_id,
+                "python@sha256:" + "b" * 64, "spec-1",
+            )
+
     def test_rejects_incomplete_or_symlinked_distribution_metadata(self):
         dist = self.root / "container-root/usr/local/lib/python3.12/site-packages/requests-2.32.3.dist-info"
         (dist / "METADATA").unlink()
