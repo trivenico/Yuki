@@ -152,6 +152,47 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(snapshot["recovery_state"], "failed")
         self.assertEqual(snapshot["last_recovery_error"], "TypeError")
 
+    def test_recovery_attempt_metadata_preserves_last_success_after_failure(self):
+        worker = self.make_registered("specialist-recovery-metadata")
+        calls = []
+
+        def recover():
+            calls.append("attempt")
+            if len(calls) == 1:
+                return [{"task_id": "recovered"}]
+            raise OSError("private storage detail")
+
+        supervisor = SpecialistWorkerSupervisor(
+            [worker],
+            recovery_callback=recover,
+            recovery_interval_seconds=0.1,
+        )
+
+        with patch(
+            "automation.specialist_worker_supervisor.monotonic",
+            side_effect=[10.0, 10.0, 11.0],
+        ):
+            supervisor._run_recovery_if_due()
+            successful = supervisor.health_snapshot()
+            with self.assertRaisesRegex(OSError, "private storage detail"):
+                supervisor._run_recovery_if_due()
+
+        failed = supervisor.health_snapshot()
+        self.assertEqual(failed["recovery_state"], "failed")
+        self.assertEqual(failed["recovery_interval_seconds"], 0.1)
+        self.assertEqual(failed["recovery_attempt_count"], 2)
+        self.assertEqual(failed["last_recovery_count"], 1)
+        self.assertEqual(
+            failed["last_recovery_succeeded_at"],
+            successful["last_recovery_succeeded_at"],
+        )
+        self.assertIsNotNone(failed["last_recovery_attempt_at"])
+        self.assertEqual(failed["last_recovery_error"], "OSError")
+        self.assertNotEqual(
+            failed["last_recovery_attempt_at"],
+            successful["last_recovery_attempt_at"],
+        )
+
     def test_supervisor_exposes_recovery_callback_exception(self):
         worker = self.make_registered("specialist-recovery-exception")
 
