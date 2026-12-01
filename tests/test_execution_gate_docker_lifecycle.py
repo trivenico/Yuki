@@ -249,8 +249,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
 
     def test_create_timeout_preserves_ambiguous_container_for_operator_reconciliation(self):
         self.responses.append(subprocess.TimeoutExpired(cmd="docker create", timeout=10))
-        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified") as raised:
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
+        self.assertIn(CONTAINER_NAME, str(raised.exception))
+        self.assertIn("daemon-label reconciliation", str(raised.exception))
         self.assertEqual(len(self.calls), 1)
 
     def test_start_timeout_reconciles_container_by_unique_name(self):
