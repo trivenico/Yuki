@@ -19,7 +19,9 @@ class ExecutionGateImageContractTests(unittest.TestCase):
         dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY pyproject.toml README.md ./", dockerfile)
         self.assertIn("COPY core ./core", dockerfile)
-        self.assertIn("pip install --no-cache-dir --no-deps .", dockerfile)
+        self.assertIn("pip install --no-cache-dir .", dockerfile)
+        self.assertNotIn("requirements.txt", dockerfile)
+        self.assertNotIn("pip install --no-cache-dir -r", dockerfile)
         self.assertIn("test -x /usr/local/bin/yuki-execution-gate", dockerfile)
         self.assertIn(
             'ENTRYPOINT ["/usr/local/bin/yuki-execution-gate"]',
@@ -35,7 +37,7 @@ class ExecutionGateImageContractTests(unittest.TestCase):
         ):
             self.assertIn(pattern, rules)
 
-    def test_ci_builds_image_and_exercises_real_gate_entrypoint(self):
+    def test_ci_builds_minimal_image_and_exercises_real_gate_entrypoint(self):
         workflow = (
             ROOT / ".github" / "workflows" / "execution-gate-image.yml"
         ).read_text(encoding="utf-8")
