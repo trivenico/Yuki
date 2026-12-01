@@ -162,7 +162,13 @@ class SpecialistWorkerSupervisor:
                     raise cleanup_error
 
     def close(self) -> None:
-        """Request shutdown; close immediately only when the loop is not running."""
+        """Fence worker sessions; the run-loop owner must join its own thread.
+
+        When called during run_until_shutdown(), this method does not wait for
+        an in-flight handler or the loop's final cleanup. The caller that owns
+        the run-loop thread must join it before treating supervisor termination
+        as complete.
+        """
         self.request_shutdown()
         with self._lock:
             if self._running:
