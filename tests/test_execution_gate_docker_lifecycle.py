@@ -352,12 +352,14 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-            "Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False,
+            "Running": True, "Status": "running", "Pid": 4321, "ExitCode": 0, "OOMKilled": False,
         }}]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         state = self.client.inspect_container(container_id=CONTAINER_ID)
         self.assertTrue(state["running"])
         self.assertEqual(state["status"], "running")
+        self.assertEqual(state["daemon_inspect"]["State"]["Pid"], 4321)
+        self.assertEqual(state["daemon_inspect"]["Id"], CONTAINER_ID)
         self.assertEqual(self.calls[0][0][-3:], ["--type", "container", CONTAINER_ID])
 
     def test_inspect_container_returns_authoritative_exit_state(self):
