@@ -32,10 +32,15 @@ class FakeDocker:
         self.removed = removed
         self.lookup_error = lookup_error
         self.removed_ids = []
+        self.lookup_calls = 0
+        self.post_cleanup_matches = []
 
     def find_containers_by_reservation(self, *, reservation_id):
+        self.lookup_calls += 1
         if self.lookup_error:
             raise self.lookup_error
+        if self.lookup_calls > 1 and self.removed_ids:
+            return self.post_cleanup_matches
         return self.matches
 
     def inspect_reservation_container(self, *, container_id, reservation_id):
@@ -94,6 +99,8 @@ class ProvisioningRecoveryTests(unittest.TestCase):
         evidence = self.store.finalized[0][1]["evidence"]
         self.assertEqual(evidence["cleanup_method"], "exact_container_id")
         self.assertTrue(evidence["cleanup_verified"])
+        self.assertEqual(evidence["post_cleanup_match_count"], 0)
+        self.assertEqual(docker.lookup_calls, 2)
 
     def test_daemon_lookup_error_never_finalizes_reservation(self):
         from core.execution_gate_docker_lifecycle import ExecutionGateDockerLifecycleError
@@ -112,6 +119,44 @@ class ProvisioningRecoveryTests(unittest.TestCase):
             verify_identity=lambda _reservation, _inspect: True,
         )
         self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(docker.removed_ids, [])
+
+
+    def test_post_cleanup_label_lookup_must_confirm_zero_matches(self):
+        docker = FakeDocker(matches=[self.container_id])
+        docker.post_cleanup_matches = ["d" * 64]
+        result = recover_provisioning_reservation(
+            store=self.store, docker=docker, reservation_id=self.reservation_id,
+            verify_identity=lambda _reservation, _inspect: True,
+        )
+        self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(result["reason"], "post_cleanup_label_lookup_unverified")
+        self.assertEqual(docker.removed_ids, [self.container_id])
+        self.assertEqual(self.store.finalized, [])
+
+    def test_malformed_discovery_id_is_not_inspected_or_removed(self):
+        docker = FakeDocker(matches=["short-id"])
+        result = recover_provisioning_reservation(
+            store=self.store, docker=docker, reservation_id=self.reservation_id,
+            verify_identity=lambda _reservation, _inspect: True,
+        )
+        self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(docker.removed_ids, [])
+        self.assertEqual(self.store.finalized, [])
+
+    def test_disappearing_container_requires_fresh_absence_lookup(self):
+        from core.execution_gate_docker_lifecycle import DockerGateContainerNotFound
+        class DisappearingDocker(FakeDocker):
+            def inspect_reservation_container(self, *, container_id, reservation_id):
+                raise DockerGateContainerNotFound("gone")
+        docker = DisappearingDocker(matches=[self.container_id])
+        result = recover_provisioning_reservation(
+            store=self.store, docker=docker, reservation_id=self.reservation_id,
+            verify_identity=lambda _reservation, _inspect: True,
+        )
+        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(result["reason"], "confirmed_absent")
+        self.assertEqual(docker.lookup_calls, 2)
         self.assertEqual(docker.removed_ids, [])
 
 
