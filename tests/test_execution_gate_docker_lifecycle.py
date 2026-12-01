@@ -437,6 +437,31 @@ class DockerGateContainerClientTests(unittest.TestCase):
                 with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed or mismatched"):
                     self.client.inspect_container(container_id=CONTAINER_ID)
 
+    def test_follow_logs_does_not_spawn_process_when_selector_initialization_fails(self):
+        marker = Path(self.temp.name) / "follower-started"
+        self.docker.write_text(
+            "#!/bin/sh\necho started > " + str(marker) + "\nwhile :; do sleep 1; done\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
+        import selectors
+        original = selectors.DefaultSelector
+
+        class BrokenSelector:
+            def __init__(self):
+                raise OSError("injected selector initialization failure")
+
+        selectors.DefaultSelector = BrokenSelector
+        try:
+            with self.assertRaisesRegex(OSError, "selector initialization failure"):
+                self.client.follow_logs(
+                    container_id=CONTAINER_ID, should_stop=lambda: None,
+                    timeout_seconds=2.0, output_limit_bytes=4096,
+                )
+        finally:
+            selectors.DefaultSelector = original
+        self.assertFalse(marker.exists())
+
     def test_follow_logs_reports_daemon_transport_failure_without_claiming_container_exit(self):
         self.docker.write_text(
             "#!/bin/sh\nprintf 'Cannot connect to the Docker daemon' >&2\nexit 1\n",
