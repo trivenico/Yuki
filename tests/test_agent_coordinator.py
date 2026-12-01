@@ -715,5 +715,35 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
 
 
+    def test_cancel_plan_resumes_runtime_cancellation_after_process_failure(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-crash-recovery",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = dispatched.subtasks[0].task_id
+        original_cancel = self.runtime.cancel
+        calls = {"count": 0}
+
+        def fail_once(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("simulated process interruption before runtime cancellation")
+            return original_cancel(**kwargs)
+
+        self.runtime.cancel = fail_once
+        with self.assertRaises(RuntimeError):
+            self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+
+        interrupted = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(interrupted.subtasks[0].status, "cancelling")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "queued")
+
+        recovered = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].status, "cancelled")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+        self.assertEqual(calls["count"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
