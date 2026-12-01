@@ -6,8 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.portable_paths import data_root
 
-AUDIT_FILE = Path(__file__).with_name("yuki_audit.json")
+AUDIT_FILE = data_root() / "yuki_audit.json"
 MAX_AUDIT_RECORDS = 1000
 _SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
