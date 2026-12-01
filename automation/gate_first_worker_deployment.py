@@ -13,6 +13,10 @@ def validate_gate_first_supervisor(supervisor: SpecialistWorkerSupervisor) -> Sp
     """Reject supervisors that can execute sandbox work outside the gated path."""
     if not isinstance(supervisor, SpecialistWorkerSupervisor):
         raise TypeError("gate-first deployment factory must return SpecialistWorkerSupervisor.")
+    if not callable(getattr(supervisor, "recovery_callback", None)):
+        raise RuntimeError(
+            "gate-first deployment requires an authorized task recovery callback."
+        )
     if not supervisor.workers:
         raise RuntimeError("gate-first deployment requires at least one registered worker.")
     for registered in supervisor.workers:
