@@ -491,12 +491,12 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(final.subtasks[0].status, "failed")
         self.assertEqual(final.subtasks[0].task_id, original_task_id)
-        retry_tasks = [
-            task for task in self.runtime.list_tasks(actor_id="alice")
-            if task.retry_of_task_id == failed.task_id
+        retry_runs = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"retry:{failed.task_id}:{failed.version}"
         ]
-        self.assertEqual(len(retry_tasks), 1)
-        self.assertEqual(retry_tasks[0].state, "cancelled")
+        self.assertEqual(len(retry_runs), 1)
+        self.assertEqual(retry_runs[0].state, "cancelled")
 
 
 if __name__ == "__main__":
