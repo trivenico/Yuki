@@ -1,5 +1,8 @@
+import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,6 +34,14 @@ class WebLauncherTests(unittest.TestCase):
 
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
+
+    def test_uvicorn_access_logs_are_disabled_to_protect_oauth_callback_codes(self):
+        server = SimpleNamespace(run=Mock())
+        with patch.dict("sys.modules", {"uvicorn": server}), \
+             patch.object(run_web, "create_app", return_value=object()), \
+             patch.dict(os.environ, {"YUKI_WEB_HOST": "127.0.0.1", "YUKI_WEB_PORT": "8000"}):
+            run_web.main()
+        self.assertIs(server.run.call_args.kwargs["access_log"], False)
 
 
 if __name__ == "__main__":
