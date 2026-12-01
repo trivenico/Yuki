@@ -991,6 +991,11 @@ def restore_encrypted_backup(
                         memory_path=stage / ".yuki" / "memory.enc.json",
                     )
                 except Exception as exc:
+                    detail = str(exc).lower()
+                    if "outcome is uncertain" in detail or "could not be removed" in detail:
+                        raise BackupError(
+                            "Portable memory keyring state requires manual recovery; preserve the destination keyring entry and inspect it before retrying restore."
+                        ) from exc
                     raise BackupError("Portable memory key could not be safely installed in the destination OS keyring (metadata may be invalid or the keyring unavailable).") from exc
             try:
                 _rename_directory_noreplace(stage, target)
