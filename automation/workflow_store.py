@@ -896,18 +896,6 @@ class WorkflowRunStore:
                 candidate for candidate in rows
                 if (
                     (
-                        not self.require_active_approval_sessions
-                        or (
-                            candidate["approved_session_hash"] is not None
-                            and db.execute(
-                                "SELECT 1 FROM auth_sessions WHERE token_hash=? "
-                                "AND revoked_at IS NULL AND expires_at>?",
-                                (candidate["approved_session_hash"], now),
-                            ).fetchone() is not None
-                        )
-                    )
-                    and (
-                    (
                         not self._requires_approval(json.loads(candidate["definition_json"]))
                         and not self._spec_requires_approval(db, candidate["agent_execution_spec_id"])
                     )
@@ -915,6 +903,14 @@ class WorkflowRunStore:
                         candidate["approved_by"] and candidate["approved_at"]
                         and candidate["approved_session_hash"]
                         and candidate["approval_digest"] == candidate["request_digest"]
+                        and (
+                            not self.require_active_approval_sessions
+                            or db.execute(
+                                "SELECT 1 FROM auth_sessions WHERE token_hash=? "
+                                "AND revoked_at IS NULL AND expires_at>?",
+                                (candidate["approved_session_hash"], now),
+                            ).fetchone() is not None
+                        )
                     )
                 )
             ), None)
