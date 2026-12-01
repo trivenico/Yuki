@@ -89,7 +89,9 @@ def build_local_worker_runtime(
     )
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(hours=12)).isoformat()
-    with sqlite3.connect(database_path, timeout=5.0) as db:
+    with sqlite3.connect(database_path, timeout=5.0, isolation_level=None) as db:
+        # Serialize session rotation and revoke only the prior local-operator
+        # session. auth_sessions may also contain unrelated application sessions.
         db.execute("""
             CREATE TABLE IF NOT EXISTS auth_sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -97,14 +99,31 @@ def build_local_worker_runtime(
                 revoked_at TEXT
             )
         """)
-        db.execute(
-            "UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL",
-            (now.isoformat(),),
-        )
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS local_operator_session_state (
+                singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                token_hash TEXT NOT NULL
+            )
+        """)
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute(
+            "SELECT token_hash FROM local_operator_session_state WHERE singleton_id=1"
+        ).fetchone()
+        if previous is not None:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? "
+                "WHERE token_hash=? AND revoked_at IS NULL",
+                (now.isoformat(), previous[0]),
+            )
         db.execute(
             "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
             "VALUES (?, ?, NULL)",
             (approval_session_hash, expires_at),
+        )
+        db.execute(
+            "INSERT INTO local_operator_session_state(singleton_id, token_hash) "
+            "VALUES (1, ?) ON CONFLICT(singleton_id) DO UPDATE SET token_hash=excluded.token_hash",
+            (approval_session_hash,),
         )
         db.commit()
     runtime = TaskRuntime(
