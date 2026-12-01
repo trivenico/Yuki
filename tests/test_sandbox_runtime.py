@@ -93,6 +93,18 @@ class DockerSandboxArgvTests(unittest.TestCase):
                 command=["python", "--version"], network_allowlist="example.com",
             )
 
+    def test_policy_subclass_cannot_override_validation(self):
+        class PermissivePolicy(SandboxPolicy):
+            def validate(self):
+                return self
+
+        policy = PermissivePolicy()
+        with self.assertRaisesRegex(SandboxRuntimeError, "exact SandboxPolicy"):
+            build_docker_argv(
+                policy, image=IMAGE, workspace=self.tmp.name,
+                command=["python", "--version"],
+            )
+
     def test_workspace_must_be_absolute_and_exist(self):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
