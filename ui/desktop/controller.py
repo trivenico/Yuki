@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 
 from ui.desktop.backup import create_encrypted_backup, restore_encrypted_backup
-from core.portable_paths import desktop_data_root
+from core.portable_paths import data_root, desktop_data_root
 from ui.desktop.migration import migrate_data, preview_migration
 
 from companion.application import CompanionApplicationService
@@ -153,8 +153,15 @@ class DesktopCompanionController:
             if memory_file.exists() or memory_file.is_symlink():
                 profile_id = load_or_create_profile_id(profile_root)
                 memory_key_export = self.application.memory.export_key_for_encrypted_backup(profile_id)
+        native_root = data_root()
+        native_files = {
+            name: native_root / name
+            for name in ("yuki_memory.json", "yuki_tasks.json", "yuki_learning.json", "yuki_audit.json")
+            if (native_root / name).exists() or (native_root / name).is_symlink()
+        }
         return create_encrypted_backup(
             desktop_data_root(), Path(destination), passphrase,
+            additional_files=native_files,
             additional_roots=additional_roots,
             memory_key_export=memory_key_export,
         )
