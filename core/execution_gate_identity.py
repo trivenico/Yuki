@@ -87,12 +87,37 @@ class LinuxGateProcessIdentityResolver:
         if metadata.st_mode & 0o022 or metadata.st_uid == process_uid:
             raise ExecutionGateIdentityError("packaged gate script permissions or ownership are unsafe")
 
-    def resolve_identity(self, gate_pid: int) -> tuple[int, str]:
+    def resolve_identity(
+        self, gate_pid: int, *, expected_container_id: str | None = None,
+    ) -> tuple[int, str]:
         if type(gate_pid) is not int or gate_pid <= 0:
             raise ValueError("gate_pid must be a positive integer")
+        if expected_container_id is not None and (
+            type(expected_container_id) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_container_id)
+        ):
+            raise ValueError("expected_container_id must be a full lowercase Docker ID")
         pid_dir = self.proc_root / str(gate_pid)
         try:
             start_before = self._start_time(pid_dir)
+            if expected_container_id is not None:
+                cgroup_lines = (pid_dir / "cgroup").read_text(encoding="ascii").splitlines()
+                matched = False
+                for line in cgroup_lines:
+                    fields = line.split(":", 2)
+                    if len(fields) != 3 or not fields[2].startswith("/"):
+                        continue
+                    for component in fields[2].split("/"):
+                        candidate = component.removesuffix(".scope").removeprefix("docker-")
+                        if candidate == expected_container_id:
+                            matched = True
+                            break
+                    if matched:
+                        break
+                if not matched:
+                    raise ExecutionGateIdentityError(
+                        "host process cgroup does not identify the expected Docker container"
+                    )
             raw_argv = (pid_dir / "cmdline").read_bytes().split(b"\x00")
             argv = [part.decode("utf-8", errors="strict") for part in raw_argv if part]
             if len(argv) < 2 or argv[1] != self.expected_script:
@@ -156,7 +181,9 @@ class ExecutionGateIdentityBinder:
             raise ExecutionGateIdentityError(
                 "Docker inspect does not confirm the original running gate process"
             )
-        uid, start_time = self.uid_resolver.resolve_identity(host_pid)
+        uid, start_time = self.uid_resolver.resolve_identity(
+            host_pid, expected_container_id=container_id,
+        )
         if type(start_time) is not str or not start_time.isdigit():
             raise ExecutionGateIdentityError("host gate start-time identity is invalid")
         if type(uid) is not int or uid < 0:
