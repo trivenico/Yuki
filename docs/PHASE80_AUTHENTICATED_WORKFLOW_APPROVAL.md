@@ -19,7 +19,7 @@ The workflow store adds an additive `approved_session_hash` column. Existing app
 
 ## Active-session claim enforcement
 
-`WorkflowRunStore(database_path, require_active_approval_sessions=True)` enables a fail-closed claim-time check for approval-gated queued work. The auth service and workflow store must point to the same SQLite database so the claim transaction can verify the exact approval-session token hash against `auth_sessions` and require that the row is unrevoked and unexpired. A missing auth table fails closed. Non-approval work remains claimable without an approval session.
+`WorkflowRunStore(database_path, require_active_approval_sessions=True)` enables a fail-closed claim-time check for approval-gated queued work. The auth service and workflow store must point to the same SQLite database so the claim transaction can verify the exact approval-session token hash against `auth_sessions` and require that the row is unrevoked and unexpired. Account disablement also revokes the user's sessions, so outstanding approvals from those sessions become ineligible. A missing auth table fails closed. Non-approval work remains claimable without an approval session.
 
 This check is performed in the same `BEGIN IMMEDIATE` transaction as task selection and the queued-to-running transition. It closes the gap where asynchronous logout cleanup fails or is delayed. It does not cancel work that was already claimed before session revocation; existing queued-task cancellation remains a separate cleanup operation. Deployments using separate auth and workflow databases must not enable this option until they provide an equivalent transactional session authority.
 
