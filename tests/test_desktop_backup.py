@@ -884,5 +884,42 @@ class DesktopBackupTests(unittest.TestCase):
             self.assertFalse((real_parent / "restore").exists())
 
 
+
+    def test_restore_publication_refuses_concurrent_destination_without_overwrite(self):
+        from unittest.mock import patch
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "profile.json").write_text('{"safe": true}', encoding="utf-8")
+            archive = root / "backup.yukibak"
+            create_encrypted_backup(source, archive, "a sufficiently long passphrase")
+            destination = root / "restored"
+
+            real_publish = backup_module._rename_directory_noreplace
+
+            def create_competing_destination(stage, target):
+                target.mkdir()
+                sentinel = target / "concurrent.txt"
+                sentinel.write_text("must survive", encoding="utf-8")
+                return real_publish(stage, target)
+
+            with patch.object(
+                backup_module, "_rename_directory_noreplace",
+                side_effect=create_competing_destination,
+            ):
+                with self.assertRaisesRegex(BackupError, "appeared during publication"):
+                    restore_encrypted_backup(
+                        archive, destination, "a sufficiently long passphrase",
+                    )
+
+            self.assertEqual(
+                (destination / "concurrent.txt").read_text(encoding="utf-8"),
+                "must survive",
+            )
+            self.assertFalse((destination / ".yuki" / "profile.json").exists())
+
 if __name__ == "__main__":
     unittest.main()
