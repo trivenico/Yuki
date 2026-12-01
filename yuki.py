@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from core.portable_paths import data_root, desktop_data_root, ensure_private_directory
+
 from yuki_agent import YukiAgent
 from core.agent import YukiCoreAgent
 from core.permissions import PermissionGate
@@ -21,7 +23,7 @@ from core.durable_skill_worker import DurableSkillWorker
 
 _INVOCATION_APPROVALS = OneShotSkillApprovals()
 
-MEMORY_FILE = Path(__file__).with_name("yuki_memory.json")
+MEMORY_FILE = data_root() / "yuki_memory.json"
 MAX_MEMORY_ITEMS = 200
 MAX_MEMORY_TEXT = 1000
 
@@ -38,6 +40,7 @@ def load_memory():
 
 
 def save_memory(memory):
+    ensure_private_directory(MEMORY_FILE.parent)
     safe_memory = [sanitize_text(item, MAX_MEMORY_TEXT) for item in memory[-MAX_MEMORY_ITEMS:]
                    if isinstance(item, str) and item.strip()]
     temp = MEMORY_FILE.with_suffix(".tmp")
@@ -53,8 +56,8 @@ def save_memory(memory):
         return False
 
 
-_SKILL_APPROVAL_DB = Path(__file__).with_name('.yuki') / 'skill_approvals.sqlite3'
-_DURABLE_TASK_DB = Path(__file__).with_name('.yuki') / 'durable_tasks.sqlite3'
+_SKILL_APPROVAL_DB = desktop_data_root() / 'skill_approvals.sqlite3'
+_DURABLE_TASK_DB = desktop_data_root() / 'durable_tasks.sqlite3'
 
 
 def _get_durable_task_engine():
