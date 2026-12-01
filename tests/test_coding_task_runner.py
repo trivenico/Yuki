@@ -186,6 +186,22 @@ class CodingTaskRunnerTests(unittest.TestCase):
                                command=["python", "-V"], approve=lambda request: False)
         popen.assert_not_called()
 
+
+    @patch("core.coding_task_runner._kill_container")
+    @patch("core.coding_task_runner.subprocess.Popen")
+    @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
+    def test_approval_requires_literal_true_not_truthy_values(self, _build, popen, _kill):
+        for approval_result in (1, "true", object()):
+            with self.subTest(approval_result=type(approval_result).__name__):
+                with self.assertRaisesRegex(SandboxExecutionError, "explicit approval"):
+                    run_sandboxed_task(
+                        self.policy, image="python:3.12", workspace=self.tmp.name,
+                        command=["python", "-V"], approve=lambda request, value=approval_result: value,
+                    )
+        popen.assert_not_called()
+        _kill.assert_not_called()
+
+
     @patch("core.coding_task_runner._kill_container")
     @patch("core.coding_task_runner.subprocess.Popen")
     @patch("core.coding_task_runner.build_docker_argv", return_value=["docker", "run", "python:3.12", "python", "-V"])
