@@ -171,3 +171,63 @@ The native-only provider work is not yet consistent across every entry point. Th
 - Model/provider status must distinguish configured, installed, reachable and inference-verified.
 - External AI models remain optional adapters. Yuki owns its identity, data, policies, planning, task state and native workflows.
 - The repository remains not production-ready until the release gates in `docs/RELEASE_READINESS.md` are met.
+
+## 10. PR #1099 branch follow-up (1 December 2026)
+
+This section records observations from the current `feat/durable-worker-registry`
+branch; it does not rewrite the historical `main` snapshot above.
+
+### Confirmed composition improvements
+
+- `core/conversation_application_runtime.py` is the shared durable conversation
+  service/store lifecycle used by `core/local_cli_runtime.py` and
+  `api/runtime.py`.
+- `ui/desktop/runtime.py` also composes that shared runtime when explicitly
+  called with an authenticated owner and provider.
+- The installed `yuki native` command now forwards the CLI's injected input and
+  output functions to `yuki.main`. Native approval prompts and help output use
+  those same injected functions. This avoids silently switching to process
+  globals when the installed command dispatches to the legacy native assistant.
+
+### Remaining integration gaps observed on this branch
+
+1. **Desktop entry point is not yet unified.** `ui/desktop/launch.py` builds a
+   provider with `create_provider(config)` and composes the legacy
+   `CompanionApplicationService`/specialist services. The canonical
+   `ui/desktop/runtime.py` conversation builder exists, but this launcher path
+   does not demonstrate that it is the single chat composition used by the UI.
+   Keep both paths fail-closed; consolidate only after mapping controller,
+   memory-consent, authenticated-session and shutdown ownership.
+2. **Desktop provider remains a startup dependency.** The launcher currently
+   creates the configured provider during service startup. A genuinely
+   provider-optional desktop path still needs a defined native response/intent
+   contract; do not substitute a mock provider or imply free-form generation
+   works without a model.
+3. **Multiple conversation abstractions remain.** The API/CLI
+   `ConversationService` path and companion `ConversationSession` path have
+   different persistence and memory contracts. The existence of the shared
+   application runtime does not prove the desktop UI has migrated to it.
+4. **Native command remains a separate application path.** The installed CLI
+   exposes both `native` and persistent provider-backed `chat`. Their local
+   memory, task and conversation stores are not yet shown to share one owner
+   identity, data-retention policy or backup lifecycle.
+
+### Next source implementation slice
+
+- Trace the actual desktop launch-to-controller-to-chat call graph and select one
+  canonical conversation service without dropping existing authenticated task,
+  specialist, memory-consent or lifecycle behavior.
+- Define a provider-optional desktop startup contract with deterministic native
+  commands clearly separated from model-generated conversation.
+- Align CLI native memory/tasks and persistent chat under an explicit local
+  profile/data-root policy before changing storage formats.
+- Update the project structure and capability catalog only when runtime wiring
+  is confirmed. The 100 capability entries remain planned roles, not deployed
+  agents.
+
+### Verification status
+
+The branch updates to native CLI I/O composition are source changes only. No
+local test execution is available through this repository inspection workflow.
+No exact-head CI result is asserted here. PR #1099 remains a draft and is not
+being merged.
