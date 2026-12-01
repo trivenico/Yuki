@@ -402,6 +402,58 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 worker_session=("worker-a", session.session_token),
             )
 
+    def test_approve_with_event_rejects_hostile_identity_types_and_unicode(self):
+        run = self.create(key="strict-approval-identities")
+        class TextSubclass(str):
+            pass
+
+        invalid_values = (
+            TextSubclass("reviewer"),
+            "bad-" + chr(0xD800),
+        )
+        for actor in invalid_values:
+            with self.subTest(actor=repr(actor)):
+                with self.assertRaises(ValueError):
+                    self.store.approve_with_event(
+                        run.run_id, actor_id=actor, session_id="approval-session",
+                        expected_version=run.version,
+                    )
+        for session in invalid_values:
+            with self.subTest(session=repr(session)):
+                with self.assertRaises(ValueError):
+                    self.store.approve_with_event(
+                        run.run_id, actor_id="reviewer", session_id=session,
+                        expected_version=run.version,
+                    )
+        self.assertEqual(self.store.get(run.run_id).state, "queued")
+
+    def test_has_current_worker_lease_rejects_hostile_identity_types_and_unicode(self):
+        run = self.create(key="strict-current-lease-identities")
+        run = self.store.approve(
+            run.run_id, actor_id="reviewer", session_id="lease-approval",
+            expected_version=run.version,
+        )
+        running = self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="lease-worker", lease_seconds=60,
+        )
+        owner_hash = hashlib.sha256(run.owner_id.encode("utf-8")).hexdigest()
+        class TextSubclass(str):
+            pass
+
+        for run_id, worker_id, digest in (
+            (TextSubclass(run.run_id), "lease-worker", owner_hash),
+            (run.run_id, TextSubclass("lease-worker"), owner_hash),
+            (run.run_id, "bad-" + chr(0xD800), owner_hash),
+            (run.run_id, "lease-worker", TextSubclass(owner_hash)),
+        ):
+            with self.subTest(run_id=type(run_id).__name__, worker_id=type(worker_id).__name__):
+                with self.assertRaises(ValueError):
+                    self.store.has_current_worker_lease(run_id, worker_id, digest)
+        self.assertTrue(self.store.has_current_worker_lease(
+            running.run_id, "lease-worker", owner_hash,
+        ))
+
     def test_claim_rejects_session_and_worker_string_subclasses_and_bad_unicode(self):
         class TextSubclass(str):
             pass
