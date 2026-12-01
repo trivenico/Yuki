@@ -181,6 +181,9 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             replace(self.request, capabilities=frozenset()),
             replace(self.request, capabilities=frozenset({"read_workspace", "admin"})),
             replace(self.request, command=("python\x00bad",)),
+            replace(self.request, image="image-" + chr(0xD800)),
+            replace(self.request, workspace="/srv/" + chr(0xD800)),
+            replace(self.request, command=("python", chr(0xD800))),
         )
         for request in malformed:
             with self.subTest(request=request), self.assertRaises(ValueError):
