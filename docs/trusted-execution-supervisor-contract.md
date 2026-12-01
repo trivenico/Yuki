@@ -102,6 +102,15 @@ approval-session revocation ordering, worker-session replacement, CAS lifecycle
 transitions, evidence requirements, and reconciliation listing. These tests
 are committed but must pass CI before this foundation is considered verified.
 
+The store additionally exposes
+`finalize_reconciled_execution_intent(...)`. Given caller-supplied evidence of
+exact-ID cleanup and daemon absence, it atomically closes a
+`reconciliation_required` intent, appends the terminal intent evidence, marks
+the still-running workflow task `interrupted`, clears its lease, and appends a
+`task.interrupted` event. This prevents an ambiguous execution from being
+silently retried as though it had never run. As elsewhere, the method persists
+the caller's assertion; it does not independently inspect Docker.
+
 The store also exposes `get_execution_release_intent(...)`,
 `transition_execution_release_intent(...)`, and
 `list_reconciliation_required_execution_intents(...)`. Transitions are
@@ -117,7 +126,8 @@ This is deliberately only the authorization-intent persistence boundary. It
 does not prove that the supplied container/PID/argv came from a real verified
 gate preparation; the future supervisor must establish that evidence before
 calling the store API. It also does not send a token, independently observe exec, monitor the process, clean
-up Docker, or reconcile crashes. Lifecycle transition APIs only persist the
+up Docker, or discover/reconcile crashes. It can atomically finalize a
+reconciliation only after a separate trusted caller has verified cleanup. Lifecycle transition APIs only persist the
 supervisor's evidence assertions. The
 specialist worker still uses its existing direct sandbox-executor call.
 
