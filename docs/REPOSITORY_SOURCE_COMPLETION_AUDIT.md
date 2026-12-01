@@ -252,3 +252,13 @@ being merged.
 - Native note writes establish the data directory through `ensure_private_directory`; task, learning and audit JSON stores already use `core.json_file_store`, which creates private parent directories and atomic locked writes.
 - This aligns storage locations, but does not yet unify native CLI's local-owner identity with the desktop profile UUID, encrypt native JSON notes, or define cross-surface retention/export semantics. Existing installed-package data migration from historical module-relative paths is not automatic and must be designed before rollout to avoid silently orphaning user data.
 - Tests have not been run locally. Exact-head CI remains required.
+
+
+### Local profile and backup lifecycle follow-up (1 December 2026)
+
+- The native persistent CLI uses a stable `local-owner-id` stored in its configured workspace. It is a local database scope, not an authenticated account credential.
+- Desktop has a separate profile UUID used to scope the OS-keyring account for encrypted desktop memory. Authenticated desktop conversation/task ownership uses the account ID from the desktop session. These identities serve different trust domains and must not be collapsed without an explicit account-linking and migration design.
+- Desktop backup currently packages the private `.yuki/` profile and explicitly supplied `workspace/` roots. Native CLI JSON stores placed directly at the data root (for example `yuki_memory.json`, `yuki_tasks.json`, `yuki_learning.json`, and `yuki_audit.json`) are not automatically proven to be included in that desktop backup. A unified backup contract must enumerate and classify each store before changing archive contents.
+- Hardened `core/local_owner_identity.py`: it now creates missing workspace directories through the shared private-directory helper, fsyncs the identity directory after first publication on POSIX, and rejects owner files with broad permissions, unexpected ownership, or multiple hard links. Added focused regression tests. Tests are committed but not run in this environment.
+- Native JSON memory remains plaintext at rest; restrictive filesystem permissions are not encryption. Do not migrate it into desktop encrypted memory or silently include it in a desktop restore until key ownership, user consent, compatibility, and restore collision semantics are defined.
+- Legacy module-relative installed-package data migration remains unimplemented. Any migration must be additive, integrity-checked, recoverable, and non-destructive; existing data must never be overwritten or silently abandoned.
