@@ -1006,6 +1006,22 @@ class DesktopBackupTests(unittest.TestCase):
 
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory descriptor semantics only")
+    def test_restore_publication_directory_walk_rejects_symlink_components(self):
+        from ui.desktop.backup import _open_directory_nofollow
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real = root / "real"
+            real.mkdir()
+            linked = root / "linked"
+            try:
+                linked.symlink_to(real, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            with self.assertRaises(BackupError):
+                _open_directory_nofollow(linked)
+
     def test_restore_publication_refuses_concurrent_destination_without_overwrite(self):
         from unittest.mock import patch
         from ui.desktop import backup as backup_module
