@@ -53,6 +53,7 @@ class SpecialistWorkerSupervisor:
         self._last_recovery_count = 0
         self._shutdown = Event()
         self._lock = Lock()
+        self._shutdown_lock = Lock()
         self._running = False
         self._closed = False
         self._shutdown_sessions_fenced = False
@@ -85,18 +86,24 @@ class SpecialistWorkerSupervisor:
         rejected by durable task-lease/session checks after this fence.
         """
         self._shutdown.set()
-        with self._lock:
-            if self._shutdown_sessions_fenced:
-                return
-            self._shutdown_sessions_fenced = True
-        errors = []
-        for worker in reversed(self.workers):
-            try:
-                worker.close()
-            except Exception:
-                errors.append("worker_shutdown_failed")
-        if errors:
-            raise RuntimeError("one or more worker sessions could not be fenced for shutdown.")
+        # Serialize concurrent shutdown callers. A second caller must not
+        # return while the first is still fencing other worker sessions.
+        with self._shutdown_lock:
+            with self._lock:
+                if self._shutdown_sessions_fenced:
+                    return
+            errors = []
+            for worker in reversed(self.workers):
+                try:
+                    worker.close()
+                except Exception:
+                    errors.append("worker_shutdown_failed")
+            if errors:
+                # Leave the fence incomplete so a later caller can retry every
+                # idempotent close, including workers whose first close failed.
+                raise RuntimeError("one or more worker sessions could not be fenced for shutdown.")
+            with self._lock:
+                self._shutdown_sessions_fenced = True
 
     def run_until_shutdown(self) -> None:
         """Register workers, drain approved work, and close sessions on exit."""
