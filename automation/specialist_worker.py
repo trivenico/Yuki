@@ -515,6 +515,8 @@ class SpecialistTaskWorker:
             if heartbeat.is_alive():
                 lease_lost.set()
                 raise RuntimeError("task lease heartbeat did not stop before terminal transition.")
+            if lease_lost.is_set():
+                raise WorkflowConflict("task lease was lost before terminal transition.")
 
         def fail_task(**kwargs):
             stop_lease_heartbeat()
