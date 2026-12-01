@@ -359,14 +359,25 @@ def test_concurrent_startup_serializes_additive_schema_migration(tmp_path):
         context.Process(target=_initialize_journal_in_process, args=(str(database_path), results))
         for _ in range(8)
     ]
-    for process in processes:
-        process.start()
-    for process in processes:
-        process.join(timeout=20)
-        assert not process.is_alive(), "journal initializer process timed out"
-        assert process.exitcode == 0
-    errors = [results.get(timeout=2) for _ in processes]
-    assert errors == [None] * len(processes)
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=20)
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+                pytest.fail("journal initializer process timed out")
+            assert process.exitcode == 0
+        errors = [results.get(timeout=2) for _ in processes]
+        assert errors == [None] * len(processes)
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+        results.close()
+        results.join_thread()
     with sqlite3.connect(database_path) as db:
         columns = {
             row[1] for row in db.execute(
