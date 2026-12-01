@@ -81,8 +81,8 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
 
     def test_malformed_actor_and_session_text_are_denied_before_authorization(self):
         malformed_identities = (
-            ("operator-1", "\\ud800"),
-            ("operator-\\ud800", "session-secret"),
+            ("operator-1", chr(0xD800)),
+            ("operator-" + chr(0xD800), "session-secret"),
             ("operator-1", "s" * 513),
             ("operator-1", " session-secret"),
             ("operator-1", "session-secret "),
@@ -111,8 +111,8 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         malformed_permissions = (
             frozenset({"sandbox:execute", " padded "}),
             frozenset({"sandbox:execute", "x" * 129}),
-            frozenset({"sandbox:execute", "bad\\x00permission"}),
-            frozenset({"sandbox:execute", "\\ud800"}),
+            frozenset({"sandbox:execute", "bad" + chr(0) + "permission"}),
+            frozenset({"sandbox:execute", chr(0xD800)}),
         )
         for permissions in malformed_permissions:
             principal = AuthenticatedPrincipal(
@@ -192,7 +192,7 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             ("operator-1", " session-secret"),
             ("operator-1", "session-secret "),
             ("operator-1", "s" * 513),
-            ("operator-1", "\\ud800"),
+            ("operator-1", chr(0xD800)),
         )
         for actor_id, session_id in invalid_pairs:
             with self.subTest(actor_id=repr(actor_id), session_id=repr(session_id)):
