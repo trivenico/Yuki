@@ -789,5 +789,43 @@ class DesktopBackupTests(unittest.TestCase):
                 )
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_additional_native_source_rejects_broad_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / ".yuki"
+            desktop.mkdir()
+            native = root / "yuki_memory.json"
+            native.write_text("[]", encoding="utf-8")
+            native.chmod(0o644)
+            with self.assertRaisesRegex(BackupError, "private"):
+                create_encrypted_backup(
+                    desktop, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                    additional_files={"yuki_memory.json": native},
+                )
+
+    def test_additional_native_source_rejects_symbolic_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / ".yuki"
+            desktop.mkdir()
+            actual = root / "actual.json"
+            actual.write_text("[]", encoding="utf-8")
+            if os.name == "posix":
+                actual.chmod(0o600)
+            link = root / "yuki_memory.json"
+            try:
+                link.symlink_to(actual)
+            except OSError:
+                self.skipTest("symlinks unavailable")
+            with self.assertRaises(BackupError):
+                create_encrypted_backup(
+                    desktop, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                    additional_files={"yuki_memory.json": link},
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
