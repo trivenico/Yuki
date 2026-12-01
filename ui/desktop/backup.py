@@ -75,6 +75,24 @@ def _fsync_staged_tree(root: Path) -> None:
             os.close(descriptor)
 
 
+def _reject_symlink_path_components(path: Path, *, label: str) -> Path:
+    """Return an absolute lexical path after rejecting symlinks in every component."""
+    candidate = Path(os.path.abspath(os.fspath(path.expanduser())))
+    current = Path(candidate.anchor)
+    for component in candidate.parts[1:]:
+        current = current / component
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            # Remaining components cannot exist if this one is absent.
+            break
+        except OSError as exc:
+            raise BackupError(f"{label} path could not be inspected safely.") from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise BackupError(f"{label} path must not traverse symbolic links.")
+    return candidate
+
+
 def _crypto():
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -294,10 +312,8 @@ def create_encrypted_backup(
     memory_key_export: bytes | None = None,
 ) -> dict:
     AESGCM, Scrypt = _crypto()
-    src = source.expanduser()
-    dst = destination.expanduser()
-    if src.is_symlink() or dst.is_symlink():
-        raise BackupError("Backup source and destination must not be symbolic links.")
+    src = _reject_symlink_path_components(source, label="Backup source")
+    dst = _reject_symlink_path_components(destination, label="Backup destination")
     root = src.resolve(strict=True)
     output = dst.resolve()
     if root == output or root in output.parents:
@@ -512,10 +528,8 @@ def restore_encrypted_backup(
     keyring_module=None, import_memory_key: bool = False,
 ) -> dict:
     AESGCM, Scrypt = _crypto()
-    backup_path = backup.expanduser()
-    target_path = destination.expanduser()
-    if backup_path.is_symlink() or target_path.is_symlink():
-        raise BackupError("Backup and restore destination must not be symbolic links.")
+    backup_path = _reject_symlink_path_components(backup, label="Backup input")
+    target_path = _reject_symlink_path_components(destination, label="Restore destination")
     if not backup_path.is_file():
         raise BackupError("Backup file does not exist.")
     raw = _read_backup_bounded(backup_path)
