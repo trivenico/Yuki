@@ -530,7 +530,7 @@ class SpecialistAgentCoordinator:
             if waiting:
                 continue
             agent = self.agents.get(row["agent_id"])
-            if agent is None or not agent.enabled:
+            if agent is None:
                 self._set_subtask(
                     plan_id, row["subtask_id"], status="failed",
                     expected_statuses=(row["status"],),
@@ -565,6 +565,42 @@ class SpecialistAgentCoordinator:
                 # Re-check immediately before dispatch; never create a task with
                 # an incomplete or ambiguous prerequisite set.
                 continue
+            idempotency_key = f"agent-plan:{plan_key}:{row['subtask_id']}"
+            expected_name = f"agent-{agent.agent_id}-{row['subtask_id']}"
+            expected_steps = [{
+                "name": row["subtask_id"], "action": agent.action,
+                "argument": argument,
+                "requires_approval": bool(row["requires_approval"]),
+            }]
+            if not agent.enabled:
+                # A prior process may have created the durable task and crashed
+                # before attaching its ID. Reconcile that exact owner-scoped run
+                # without granting a disabled agent permission to create new work.
+                existing = (
+                    self.runtime.get_by_idempotency_key(
+                        actor_id=actor_id, idempotency_key=idempotency_key,
+                    ) if row["status"] == "dispatching" else None
+                )
+                if existing is not None:
+                    if (
+                        existing.name != expected_name
+                        or existing.definition != expected_steps
+                        or existing.dependencies != prerequisite_task_ids
+                    ):
+                        raise WorkflowConflict(
+                            "existing dispatch does not match the persisted specialist plan."
+                        )
+                    self._set_subtask(
+                        plan_id, row["subtask_id"], task_id=existing.task_id,
+                        status=existing.state, expected_statuses=("dispatching",),
+                    )
+                    continue
+                self._set_subtask(
+                    plan_id, row["subtask_id"], status="failed",
+                    expected_statuses=(row["status"],),
+                )
+                row["status"] = "failed"
+                continue
             # Claim dispatch with a compare-and-set. Cancellation can win this
             # race; if it does, no task is created. Multiple dispatchers may
             # observe "dispatching", but TaskRuntime's stable idempotency key
@@ -576,13 +612,9 @@ class SpecialistAgentCoordinator:
                 continue
             task = self.runtime.enqueue(
                 actor_id=actor_id,
-                idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
-                name=f"agent-{agent.agent_id}-{row['subtask_id']}",
-                steps=[{
-                    "name": row["subtask_id"], "action": agent.action,
-                    "argument": argument,
-                    "requires_approval": bool(row["requires_approval"]),
-                }],
+                idempotency_key=idempotency_key,
+                name=expected_name,
+                steps=expected_steps,
                 dependencies=prerequisite_task_ids,
             )
             attached = self._set_subtask(
