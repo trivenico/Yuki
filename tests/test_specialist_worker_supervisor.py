@@ -214,6 +214,36 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertGreaterEqual(len(calls), 2)
 
+    def test_worker_error_is_preserved_when_shutdown_cleanup_also_fails(self):
+        worker = self.make_registered("specialist-primary-error")
+        supervisor = SpecialistWorkerSupervisor([worker])
+        original_close = worker.close
+        calls = []
+
+        def fail_cleanup_once():
+            calls.append("close")
+            if len(calls) == 1:
+                raise RuntimeError("simulated heartbeat cleanup failure")
+            original_close()
+
+        worker.close = fail_cleanup_once
+        worker.worker.run_once.side_effect = ValueError("simulated worker execution failure")
+
+        with self.assertRaisesRegex(ValueError, "worker execution failure") as raised:
+            supervisor.run_until_shutdown()
+
+        self.assertTrue(supervisor._closed)
+        self.assertEqual(self.registry.list_workers()[0].status, "active")
+        if hasattr(raised.exception, "__notes__"):
+            self.assertTrue(any(
+                "failed to shut down" in note for note in raised.exception.__notes__
+            ))
+
+        supervisor.close()
+
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertGreaterEqual(len(calls), 2)
+
     def test_supervisor_can_be_closed_before_run(self):
         worker = self.make_registered("specialist-a")
         supervisor = SpecialistWorkerSupervisor([worker])
