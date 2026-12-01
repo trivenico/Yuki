@@ -1106,5 +1106,58 @@ class DesktopBackupTests(unittest.TestCase):
             with self.assertRaisesRegex(BackupError, "changed after inventory"):
                 backup_module._snapshot_sqlite_source(source, inventoried)
 
+
+    def test_failed_publication_reports_keyring_rollback_failure(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+            def delete_password(self, service, account):
+                raise RuntimeError("simulated keyring deletion failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            profile_id = load_or_create_profile_id(source)
+            source_keyring = Keyring()
+            store = EncryptedMemoryStore(
+                source / "memory.enc.json", keyring_module=source_keyring,
+                keyring_account=profile_memory_keyring_account(profile_id),
+            )
+            store.add("rollback recovery test")
+            backup = root / "portable.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=store.export_key_for_encrypted_backup(profile_id),
+            )
+            destination_keyring = Keyring()
+            destination = root / "restored"
+            with patch(
+                "ui.desktop.backup._rename_directory_noreplace",
+                side_effect=OSError("simulated publication failure"),
+            ):
+                with self.assertRaisesRegex(
+                    BackupError, "newly imported key could not be removed",
+                ):
+                    restore_encrypted_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        keyring_module=destination_keyring, import_memory_key=True,
+                    )
+            account = profile_memory_keyring_account(profile_id)
+            self.assertIsNotNone(
+                destination_keyring.get_password("yuki-companion-memory", account),
+            )
+            self.assertFalse(destination.exists())
+
 if __name__ == "__main__":
     unittest.main()
