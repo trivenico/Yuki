@@ -329,12 +329,14 @@ class SpecialistTaskWorker:
                 if heartbeat_started and heartbeat_thread is not None and heartbeat_thread is not current_thread():
                     heartbeat_thread.join(timeout=5.0)
                     heartbeat_join_failed = heartbeat_thread.is_alive()
-                try:
-                    if session is not None and worker_session_cleanup is not None:
-                        worker_session_cleanup(worker_id, session)
-                finally:
-                    if heartbeat_join_failed:
-                        raise RuntimeError("child worker registry heartbeat did not stop.")
+                if heartbeat_join_failed:
+                    # Do not persist a terminal child-session status while its
+                    # heartbeat may still be in flight. The parent session
+                    # already fences child claims; leave this row non-terminal
+                    # rather than allowing a late heartbeat after "stopped".
+                    raise RuntimeError("child worker registry heartbeat did not stop.")
+                if session is not None and worker_session_cleanup is not None:
+                    worker_session_cleanup(worker_id, session)
 
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="yuki-specialist") as pool:
             futures = [pool.submit(drain, index) for index in range(max_workers)]
