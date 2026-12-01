@@ -52,6 +52,7 @@ class RegisteredSpecialistWorker:
         self._closed = False
         self._last_heartbeat: str | None = None
         self._heartbeat_error: str | None = None
+        self._heartbeat_in_progress = False
 
     def start(self) -> None:
         """Register this process session and start its durable heartbeat."""
@@ -146,6 +147,8 @@ class RegisteredSpecialistWorker:
             session = self._session
             if session is None:
                 return
+            with self._lock:
+                self._heartbeat_in_progress = True
             try:
                 timestamp = self.registry.heartbeat(
                     session.worker_id, session_token=session.session_token,
@@ -159,9 +162,13 @@ class RegisteredSpecialistWorker:
                 with self._lock:
                     self._heartbeat_error = "worker_registry_unavailable"
                 continue
-            with self._lock:
-                self._last_heartbeat = timestamp
-                self._heartbeat_error = None
+            else:
+                with self._lock:
+                    self._last_heartbeat = timestamp
+                    self._heartbeat_error = None
+            finally:
+                with self._lock:
+                    self._heartbeat_in_progress = False
 
     def _ensure_current_session(self) -> None:
         with self._lock:
@@ -285,6 +292,7 @@ class RegisteredSpecialistWorker:
                 "heartbeat_thread_alive": bool(
                     self._thread is not None and self._thread.is_alive()
                 ),
+                "heartbeat_in_progress": self._heartbeat_in_progress,
                 "last_registry_heartbeat": self._last_heartbeat,
                 "registry_error": self._heartbeat_error,
                 "closed": self._closed,
