@@ -88,6 +88,43 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_task_is_failed_when_lease_heartbeat_thread_cannot_start(self):
+        from unittest.mock import patch
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _value: "must not execute"})
+        with patch(
+            "automation.specialist_worker.Thread",
+            side_effect=RuntimeError("lease heartbeat thread unavailable"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lease heartbeat thread unavailable"):
+                worker.run_once()
+
+        task = self.store.get(task_id)
+        self.assertEqual(task.state, "failed")
+        self.assertEqual(task.error_code, "task_lease_heartbeat_unavailable")
+
+    def test_task_is_failed_when_lease_heartbeat_thread_start_raises(self):
+        from unittest.mock import patch
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _value: "must not execute"})
+
+        class BrokenHeartbeatThread:
+            def __init__(self, **_kwargs):
+                pass
+
+            def start(self):
+                raise RuntimeError("lease heartbeat thread start failed")
+
+        with patch("automation.specialist_worker.Thread", BrokenHeartbeatThread):
+            with self.assertRaisesRegex(RuntimeError, "lease heartbeat thread start failed"):
+                worker.run_once()
+
+        task = self.store.get(task_id)
+        self.assertEqual(task.state, "failed")
+        self.assertEqual(task.error_code, "task_lease_heartbeat_unavailable")
+
     def test_partial_pool_submission_observes_accepted_child_failures(self):
         from concurrent.futures import Future
         from unittest.mock import patch
