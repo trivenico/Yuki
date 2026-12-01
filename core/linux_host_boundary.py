@@ -342,8 +342,11 @@ class LinuxHostRuntimeEvidenceBuilder:
             raise RuntimeInventoryError("effective ancestor cgroup CPU limit is below the sandbox policy.")
         if measurements.memory_mb < profile.policy.memory_mb:
             raise RuntimeInventoryError("effective ancestor cgroup memory limit is below the sandbox policy.")
-        if not measurements.workspace_writable:
-            raise RuntimeInventoryError("workspace bind mount is not effectively writable for the configured service identity.")
+        expected_workspace_writable = "write_workspace" in profile.policy.capabilities
+        if measurements.workspace_writable is not expected_workspace_writable:
+            raise RuntimeInventoryError(
+                "workspace bind-mount write state does not match the configured sandbox capability."
+            )
         try:
             inventory = self.runtime_inventory_provider(
                 task_id, worker_id, expected_container_id, container_inspect, spec, profile,
