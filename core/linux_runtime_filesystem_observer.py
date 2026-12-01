@@ -53,6 +53,10 @@ def _read_at(directory_fd: int, name: str, limit: int = _MAX_FILE) -> str:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             raise RuntimeInventoryError("runtime metadata file is not regular or exceeds its size limit.")
+        identity = (
+            info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns,
+        )
         chunks = []
         remaining = limit + 1
         while remaining:
@@ -62,6 +66,13 @@ def _read_at(directory_fd: int, name: str, limit: int = _MAX_FILE) -> str:
             chunks.append(chunk)
             remaining -= len(chunk)
         raw = b"".join(chunks)
+        after = os.fstat(fd)
+        final_identity = (
+            after.st_dev, after.st_ino, after.st_mode, after.st_size,
+            after.st_mtime_ns, after.st_ctime_ns,
+        )
+        if final_identity != identity or len(raw) != info.st_size:
+            raise RuntimeInventoryError("runtime metadata file changed during inspection.")
         if len(raw) > limit:
             raise RuntimeInventoryError("runtime metadata file exceeds its read limit.")
         return raw.decode("utf-8", errors="strict")
