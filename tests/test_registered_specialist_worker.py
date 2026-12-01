@@ -1,7 +1,7 @@
 import tempfile
 import time
 import unittest
-from threading import Event
+from threading import Event, Thread
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -379,6 +379,56 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertEqual(self.worker._registry_session, session)
         self.assertEqual(len(calls), 3)
+
+    def test_concurrent_close_calls_serialize_registry_transitions(self):
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        registered.start()
+        original_set_status = self.registry.set_status
+        first_status_entered = Event()
+        release_first_status = Event()
+        second_caller_started = Event()
+        statuses = []
+        errors = []
+
+        def blocked_status(worker_id, *, session_token, status):
+            statuses.append(status)
+            if len(statuses) == 1:
+                first_status_entered.set()
+                if not release_first_status.wait(2):
+                    raise RuntimeError("test status release timed out")
+            return original_set_status(
+                worker_id, session_token=session_token, status=status,
+            )
+
+        def close_worker(started=None):
+            if started is not None:
+                started.set()
+            try:
+                registered.close()
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.object(self.registry, "set_status", side_effect=blocked_status):
+            first = Thread(target=close_worker)
+            second = Thread(
+                target=close_worker, kwargs={"started": second_caller_started},
+            )
+            first.start()
+            self.assertTrue(first_status_entered.wait(2))
+            second.start()
+            self.assertTrue(second_caller_started.wait(2))
+            time.sleep(0.05)
+            self.assertEqual(statuses, ["stopping"])
+            release_first_status.set()
+            first.join(timeout=2)
+            second.join(timeout=2)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(statuses, ["stopping", "stopped"])
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertTrue(registered.health_snapshot()["closed"])
 
     def test_shutdown_retry_completes_when_stopped_write_fails(self):
         registered = RegisteredSpecialistWorker(self.worker, self.registry)
