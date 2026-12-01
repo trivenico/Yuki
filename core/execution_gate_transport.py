@@ -166,7 +166,13 @@ class ExecutionGateAuthorizationListener:
             raise ExecutionGateTransportError("gate listener is not open or was already consumed")
         if self.expected_gate_pid is None or self.expected_gate_uid is None:
             raise ExecutionGateTransportError("Docker-inspected gate process identity has not been bound")
-        if type(token) is not str or not 1 <= len(token.encode("ascii", errors="ignore")) <= 32_768:
+        if type(token) is not str:
+            raise ValueError("token must be an ASCII string")
+        try:
+            token_bytes = token.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ValueError("token must contain only ASCII characters") from exc
+        if not 1 <= len(token_bytes) <= 32_768:
             raise ValueError("token is missing or oversized")
         if type(key) is not bytes or not 32 <= len(key) <= 128:
             raise ValueError("key must contain between 32 and 128 bytes")
