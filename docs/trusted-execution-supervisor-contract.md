@@ -98,15 +98,27 @@ The current branch adds `execution_release_intents` and
 - creates at most one intent per task and refuses a duplicate.
 
 The store tests cover successful binding, duplicate intent rejection,
-approval-session revocation before intent creation, intent creation before a
-later revocation, and worker-session replacement. These tests are committed but
-must pass CI before this foundation is considered verified.
+approval-session revocation ordering, worker-session replacement, CAS lifecycle
+transitions, evidence requirements, and reconciliation listing. These tests
+are committed but must pass CI before this foundation is considered verified.
+
+The store also exposes `get_execution_release_intent(...)`,
+`transition_execution_release_intent(...)`, and
+`list_reconciliation_required_execution_intents(...)`. Transitions are
+compare-and-swap guarded and append ordered evidence in the same transaction.
+The store enforces acknowledgement plus observed exec before `released`,
+monitor-start evidence before `running`, and result-recorded plus verified
+daemon absence before a normal `terminal` transition. A reconciliation-required
+intent can become terminal only with explicit cleanup verification and
+`daemon_absent=true`. These are caller-supplied evidence assertions, not
+independent Docker verification.
 
 This is deliberately only the authorization-intent persistence boundary. It
 does not prove that the supplied container/PID/argv came from a real verified
 gate preparation; the future supervisor must establish that evidence before
-calling the store API. It also does not send a token, transition intent state,
-observe exec, monitor the process, clean up Docker, or reconcile crashes. The
+calling the store API. It also does not send a token, independently observe exec, monitor the process, clean
+up Docker, or reconcile crashes. Lifecycle transition APIs only persist the
+supervisor's evidence assertions. The
 specialist worker still uses its existing direct sandbox-executor call.
 
 ## Transactional validation requirements
