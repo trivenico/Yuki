@@ -402,6 +402,43 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 worker_session=("worker-a", session.session_token),
             )
 
+    def test_transition_with_event_rejects_hostile_actor_and_run_identity(self):
+        run = self.create(key="strict-transition-event-identities")
+        class TextSubclass(str):
+            pass
+
+        for run_id, actor_id in (
+            (TextSubclass(run.run_id), "worker"),
+            (run.run_id, TextSubclass("worker")),
+            (run.run_id, "bad-" + chr(0xD800)),
+        ):
+            with self.subTest(run_id=type(run_id).__name__, actor_id=repr(actor_id)):
+                with self.assertRaises(ValueError):
+                    self.store.transition_with_event(
+                        run_id, expected_version=run.version, to_state="blocked",
+                        event_kind="task.blocked", actor_id=actor_id,
+                        event_payload={"reason": "test"},
+                    )
+        self.assertEqual(self.store.get(run.run_id).state, "queued")
+
+    def test_transition_rejects_hostile_run_and_lease_identity(self):
+        run = self.create(key="strict-transition-identities")
+        class TextSubclass(str):
+            pass
+
+        for run_id, lease_owner in (
+            (TextSubclass(run.run_id), "worker"),
+            (run.run_id, TextSubclass("worker")),
+            (run.run_id, "bad-" + chr(0xD800)),
+        ):
+            with self.subTest(run_id=type(run_id).__name__, lease_owner=repr(lease_owner)):
+                with self.assertRaises(ValueError):
+                    self.store.transition(
+                        run_id, expected_version=run.version, to_state="running",
+                        lease_owner=lease_owner,
+                    )
+        self.assertEqual(self.store.get(run.run_id).state, "queued")
+
     def test_approve_with_event_rejects_hostile_identity_types_and_unicode(self):
         run = self.create(key="strict-approval-identities")
         class TextSubclass(str):
