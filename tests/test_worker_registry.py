@@ -53,6 +53,10 @@ class WorkerRegistryTests(unittest.TestCase):
         self.assertIn("workflow_runs", tables)
 
 
+    def test_connections_enable_foreign_key_enforcement(self):
+        with self.registry._connect() as db:
+            self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+
     def test_register_and_heartbeat_persist_only_session_digest(self):
         session = self.registry.register(
             "worker-a", metadata={"role": "research", "version": "1.2"},
