@@ -168,3 +168,36 @@ def test_reconciler_never_touches_resources_owned_by_live_process(tmp_path):
     assert reconciler.reconcile_one(intent.execution_id) is False
     assert directory.is_dir()
     assert journal.get(intent.execution_id).state == "directory_ready"
+
+
+def test_reconciler_finishes_journal_delete_after_directory_absence_crash(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    intent = journal.begin(
+        task_id="task-cleaned", worker_id="worker-old",
+        private_directory=str(root / ("yuki-gate-" + "a" * 32)),
+        container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_container_absent(intent.execution_id)
+    journal.mark_directory_absent(intent.execution_id)
+    with sqlite3.connect(journal.database_path) as db:
+        db.execute(
+            "UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?",
+            (intent.execution_id,),
+        )
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            raise AssertionError("container cleanup was already durably confirmed")
+
+        def remove_container(self, *, container_id):
+            raise AssertionError("container cleanup was already durably confirmed")
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    assert [row.execution_id for row in journal.pending()] == [intent.execution_id]
+    assert reconciler.reconcile_pending() == (intent.execution_id,)
+    assert journal.pending() == []
