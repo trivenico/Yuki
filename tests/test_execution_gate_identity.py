@@ -41,7 +41,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         interpreter.chmod(0o755)
         (interpreter_dir / "python").symlink_to("python3.11")
         gate_script = interpreter_dir / "yuki-execution-gate"
-        gate_script.write_text("#!/usr/local/bin/python\\n")
+        gate_script.write_text("#!/usr/local/bin/python\n")
         gate_script.chmod(0o555)
         (self.pid_dir / "root").symlink_to(self.rootfs, target_is_directory=True)
         (self.pid_dir / "exe").symlink_to(interpreter)
@@ -61,7 +61,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
             f"{self.pid} (yuki gate) " + " ".join(suffix), encoding="ascii"
         )
         (self.pid_dir / "cmdline").write_bytes(
-            b"\\x00".join(item.encode() for item in self.argv) + b"\\x00"
+            b"\x00".join(item.encode() for item in self.argv) + b"\x00"
         )
         (self.pid_dir / "status").write_text(
             f"Name:\tyuki-gate\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
