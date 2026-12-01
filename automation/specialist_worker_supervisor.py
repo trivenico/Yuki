@@ -78,9 +78,13 @@ class SpecialistWorkerSupervisor:
             and now - self._last_recovery_at < self.recovery_interval_seconds
         ):
             return
-        # The callback must be a pre-authorized TaskRuntime.recover_expired
-        # invocation. It interrupts only expired leases; it never requeues work.
+        # Serialize the recovery-start decision with shutdown requests. If
+        # shutdown wins this lock, no new recovery callback may begin.
         with self._lock:
+            if self._shutdown.is_set() or self._closed:
+                return
+            # The callback must be a pre-authorized TaskRuntime.recover_expired
+            # invocation. It interrupts only expired leases; it never requeues work.
             self._recovery_attempt_count += 1
             self._last_recovery_attempt_at = datetime.now(timezone.utc).isoformat()
             self._recovery_state = "running"
@@ -109,7 +113,10 @@ class SpecialistWorkerSupervisor:
         Python handlers cannot be forcibly stopped safely. Their late results are
         rejected by durable task-lease/session checks after this fence.
         """
-        self._shutdown.set()
+        # Share the recovery-start lock so shutdown and new recovery
+        # attempts have a single, observable ordering.
+        with self._lock:
+            self._shutdown.set()
         # Serialize concurrent shutdown callers. A second caller must not
         # return while the first is still fencing other worker sessions.
         with self._shutdown_lock:
