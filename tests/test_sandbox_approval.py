@@ -241,5 +241,27 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM sandbox_approvals").fetchone()[0], 24)
 
 
+    def test_store_rejects_coordinated_request_and_digest_tampering(self):
+        import hashlib
+
+        record = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        tampered_json = record.request_json.replace(
+            '"timeout_seconds":30', '"timeout_seconds":31',
+        )
+        tampered_digest = hashlib.sha256(tampered_json.encode("utf-8")).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute("DROP TRIGGER sandbox_approvals_no_update")
+            db.execute(
+                "UPDATE sandbox_approvals SET request_json=?, request_digest=? WHERE approval_id=?",
+                (tampered_json, tampered_digest, record.approval_id),
+            )
+        # The unkeyed digest is internally consistent; only the host-keyed
+        # record authenticator can detect this coordinated database rewrite.
+        with self.assertRaises(RuntimeError):
+            self.store.get(record.approval_id)
+
+
 if __name__ == "__main__":
     unittest.main()
