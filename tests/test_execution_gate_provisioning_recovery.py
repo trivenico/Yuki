@@ -28,7 +28,11 @@ class FakeStore:
 class FakeDocker:
     def __init__(self, matches=None, inspected=None, removed=True, lookup_error=None):
         self.matches = matches or []
-        self.inspected = inspected or {"name": "/yuki-gate-" + "b" * 32}
+        self.inspected = inspected or {
+            "name": "/yuki-gate-" + "b" * 32, "running": False,
+            "status": "created", "restart_count": 0,
+            "daemon_inspect": {"State": {"Pid": 0}},
+        }
         self.removed = removed
         self.lookup_error = lookup_error
         self.removed_ids = []
@@ -158,6 +162,22 @@ class ProvisioningRecoveryTests(unittest.TestCase):
         self.assertEqual(result["reason"], "confirmed_absent")
         self.assertEqual(docker.lookup_calls, 2)
         self.assertEqual(docker.removed_ids, [])
+
+
+    def test_running_or_restarted_container_is_never_auto_removed(self):
+        inspected = {
+            "name": "/yuki-gate-" + "b" * 32, "running": True,
+            "status": "running", "restart_count": 1,
+            "daemon_inspect": {"State": {"Pid": 456}},
+        }
+        docker = FakeDocker(matches=[self.container_id], inspected=inspected)
+        result = recover_provisioning_reservation(
+            store=self.store, docker=docker, reservation_id=self.reservation_id,
+            verify_identity=lambda _reservation, _inspect: self.fail("must not invoke verifier"),
+        )
+        self.assertEqual(result["reason"], "container_not_in_waiting_state")
+        self.assertEqual(docker.removed_ids, [])
+        self.assertEqual(self.store.finalized, [])
 
 
 if __name__ == "__main__":
