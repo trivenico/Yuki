@@ -284,13 +284,22 @@ class SpecialistTaskWorker:
             )
             session = worker_session_factory(worker_id) if worker_session_factory else None
             worker._registry_session = session
-            if session is not None and worker_session_assertion is not None:
-                worker._registry_session_guard = (
-                    lambda _worker_id=worker_id, _session=session:
-                    worker_session_assertion(_worker_id, _session)
-                )
             heartbeat_stop = Event()
             heartbeat_failed = Event()
+            if session is not None and worker_session_assertion is not None:
+                def assert_child_liveness(
+                    _worker_id=worker_id, _session=session,
+                ) -> None:
+                    # A failed child heartbeat is a hard liveness failure, not
+                    # merely a signal to stop claiming after the current task.
+                    # Task-lease renewal calls this guard too, so it must stop
+                    # extending a lease whose registry session cannot be renewed.
+                    if heartbeat_failed.is_set():
+                        raise RuntimeError(
+                            "child worker registry heartbeat failed; refusing task execution."
+                        )
+                    worker_session_assertion(_worker_id, _session)
+                worker._registry_session_guard = assert_child_liveness
             heartbeat_thread = None
             heartbeat_started = False
             if session is not None and worker_session_heartbeat is not None:
