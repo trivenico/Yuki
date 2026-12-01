@@ -120,6 +120,38 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(second_session["revoked_at"])
             self.assertTrue(second_session["expires_at"])
 
+    def test_local_runtime_rotation_preserves_unrelated_auth_sessions(self):
+        import sqlite3
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as directory:
+            first = build_local_worker_runtime(directory, FakeProvider())
+            database = Path(directory) / "yuki_tasks.sqlite3"
+            unrelated_hash = "a" * 64
+            now = datetime.now(timezone.utc)
+            with sqlite3.connect(database) as db:
+                db.execute(
+                    "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                    "VALUES (?, ?, NULL)",
+                    (unrelated_hash, (now + timedelta(hours=1)).isoformat()),
+                )
+            second = build_local_worker_runtime(directory, FakeProvider())
+            with first.runtime.store._connect() as db:
+                unrelated = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (unrelated_hash,),
+                ).fetchone()
+                first_session_hash = hashlib.sha256(
+                    first.approval_session_id.encode("utf-8")
+                ).hexdigest()
+                first_session = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (first_session_hash,),
+                ).fetchone()
+            self.assertIsNone(unrelated["revoked_at"])
+            self.assertIsNotNone(first_session["revoked_at"])
+            self.assertNotEqual(first.approval_session_id, second.approval_session_id)
+
     def test_restarting_local_runtime_invalidates_existing_task_approval(self):
         with tempfile.TemporaryDirectory() as directory:
             first = build_local_worker_runtime(directory, FakeProvider())
