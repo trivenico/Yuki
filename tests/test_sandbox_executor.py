@@ -243,7 +243,20 @@ class DockerSandboxExecutorTests(unittest.TestCase):
         self.assertTrue(result.cancelled)
         killpg.assert_called()
         cleanup.assert_called_once()
-        self.assertEqual(cleanup.call_args.args[0][-2:], ["-f", result.container_id])
+        self.assertEqual(cleanup.call_args.args[0][-2:], ["-f", "a" * 64])
+
+    def test_cleanup_refuses_to_guess_container_by_name_when_cidfile_missing(self):
+        missing = self.root / "missing-container-id"
+        with patch("core.sandbox_executor.subprocess.run") as docker:
+            self.assertFalse(self.executor._cleanup_container(str(missing)))
+        docker.assert_not_called()
+
+    def test_cleanup_rejects_malformed_daemon_container_id(self):
+        cidfile = self.root / "container-id"
+        cidfile.write_text("not-a-container-id", encoding="ascii")
+        with patch("core.sandbox_executor.subprocess.run") as docker:
+            self.assertFalse(self.executor._cleanup_container(str(cidfile)))
+        docker.assert_not_called()
 
     def test_cleanup_failure_is_not_reported_as_success(self, _uid, _gid):
         with patch("core.sandbox_executor.subprocess.Popen", FakeProcess), patch(
