@@ -280,6 +280,20 @@ class WorkflowRunStore:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS execution_release_intent_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    intent_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    from_state TEXT NOT NULL,
+                    to_state TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(intent_id, sequence),
+                    FOREIGN KEY(intent_id) REFERENCES execution_release_intents(intent_id) ON DELETE RESTRICT
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -1312,6 +1326,129 @@ class WorkflowRunStore:
                 "argv_digest": argv_digest, "image_digest": image_digest,
                 "execution_spec_digest": execution_spec_digest,
             }
+
+    def get_execution_release_intent(self, intent_id: str) -> dict[str, Any] | None:
+        """Return a release intent and its ordered lifecycle evidence."""
+        if type(intent_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", intent_id):
+            raise ValueError("intent_id must be a 64-character lowercase hex token.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM execution_release_intents WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            result = dict(row)
+            result["argv"] = json.loads(result.pop("argv_json"))
+            result["events"] = [
+                {
+                    "sequence": event["sequence"],
+                    "from_state": event["from_state"],
+                    "to_state": event["to_state"],
+                    "actor": event["actor"],
+                    "evidence": json.loads(event["evidence_json"]),
+                    "created_at": event["created_at"],
+                }
+                for event in db.execute(
+                    "SELECT sequence, from_state, to_state, actor, evidence_json, created_at "
+                    "FROM execution_release_intent_events WHERE intent_id=? ORDER BY sequence",
+                    (intent_id,),
+                ).fetchall()
+            ]
+            return result
+
+    def transition_execution_release_intent(
+        self, intent_id: str, *, expected_state: str, to_state: str,
+        evidence: dict[str, Any], actor: str = "trusted-execution-supervisor",
+        cleanup_verified: bool = False,
+    ) -> dict[str, Any]:
+        """CAS a release-intent lifecycle transition and append evidence atomically.
+
+        This records supervisor observations; it does not perform delivery,
+        inspect Docker, terminate a process, or independently verify evidence.
+        """
+        if type(intent_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", intent_id):
+            raise ValueError("intent_id must be a 64-character lowercase hex token.")
+        transitions = {
+            "authorized": {"delivering", "reconciliation_required"},
+            "delivering": {"released", "reconciliation_required"},
+            "released": {"running", "reconciliation_required"},
+            "running": {"terminal", "reconciliation_required"},
+            "reconciliation_required": {"terminal"},
+        }
+        if type(expected_state) is not str or type(to_state) is not str:
+            raise ValueError("intent states must be built-in strings.")
+        if to_state not in transitions.get(expected_state, set()):
+            raise WorkflowTransitionError("invalid execution release intent transition.")
+        if type(actor) is not str or not actor.strip() or len(actor) > 100 or chr(0) in actor:
+            raise ValueError("actor must be non-empty bounded text.")
+        try:
+            actor.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("actor must contain valid UTF-8 text.") from exc
+        if type(evidence) is not dict:
+            raise ValueError("transition evidence must be a built-in object.")
+        evidence_json = _bounded_json(evidence, 8 * 1024, "release intent evidence")
+        if type(cleanup_verified) is not bool:
+            raise ValueError("cleanup_verified must be a boolean.")
+        if expected_state == "reconciliation_required" and (
+            to_state != "terminal" or cleanup_verified is not True
+            or evidence.get("daemon_absent") is not True
+        ):
+            raise WorkflowTransitionError(
+                "reconciliation requires explicit verified daemon absence evidence."
+            )
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT task_id, state FROM execution_release_intents WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("execution release intent not found.")
+            if row["state"] != expected_state:
+                raise WorkflowConflict("execution release intent state changed; reload before transitioning.")
+            updated = db.execute(
+                "UPDATE execution_release_intents SET state=?, updated_at=?, failure_code=? "
+                "WHERE intent_id=? AND state=?",
+                (
+                    to_state, now,
+                    evidence.get("failure_code") if to_state == "reconciliation_required" else None,
+                    intent_id, expected_state,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise WorkflowConflict("execution release intent changed concurrently.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 "
+                "FROM execution_release_intent_events WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO execution_release_intent_events "
+                "(intent_id, sequence, from_state, to_state, actor, evidence_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (intent_id, sequence, expected_state, to_state, actor.strip(), evidence_json, now),
+            )
+            return {
+                "intent_id": intent_id, "task_id": row["task_id"],
+                "state": to_state, "sequence": sequence, "updated_at": now,
+            }
+
+    def list_reconciliation_required_execution_intents(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List unresolved intents for an operator/supervisor recovery process."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT intent_id, task_id, state, container_id, gate_pid, "
+                "created_at, updated_at, failure_code "
+                "FROM execution_release_intents WHERE state='reconciliation_required' "
+                "ORDER BY updated_at ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def execution_approval_is_active(self, run_id: str) -> bool:
         """Fail closed when a required approval is absent, stale, or session-revoked.
