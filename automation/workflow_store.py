@@ -998,12 +998,17 @@ class WorkflowRunStore:
         self, run_id: str, worker_id: str, owner_sha256: str,
     ) -> bool:
         """Check task lease and registered worker-session identity in one read snapshot."""
-        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
             raise ValueError("run_id must be non-empty bounded text.")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
+        if type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
-        if not isinstance(owner_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", owner_sha256):
+        if type(owner_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", owner_sha256):
             raise ValueError("owner_sha256 must be a SHA-256 hex digest.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+            worker_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("lease identifiers must contain valid UTF-8 text.") from exc
         now = _now()
         with self._connect() as db:
             row = db.execute(
@@ -1012,8 +1017,8 @@ class WorkflowRunStore:
                 (run_id,),
             ).fetchone()
             if (
-                row is None or not isinstance(row["owner_id"], str)
-                or hashlib.sha256(row["owner_id"].encode("utf-8")).hexdigest() != owner_sha256
+                row is None or type(row["owner_id"]) is not str
+                or hashlib.sha256(row["owner_id"].encode("utf-8", errors="strict")).hexdigest() != owner_sha256
                 or row["state"] != "running"
                 or row["lease_owner"] != worker_id.strip()
                 or not row["lease_expires_at"] or row["lease_expires_at"] <= now
@@ -1043,8 +1048,8 @@ class WorkflowRunStore:
             parent_id = metadata.get("parent_worker_id")
             parent_hash = metadata.get("parent_session_hash")
             if (
-                not isinstance(parent_id, str) or not parent_id
-                or not isinstance(parent_hash, str)
+                type(parent_id) is not str or not parent_id
+                or type(parent_hash) is not str
                 or not re.fullmatch(r"[0-9a-f]{64}", parent_hash)
             ):
                 return False
@@ -1321,10 +1326,18 @@ class WorkflowRunStore:
         self, run_id: str, *, actor_id: str, session_id: str, expected_version: int,
     ) -> WorkflowRun:
         """Commit session approval and its audit event as one SQLite transaction."""
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
-        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
+        if type(session_id) is not str or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+            actor_id.encode("utf-8", errors="strict")
+            session_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("approval identifiers must contain valid UTF-8 text.") from exc
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
