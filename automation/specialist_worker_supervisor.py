@@ -5,6 +5,7 @@ run_until_shutdown() from its chosen process/thread lifecycle.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from threading import Event, Lock
 import sys
 from time import monotonic
@@ -52,6 +53,9 @@ class SpecialistWorkerSupervisor:
         self.recovery_interval_seconds = float(recovery_interval_seconds)
         self._last_recovery_at: float | None = None
         self._last_recovery_count = 0
+        self._recovery_attempt_count = 0
+        self._last_recovery_attempt_at: str | None = None
+        self._last_recovery_succeeded_at: str | None = None
         self._recovery_state = "disabled" if recovery_callback is None else "idle"
         self._last_recovery_error: str | None = None
         self._shutdown = Event()
@@ -77,6 +81,8 @@ class SpecialistWorkerSupervisor:
         # The callback must be a pre-authorized TaskRuntime.recover_expired
         # invocation. It interrupts only expired leases; it never requeues work.
         with self._lock:
+            self._recovery_attempt_count += 1
+            self._last_recovery_attempt_at = datetime.now(timezone.utc).isoformat()
             self._recovery_state = "running"
             self._last_recovery_error = None
         try:
@@ -93,6 +99,7 @@ class SpecialistWorkerSupervisor:
         with self._lock:
             self._last_recovery_count = len(recovered)
             self._last_recovery_at = monotonic()
+            self._last_recovery_succeeded_at = datetime.now(timezone.utc).isoformat()
             self._recovery_state = "succeeded"
             self._last_recovery_error = None
 
@@ -200,6 +207,9 @@ class SpecialistWorkerSupervisor:
             recovery_state = self._recovery_state
             last_recovery_error = self._last_recovery_error
             last_recovery_count = self._last_recovery_count
+            recovery_attempt_count = self._recovery_attempt_count
+            last_recovery_attempt_at = self._last_recovery_attempt_at
+            last_recovery_succeeded_at = self._last_recovery_succeeded_at
         if shutdown_pending:
             lifecycle_state = "shutdown_pending"
         elif closed:
@@ -250,6 +260,10 @@ class SpecialistWorkerSupervisor:
             "recovery_state": recovery_state,
             "last_recovery_error": last_recovery_error,
             "last_recovery_count": last_recovery_count,
+            "recovery_interval_seconds": self.recovery_interval_seconds,
+            "recovery_attempt_count": recovery_attempt_count,
+            "last_recovery_attempt_at": last_recovery_attempt_at,
+            "last_recovery_succeeded_at": last_recovery_succeeded_at,
         }
 
     def close(self) -> None:
