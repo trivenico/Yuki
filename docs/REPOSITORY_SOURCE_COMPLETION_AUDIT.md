@@ -182,8 +182,11 @@ branch; it does not rewrite the historical `main` snapshot above.
 - `core/conversation_application_runtime.py` is the shared durable conversation
   service/store lifecycle used by `core/local_cli_runtime.py` and
   `api/runtime.py`.
-- `ui/desktop/runtime.py` also composes that shared runtime when explicitly
-  called with an authenticated owner and provider.
+- `ui/desktop/runtime.py` composes the shared runtime for an authenticated owner;
+  the actual desktop login flow reaches it through
+  `build_shared_desktop_controller` → `build_authenticated_desktop_conversation`.
+  The chat bridge owns conversation and memory-consent operations, while the
+  existing authenticated controller retains specialist/task/backup/migration APIs.
 - The installed `yuki native` command now forwards the CLI's injected input and
   output functions to `yuki.main`. Native approval prompts and help output use
   those same injected functions. This avoids silently switching to process
@@ -191,22 +194,27 @@ branch; it does not rewrite the historical `main` snapshot above.
 
 ### Remaining integration gaps observed on this branch
 
-1. **Desktop entry point is not yet unified.** `ui/desktop/launch.py` builds a
-   provider with `create_provider(config)` and composes the legacy
-   `CompanionApplicationService`/specialist services. The canonical
-   `ui/desktop/runtime.py` conversation builder exists, but this launcher path
-   does not demonstrate that it is the single chat composition used by the UI.
-   Keep both paths fail-closed; consolidate only after mapping controller,
-   memory-consent, authenticated-session and shutdown ownership.
-2. **Desktop provider remains a startup dependency.** The launcher currently
-   creates the configured provider during service startup. A genuinely
-   provider-optional desktop path still needs a defined native response/intent
-   contract; do not substitute a mock provider or imply free-form generation
-   works without a model.
-3. **Multiple conversation abstractions remain.** The API/CLI
+1. **Desktop chat is wired to the canonical runtime.** The actual
+   `ui/desktop/launch.py` login path calls
+   `build_shared_desktop_controller`; that factory calls
+   `build_authenticated_desktop_conversation`, which composes
+   `ui/desktop/runtime.py` and the owner-scoped conversation store. The
+   `SharedDesktopChatController` routes chat and memory-consent operations
+   through that authenticated conversation facade. The older
+   `DesktopCompanionController` remains deliberately delegated for specialist
+   tasks, approvals, backup and migration. This is a compatibility boundary,
+   not evidence that the old controller still handles chat.
+2. **Desktop provider remains a startup dependency.** `ui/desktop/launch.py`
+   still calls `create_provider(config)` while building process services.
+   A genuinely provider-optional desktop path still needs a defined native
+   response/intent contract; do not substitute a mock provider or imply
+   free-form generation works without a model.
+3. **Parallel service abstractions remain outside desktop chat.** The API/CLI
    `ConversationService` path and companion `ConversationSession` path have
-   different persistence and memory contracts. The existence of the shared
-   application runtime does not prove the desktop UI has migrated to it.
+   different persistence and memory contracts. Desktop chat is on the former
+   canonical runtime, while specialist task planning still uses the companion
+   service and its configured provider. Keep these roles explicit until the
+   application-level service contracts are reconciled.
 4. **Native command remains a separate application path.** The installed CLI
    exposes both `native` and persistent provider-backed `chat`. Their local
    memory, task and conversation stores are not yet shown to share one owner
