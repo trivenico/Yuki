@@ -376,6 +376,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
 
 
+    def test_coordinator_connections_enable_foreign_key_enforcement(self):
+        with self.coordinator._connect() as db:
+            self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_legacy_unowned_agent_plans_are_not_claimed_by_an_account(self):
         legacy = self.coordinator.submit(
             actor_id="alice", idempotency_key="legacy-owner-test",
