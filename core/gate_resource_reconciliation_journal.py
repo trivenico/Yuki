@@ -31,6 +31,10 @@ class GateResourceJournalError(RuntimeError):
     """The durable gate-resource journal could not safely record state."""
 
 
+class GateResourceReconciliationBusy(GateResourceJournalError):
+    """Another operator currently owns the reconciliation lock."""
+
+
 @dataclass(frozen=True)
 class GateResourceIntent:
     execution_id: str
@@ -290,7 +294,7 @@ class GateResourceReconciler:
                 raise GateResourceJournalError("reconciliation lock file ownership or mode is unsafe")
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise GateResourceJournalError("another operator is already reconciling this resource root") from exc
+            raise GateResourceReconciliationBusy("another operator is already reconciling this resource root") from exc
         except OSError as exc:
             raise GateResourceJournalError("could not safely acquire reconciliation lock") from exc
         try:
@@ -359,6 +363,8 @@ class GateResourceReconciler:
             try:
                 if self.reconcile_one(intent.execution_id):
                     completed.append(intent.execution_id)
+            except GateResourceReconciliationBusy:
+                raise
             except Exception:
                 continue
         return tuple(completed)
