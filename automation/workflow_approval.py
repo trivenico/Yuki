@@ -55,8 +55,7 @@ class WorkflowApprovalService:
             or not self._valid_identifier(principal.session_id, limit=512)
             or type(principal.permissions) is not frozenset
             or any(
-                type(permission) is not str or not permission or len(permission) > 128
-                or chr(0) in permission
+                not self._valid_identifier(permission, limit=128)
                 for permission in principal.permissions
             )
         ):
