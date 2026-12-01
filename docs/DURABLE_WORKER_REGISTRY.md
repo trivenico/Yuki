@@ -646,3 +646,15 @@ This provides eventual compensation for a dispatch already in flight: a
 `cancel_plan` call may return while an enqueue operation is still blocked, but
 the dispatching call must cancel the task after enqueue returns. Deployments
 should monitor in-flight dispatch operations during shutdown.
+
+
+### Retry/cancellation race fencing
+
+A failed subtask is conditionally reserved as `retrying` before the runtime retry
+is created. Concurrent retry callers use the same original task version, so
+TaskRuntime's version-scoped retry idempotency key converges them on one new
+task. The coordinator attaches that task only while the subtask remains
+`retrying`. If plan cancellation changes the row first, the retry operation
+cancels the newly created run as compensation rather than replacing the
+cancelled/terminal plan state. A retry reservation left by a process crash can
+be resumed safely using the same runtime idempotency key.
