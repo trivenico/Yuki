@@ -105,17 +105,26 @@ class SandboxApprovalStore:
             or sum(len(arg) for arg in request.command) > 8192
         ):
             raise ValueError("request image, workspace, or command is malformed")
-        for name in ("timeout_seconds", "memory_mb", "cpu_millis", "max_output_bytes"):
+        limits = {
+            "timeout_seconds": (1, 3600),
+            "memory_mb": (64, 65_536),
+            "cpu_millis": (100, 64_000),
+            "max_output_bytes": (1, 16_777_216),
+        }
+        for name, (minimum, maximum) in limits.items():
             value = getattr(request, name)
-            if type(value) is not int or value <= 0:
-                raise ValueError(f"request {name} must be a positive integer")
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ValueError(f"request {name} is outside the permitted range")
+        allowed_capabilities = {"read_workspace", "write_workspace", "network_allowlist"}
         if (
             type(request.capabilities) is not frozenset
             or not request.capabilities
-            or any(type(item) is not str or not item or "\x00" in item or len(item) > 128 for item in request.capabilities)
-            or len(request.capabilities) > 32
+            or any(type(item) is not str or not item or "\x00" in item for item in request.capabilities)
+            or not request.capabilities <= allowed_capabilities
+            or not ({"read_workspace", "write_workspace"} & request.capabilities)
+            or len(request.capabilities) > 3
         ):
-            raise ValueError("request capabilities must be a bounded immutable string set")
+            raise ValueError("request capabilities are invalid for sandbox execution")
         payload = {
             "image": request.image,
             "workspace": request.workspace,
