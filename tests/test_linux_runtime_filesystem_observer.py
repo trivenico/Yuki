@@ -6,6 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from core.host_runtime_inventory import RuntimeInventoryError
+from core import linux_runtime_filesystem_observer as observer_module
 from core.linux_runtime_filesystem_observer import LinuxRuntimeFilesystemObserver
 
 
@@ -49,6 +50,34 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_rejects_metadata_file_modified_during_descriptor_read(self):
+        metadata = self.root / "mutable-metadata.txt"
+        original = b"a" * 100000
+        replacement = b"b" * 100000
+        metadata.write_bytes(original)
+        real_read = os.read
+        mutated = False
+
+        def mutate_after_first_read(fd, size):
+            nonlocal mutated
+            chunk = real_read(fd, size)
+            if not mutated:
+                mutated = True
+                with metadata.open("r+b") as handle:
+                    handle.seek(0)
+                    handle.write(replacement)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            return chunk
+
+        directory_fd = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            with patch.object(observer_module.os, "read", side_effect=mutate_after_first_read):
+                with self.assertRaises(RuntimeInventoryError):
+                    observer_module._read_at(directory_fd, metadata.name, limit=200000)
+        finally:
+            os.close(directory_fd)
 
     def test_reads_runtime_and_package_metadata_without_container_execution(self):
         result = self.observer(
