@@ -165,7 +165,20 @@ class GateFirstDockerSandboxExecutor:
         profile.policy.validate()
 
         private_dir = tempfile.mkdtemp(prefix="yuki-gate-", dir=self.private_directory_root)
-        os.chmod(private_dir, 0o700)
+        try:
+            os.chmod(private_dir, 0o700)
+        except BaseException as setup_error:
+            # Directory creation precedes the main execution/finally block;
+            # reconcile this partial setup here so chmod failure cannot leak it.
+            try:
+                os.rmdir(private_dir)
+            except FileNotFoundError:
+                pass
+            except BaseException as cleanup_error:
+                raise GateFirstExecutionError(
+                    "private gate directory setup failed and its partial resource could not be removed"
+                ) from cleanup_error
+            raise setup_error
         container_name = "yuki-" + uuid.uuid4().hex
         container: CreatedGateContainer | None = None
         session = None
