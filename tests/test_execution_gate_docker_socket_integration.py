@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import stat
+import struct
 import tempfile
 from pathlib import Path
 
@@ -35,6 +37,10 @@ def main() -> None:
             os.chmod(socket_path, 0o600)
             listener.listen(1)
             listener.settimeout(15)
+            if stat.S_IMODE(directory.stat().st_mode) != 0o700:
+                raise AssertionError("private socket directory is not mode 0700")
+            if stat.S_IMODE(socket_path.stat().st_mode) != 0o600:
+                raise AssertionError("authorization socket is not mode 0600")
 
             client = (
                 "import socket,sys; "
@@ -54,24 +60,26 @@ def main() -> None:
             with connection:
                 if not hasattr(socket, "SO_PEERCRED"):
                     raise AssertionError("SO_PEERCRED unavailable")
-                peer_pid, peer_uid, _peer_gid = __import__("struct").unpack(
+                peer_pid, peer_uid, peer_gid = struct.unpack(
                     "3i",
                     connection.getsockopt(
-                        socket.SOL_SOCKET, socket.SO_PEERCRED,
-                        __import__("struct").calcsize("3i"),
+                        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"),
                     ),
                 )
                 payload = connection.recv(128)
             stdout, stderr = process.communicate(timeout=15)
             if process.returncode != 0:
                 raise AssertionError(f"container client failed: {stderr or stdout}")
-            if peer_pid <= 0 or peer_uid != uid:
+            if peer_pid <= 0 or peer_uid != uid or peer_gid != gid:
                 raise AssertionError(
-                    f"unexpected socket peer credentials pid={peer_pid} uid={peer_uid}; expected uid={uid}"
+                    f"unexpected socket peer credentials pid={peer_pid} uid={peer_uid} gid={peer_gid}; "
+                    f"expected uid={uid} gid={gid}"
                 )
             if payload != b"yuki-gate-peer-check":
                 raise AssertionError(f"unexpected socket payload: {payload!r}")
-            print(f"PASS: private bind mount and SO_PEERCRED uid={peer_uid}, pid={peer_pid}")
+            print(
+                f"PASS: private bind mount and SO_PEERCRED uid={peer_uid} gid={peer_gid} pid={peer_pid}"
+            )
         finally:
             if process is not None and process.poll() is None:
                 process.kill()
