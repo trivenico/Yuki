@@ -30,7 +30,7 @@ restart or rolling deployment.
    start workers; investigate the daemon and host filesystem.
 6. Run the normal deployment host validation and only then start workers.
 
-The reconciler removes a container by its persisted full daemon ID when known.
+The journal records the owning worker PID and Linux process start time. The reconciler refuses to touch any intent whose exact owner process is still alive, preventing PID reuse from being mistaken for the original worker. The operator stop-service procedure remains mandatory as an additional deployment-level fence.\n\nThe reconciler removes a container by its persisted full daemon ID when known.
 If Docker create had an uncertain outcome before an ID was returned, it
 resolves only the generated Yuki container name, validates the daemon-returned
 full ID, and removes by that ID. It never performs broad label-based or
