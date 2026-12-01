@@ -269,10 +269,8 @@ class GateResourceReconciler:
                  docker_client, private_directory_root: str):
         if not isinstance(journal, GateResourceReconciliationJournal):
             raise TypeError("journal must be a GateResourceReconciliationJournal")
-        if not callable(getattr(docker_client, "remove_container", None)) or not callable(
-            getattr(docker_client, "_remove_generated_name", None)
-        ):
-            raise TypeError("docker_client must expose exact-ID and generated-name reconciliation")
+        if not callable(getattr(docker_client, "remove_container", None)):
+            raise TypeError("docker_client must expose exact-ID container removal")
         root = Path(private_directory_root)
         if not root.is_absolute() or root.is_symlink() or not root.is_dir():
             raise ValueError("private_directory_root must be an existing real directory")
@@ -348,12 +346,12 @@ class GateResourceReconciler:
                 return False
             self.journal.mark_container_absent(execution_id)
         elif intent.state not in {"container_absent", "directory_absent"}:
-            if intent.container_id is not None:
-                removed = self.docker_client.remove_container(container_id=intent.container_id)
-            else:
-                removed = self.docker_client._remove_generated_name(
-                    container_name=intent.container_name
-                )
+            if intent.container_id is None:
+                # A generated Docker name is not proof of ownership. A create
+                # timeout or lost response before the daemon ID is journaled
+                # requires operator inspection; never delete by name here.
+                return False
+            removed = self.docker_client.remove_container(container_id=intent.container_id)
             if removed is not True:
                 return False
             self.journal.mark_container_absent(execution_id)
