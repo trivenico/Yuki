@@ -145,7 +145,7 @@ class ExecutionGateTransportTests(unittest.TestCase):
                 gate_start_time=listener._read_process_start_time(os.getpid()),
             )
             with self.assertRaisesRegex(ValueError, "only ASCII"):
-                listener.deliver(token="valid-\\u00e9", key=b"x" * 32)
+                listener.deliver(token="valid-" + chr(233), key=b"x" * 32)
             with self.assertRaisesRegex(ValueError, "missing or oversized"):
                 listener.deliver(token="a" * 32_769, key=b"x" * 32)
 
