@@ -100,6 +100,31 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
             {"specialist-shutdown-first": "stopped", "specialist-shutdown-second": "stopped"},
         )
 
+    def test_startup_failure_after_registration_closes_unrecorded_adapter(self):
+        first = self.make_registered("specialist-startup-first")
+        second = self.make_registered("specialist-startup-interrupted")
+        supervisor = SpecialistWorkerSupervisor([first, second])
+        original_start = second.start
+
+        def register_then_interrupt():
+            original_start()
+            raise RuntimeError("simulated interruption after registration")
+
+        second.start = register_then_interrupt
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            supervisor.run_until_shutdown()
+
+        self.assertTrue(first.health_snapshot()["closed"])
+        self.assertTrue(second.health_snapshot()["closed"])
+        records = {item.worker_id: item.status for item in self.registry.list_workers()}
+        self.assertEqual(
+            records,
+            {
+                "specialist-startup-first": "stopped",
+                "specialist-startup-interrupted": "stopped",
+            },
+        )
+
     def test_supervisor_invokes_explicit_recovery_callback(self):
         worker = self.make_registered("specialist-recovery")
         recovered = [{"task_id": "expired-task"}]
