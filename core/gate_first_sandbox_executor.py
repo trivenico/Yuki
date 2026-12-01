@@ -109,7 +109,7 @@ class GateFirstDockerSandboxExecutor:
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
 
     def reconcile_pending_resources(self, *, limit: int = 100) -> tuple[str, ...]:
-        """Reconcile crash leftovers before accepting new gate-first work."""
+        """Operator-invoked reconciliation; call only after prior worker processes are stopped."""
         reconciler = GateResourceReconciler(
             journal=self.resource_journal, docker_client=self.docker_client,
             private_directory_root=self.private_directory_root,
@@ -144,16 +144,15 @@ class GateFirstDockerSandboxExecutor:
         if report.get("docker_socket") != self.docker_client.docker_host.removeprefix("unix://"):
             raise GateFirstExecutionError("gate-first host preflight Docker socket does not match lifecycle client")
         try:
-            self.reconcile_pending_resources(limit=1000)
             if self.resource_journal.pending(limit=1):
                 raise GateFirstExecutionError(
-                    "unresolved gate resources remain; worker startup is blocked pending operator reconciliation"
+                    "unresolved gate resources remain; stop prior workers and run explicit operator reconciliation before startup"
                 )
         except GateFirstExecutionError:
             raise
         except Exception as exc:
             raise GateFirstExecutionError(
-                "durable gate resource reconciliation failed; worker startup is blocked"
+                "durable gate resource journal could not be checked; worker startup is blocked"
             ) from exc
         return report
 
