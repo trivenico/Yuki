@@ -35,11 +35,11 @@ def _identifier(value: Any, field: str) -> str:
 
 
 def _freeze_json(value: Any) -> Any:
-    if isinstance(value, Mapping):
+    if type(value) is dict:
         if any(type(key) is not str for key in value):
             raise ValueError("JSON object keys must be built-in strings.")
         return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
-    if isinstance(value, (list, tuple)):
+    if type(value) in (list, tuple):
         return tuple(_freeze_json(item) for item in value)
     if type(value) is str:
         try:
@@ -49,7 +49,7 @@ def _freeze_json(value: Any) -> Any:
         return value
     if value is None or type(value) in (bool, int):
         return value
-    if isinstance(value, float) and __import__("math").isfinite(value):
+    if type(value) is float and __import__("math").isfinite(value):
         return value
     raise ValueError("input_contract must contain finite JSON-compatible values.")
 
@@ -63,7 +63,7 @@ def _thaw_json(value: Any) -> Any:
 
 
 def _json_object(value: Any, field: str, limit: int) -> Mapping[str, Any]:
-    if not isinstance(value, Mapping) or len(value) > 32:
+    if type(value) is not dict or len(value) > 32:
         raise ValueError(f"{field} must be an object with at most 32 fields.")
     try:
         frozen = _freeze_json(value)
@@ -138,7 +138,7 @@ class AgentExecutionSpec:
             ("dependencies", self.dependencies, _MAX_DEPENDENCIES),
             ("output_types", self.output_types, len(_ALLOWED_OUTPUTS)),
         ):
-            if not isinstance(values, tuple) or len(values) > maximum:
+            if type(values) is not tuple or len(values) > maximum:
                 raise ValueError(f"{field} must be a bounded tuple.")
             if any(type(item) is not str for item in values):
                 raise ValueError(f"{field} entries must be built-in strings.")
@@ -149,9 +149,9 @@ class AgentExecutionSpec:
                     raise ValueError(f"{field} entries must contain valid UTF-8 text.") from exc
             if len(set(values)) != len(values):
                 raise ValueError(f"{field} must not contain duplicates.")
-        if any(not isinstance(item, str) or not _CAPABILITY.fullmatch(item) for item in self.capabilities):
+        if any(not _CAPABILITY.fullmatch(item) for item in self.capabilities):
             raise ValueError("capabilities must be bounded lowercase capability identifiers.")
-        if any(not isinstance(item, str) or not _ID.fullmatch(item) for item in self.dependencies):
+        if any(not _ID.fullmatch(item) for item in self.dependencies):
             raise ValueError("dependencies must be bounded spec identifiers.")
         if self.spec_id in self.dependencies:
             raise ValueError("a spec cannot depend on itself.")
@@ -198,8 +198,8 @@ class AgentExecutionSpec:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "AgentExecutionSpec":
-        if not isinstance(value, Mapping):
-            raise TypeError("execution spec must be an object.")
+        if type(value) is not dict:
+            raise TypeError("execution spec must be a built-in object.")
         allowed = {
             "version", "spec_id", "role", "instructions", "capabilities",
             "dependencies", "input_contract", "output_types", "approval_policy",
@@ -214,7 +214,7 @@ class AgentExecutionSpec:
             return tuple(raw)
 
         budget_data = value.get("budget", {})
-        if not isinstance(budget_data, Mapping) or set(budget_data) - {
+        if type(budget_data) is not dict or set(budget_data) - {
             "max_runtime_seconds", "max_memory_mb", "max_tokens", "max_steps",
         }:
             raise ValueError("budget contains unsupported fields.")
