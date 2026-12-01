@@ -199,7 +199,7 @@ def _derive(passphrase: str, salt: bytes, Scrypt):
         raise BackupError("Could not derive the backup encryption key.") from exc
 
 
-def _inventory(root: Path) -> list[Path]:
+def _inventory(root: Path, identities: dict[Path, tuple] | None = None) -> list[Path]:
     if root.is_symlink():
         raise BackupError("Backup source must not be a symbolic link.")
     root = root.resolve(strict=True)
@@ -231,6 +231,8 @@ def _inventory(root: Path) -> list[Path]:
             portable_paths.add(portable_key)
             if relative.as_posix().casefold() == "yuki_backup_manifest.json":
                 raise BackupError("Source contains the reserved backup manifest filename.")
+            if identities is not None:
+                identities[item] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
             files.append(item)
     database_paths = {
         item for item in files if item.suffix.lower() in SQLITE_SUFFIXES
@@ -357,9 +359,12 @@ def _verify_sqlite_source_identity(path: Path, descriptor: int, expected) -> Non
         raise BackupError("SQLite backup source changed during snapshot creation.")
 
 
-def _snapshot_sqlite_source(path: Path) -> bytes:
-    """Use SQLite's online backup API while pinning and verifying its source inode."""
+def _snapshot_sqlite_source(path: Path, expected_identity=None) -> bytes:
+    """Snapshot SQLite and ensure its inode still matches the inventory record."""
     descriptor, identity = _sqlite_source_identity(path)
+    if expected_identity is not None and identity != expected_identity:
+        os.close(descriptor)
+        raise BackupError("SQLite backup source changed after inventory.")
     source_db = None
     try:
         _verify_sqlite_source_identity(path, descriptor, identity)
@@ -387,8 +392,8 @@ def _snapshot_sqlite_source(path: Path) -> bytes:
 
 
 
-def _read_backup_source_file(path: Path) -> bytes:
-    """Read a regular backup source through a stable, no-follow file descriptor."""
+def _read_backup_source_file(path: Path, expected_identity=None) -> bytes:
+    """Read a regular source and bind it to the identity recorded at inventory."""
     candidate = Path(path).expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
@@ -416,8 +421,13 @@ def _read_backup_source_file(path: Path) -> bytes:
             descriptor = os.open(candidate, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         opened = os.fstat(descriptor)
         identity = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or identity(before) != identity(opened):
-            raise BackupError("Backup source file changed or is not a single-link regular file.")
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_nlink != 1
+            or identity(before) != identity(opened)
+            or (expected_identity is not None and identity(opened) != expected_identity)
+        ):
+            raise BackupError("Backup source file changed after inventory or is not a single-link regular file.")
         if opened.st_size < 0 or opened.st_size > MAX_BACKUP_BYTES:
             raise BackupError("Backup source file exceeds the supported size limit.")
         chunks = []
@@ -544,7 +554,8 @@ def create_encrypted_backup(
     output = dst.resolve()
     if root == output or root in output.parents:
         raise BackupError("Backup output must be outside the source data directory.")
-    files = _inventory(root)
+    source_identities: dict[Path, tuple] = {}
+    files = _inventory(root, source_identities)
     # The backup is a restorable Yuki_HOME package: desktop state lives in .yuki/ and the configured workspace is a sibling directory.
     archive_items = [('.yuki/' + p.relative_to(root).as_posix(), p) for p in files]
     used_paths = {_portable_archive_key(_safe_archive_path(rel)) for rel, _ in archive_items}
@@ -564,7 +575,9 @@ def create_encrypted_backup(
             raise BackupError("Additional backup directories must be separate from the desktop profile.")
         if extra_root == output or extra_root in output.parents:
             raise BackupError("Backup output must be outside every source data directory.")
-        for extra_file in _inventory(extra_root):
+        extra_identities: dict[Path, tuple] = {}
+        for extra_file in _inventory(extra_root, extra_identities):
+            source_identities[extra_file] = extra_identities[extra_file]
             relative = (safe_prefix / extra_file.relative_to(extra_root)).as_posix()
             portable_key = _portable_archive_key(_safe_archive_path(relative))
             if portable_key in used_paths:
@@ -641,9 +654,9 @@ def create_encrypted_backup(
                 if isinstance(item, bytes):
                     payload = item
                 elif item.suffix.lower() in SQLITE_SUFFIXES:
-                    payload = _snapshot_sqlite_source(item)
+                    payload = _snapshot_sqlite_source(item, source_identities.get(item))
                 elif not isinstance(item, bytes):
-                    payload = _read_backup_source_file(item)
+                    payload = _read_backup_source_file(item, source_identities.get(item))
                 if rel.casefold() == "yuki_backup_manifest.json":
                     raise BackupError("Source contains a reserved backup manifest filename.")
                 if rel.casefold() == ".yuki/memory_key_export.json" and memory_key_export is None:
