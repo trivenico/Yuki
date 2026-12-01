@@ -69,6 +69,10 @@ class GateResourceReconciliationJournal:
         self._thread_lock = threading.RLock()
         try:
             with self._connect() as db:
+                # Serialize schema inspection and additive migrations across
+                # processes. Without one write transaction, two starters can
+                # both observe a missing column and race the same ALTER TABLE.
+                db.execute("BEGIN IMMEDIATE")
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS gate_resource_intents (
                         execution_id TEXT PRIMARY KEY,
