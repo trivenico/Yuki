@@ -6,6 +6,7 @@ owned by TaskRuntime. This adapter never changes task permissions or lease state
 from __future__ import annotations
 
 import hashlib
+import os
 from threading import Event, Lock, Thread, current_thread
 from typing import Any, Callable
 
@@ -64,8 +65,16 @@ class RegisteredSpecialistWorker:
             runtime_store = getattr(self.worker, "runtime", None)
             workflow_store = getattr(runtime_store, "store", None)
             if workflow_store is not None:
-                from pathlib import Path
-                if Path(workflow_store.database_path).resolve() != Path(self.registry.database_path).resolve():
+                # Compare filesystem identity, not path spelling: case-insensitive
+                # filesystems and mount aliases can name the same SQLite file
+                # with distinct resolved path strings.
+                try:
+                    same_database = os.path.samefile(
+                        workflow_store.database_path, self.registry.database_path,
+                    )
+                except OSError:
+                    same_database = False
+                if not same_database:
                     raise RuntimeError("worker registry and workflow store must share one SQLite database.")
             metadata = dict(self.metadata or {})
             advertised = tuple(sorted({
