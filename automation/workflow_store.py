@@ -308,6 +308,13 @@ class WorkflowRunStore:
                     FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE RESTRICT
                 )
             """)
+            release_columns = {row["name"] for row in db.execute("PRAGMA table_info(execution_release_intents)")}
+            if "provisioning_reservation_id" not in release_columns:
+                db.execute("ALTER TABLE execution_release_intents ADD COLUMN provisioning_reservation_id TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_release_intent_provisioning_reservation "
+                "ON execution_release_intents(provisioning_reservation_id) WHERE provisioning_reservation_id IS NOT NULL"
+            )
             db.execute("""
                 CREATE TABLE IF NOT EXISTS execution_release_intent_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1330,7 +1337,7 @@ class WorkflowRunStore:
         self, *, task_id: str, expected_version: int, worker_id: str,
         worker_session: tuple[str, str], execution_spec_id: str,
         execution_spec_digest: str, image_digest: str, argv: list[str],
-        container_id: str, gate_pid: int,
+        container_id: str, gate_pid: int, reservation_id: str | None = None,
     ) -> dict[str, Any]:
         """Atomically authorize one prepared gate tuple; never retries an existing intent.
 
@@ -1466,6 +1473,27 @@ class WorkflowRunStore:
                     ).fetchone()
                     if active_approval is None:
                         raise WorkflowConflict("approving session is revoked, expired, or unavailable.")
+            reservation = None
+            if reservation_id is not None:
+                if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+                    raise ValueError("reservation_id must be a 64-character lowercase hex token.")
+                reservation = db.execute(
+                    "SELECT * FROM execution_provisioning_reservations WHERE reservation_id=?",
+                    (reservation_id,),
+                ).fetchone()
+                if reservation is None or reservation["state"] != "provisioning":
+                    raise WorkflowConflict("active provisioning reservation is required for conversion.")
+                if (reservation["task_id"] != task_id or reservation["task_version"] != expected_version
+                    or reservation["worker_id"] != worker_id
+                    or reservation["worker_session_hash"] != worker_session_hash
+                    or reservation["owner_id"] != row["owner_id"]
+                    or reservation["request_digest"] != row["request_digest"]
+                    or reservation["execution_spec_id"] != execution_spec_id
+                    or reservation["execution_spec_digest"] != execution_spec_digest
+                    or reservation["image_digest"] != image_digest
+                    or reservation["argv_digest"] != argv_digest
+                    or reservation["approval_session_hash"] != (approval_session_hash if requires_approval else None)):
+                    raise WorkflowConflict("provisioning reservation does not match the authorized execution tuple.")
             existing = db.execute(
                 "SELECT intent_id FROM execution_release_intents WHERE task_id=?",
                 (task_id,),
@@ -1478,16 +1506,24 @@ class WorkflowRunStore:
                     parent_worker_id, parent_session_hash, owner_id, request_digest,
                     approval_session_hash, execution_spec_id, execution_spec_digest,
                     image_digest, argv_json, argv_digest, container_id, gate_pid,
-                    state, created_at, updated_at
+                    state, created_at, updated_at, provisioning_reservation_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          'authorized', ?, ?)
+                          'authorized', ?, ?, ?)
             """, (
                 intent_id, task_id, expected_version, worker_id, worker_session_hash,
                 parent_worker_id, parent_session_hash, row["owner_id"], row["request_digest"],
                 approval_session_hash if requires_approval else None,
                 execution_spec_id, execution_spec_digest, image_digest, argv_json,
-                argv_digest, container_id, gate_pid, now, now,
+                argv_digest, container_id, gate_pid, now, now, reservation_id,
             ))
+            if reservation_id is not None:
+                updated_reservation = db.execute(
+                    "UPDATE execution_provisioning_reservations SET state='converted', updated_at=? "
+                    "WHERE reservation_id=? AND state='provisioning'",
+                    (now, reservation_id),
+                )
+                if updated_reservation.rowcount != 1:
+                    raise WorkflowConflict("provisioning reservation changed during conversion.")
             return {
                 "intent_id": intent_id, "task_id": task_id,
                 "state": "authorized", "created_at": now,
