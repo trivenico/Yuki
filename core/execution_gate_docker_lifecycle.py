@@ -564,6 +564,7 @@ class DockerGateContainerClient:
 
 
     def _require_removed_after_uncertain_operation(
+        self, *, operation: str, cause: BaseException,
         container_name: str | None = None, container_id: str | None = None,
     ) -> None:
         """Require daemon-confirmed cleanup using the strongest known identity."""
