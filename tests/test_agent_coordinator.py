@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -368,6 +369,47 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                         [SpecialistAgent("unsafe", "Unsafe", frozenset({"research"}), action)],
                         authorize=self.agent_auth,
                     )
+
+
+    def test_cancel_plan_racing_with_dispatch_compensates_created_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-cancel-race",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        entered_enqueue = threading.Event()
+        release_enqueue = threading.Event()
+        original_enqueue = self.runtime.enqueue
+
+        def blocked_enqueue(**kwargs):
+            entered_enqueue.set()
+            if not release_enqueue.wait(timeout=5):
+                raise TimeoutError("test did not release blocked enqueue")
+            return original_enqueue(**kwargs)
+
+        self.runtime.enqueue = blocked_enqueue
+        errors = []
+
+        def dispatch():
+            try:
+                self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+            except Exception as exc:  # surfaced in the test thread
+                errors.append(exc)
+
+        thread = threading.Thread(target=dispatch)
+        thread.start()
+        self.assertTrue(entered_enqueue.wait(timeout=5))
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+        release_enqueue.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+
+        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(final.subtasks[0].status, "cancelled")
+        self.assertIsNotNone(final.subtasks[0].task_id)
+        task = self.runtime.get(actor_id="alice", task_id=final.subtasks[0].task_id)
+        self.assertEqual(task.state, "cancelled")
 
 
 if __name__ == "__main__":
