@@ -1,0 +1,151 @@
+# Trusted execution supervisor: authorization and recovery contract
+
+**Status: design contract; not implemented.** The execution gate image, Docker
+lifecycle client, identity binder, authorization session, and existing worker
+remain separate components. This document does not claim that they currently
+form a trusted supervisor or that sandbox execution is protected by the gate.
+
+## Security objective
+
+A task may cross the gate release boundary only when the supervisor has
+validated, from the shared durable store:
+
+- the exact task is still running and its lease is unexpired;
+- the lease is owned by the expected worker and, for registered workers, by
+  the exact fresh worker-session hash;
+- a specialist child worker's parent session is still fresh and current;
+- the approval is bound to the current request digest;
+- when strict approval-session enforcement is enabled, the approving session
+  exists, is unrevoked, and has not expired;
+- the persisted execution-spec record is owned by the task owner and its
+  canonical digest matches the immutable task reference;
+- the container ID, image digest, exact argv, and gate process identity match
+  the prepared execution context.
+
+All decisions must fail closed. The worker's current point-in-time approval
+check is not a release authorization boundary.
+
+## Authorization linearization and revocation semantics
+
+SQLite cannot atomically commit a database transaction and deliver bytes over a
+Unix socket. Holding a write transaction while invoking a socket callback does
+not solve the crash window: the process can deliver the token and crash before
+the transaction commits, leaving the database unable to distinguish delivered
+from undelivered authorization.
+
+Use a durable, one-shot release-intent record instead. The exact schema and
+migration must be reviewed before implementation. At minimum, the record binds:
+
+- a cryptographically random release-intent ID;
+- task ID, task version, lease owner and lease-session hash;
+- approving actor and approving-session hash (or an explicit no-approval
+  policy decision);
+- request digest, execution-spec ID and execution-spec digest;
+- immutable image digest and a digest of the exact argv;
+- daemon-assigned container ID and the verified gate process identity;
+- creation time, state, and bounded failure/reconciliation metadata.
+
+The state machine is:
+
+1. `prepared`: container exists in the waiting state; daemon configuration
+   and identity evidence have been checked; no authorization is issued.
+2. `authorized`: one SQLite `BEGIN IMMEDIATE` transaction revalidates lease,
+   worker session, parent session, approval digest, active approving session,
+   task version/state and immutable spec binding, then inserts the unique
+   one-shot release intent and commits.
+3. `delivering`: the supervisor attempts the one-shot socket delivery for that
+   exact intent. No new intent or retry token may be minted for an ambiguous
+   delivery.
+4. `released`: delivery was acknowledged and the exact prepared argv's exec
+   transition was observed.
+5. `running`: bounded execution monitoring is active; lease, session,
+   approval revocation, cancellation and budgets are monitored.
+6. `terminal`: result, cancellation/failure reason, and cleanup evidence have
+   been durably recorded.
+
+The commit that creates the `authorized` intent is the authorization
+linearization point. A revocation transaction that commits first prevents
+intent creation. If the authorization intent commits first, authorization has
+already won that race; a later revocation must trigger cancellation and cleanup.
+This ordering must be explicit in operator-facing policy and audit events.
+
+A crash after intent commit but before delivery, or during delivery, is
+**ambiguous**. Recovery must not replay the token or silently create a second
+intent. It must treat the execution as potentially authorized, terminate/remove
+the exact daemon-assigned container ID, verify daemon absence, persist
+reconciliation evidence, and leave the task failed/interrupted for explicit
+operator handling. If daemon state cannot be established, retain an
+unreconciled security incident and keep execution disabled.
+
+## Transactional validation requirements
+
+The store operation that creates a release intent must use the same SQLite
+database as `workflow_runs`, `automation_workers`, and (when strict approval
+sessions are required) `auth_sessions`. It must run under `BEGIN IMMEDIATE`
+and validate all relevant rows in that one transaction. It must not invoke
+Docker, wait for a process, perform network I/O, or deliver the socket token
+while holding the database lock.
+
+The operation must reject:
+
+- missing task, non-running state, expired lease, wrong lease owner, or stale
+  task version;
+- missing/mismatched worker session, stale worker heartbeat, or stale parent
+  session for a child worker;
+- missing approval, mismatched approval/request digest, revoked/expired
+  approving session, or missing `auth_sessions` table under strict mode;
+- missing/corrupt execution spec, owner mismatch, or digest mismatch;
+- duplicate release intents or a task whose execution has already crossed
+  the one-shot release boundary.
+
+A store-level intent record is not itself proof that a token reached the gate.
+The supervisor must record delivery acknowledgement and exec observation as
+separate lifecycle evidence. The gate transport's peer-credential and process
+identity checks remain mandatory.
+
+## Supervisor ownership and cleanup
+
+A single supervisor invocation owns the private gate directory, authorization
+session, Docker container identity, monitoring loop, cancellation path and
+cleanup attempt. Ownership transfers must be explicit and durable; no worker
+or second supervisor may infer ownership from a generated container name.
+
+- Create and inspect the waiting container before release.
+- Bind the daemon-assigned full container ID and validated daemon inspect PID
+  to the gate identity binder.
+- Verify host PID, UID, process start time and recognized Docker cgroup
+  identity; these are host evidence, not cryptographic attestation.
+- Release only the exact prepared task/worker/spec/image/container tuple and
+  exact argv.
+- Observe the authorized exec transition before treating the task as released.
+- Monitor lease, worker and parent sessions, approval revocation, operator
+  cancellation, wall-clock deadline, memory/CPU/process limits and output cap.
+- Remove only by the exact daemon-assigned container ID. Verify daemon absence;
+  never fall back to generated-name cleanup.
+- Persist bounded lifecycle evidence for every transition and every ambiguous
+  or failed cleanup.
+
+## Required tests before worker integration
+
+Unit and concurrency tests must cover:
+
+- approval revocation committing before release-intent creation;
+- release-intent creation committing before approval revocation;
+- worker-session replacement and parent-session expiry at the release boundary;
+- lease expiry, lease-owner replacement and stale task version;
+- approval digest mutation, revoked/expired session, and missing strict-mode
+  session table;
+- immutable spec owner/digest mismatch and argv/image/container mismatch;
+- duplicate intent, replay, and attempted second release;
+- process crash at each state transition, especially after intent commit and
+  before/during socket delivery;
+- daemon disconnect and ambiguous create/start/inspect/remove outcomes;
+- cancellation and bounded cleanup after post-authorization revocation;
+- lifecycle journal write failure and restart reconciliation;
+- real Docker integration for the supported rootful/no-user-namespace mode.
+
+Only after these contracts and tests pass may the specialist worker be wired
+through the supervisor. Until then, the direct
+`sandbox_executor.execute_authorized_task(...)` path remains a known
+architectural gap and must not be described as protected by the execution gate.
+Execution remains disabled pending independent security acceptance.
