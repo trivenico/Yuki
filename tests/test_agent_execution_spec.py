@@ -86,6 +86,27 @@ class AgentExecutionSpecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ExecutionBudget(max_steps=21)
 
+    def test_rejects_subclasses_at_budget_graph_and_deserialization_boundaries(self):
+        class BudgetSubclass(ExecutionBudget):
+            pass
+
+        class SpecSubclass(AgentExecutionSpec):
+            pass
+
+        with self.assertRaises(TypeError):
+            self.make_spec(budget=BudgetSubclass())
+        with self.assertRaises(TypeError):
+            validate_execution_graph((SpecSubclass(
+                spec_id="subclass", role="worker", instructions="Bounded work."
+            ),))
+        with self.assertRaisesRegex(ValueError, "array of strings"):
+            AgentExecutionSpec.from_dict({
+                "spec_id": "worker", "role": "worker", "instructions": "Bounded work.",
+                "capabilities": (type("TextSubclass", (str,), {})("task:read"),),
+            })
+        with self.assertRaises(ValueError):
+            validate_execution_graph(type("SpecTuple", (tuple,), {})((self.make_spec(),)))
+
     def test_input_contract_is_deeply_immutable_and_defensively_copied(self):
         source = {"type": "object", "properties": {"request": {"type": "string"}}, "required": ["request"]}
         spec = self.make_spec(input_contract=source)
