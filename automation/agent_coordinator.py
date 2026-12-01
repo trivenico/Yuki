@@ -673,8 +673,27 @@ class SpecialistAgentCoordinator:
                 continue
             task_id = row["task_id"]
             if task_id is None:
-                self._set_subtask(plan_id, row["subtask_id"], status="cancelled")
-                continue
+                # Cancel only while the row is still unassigned. If a dispatcher
+                # attached a task after our snapshot, reload and cancel that task.
+                with self._connect() as db:
+                    cursor = db.execute(
+                        "UPDATE agent_plan_subtasks SET status='cancelled' "
+                        "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
+                        "AND status NOT IN ('succeeded','failed','cancelled','blocked')",
+                        (plan_id, row["subtask_id"]),
+                    )
+                    if cursor.rowcount == 1:
+                        continue
+                    current = db.execute(
+                        "SELECT task_id, status FROM agent_plan_subtasks "
+                        "WHERE plan_id=? AND subtask_id=?",
+                        (plan_id, row["subtask_id"]),
+                    ).fetchone()
+                if current is None or current["task_id"] is None:
+                    continue
+                if current["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
+                    continue
+                task_id = current["task_id"]
             try:
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
                 if task.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
