@@ -70,7 +70,7 @@ def recover_provisioning_reservation(
         )
         if inspected.get("name") != "/" + reservation["container_name"]:
             raise ProvisioningRecoveryError("daemon container name does not match reserved name")
-        if not verify_identity(reservation, inspected):
+        if verify_identity(reservation, inspected) is not True:
             raise ProvisioningRecoveryError("complete daemon create identity verification failed")
         removed = docker.remove_container(container_id=container_id)
         if removed is not True:
