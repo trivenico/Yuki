@@ -33,8 +33,25 @@ def parse_execution_mode(value: str | None) -> str:
     return mode
 
 
+def parse_active_approval_requirement(value: str | None) -> bool:
+    """Parse the opt-in deployment gate for transactional approval-session checks."""
+    if value is None:
+        return False
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off", ""}:
+        return False
+    raise ValueError(
+        "YUKI_REQUIRE_ACTIVE_APPROVAL_SESSIONS must be a boolean value."
+    )
+
+
 def build_configured_supervisor(
-    factory: Callable[[], SpecialistWorkerSupervisor], mode: str
+    factory: Callable[[], SpecialistWorkerSupervisor],
+    mode: str,
+    *,
+    require_active_approval_sessions: bool = False,
 ) -> SpecialistWorkerSupervisor:
     """Construct and validate the supervisor before it can start workers."""
     if not callable(factory):
@@ -53,10 +70,21 @@ def build_configured_supervisor(
             raise ValueError(
                 "worker supervisor factory must configure a pre-authorized TaskRuntime recovery callback."
             )
+        if not isinstance(require_active_approval_sessions, bool):
+            raise TypeError("require_active_approval_sessions must be a boolean.")
         for registered in supervisor.workers:
-            if registered.worker.runtime is not recovery_callback.runtime:
+            runtime = registered.worker.runtime
+            if runtime is not recovery_callback.runtime:
                 raise ValueError(
                     "worker recovery callback and registered workers must share one TaskRuntime."
+                )
+            if require_active_approval_sessions and not getattr(
+                getattr(runtime, "store", None),
+                "require_active_approval_sessions",
+                False,
+            ):
+                raise ValueError(
+                    "deployment requires active approval-session checks on every worker TaskRuntime."
                 )
         if mode == "gate_first":
             from automation.gate_first_worker_deployment import validate_gate_first_supervisor
@@ -83,6 +111,9 @@ def main() -> None:
         raise SystemExit("Set YUKI_WORKER_SUPERVISOR_FACTORY=trusted_module:create_supervisor.")
     try:
         mode = parse_execution_mode(os.environ.get("YUKI_SANDBOX_EXECUTION_MODE"))
+        require_active_approval_sessions = parse_active_approval_requirement(
+            os.environ.get("YUKI_REQUIRE_ACTIVE_APPROVAL_SESSIONS")
+        )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     previous_handlers = {}
@@ -106,7 +137,11 @@ def main() -> None:
             previous_handlers[signum] = signal.signal(signum, request_shutdown)
 
         factory = load_supervisor_factory(spec)
-        supervisor = build_configured_supervisor(factory, mode)
+        supervisor = build_configured_supervisor(
+            factory,
+            mode,
+            require_active_approval_sessions=require_active_approval_sessions,
+        )
         try:
             if pending_signal[0] is not None:
                 # The signal arrived while importing or constructing the factory.
