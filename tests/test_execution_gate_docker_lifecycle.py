@@ -462,6 +462,52 @@ class DockerGateContainerClientTests(unittest.TestCase):
             selectors.DefaultSelector = original
         self.assertFalse(marker.exists())
 
+    def test_follow_logs_reaps_process_when_pipe_registration_fails(self):
+        self.docker.write_text(
+            "#!/bin/sh\\nwhile :; do printf x; sleep 0.02; done\\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
+        import selectors
+        original_selector = selectors.DefaultSelector
+        original_popen = subprocess.Popen
+        spawned = []
+
+        class RegistrationFailureSelector:
+            def __init__(self):
+                self.closed = False
+
+            def register(self, *args, **kwargs):
+                raise OSError("injected pipe registration failure")
+
+            def get_map(self):
+                return {}
+
+            def close(self):
+                self.closed = True
+
+        selector = RegistrationFailureSelector()
+
+        def capture_popen(*args, **kwargs):
+            process = original_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        selectors.DefaultSelector = lambda: selector
+        subprocess.Popen = capture_popen
+        try:
+            with self.assertRaisesRegex(OSError, "pipe registration failure"):
+                self.client.follow_logs(
+                    container_id=CONTAINER_ID, should_stop=lambda: None,
+                    timeout_seconds=2.0, output_limit_bytes=4096,
+                )
+        finally:
+            subprocess.Popen = original_popen
+            selectors.DefaultSelector = original_selector
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].returncode)
+        self.assertTrue(selector.closed)
+
     def test_follow_logs_reports_daemon_transport_failure_without_claiming_container_exit(self):
         self.docker.write_text(
             "#!/bin/sh\nprintf 'Cannot connect to the Docker daemon' >&2\nexit 1\n",
