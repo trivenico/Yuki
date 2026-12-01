@@ -181,6 +181,28 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
             )
 
 
+    def test_runtime_evidence_builder_rejects_mismatched_execution_spec_profile(self):
+        spec = AgentExecutionSpec(
+            spec_id="host-observer", role="reviewer", instructions="Inspect safely.",
+            capabilities=("coding",), budget=ExecutionBudget(
+                max_runtime_seconds=30, max_memory_mb=128, max_tokens=100, max_steps=2,
+            ),
+        )
+        profile = SandboxExecutionProfile(
+            spec_id="different-spec", image="python@sha256:" + "a" * 64,
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
+            command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
+        )
+        builder = LinuxHostRuntimeEvidenceBuilder(
+            observer=self.observer, verifier_id="host-agent",
+            runtime_inventory_provider=lambda *_: self.fail("inventory must not be collected"),
+        )
+        with self.assertRaises(RuntimeInventoryError):
+            builder("task-1", "worker-1", "a" * 64, self.inspect, spec, profile)
+
     def test_runtime_evidence_builder_uses_host_measurements_and_trusted_probe(self):
         spec = AgentExecutionSpec(
             spec_id="host-observer", role="reviewer", instructions="Inspect safely.",
