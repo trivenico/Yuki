@@ -1380,9 +1380,6 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(persisted.version, run.version)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def _prepared_release_fixture(self, *, strict_sessions=False):
         from automation.agent_execution_spec import AgentExecutionSpec
         from automation.worker_registry import WorkerRegistry
@@ -1515,3 +1512,6 @@ if __name__ == "__main__":
             ).fetchone()[0]
         self.assertEqual(count, 0)
 
+
+if __name__ == "__main__":
+    unittest.main()
