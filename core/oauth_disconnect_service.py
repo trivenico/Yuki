@@ -149,7 +149,7 @@ class OAuthDisconnectService:
                     raise OAuthDisconnectError("disconnect_coordination_failed") from None
                 if marked:
                     try:
-                        self._transport.request_form_status(
+                        status = self._transport.request_form_status(
                             self._revocation_endpoint,
                             fields={
                                 "token": credential.refresh_token or credential.access_token,
@@ -162,17 +162,21 @@ class OAuthDisconnectService:
                         # provider-side effect may have occurred.
                         pass
                     else:
-                        try:
-                            self._vault.record_disconnect_outcome(
-                                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
-                                expected_version=expected_version,
-                                credential_generation=expected_credential_generation,
-                                remote_outcome="succeeded",
-                            )
-                        except Exception:
-                            # The persisted outcome_unknown state prevents replay
-                            # after a crash between provider success and this write.
-                            pass
+                        # The transport contract returns an HTTP status integer.
+                        # Only a well-formed 2xx response confirms revocation;
+                        # non-2xx, booleans, and malformed values remain unknown.
+                        if type(status) is int and 200 <= status < 300:
+                            try:
+                                self._vault.record_disconnect_outcome(
+                                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                                    expected_version=expected_version,
+                                    credential_generation=expected_credential_generation,
+                                    remote_outcome="succeeded",
+                                )
+                            except Exception:
+                                # The persisted outcome_unknown state prevents replay
+                                # after a crash between provider success and this write.
+                                pass
                 operation = self._vault.get_disconnect_operation(
                     owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
                 )
