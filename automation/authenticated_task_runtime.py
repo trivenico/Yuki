@@ -33,10 +33,4 @@ def build_authenticated_task_runtime(
         auth_service.database_path,
         require_active_approval_sessions=True,
     )
-    try:
-        return TaskRuntime(store, authorize=authorize, artifact_store=artifact_store)
-    except BaseException:
-        close = getattr(store, "close", None)
-        if callable(close):
-            close()
-        raise
+    return TaskRuntime(store, authorize=authorize, artifact_store=artifact_store)
