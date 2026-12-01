@@ -1274,8 +1274,12 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_recovery_rejects_hostile_actor_and_datetime_before_mutation(self):
         run = self.create(key="strict-recovery-boundary")
+        approved = self.store.approve(
+            run.run_id, actor_id="scheduler-reviewer",
+            session_id="recovery-test-approval", expected_version=run.version,
+        )
         self.store.transition(
-            run.run_id, expected_version=run.version, to_state="running",
+            run.run_id, expected_version=approved.version, to_state="running",
             lease_owner="worker", lease_seconds=1,
         )
         running = self.store.get(run.run_id)
