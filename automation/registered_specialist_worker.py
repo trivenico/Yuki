@@ -284,8 +284,11 @@ class RegisteredSpecialistWorker:
             if thread.is_alive():
                 # Never reopen task claims after shutdown has been requested.
                 raise RuntimeError("worker registry heartbeat did not stop.")
-        self.worker._registry_session = None
-        self.worker._registry_session_guard = None
+        # Retain the now-revoked credentials and guard on the worker object.
+        # Clearing the tuple would make WorkflowRunStore treat a racing claim as
+        # an unregistered worker, bypassing its active-session requirement.
+        # The stale token is harmless: claim/renew operations validate it inside
+        # their own SQLite transaction and reject the stopped/replaced session.
         if session is not None:
             try:
                 self.registry.set_status(
