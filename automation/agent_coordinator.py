@@ -590,10 +590,37 @@ class SpecialistAgentCoordinator:
                         raise WorkflowConflict(
                             "existing dispatch does not match the persisted specialist plan."
                         )
-                    self._set_subtask(
+                    attached_existing = self._set_subtask(
                         plan_id, row["subtask_id"], task_id=existing.task_id,
                         status=existing.state, expected_statuses=("dispatching",),
                     )
+                    if not attached_existing:
+                        with self._connect() as db:
+                            persisted = db.execute(
+                                "SELECT task_id, status FROM agent_plan_subtasks "
+                                "WHERE plan_id=? AND subtask_id=?",
+                                (plan_id, row["subtask_id"]),
+                            ).fetchone()
+                        if not (
+                            persisted is not None
+                            and persisted["task_id"] == existing.task_id
+                            and persisted["status"] not in {
+                                "cancelled", "failed", "succeeded", "blocked",
+                            }
+                        ):
+                            current = self.runtime.get(
+                                actor_id=actor_id, task_id=existing.task_id,
+                            )
+                            if current.state not in {
+                                "succeeded", "failed", "cancelled", "interrupted",
+                            }:
+                                try:
+                                    self.runtime.cancel(
+                                        actor_id=actor_id, task_id=existing.task_id,
+                                        expected_version=current.version,
+                                    )
+                                except WorkflowConflict:
+                                    pass
                     continue
                 self._set_subtask(
                     plan_id, row["subtask_id"], status="failed",
