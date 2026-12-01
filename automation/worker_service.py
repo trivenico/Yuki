@@ -70,6 +70,14 @@ def build_configured_supervisor(
             raise ValueError(
                 "worker supervisor factory must configure a pre-authorized TaskRuntime recovery callback."
             )
+        coordinator = getattr(supervisor, "coordinator", None)
+        if coordinator is not None:
+            coordinator_runtime = getattr(coordinator, "runtime", None)
+            if coordinator_runtime is not recovery_callback.runtime:
+                raise ValueError(
+                    "worker coordinator, recovery callback, and registered workers "
+                    "must share one TaskRuntime."
+                )
         if not isinstance(require_active_approval_sessions, bool):
             raise TypeError("require_active_approval_sessions must be a boolean.")
         for registered in supervisor.workers:
