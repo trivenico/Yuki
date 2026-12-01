@@ -63,7 +63,10 @@ class ExecutionGateTransportTests(unittest.TestCase):
                 connection.close()
             thread = threading.Thread(target=client)
             thread.start()
-            listener.bind_gate_identity(gate_pid=os.getpid(), gate_uid=os.getuid())
+            listener.bind_gate_identity(
+                gate_pid=os.getpid(), gate_uid=os.getuid(),
+                gate_start_time=listener._read_process_start_time(os.getpid()),
+            )
             listener.deliver(token="signed-token", key=b"x" * 32)
             thread.join(timeout=2)
             self.assertFalse(thread.is_alive())
@@ -71,6 +74,32 @@ class ExecutionGateTransportTests(unittest.TestCase):
             self.assertEqual(base64.b64decode(result["key"]), b"x" * 32)
             with self.assertRaises(ExecutionGateTransportError):
                 listener.deliver(token="replay", key=b"x" * 32)
+
+    def test_listener_rejects_pid_reuse_before_sending_authorization(self):
+        if not hasattr(socket, "SO_PEERCRED"):
+            self.skipTest("Linux peer credentials unavailable")
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root) / "private"
+            parent.mkdir(mode=0o700)
+            path = parent / "gate.sock"
+            listener = ExecutionGateAuthorizationListener(socket_path=str(path), timeout_seconds=2)
+            listener.open()
+            listener.bind_gate_identity(
+                gate_pid=os.getpid(), gate_uid=os.getuid(), gate_start_time="0",
+            )
+            received = {}
+            def client():
+                connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                connection.connect(str(path))
+                received["data"] = connection.recv(1)
+                connection.close()
+            thread = threading.Thread(target=client)
+            thread.start()
+            with self.assertRaisesRegex(ExecutionGateTransportError, "PID was reused"):
+                listener.deliver(token="signed-token", key=b"x" * 32)
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(received["data"], b"")
 
     def test_listener_requires_private_parent_and_bound_identity(self):
         with tempfile.TemporaryDirectory() as root:
