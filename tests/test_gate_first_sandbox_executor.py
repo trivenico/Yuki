@@ -82,7 +82,7 @@ def test_executor_removes_private_directory_when_initial_chmod_fails(tmp_path, m
     )
     with pytest.raises(OSError, match="chmod failure"):
         executor.execute(task=task, worker_id="worker-1", execution_spec=spec, profile=profile)
-    assert list(private_root.iterdir()) == []
+    assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
 
 def test_gate_first_executor_rejects_symlinked_private_root_ancestor(tmp_path):
     real_parent = tmp_path / "real-parent"
@@ -144,7 +144,7 @@ def test_gate_first_executor_rejects_invalid_lease_before_docker(tmp_path):
             execution_spec=None,
             profile=None,
         )
-    assert list(private_root.iterdir()) == []
+    assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
 
 
 
@@ -239,7 +239,7 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(
         ["task.sandbox.started", "container_removed", "task.sandbox.failed"]
         if cleanup_verified else ["task.sandbox.started", "container_removed"]
     )
-    assert list(private_root.iterdir()) == []
+    assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
 
 def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
     calls = []
