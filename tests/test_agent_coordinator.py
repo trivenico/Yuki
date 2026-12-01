@@ -686,5 +686,34 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(resumed.subtasks[0].status, "queued")
 
 
+
+    def test_cancel_plan_cancels_attached_retry_task_not_original_failed_task(self):
+        plan, failed = self._failed_plan_subtask("retry-attached-before-cancel")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='retrying' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        retried = self.runtime.retry_failed(
+            actor_id="alice", task_id=failed.task_id,
+            expected_version=failed.version,
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET task_id=?, status='queued' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (retried.task_id, plan.plan_id),
+            )
+
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+        self.assertEqual(cancelled.subtasks[0].task_id, retried.task_id)
+        self.assertEqual(
+            self.runtime.get(actor_id="alice", task_id=retried.task_id).state,
+            "cancelled",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
