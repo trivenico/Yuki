@@ -13,7 +13,7 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.database = os.path.join(self.tmp.name, 'approvals.sqlite3')
-        self.store = SandboxApprovalStore(self.database)
+        self.store = SandboxApprovalStore(self.database, integrity_key=b"k" * 32)
         self.principal = AuthenticatedPrincipal(
             actor_id="operator-1",
             session_id="session-secret",
@@ -150,7 +150,7 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             self.store.get(record.approval_id)
 
 
-    def test_store_detects_actor_metadata_tampering(self):
+    def test_store_rejects_wrong_integrity_key(self):\n        record = self.store.record_approval(\n            request=self.request, actor_id="operator-1", session_id="session-secret",\n        )\n        wrong_key_store = SandboxApprovalStore(\n            self.database, integrity_key=b"x" * 32,\n        )\n        with self.assertRaises(RuntimeError):\n            wrong_key_store.get(record.approval_id)\n\n    def test_store_requires_host_protected_integrity_key(self):\n        with self.assertRaises(ValueError):\n            SandboxApprovalStore(self.database, integrity_key=b"short")\n\n    def test_store_detects_actor_metadata_tampering(self):
         record = self.store.record_approval(
             request=self.request, actor_id="operator-1", session_id="session-secret",
         )
@@ -181,7 +181,7 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         # Schema inspection and ALTER TABLE must remain race-free.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=8) as pool:
-            stores = list(pool.map(lambda _: SandboxApprovalStore(legacy_db), range(8)))
+            stores = list(pool.map(lambda _: SandboxApprovalStore(legacy_db, integrity_key=b"k" * 32), range(8)))
         self.assertEqual(len(stores), 8)
         migrated = stores[0]
         with sqlite3.connect(legacy_db) as db:
