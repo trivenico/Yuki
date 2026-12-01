@@ -116,7 +116,7 @@ class DockerGateContainerClient:
                 ) from cause
         except BaseException as cleanup_error:
             raise ExecutionGateDockerLifecycleError(
-                f"Docker {operation} outcome is uncertain and cleanup could not be verified"
+                f"Docker {operation} outcome is uncertain and cleanup could not be verified; " + (f"generated name {container_name!r} requires daemon-label reconciliation" if container_name is not None and container_id is None else "exact container ID reconciliation failed")
             ) from cleanup_error
         if not removed:
             raise ExecutionGateDockerLifecycleError(
