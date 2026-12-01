@@ -20,10 +20,14 @@ class FakeListener:
 
 
 class FakeIdentityResolver:
+    def __init__(self):
+        self.expected_container_ids = []
+
     def __call__(self, pid):
         return self.resolve_identity(pid)[0]
 
     def resolve_identity(self, pid, *, expected_container_id=None):
+        self.expected_container_ids.append(expected_container_id)
         if expected_container_id is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_container_id):
             raise ValueError("invalid expected container ID")
         return (100123, "987654") if pid == 4321 else (-1, "987654")
@@ -166,6 +170,10 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         container_id = "a" * 64
         inspected = {"Id": container_id, "State": {"Running": True, "Pid": self.pid}, "RestartCount": 0}
         binder(container_id, self.pid, inspected)
+        self.assertEqual(
+            binder._identity_binder.uid_resolver.expected_container_ids,
+            [container_id],
+        )
         self.assertEqual(listener.bound, [(self.pid, 100123, "987654")])
         self.assertEqual(binder.start_time, "987654")
         with self.assertRaises(ExecutionGateIdentityError):
