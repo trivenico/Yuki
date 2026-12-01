@@ -107,12 +107,13 @@ def main() -> None:
 
         factory = load_supervisor_factory(spec)
         supervisor = build_configured_supervisor(factory, mode)
-        if pending_signal[0] is not None:
-            # The signal arrived while importing or constructing the factory.
-            # Perform session fencing now, on the service thread.
-            supervisor.request_shutdown()
-
         try:
+            if pending_signal[0] is not None:
+                # The signal arrived while importing or constructing the factory.
+                # Perform session fencing now, on the service thread. Keep this
+                # inside the guarded block so a partial fence failure still
+                # triggers the final close retry below.
+                supervisor.request_shutdown()
             supervisor.run_until_shutdown()
         except BaseException as run_error:
             try:
