@@ -349,6 +349,67 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertTrue(child_records)
         self.assertNotEqual(child_records[0].status, "active")
 
+    def test_child_heartbeat_failure_stops_task_lease_renewal(self):
+        from unittest.mock import patch
+
+        task_id = self.create_task()
+        started = Event()
+        heartbeat_failed = Event()
+        release = Event()
+        outcome = {}
+
+        def slow_handler(_argument):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "must be discarded"
+
+        worker = self.worker({"code-review": slow_handler})
+        registered = RegisteredSpecialistWorker(
+            worker, self.registry, heartbeat_interval=0.1,
+        )
+
+        def fail_child_heartbeat(*_args, **_kwargs):
+            heartbeat_failed.set()
+            raise OSError("child registry heartbeat unavailable")
+
+        def run():
+            try:
+                outcome["result"] = registered.run_concurrently(
+                    max_workers=1, max_tasks=1,
+                )
+            except Exception as exc:
+                outcome["error"] = exc
+
+        with patch.object(
+            self.registry, "heartbeat_child", side_effect=fail_child_heartbeat,
+        ), patch(
+            "automation.specialist_worker.SpecialistTaskWorker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS",
+            0.01,
+        ):
+            thread = Thread(target=run)
+            thread.start()
+            self.assertTrue(started.wait(timeout=5), "child handler did not start")
+            self.assertTrue(heartbeat_failed.wait(timeout=5), "child heartbeat did not fail")
+            # Allow the task-lease heartbeat to observe the child liveness fence.
+            deadline = time.monotonic() + 2
+            while "error" not in outcome and time.monotonic() < deadline:
+                time.sleep(0.01)
+            release.set()
+            thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "child task did not stop after heartbeat failure")
+        self.assertIsNotNone(outcome.get("error"))
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
+        child_records = [
+            record for record in self.registry.list_workers(limit=10)
+            if record.worker_id != "worker-a"
+        ]
+        self.assertTrue(child_records)
+        self.assertNotEqual(child_records[0].status, "active")
+
     def test_worker_routes_sandbox_capability_through_authorized_profile(self):
         from types import SimpleNamespace
         from automation.agent_execution_spec import ExecutionBudget
