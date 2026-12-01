@@ -109,6 +109,18 @@ def build_gate_container_create_argv(
         raise ValueError("gate arguments must be bounded NUL-free strings")
     if any(arg == "--entrypoint" for arg in gate_arguments):
         raise ValueError("gate arguments cannot override the fixed entrypoint")
+    # build_docker_argv runs the container as the host service UID/GID. The
+    # gate's SO_PEERCRED check must expect that same host-visible UID or the
+    # handoff will either be unusable or rely on an unsafe UID assumption.
+    host_uid_positions = [
+        index for index, arg in enumerate(gate_arguments) if arg == "--host-uid"
+    ]
+    if (
+        len(host_uid_positions) != 1
+        or host_uid_positions[0] + 1 >= len(gate_arguments)
+        or gate_arguments[host_uid_positions[0] + 1] != str(os.getuid())
+    ):
+        raise ValueError("--host-uid must exactly match the host service UID")
     required_labels = {
         "yuki.managed_by", "yuki.task_id", "yuki.worker_id",
         "yuki.owner_sha256", "yuki.profile_id", "yuki.image_digest",
