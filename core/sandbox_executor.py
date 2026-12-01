@@ -13,6 +13,7 @@ import signal
 import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -313,6 +314,9 @@ class DockerSandboxExecutor:
         exit_code = -1
         cleanup_ok = True
         failure_audited = False
+        cidfile_dir = tempfile.TemporaryDirectory(prefix="yuki-docker-cid-")
+        cidfile_path = os.path.join(cidfile_dir.name, "container-id")
+        argv[2:2] = ["--cidfile", cidfile_path]
         try:
             process = subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -391,7 +395,8 @@ class DockerSandboxExecutor:
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     pass
-            cleanup_ok = self._cleanup_container(name)
+            cleanup_ok = self._cleanup_container(cidfile_path)
+            cidfile_dir.cleanup()
         if not cleanup_ok:
             if lifecycle_callback is not None and not failure_audited:
                 lifecycle_callback("task.sandbox.failed", name, None)
@@ -413,10 +418,19 @@ class DockerSandboxExecutor:
             lifecycle_callback(lifecycle_kind, name, execution_result)
         return execution_result
 
-    def _cleanup_container(self, name: str) -> bool:
+    def _cleanup_container(self, cidfile_path: str) -> bool:
+        try:
+            with open(cidfile_path, "r", encoding="ascii") as cidfile:
+                container_id = cidfile.read(128).strip()
+        except OSError:
+            # No daemon-assigned ID means creation may have been rejected or
+            # accepted with a lost response. Never guess by generated name.
+            return False
+        if not re.fullmatch(r"[0-9a-f]{64}", container_id):
+            return False
         try:
             result = subprocess.run(
-                [self.docker_binary, "rm", "-f", name],
+                [self.docker_binary, "rm", "-f", container_id],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, close_fds=True,
                 timeout=self.cleanup_timeout_seconds, check=False,
