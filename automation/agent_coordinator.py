@@ -829,6 +829,17 @@ class SpecialistAgentCoordinator:
                 )
                 if detached is not None:
                     task_id = detached.task_id
+            elif task_id is not None:
+                # A retry can also crash after creating its replacement but
+                # before attaching it. The original failed task version fixes
+                # the retry idempotency key, so the replacement is discoverable.
+                original = self.runtime.get(actor_id=actor_id, task_id=task_id)
+                detached = self.runtime.get_by_idempotency_key(
+                    actor_id=actor_id,
+                    idempotency_key=f"retry:{task_id}:{original.version}",
+                )
+                if detached is not None:
+                    task_id = detached.task_id
 
             # A creator still in flight loses its status CAS and compensates.
             if task_id is not None:
