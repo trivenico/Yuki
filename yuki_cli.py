@@ -22,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("native", help="Start the provider-independent local assistant")
     sub.add_parser("doctor", help="Report local runtime and Ollama readiness")
     sub.add_parser("setup", help="Choose a provider and save non-secret preferences")
     sub.add_parser("provider-status", help="Check the configured provider")
@@ -160,6 +161,16 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "native":
+        # Keep the installed entry point aligned with the provider-independent
+        # native CLI. Provider setup and generation remain optional commands.
+        try:
+            from yuki import main as native_main
+            return int(native_main() or 0)
+        except Exception as exc:
+            output_fn(f"Yuki native mode could not start ({type(exc).__name__}).")
+            return 2
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:
