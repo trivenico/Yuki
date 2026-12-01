@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
+import sqlite3
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
@@ -85,7 +86,7 @@ def build_local_worker_runtime(
     ).hexdigest()
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(hours=12)).isoformat()
-    with __import__("sqlite3").connect(database_path, timeout=5.0) as db:
+    with sqlite3.connect(database_path, timeout=5.0) as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS auth_sessions (
                 token_hash TEXT PRIMARY KEY,
