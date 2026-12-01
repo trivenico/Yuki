@@ -719,7 +719,10 @@ the durable claim but before TaskRuntime cancellation, a later authorized
 `cancel_plan()` call selects the stored task ID again and resumes cancellation.
 Unexpected runtime errors leave the row in `cancelling`; it becomes
 `cancelled` only after runtime cancellation succeeds or a concurrent terminal
-transition is observed. When the coordinator task ID was not attached before a
+transition is observed. A `WorkflowConflict` alone is not treated as proof of a
+terminal task: the coordinator re-reads the owner-scoped task and keeps the
+cancellation reservation pending if the task is still active, allowing a later
+call to retry cancellation with its current version. When the coordinator task ID was not attached before a
 crash, cancellation uses the stable dispatch idempotency key to find and cancel
 the detached run. It also checks the version-scoped retry key when the row still
 references the original failed task, so a detached retry replacement is not
