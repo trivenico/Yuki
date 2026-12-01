@@ -141,12 +141,15 @@ class ExecutionGateIdentityBinder:
             raise ExecutionGateIdentityError("gate identity binder is one-shot")
         if type(container_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", container_id):
             raise ExecutionGateIdentityError("daemon-assigned container ID is invalid")
+        if type(host_pid) is not int or host_pid <= 0:
+            raise ExecutionGateIdentityError("host gate PID must be a positive integer")
         if not isinstance(inspected_container, dict) or inspected_container.get("Id") != container_id:
             raise ExecutionGateIdentityError("Docker inspect identity does not match the gate container")
         state = inspected_container.get("State")
         restart_count = inspected_container.get("RestartCount")
         if (
             not isinstance(state, dict) or state.get("Running") is not True
+            or type(state.get("Pid")) is not int or state.get("Pid") <= 0
             or state.get("Pid") != host_pid
             or type(restart_count) is not int or restart_count != 0
         ):
