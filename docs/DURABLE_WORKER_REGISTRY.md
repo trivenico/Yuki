@@ -729,3 +729,16 @@ references the original failed task, so a detached retry replacement is not
 left executable. This is an explicit recovery operation, not an automatic
 background reconciler, so operators must invoke `cancel_plan()` after restart
 for plans with pending cancellation reservations.
+
+
+
+### Persisted coordinator state validation
+
+Plan reads validate persisted lifecycle states against the coordinator's known
+state machine and decode capability, permission, and dependency collections
+as bounded, duplicate-free JSON string arrays. Malformed JSON, invalid array
+shapes, invalid task references, and unknown lifecycle states raise a bounded
+`AgentPlanError` instead of being exposed as a partially trusted plan.
+This is fail-closed validation, not a database-wide repair or migration tool:
+operators must preserve the database, inspect the affected row, and repair it
+through a reviewed migration or restore before resuming coordinator operations.
