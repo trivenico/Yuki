@@ -8,6 +8,7 @@ on:
       - "core/**"
       - "pyproject.toml"
       - "requirements.txt"
+      - "tests/test_execution_gate_image_contract.py"
       - ".github/workflows/execution-gate-image.yml"
   push:
     branches: [main]
@@ -17,6 +18,7 @@ on:
       - "core/**"
       - "pyproject.toml"
       - "requirements.txt"
+      - "tests/test_execution_gate_image_contract.py"
       - ".github/workflows/execution-gate-image.yml"
   workflow_dispatch:
 
@@ -45,7 +47,7 @@ jobs:
           actual="$(docker image inspect --format '{{json .Config.Entrypoint}}' yuki-execution-gate:ci)"
           test "$actual" = '["/usr/local/bin/yuki-execution-gate"]'
 
-      - name: Verify installed executable and importable gate in the built image
+      - name: Verify installed executable, runtime imports and non-root identity
         run: |
           docker run --rm --entrypoint /bin/sh yuki-execution-gate:ci -ec '
             test -x /usr/local/bin/yuki-execution-gate
@@ -53,3 +55,27 @@ jobs:
             python -c "from core.execution_gate import main; assert callable(main)"
             test "$(id -u)" = "10001"
           '
+
+      - name: Exercise the real console entrypoint without authorizing a task
+        run: |
+          docker run --rm yuki-execution-gate:ci --help > gate-help.txt
+          grep -q -- "--host-uid" gate-help.txt
+          grep -q -- "--task-id" gate-help.txt
+          grep -q -- "--image" gate-help.txt
+
+      - name: Verify startup fails closed when the host socket is absent
+        shell: bash
+        run: |
+          set +e
+          docker run --rm yuki-execution-gate:ci \
+            --host-uid 1000 \
+            --task-id ci-smoke-task \
+            --worker-id ci-smoke-worker \
+            --spec-id ci-smoke-spec \
+            --image registry.example/yuki/execution-gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            --timeout 0.1 > gate-startup.stdout 2> gate-startup.stderr
+          result=$?
+          set -e
+          test "$result" -eq 126
+          grep -q "authorization failed: ExecutionGateTransportError" gate-startup.stderr
+          test ! -s gate-startup.stdout
