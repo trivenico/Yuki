@@ -839,6 +839,15 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.store.list_runs(), [])
 
+    def test_definition_rejects_malformed_unicode_before_persistence(self):
+        with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+            self.store.create(
+                idempotency_key="malformed-unicode",
+                workflow_name="release-check",
+                definition=[{"name": "review", "action": "emit", "argument": "bad-" + chr(0xD800)}],
+            )
+        self.assertEqual(self.store.list_runs(), [])
+
     def test_payload_and_result_limits(self):
         with self.assertRaises(ValueError):
             self.store.create(
