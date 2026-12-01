@@ -38,7 +38,7 @@ class ExecutionGateAuthorizationSession:
         exec_observer: Callable[..., bool],
         listener_timeout_seconds: float = 30.0,
         exec_observation_timeout_seconds: float = 2.0,
-        key_factory: Callable[[], bytes] = secrets.token_bytes,
+        key_factory: Callable[[int], bytes] = secrets.token_bytes,
         listener_factory: Callable[..., object] = ExecutionGateAuthorizationListener,
     ) -> None:
         if type(private_gate_directory) is not str or not os.path.isabs(private_gate_directory):
