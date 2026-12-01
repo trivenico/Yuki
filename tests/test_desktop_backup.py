@@ -1192,6 +1192,7 @@ class DesktopBackupTests(unittest.TestCase):
                 "get_password": lambda self, service, account: self.value,
                 "set_password": lambda self, service, account, value: setattr(self, "value", value),
             })()
+            source_keyring.value = None
             store = EncryptedMemoryStore(
                 profile_dir / "memory.enc.json", keyring_module=source_keyring,
                 keyring_account=profile_memory_keyring_account(profile_id),
