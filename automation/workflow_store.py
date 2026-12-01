@@ -1117,6 +1117,54 @@ class WorkflowRunStore:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
 
+    def execution_approval_is_active(self, run_id: str) -> bool:
+        """Fail closed when a required approval is absent, stale, or session-revoked.
+
+        This is a point-in-time check for cancellation/supervisor boundaries; it
+        does not replace the atomic approval check performed by claim_next().
+        """
+        _validated_run_identifier(run_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT definition_json, agent_execution_spec_id, request_digest, "
+                "approved_by, approved_at, approval_digest, approved_session_hash "
+                "FROM workflow_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            try:
+                definition = json.loads(row["definition_json"])
+                if type(definition) is not list:
+                    return False
+                requires_approval = (
+                    self._requires_approval(definition)
+                    or self._spec_requires_approval(db, row["agent_execution_spec_id"])
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return False
+            if not requires_approval:
+                return True
+            if not (
+                row["approved_by"] and row["approved_at"]
+                and row["approved_session_hash"]
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                return False
+            if not self.require_active_approval_sessions:
+                return True
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
+            ).fetchone()
+            if table is None:
+                return False
+            now = datetime.now(timezone.utc).isoformat()
+            return db.execute(
+                "SELECT 1 FROM auth_sessions WHERE token_hash=? "
+                "AND revoked_at IS NULL AND expires_at>?",
+                (row["approved_session_hash"], now),
+            ).fetchone() is not None
+
     def get_by_idempotency_key(
         self, idempotency_key: str, *, owner_id: str,
     ) -> WorkflowRun | None:
