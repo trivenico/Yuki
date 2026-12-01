@@ -75,6 +75,7 @@ class ExecutionGateAuthorizationSession:
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
         self._key: bytes | None = key
         self._gate_pid: int | None = None
+        self._gate_container_id: str | None = None
         self._gate_uid: int | None = None
         self._gate_start_time: str | None = None
         self._released = False
@@ -111,6 +112,7 @@ class ExecutionGateAuthorizationSession:
             raise ExecutionGateSessionError("gate identity binding is closed or already consumed")
         self._identity_binder(container_id, host_pid, inspected_container)
         self._gate_pid = host_pid
+        self._gate_container_id = container_id
         self._gate_uid = self.listener.expected_gate_uid
         self._gate_start_time = self._identity_binder.start_time
 
@@ -130,6 +132,8 @@ class ExecutionGateAuthorizationSession:
             raise ExecutionGateSessionError("gate process identity has not been bound")
         if (task_id, worker_id, spec_id, image) != self.binding_fields:
             raise ExecutionGateSessionError("release request does not match the prepared execution")
+        if container_id != self._gate_container_id:
+            raise ExecutionGateSessionError("release container does not match the bound gate identity")
         binding = ExecutionGateBinding(
             task_id=task_id, worker_id=worker_id, container_id=container_id,
             spec_id=spec_id, image=image,
