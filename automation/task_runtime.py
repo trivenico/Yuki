@@ -59,6 +59,8 @@ class TaskRecord:
     agent_execution_spec_id: str | None = None
     dependencies: tuple[str, ...] = ()
     owner_id: str | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
 
 
 class TaskRuntime:
@@ -138,7 +140,9 @@ class TaskRuntime:
     def _authorized_run(self, actor: str, task_id: str, action: str) -> WorkflowRun:
         if not self._allowed(actor, action, task_id):
             raise PermissionError("task access is not authorized.")
-        if self._allowed(actor, "task:owner:override", task_id):
+        if self._allowed(actor, "task:owner:override", task_id) or action in {"task:approve", "task:cancel"}:
+            # These capabilities are explicit cross-owner grants. They permit
+            # only the requested review/cancellation operation, not general reads.
             run = self.store.get(task_id)
         else:
             run = self.store.get_owned(task_id, owner_id=actor)
@@ -150,7 +154,8 @@ class TaskRuntime:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
                           run.lease_owner, run.lease_expires_at, run.agent_execution_spec_id,
-                          self.store.get_dependencies(run.run_id), run.owner_id)
+                          self.store.get_dependencies(run.run_id), run.owner_id,
+                          run.approved_by, run.approved_at)
 
     def register_agent_spec(self, *, actor_id: str, spec: Any) -> dict[str, Any]:
         """Register immutable agent configuration behind a dedicated authorization."""
