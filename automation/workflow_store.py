@@ -254,6 +254,32 @@ class WorkflowRunStore:
                 "ON agent_execution_specs(owner_id, spec_id)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS execution_release_intents (
+                    intent_id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL UNIQUE,
+                    task_version INTEGER NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    worker_session_hash TEXT NOT NULL,
+                    parent_worker_id TEXT,
+                    parent_session_hash TEXT,
+                    owner_id TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    approval_session_hash TEXT,
+                    execution_spec_id TEXT NOT NULL,
+                    execution_spec_digest TEXT NOT NULL,
+                    image_digest TEXT NOT NULL,
+                    argv_json TEXT NOT NULL,
+                    argv_digest TEXT NOT NULL,
+                    container_id TEXT NOT NULL,
+                    gate_pid INTEGER NOT NULL CHECK(gate_pid > 0),
+                    state TEXT NOT NULL CHECK(state IN ('authorized', 'delivering', 'released', 'running', 'terminal', 'reconciliation_required')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    failure_code TEXT,
+                    FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE RESTRICT
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -1116,6 +1142,176 @@ class WorkflowRunStore:
         with self._connect() as db:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
+
+    def create_execution_release_intent(
+        self, *, task_id: str, expected_version: int, worker_id: str,
+        worker_session: tuple[str, str], execution_spec_id: str,
+        execution_spec_digest: str, image_digest: str, argv: list[str],
+        container_id: str, gate_pid: int,
+    ) -> dict[str, Any]:
+        """Atomically authorize one prepared gate tuple; never retries an existing intent.
+
+        The returned durable intent is the authorization linearization point,
+        not evidence that a socket delivery or exec transition succeeded.
+        """
+        _validated_run_identifier(task_id, "task_id")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if (
+            type(worker_session) is not tuple or len(worker_session) != 2
+            or type(worker_session[0]) is not str or worker_session[0] != worker_id
+            or type(worker_session[1]) is not str or not worker_session[1]
+            or len(worker_session[1]) > 256 or chr(0) in worker_session[1]
+        ):
+            raise ValueError("worker_session must bind the exact worker ID and a bounded session token.")
+        for value, field, limit in (
+            (execution_spec_id, "execution_spec_id", 80),
+            (container_id, "container_id", 64),
+        ):
+            if type(value) is not str or not value or len(value) > limit or chr(0) in value:
+                raise ValueError(f"{field} must be bounded non-empty text.")
+        if not re.fullmatch(r"[0-9a-f]{64}", execution_spec_digest or ""):
+            raise ValueError("execution_spec_digest must be a SHA-256 hex digest.")
+        if not re.fullmatch(r"[0-9a-f]{64}", image_digest or ""):
+            raise ValueError("image_digest must be a SHA-256 hex digest.")
+        if not re.fullmatch(r"[0-9a-f]{64}", container_id or ""):
+            raise ValueError("container_id must be a full daemon-assigned Docker ID.")
+        if type(gate_pid) is not int or gate_pid <= 0:
+            raise ValueError("gate_pid must be a positive integer.")
+        if type(argv) is not list or not argv or len(argv) > 128:
+            raise ValueError("argv must be a non-empty list of at most 128 arguments.")
+        if any(
+            type(arg) is not str or not arg or len(arg) > 4096 or chr(0) in arg
+            for arg in argv
+        ):
+            raise ValueError("argv arguments must be bounded non-empty NUL-free strings.")
+        argv_json = _bounded_json(argv, 16 * 1024, "execution argv")
+        argv_digest = hashlib.sha256(argv_json.encode("utf-8")).hexdigest()
+        worker_session_hash = hashlib.sha256(worker_session[1].encode("utf-8")).hexdigest()
+        now = _now()
+        intent_id = secrets.token_hex(32)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (task_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("workflow run not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed before execution authorization.")
+            if (
+                row["state"] != "running" or row["lease_owner"] != worker_id
+                or not row["lease_expires_at"] or row["lease_expires_at"] <= now
+                or row["lease_session_hash"] != worker_session_hash
+            ):
+                raise WorkflowConflict("current session-fenced task lease is required for execution authorization.")
+            active_worker = db.execute(
+                "SELECT metadata_json FROM automation_workers "
+                "WHERE worker_id=? AND session_hash=? AND status='active'",
+                (worker_id, worker_session_hash),
+            ).fetchone()
+            if active_worker is None or not _worker_session_is_fresh(
+                db, worker_id, worker_session_hash, now,
+            ):
+                raise WorkflowConflict("worker registry session is not current or fresh.")
+            try:
+                metadata = json.loads(active_worker["metadata_json"])
+            except (TypeError, ValueError):
+                raise WorkflowConflict("worker registry metadata is invalid.")
+            if type(metadata) is not dict:
+                raise WorkflowConflict("worker registry metadata is invalid.")
+            parent_worker_id = None
+            parent_session_hash = None
+            if metadata.get("role") == "specialist_pool_child":
+                parent_worker_id = metadata.get("parent_worker_id")
+                parent_session_hash = metadata.get("parent_session_hash")
+                if (
+                    type(parent_worker_id) is not str or not parent_worker_id.strip()
+                    or type(parent_session_hash) is not str
+                    or not re.fullmatch(r"[0-9a-f]{64}", parent_session_hash)
+                    or not _parent_worker_session_is_fresh(
+                        db, parent_worker_id, parent_session_hash, now,
+                    )
+                ):
+                    raise WorkflowConflict("parent worker session is not current or fresh.")
+            if type(row["owner_id"]) is not str or not row["owner_id"]:
+                raise WorkflowConflict("execution authorization requires an account-owned task.")
+            if (
+                row["agent_execution_spec_id"] != execution_spec_id
+                or row["agent_execution_spec_digest"] != execution_spec_digest
+            ):
+                raise WorkflowConflict("task execution-spec binding does not match the prepared context.")
+            spec = db.execute(
+                "SELECT spec_json, spec_digest, owner_id FROM agent_execution_specs WHERE spec_id=?",
+                (execution_spec_id,),
+            ).fetchone()
+            if spec is None or spec["owner_id"] != row["owner_id"]:
+                raise WorkflowConflict("execution specification is missing or belongs to another owner.")
+            actual_spec_digest = hashlib.sha256(spec["spec_json"].encode("utf-8")).hexdigest()
+            if actual_spec_digest != spec["spec_digest"] or actual_spec_digest != execution_spec_digest:
+                raise WorkflowConflict("persisted execution specification failed integrity validation.")
+            try:
+                spec_value = json.loads(spec["spec_json"])
+            except (TypeError, ValueError):
+                raise WorkflowConflict("persisted execution specification is malformed.")
+            if type(spec_value) is not dict:
+                raise WorkflowConflict("persisted execution specification is malformed.")
+            requires_approval = (
+                self._requires_approval(json.loads(row["definition_json"]))
+                or self._spec_requires_approval(db, execution_spec_id)
+            )
+            approval_session_hash = row["approved_session_hash"]
+            if requires_approval:
+                if not (
+                    row["approved_by"] and row["approved_at"]
+                    and approval_session_hash
+                    and row["approval_digest"] == row["request_digest"]
+                ):
+                    raise WorkflowConflict("current request-bound approval is required.")
+                if self.require_active_approval_sessions:
+                    table = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
+                    ).fetchone()
+                    if table is None:
+                        raise WorkflowConflict("strict approval-session table is unavailable.")
+                    active_approval = db.execute(
+                        "SELECT 1 FROM auth_sessions WHERE token_hash=? "
+                        "AND revoked_at IS NULL AND expires_at>?",
+                        (approval_session_hash, now),
+                    ).fetchone()
+                    if active_approval is None:
+                        raise WorkflowConflict("approving session is revoked, expired, or unavailable.")
+            existing = db.execute(
+                "SELECT intent_id FROM execution_release_intents WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if existing is not None:
+                raise WorkflowConflict("task already has a one-shot execution release intent.")
+            db.execute("""
+                INSERT INTO execution_release_intents (
+                    intent_id, task_id, task_version, worker_id, worker_session_hash,
+                    parent_worker_id, parent_session_hash, owner_id, request_digest,
+                    approval_session_hash, execution_spec_id, execution_spec_digest,
+                    image_digest, argv_json, argv_digest, container_id, gate_pid,
+                    state, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                          'authorized', ?, ?)
+            """, (
+                intent_id, task_id, expected_version, worker_id, worker_session_hash,
+                parent_worker_id, parent_session_hash, row["owner_id"], row["request_digest"],
+                approval_session_hash if requires_approval else None,
+                execution_spec_id, execution_spec_digest, image_digest, argv_json,
+                argv_digest, container_id, gate_pid, now, now,
+            ))
+            return {
+                "intent_id": intent_id, "task_id": task_id,
+                "state": "authorized", "created_at": now,
+                "container_id": container_id, "gate_pid": gate_pid,
+                "argv_digest": argv_digest, "image_digest": image_digest,
+                "execution_spec_digest": execution_spec_digest,
+            }
 
     def execution_approval_is_active(self, run_id: str) -> bool:
         """Fail closed when a required approval is absent, stale, or session-revoked.
