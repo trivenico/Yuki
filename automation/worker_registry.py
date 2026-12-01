@@ -128,6 +128,20 @@ def _validate_metadata(metadata: Any) -> tuple[dict[str, Any], str]:
     return dict(metadata), encoded
 
 
+def _decode_metadata(value: Any) -> dict[str, Any]:
+    try:
+        metadata = json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise WorkerSessionError("worker registry metadata is invalid.") from exc
+    if type(metadata) is not dict:
+        raise WorkerSessionError("worker registry metadata is invalid.")
+    try:
+        _validate_metadata(metadata)
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise WorkerSessionError("worker registry metadata is invalid.") from exc
+    return metadata
+
+
 class WorkerRegistry:
     """SQLite registry with process-session fencing and derived stale status."""
 
@@ -201,10 +215,7 @@ class WorkerRegistry:
             ).fetchone()
             if row is None:
                 raise WorkerSessionError("worker session is not current or is not active.")
-            try:
-                metadata = json.loads(row["metadata_json"])
-            except (TypeError, ValueError) as exc:
-                raise WorkerSessionError("worker registry metadata is invalid.") from exc
+            metadata = _decode_metadata(row["metadata_json"])
             _assert_session_fresh(row["last_seen_at"])
             self._assert_parent_fresh(db, metadata)
 
@@ -217,8 +228,8 @@ class WorkerRegistry:
         parent_id = metadata.get("parent_worker_id")
         parent_hash = metadata.get("parent_session_hash")
         if (
-            not isinstance(parent_id, str) or not parent_id.strip()
-            or not isinstance(parent_hash, str)
+            type(parent_id) is not str or not parent_id.strip()
+            or type(parent_hash) is not str
             or len(parent_hash) != 64
             or any(char not in "0123456789abcdef" for char in parent_hash)
         ):
@@ -246,10 +257,7 @@ class WorkerRegistry:
             ).fetchone()
             if row is None:
                 raise WorkerSessionError("worker session is not current or is stopped.")
-            try:
-                metadata = json.loads(row["metadata_json"])
-            except (TypeError, ValueError) as exc:
-                raise WorkerSessionError("worker registry metadata is invalid.") from exc
+            metadata = _decode_metadata(row["metadata_json"])
             _assert_session_fresh(row["last_seen_at"])
             self._assert_parent_fresh(db, metadata)
             updated = db.execute("""
@@ -289,10 +297,7 @@ class WorkerRegistry:
             if child_row is None:
                 raise WorkerSessionError("child worker session is not current or active.")
             _assert_session_fresh(child_row["last_seen_at"])
-            try:
-                child_metadata = json.loads(child_row["metadata_json"])
-            except (TypeError, ValueError) as exc:
-                raise WorkerSessionError("child worker registry metadata is invalid.") from exc
+            child_metadata = _decode_metadata(child_row["metadata_json"])
             if (
                 child_metadata.get("role") != "specialist_pool_child"
                 or child_metadata.get("parent_worker_id") != parent_worker_id
@@ -313,7 +318,7 @@ class WorkerRegistry:
         """Move the current session to stopping/stopped without changing its identity."""
         worker_id = _validate_worker_id(worker_id)
         digest = _session_digest(session_token)
-        if not isinstance(status, str) or status not in {"stopping", "stopped"}:
+        if type(status) is not str or status not in {"stopping", "stopped"}:
             raise ValueError("status must be 'stopping' or 'stopped'.")
         now = _timestamp(_utc_now())
         with self._connect() as db:
@@ -332,6 +337,16 @@ class WorkerRegistry:
     @staticmethod
     def _record(row: sqlite3.Row, *, stale_after_seconds: int | None) -> WorkerRecord:
         status = row["status"]
+        if type(status) is not str or status not in {"active", "stopping", "stopped"}:
+            raise WorkerSessionError("worker registry status is invalid.")
+        for field in ("worker_id", "started_at", "last_seen_at"):
+            value = row[field]
+            if type(value) is not str:
+                raise WorkerSessionError("worker registry record is invalid.")
+            try:
+                value.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise WorkerSessionError("worker registry record is invalid.") from exc
         if stale_after_seconds is not None and status in {"active", "stopping"}:
             cutoff = _timestamp(_utc_now() - timedelta(seconds=stale_after_seconds))
             if row["last_seen_at"] < cutoff:
@@ -341,7 +356,7 @@ class WorkerRegistry:
             status=status,
             started_at=row["started_at"],
             last_seen_at=row["last_seen_at"],
-            metadata=json.loads(row["metadata_json"]),
+            metadata=_decode_metadata(row["metadata_json"]),
         )
 
     def list_workers(
