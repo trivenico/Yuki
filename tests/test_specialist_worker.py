@@ -272,7 +272,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         outcome = {}
 
         def child_run_once(child):
-            if child.worker_id.endswith(".0"):
+            if child.worker_id.endswith("-0"):
                 raise ValueError("first child failed")
             secondary_started.set()
             if not release_secondary.wait(timeout=5):
@@ -386,7 +386,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         worker = self.worker({})
         worker._registry_session = ("worker-a", "parent-session-token")
         cleaned = []
-        with patch("automation.specialist_worker.Thread", StuckHeartbeatThread):
+        with patch("automation.specialist_worker.Thread", StuckHeartbeatThread), patch.object(
+            SpecialistTaskWorker, "run_once", return_value=None,
+        ):
             with self.assertRaisesRegex(RuntimeError, "child worker registry heartbeat did not stop"):
                 worker.run_concurrently(
                     max_workers=1,
