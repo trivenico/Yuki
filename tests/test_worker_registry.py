@@ -204,6 +204,21 @@ class WorkerRegistryTests(unittest.TestCase):
                 child.worker_id, session_token=child.session_token,
             )
 
+    def test_read_and_heartbeat_fail_closed_on_malformed_persisted_timestamps(self):
+        session = self.registry.register("worker-a")
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE automation_workers SET last_seen_at='not-a-timestamp' "
+                "WHERE worker_id=?",
+                ("worker-a",),
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.list_workers()
+        with self.assertRaises(WorkerSessionError):
+            self.registry.heartbeat(
+                "worker-a", session_token=session.session_token,
+            )
+
     def test_read_paths_fail_closed_on_tampered_metadata_shapes(self):
         session = self.registry.register("worker-a")
         with sqlite3.connect(self.database) as db:
