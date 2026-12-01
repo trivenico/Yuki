@@ -1104,6 +1104,23 @@ class WorkflowRunStore:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
 
+    def get_by_idempotency_key(
+        self, idempotency_key: str, *, owner_id: str,
+    ) -> WorkflowRun | None:
+        """Fetch one idempotent run without exposing another owner's task metadata."""
+        if (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or len(idempotency_key) > _MAX_KEY_CHARS or "\x00" in idempotency_key
+        ):
+            raise ValueError("idempotency_key must be bounded non-empty text.")
+        owner_id = _validated_owner_id(owner_id, allow_none=False)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE idempotency_key=? AND owner_id=?",
+                (idempotency_key.strip(), owner_id.strip()),
+            ).fetchone()
+            return self._row(row) if row else None
+
     def get_owned(self, run_id: str, *, owner_id: str) -> WorkflowRun | None:
         """Fetch a task only when its persisted immutable owner matches."""
         _validated_run_identifier(run_id)
