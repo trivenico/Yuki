@@ -852,5 +852,37 @@ class DesktopBackupTests(unittest.TestCase):
             self.assertFalse((root / "backup.yukibak").exists())
 
 
+    def test_backup_and_restore_reject_symlinked_parent_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real_parent = root / "real"
+            real_parent.mkdir()
+            source = real_parent / "desktop"
+            source.mkdir()
+            (source / "profile.json").write_text("{}")
+            linked_parent = root / "linked"
+            try:
+                linked_parent.symlink_to(real_parent, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+
+            with self.assertRaisesRegex(BackupError, "symbolic links"):
+                create_encrypted_backup(
+                    linked_parent / "desktop", root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                )
+
+            backup = root / "valid.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+            )
+            with self.assertRaisesRegex(BackupError, "symbolic links"):
+                restore_encrypted_backup(
+                    backup, linked_parent / "restore",
+                    "a sufficiently long passphrase",
+                )
+            self.assertFalse((real_parent / "restore").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
