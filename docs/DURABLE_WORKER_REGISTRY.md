@@ -707,9 +707,18 @@ remains authoritative until retry attachment or cancellation resolves it.
 
 
 Plan cancellation now claims each non-terminal subtask under an immediate
-SQLite write transaction before cancelling its runtime task. This makes the
-task ID used for cancellation authoritative: if retry attachment wins first,
-cancellation sees and cancels the replacement task; if cancellation wins first,
-the retry's conditional attachment fails and its caller compensates the
-replacement run. The persisted cancellation state also prevents downstream
-dispatch from reopening a plan while runtime cancellation is being finalized.
+SQLite write transaction by moving it to the intermediate `cancelling` state.
+This makes the task ID used for cancellation authoritative: if retry attachment
+wins first, cancellation sees and cancels the replacement task; if cancellation
+wins first, the retry's conditional attachment fails and its caller compensates
+the replacement run. Dispatch and dependency evaluation treat `cancelling` as
+non-dispatchable, so downstream work cannot reopen while cancellation is pending.
+
+The intermediate state is deliberately not terminal. If the process exits after
+the durable claim but before TaskRuntime cancellation, a later authorized
+`cancel_plan()` call selects the stored task ID again and resumes cancellation.
+Unexpected runtime errors leave the row in `cancelling`; it becomes
+`cancelled` only after runtime cancellation succeeds or a concurrent terminal
+transition is observed. This is an explicit recovery operation, not an automatic
+background reconciler, so operators must invoke `cancel_plan()` after restart
+for plans with pending cancellation reservations.
