@@ -156,7 +156,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
 
     def test_rejects_invalid_prepared_command(self):
-        for command in ("python", (), ("python\\x00-c",), ("x" * 4097,)):
+        for command in ("python", (), ("python\x00-c",), ("x" * 4097,)):
             with self.subTest(command=command):
                 with self.assertRaises(ValueError):
                     self.build(expected_command=command)
