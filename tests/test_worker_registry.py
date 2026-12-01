@@ -175,6 +175,26 @@ class WorkerRegistryTests(unittest.TestCase):
         ).last_seen_at
         self.assertEqual(child_after, child_before)
 
+    def test_identity_and_metadata_reject_hostile_types_and_malformed_unicode(self):
+        hostile_worker = type("WorkerIdSubclass", (str,), {})("worker-a")
+        hostile_token = type("SessionTokenSubclass", (str,), {})("secret")
+        hostile_metadata = type("MetadataSubclass", (dict,), {})({"role": "worker"})
+        for worker_id in (hostile_worker, chr(0xD800)):
+            with self.assertRaises(ValueError):
+                self.registry.register(worker_id)
+        with self.assertRaises(ValueError):
+            self.registry.register("worker-a", metadata=hostile_metadata)
+        with self.assertRaises(ValueError):
+            self.registry.register("worker-a", metadata={"label": chr(0xD800)})
+        session = self.registry.register("worker-a")
+        with self.assertRaises(ValueError):
+            self.registry.heartbeat("worker-a", session_token=hostile_token)
+        with self.assertRaises(ValueError):
+            self.registry.heartbeat("worker-a", session_token=chr(0xD800))
+        self.registry.assert_current_session(
+            "worker-a", session_token=session.session_token,
+        )
+
     def test_metadata_and_limits_are_validated(self):
         with self.assertRaises(ValueError):
             self.registry.register(" ")
