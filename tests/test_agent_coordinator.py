@@ -548,7 +548,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(recovered.subtasks[0].task_id, existing.task_id)
         self.assertEqual(recovered.subtasks[0].status, existing.state)
         matching = [
-            task for task in self.store.list_tasks(owner_id="alice", limit=100)
+            task for task in self.store.list_runs(limit=100)
             if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
         ]
         self.assertEqual(len(matching), 1)
