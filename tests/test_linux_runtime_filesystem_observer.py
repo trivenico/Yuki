@@ -372,7 +372,7 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
     def test_rejects_multiple_application_virtualenvs(self):
         image = self.root / "container-root"
         app = image / "opt/yuki"
-        (app / "requirements.txt").write_text("requests==2.32.3\\n", encoding="utf-8")
+        (app / "requirements.txt").write_text("requests==2.32.3\n", encoding="utf-8")
         (app / ".venv/lib/python3.12/site-packages").mkdir(parents=True)
         (app / "venv/lib/python3.12/site-packages").mkdir(parents=True)
         with patch.dict(os.environ, {"YUKI_HOST_INVENTORY_APPLICATION_ROOT": "/opt/yuki"}):
@@ -388,7 +388,7 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
         app.mkdir(parents=True)
         outside = self.root / "outside-venv"
         (outside / "lib/python3.12/site-packages").mkdir(parents=True)
-        (app / "requirements.txt").write_text("requests==2.32.3\\n", encoding="utf-8")
+        (app / "requirements.txt").write_text("requests==2.32.3\n", encoding="utf-8")
         (app / ".venv").symlink_to(outside, target_is_directory=True)
         with patch.dict(os.environ, {"YUKI_HOST_INVENTORY_APPLICATION_ROOT": "/opt/yuki"}):
             with self.assertRaises(RuntimeInventoryError):
@@ -399,7 +399,7 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
 
     def test_rejects_proc_stat_pid_mismatch(self):
         (self.pid / "stat").write_text(
-            "9999 (test process with spaces) " + " ".join(["S"] + ["1"] * 18 + ["12345"]) + "\\n",
+            "9999 (test process with spaces) " + " ".join(["S"] + ["1"] * 18 + ["12345"]) + "\n",
             encoding="ascii",
         )
         with self.assertRaises(RuntimeInventoryError):
@@ -454,7 +454,7 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
         def mutate_mountinfo(root_fd, excluded_mountpoints=frozenset()):
             result = original(root_fd, excluded_mountpoints)
             with (self.pid / "mountinfo").open("a", encoding="ascii") as stream:
-                stream.write("4 1 0:4 / /new-mount rw - tmpfs tmpfs rw\\n")
+                stream.write("4 1 0:4 / /new-mount rw - tmpfs tmpfs rw\n")
             return result
 
         with patch.object(observer_module, "_walk_python_metadata", side_effect=mutate_mountinfo):
@@ -491,11 +491,11 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
         config = outside / "config-3.11-x86_64-linux-gnu"
         site = outside / "site-packages"
         config.mkdir(parents=True)
-        (config / "Makefile").write_text("VERSION=3.11.9\\n", encoding="ascii")
+        (config / "Makefile").write_text("VERSION=3.11.9\n", encoding="ascii")
         dist = site / "hidden-package-1.0.dist-info"
         dist.mkdir(parents=True)
         (dist / "METADATA").write_text(
-            "Metadata-Version: 2.1\\nName: hidden-package\\nVersion: 1.0\\n",
+            "Metadata-Version: 2.1\nName: hidden-package\nVersion: 1.0\n",
             encoding="utf-8",
         )
         alias = image / "usr/lib/python3.11"
@@ -512,12 +512,12 @@ class LinuxRuntimeFilesystemObserverTests(unittest.TestCase):
         python_lib = image / "usr/lib/python3.11"
         config = python_lib / "config-3.11-x86_64-linux-gnu"
         config.mkdir(parents=True)
-        (config / "Makefile").write_text("VERSION=3.11.9\\n", encoding="ascii")
+        (config / "Makefile").write_text("VERSION=3.11.9\n", encoding="ascii")
         outside = self.root / "outside-site-packages"
         dist = outside / "hidden-package-1.0.dist-info"
         dist.mkdir(parents=True)
         (dist / "METADATA").write_text(
-            "Metadata-Version: 2.1\\nName: hidden-package\\nVersion: 1.0\\n",
+            "Metadata-Version: 2.1\nName: hidden-package\nVersion: 1.0\n",
             encoding="utf-8",
         )
         (python_lib / "site-packages").symlink_to(outside, target_is_directory=True)
