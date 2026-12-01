@@ -79,6 +79,32 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         authorize.assert_not_called()
         confirm.assert_not_called()
 
+    def test_malformed_permission_entries_are_denied_before_authorization(self):
+        malformed_permissions = (
+            frozenset({"sandbox:execute", " padded "}),
+            frozenset({"sandbox:execute", "x" * 129}),
+            frozenset({"sandbox:execute", "bad\\x00permission"}),
+            frozenset({"sandbox:execute", "\\ud800"}),
+        )
+        for permissions in malformed_permissions:
+            principal = AuthenticatedPrincipal(
+                actor_id="operator-1",
+                session_id="session-secret",
+                permissions=permissions,
+            )
+            authorize, confirm = Mock(return_value=True), Mock(return_value=True)
+            adapter = self.make_adapter(
+                resolver=Mock(return_value=principal),
+                authorize=authorize,
+                confirm=confirm,
+            )
+            with self.subTest(permissions=repr(permissions)), self.assertRaises(PermissionError):
+                adapter(self.request)
+            authorize.assert_not_called()
+            confirm.assert_not_called()
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sandbox_approvals").fetchone()[0], 0)
+
     def test_untrusted_principal_is_denied(self):
         adapter = self.make_adapter(resolver=Mock(return_value={"actor_id": "forged"}))
         with self.assertRaises(PermissionError):
