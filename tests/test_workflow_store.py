@@ -1562,6 +1562,39 @@ class WorkflowRunStoreTests(unittest.TestCase):
                          ["delivering", "released", "running"])
         self.assertEqual(record["argv"], args["argv"])
 
+    def test_running_release_intent_requires_result_and_verified_cleanup_before_terminal(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="delivering", evidence={"delivery_attempt": 1},
+        )
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="delivering",
+            to_state="released",
+            evidence={"delivery_acknowledged": True, "exec_observed": True},
+        )
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="released",
+            to_state="running", evidence={"monitor_started": True},
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="running",
+                to_state="terminal",
+                evidence={"result_recorded": True, "daemon_absent": False},
+                cleanup_verified=False,
+            )
+        terminal = store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="running",
+            to_state="terminal",
+            evidence={"result_recorded": True, "daemon_absent": True},
+            cleanup_verified=True,
+        )
+        self.assertEqual(terminal["state"], "terminal")
+
     def test_release_intent_reconciliation_requires_verified_daemon_absence(self):
         store, _registry, _session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
