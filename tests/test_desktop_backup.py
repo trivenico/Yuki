@@ -679,6 +679,58 @@ class DesktopBackupTests(unittest.TestCase):
             self.assertFalse((root / "unsafe.yukibak").exists())
             self.assertFalse((root / "collision.yukibak").exists())
 
+
+    def test_sqlite_snapshot_rejects_path_replacement_before_connection(self):
+        from unittest.mock import patch
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database_path = root / "source.sqlite3"
+            original = sqlite3.connect(database_path)
+            original.execute("CREATE TABLE records (value TEXT)")
+            original.commit()
+            original.close()
+            replacement_path = root / "replacement.sqlite3"
+            replacement = sqlite3.connect(replacement_path)
+            replacement.execute("CREATE TABLE records (value TEXT)")
+            replacement.execute("INSERT INTO records VALUES ('attacker-controlled')")
+            replacement.commit()
+            replacement.close()
+
+            real_connect = backup_module.sqlite3.connect
+            calls = 0
+
+            def replace_before_open(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    database_path.rename(root / "original.sqlite3")
+                    replacement_path.rename(database_path)
+                return real_connect(*args, **kwargs)
+
+            with patch.object(backup_module.sqlite3, "connect", side_effect=replace_before_open):
+                with self.assertRaisesRegex(BackupError, "changed during snapshot"):
+                    backup_module._snapshot_sqlite_source(database_path)
+
+    def test_sqlite_snapshot_rejects_symlinked_source_path(self):
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            actual = root / "actual.sqlite3"
+            db = sqlite3.connect(actual)
+            db.execute("CREATE TABLE records (value TEXT)")
+            db.commit()
+            db.close()
+            link = root / "linked.sqlite3"
+            try:
+                link.symlink_to(actual)
+            except OSError as exc:
+                self.skipTest(f"symlinks unavailable: {exc}")
+            with self.assertRaises(BackupError):
+                backup_module._snapshot_sqlite_source(link)
+
     def test_sqlite_is_snapshotted_and_integrity_checked(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
