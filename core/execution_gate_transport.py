@@ -233,12 +233,24 @@ class ExecutionGateAuthorizationListener:
 
     def close(self) -> None:
         listener, self._listener = self._listener, None
-        if listener is not None:
-            listener.close()
+        close_error = None
         try:
-            os.unlink(self.socket_path)
-        except FileNotFoundError:
-            pass
+            if listener is not None:
+                listener.close()
+        except OSError as exc:
+            close_error = exc
+        finally:
+            try:
+                os.unlink(self.socket_path)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                if close_error is None:
+                    close_error = exc
+        if close_error is not None:
+            raise ExecutionGateTransportError(
+                "gate listener socket or filesystem endpoint could not be closed"
+            ) from close_error
 
     def __enter__(self):
         self.open()
