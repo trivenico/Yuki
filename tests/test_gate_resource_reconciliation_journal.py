@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 import os
 import sqlite3
 
@@ -10,6 +10,14 @@ from core.gate_resource_reconciliation_journal import (
     GateResourceJournalError,
     GateResourceReconciliationJournal,
 )
+
+
+def _initialize_journal_in_process(database_path, results):
+    try:
+        GateResourceReconciliationJournal(database_path=database_path)
+        results.put(None)
+    except Exception as exc:
+        results.put(repr(exc))
 
 
 def _journal(tmp_path):
@@ -344,17 +352,21 @@ def test_concurrent_startup_serializes_additive_schema_migration(tmp_path):
             )
         """)
 
-    def initialize():
-        return GateResourceReconciliationJournal(
-            database_path=str(database_path)
-        )
-
-    # Independent journal instances use independent SQLite connections,
-    # matching multiple worker processes starting against one shared root.
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        journals = list(pool.map(lambda _: initialize(), range(8)))
-
-    assert len(journals) == 8
+    # Spawn independent interpreters to exercise SQLite cross-process locking.
+    context = multiprocessing.get_context("spawn")
+    results = context.Queue()
+    processes = [
+        context.Process(target=_initialize_journal_in_process, args=(str(database_path), results))
+        for _ in range(8)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=20)
+        assert not process.is_alive(), "journal initializer process timed out"
+        assert process.exitcode == 0
+    errors = [results.get(timeout=2) for _ in processes]
+    assert errors == [None] * len(processes)
     with sqlite3.connect(database_path) as db:
         columns = {
             row[1] for row in db.execute(
