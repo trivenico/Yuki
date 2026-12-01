@@ -107,6 +107,29 @@ class AgentExecutionSpecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_execution_graph(type("SpecTuple", (tuple,), {})((self.make_spec(),)))
 
+    def test_rejects_container_and_numeric_subclasses_in_json_contracts(self):
+        class DictSubclass(dict):
+            pass
+
+        class ListSubclass(list):
+            pass
+
+        class FloatSubclass(float):
+            pass
+
+        with self.assertRaisesRegex(ValueError, "JSON-compatible"):
+            self.make_spec(input_contract=DictSubclass({"prompt": "ok"}))
+        with self.assertRaisesRegex(ValueError, "JSON-compatible"):
+            self.make_spec(input_contract={"items": ListSubclass(["ok"])})
+        with self.assertRaisesRegex(ValueError, "JSON-compatible"):
+            self.make_spec(input_contract={"score": FloatSubclass(1.5)})
+        with self.assertRaisesRegex(ValueError, "bounded tuple"):
+            self.make_spec(capabilities=type("TupleSubclass", (tuple,), {})(("task:read",)))
+        with self.assertRaises(TypeError):
+            AgentExecutionSpec.from_dict(DictSubclass({
+                "spec_id": "worker", "role": "worker", "instructions": "Bounded work."
+            }))
+
     def test_input_contract_is_deeply_immutable_and_defensively_copied(self):
         source = {"type": "object", "properties": {"request": {"type": "string"}}, "required": ["request"]}
         spec = self.make_spec(input_contract=source)
