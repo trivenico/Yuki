@@ -33,6 +33,7 @@ class GateDockerCreateArgvTests(unittest.TestCase):
             "yuki.owner_sha256": "b" * 64,
             "yuki.profile_id": "python-review",
             "yuki.image_digest": "sha256:" + "a" * 64,
+            "com.yuki.execution-reservation": "e" * 64,
         }
         self.arguments = [
             "--host-uid", str(os.getuid()),
