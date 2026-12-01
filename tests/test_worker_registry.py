@@ -368,5 +368,50 @@ class WorkerRegistryTests(unittest.TestCase):
             )
 
 
+    def test_parent_shutdown_immediately_fences_child_session(self):
+        parent = self.registry.register("parent-worker")
+        child = self.registry.register(
+            "child-worker",
+            metadata={
+                "role": "specialist_pool_child",
+                "parent_worker_id": parent.worker_id,
+                "parent_session_hash": hashlib.sha256(
+                    parent.session_token.encode("utf-8")
+                ).hexdigest(),
+            },
+        )
+        child_before = next(
+            item for item in self.registry.list_workers(limit=10)
+            if item.worker_id == child.worker_id
+        ).last_seen_at
+
+        self.registry.set_status(
+            parent.worker_id, session_token=parent.session_token, status="stopping",
+        )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.assert_current_session(
+                child.worker_id, session_token=child.session_token,
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.heartbeat_child(
+                child.worker_id, session_token=child.session_token,
+                parent_worker_id=parent.worker_id,
+                parent_session_token=parent.session_token,
+            )
+
+        self.registry.set_status(
+            parent.worker_id, session_token=parent.session_token, status="stopped",
+        )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.assert_current_session(
+                child.worker_id, session_token=child.session_token,
+            )
+        child_after = next(
+            item for item in self.registry.list_workers(limit=10)
+            if item.worker_id == child.worker_id
+        ).last_seen_at
+        self.assertEqual(child_after, child_before)
+
+
 if __name__ == "__main__":
     unittest.main()
