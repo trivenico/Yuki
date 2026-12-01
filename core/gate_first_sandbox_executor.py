@@ -351,12 +351,18 @@ class GateFirstDockerSandboxExecutor:
             else:
                 cleanup_ok = False
             directory_absent = False
-            try:
-                shutil.rmtree(private_dir)
-                directory_absent = True
-            except FileNotFoundError:
-                directory_absent = True
-            except BaseException:
+            if container_absent:
+                # The gate directory is bind-mounted into the container. Never
+                # remove it while Docker may still own a live or uncertain
+                # container; leave it intact for durable reconciliation.
+                try:
+                    shutil.rmtree(private_dir)
+                    directory_absent = True
+                except FileNotFoundError:
+                    directory_absent = True
+                except BaseException:
+                    cleanup_ok = False
+            else:
                 cleanup_ok = False
             if directory_absent and container_absent:
                 try:
