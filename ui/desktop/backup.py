@@ -203,6 +203,49 @@ def _sha256_file(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+def _read_additional_backup_file(path: Path) -> bytes:
+    """Read one allowlisted source through a verified no-follow descriptor."""
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        before = path.lstat()
+        if stat.S_ISLNK(before.st_mode):
+            raise BackupError("Additional backup source must be a private regular file.")
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise BackupError("An additional backup file could not be opened safely.") from exc
+    try:
+        opened = os.fstat(descriptor)
+        identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        identity_opened = (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
+        if identity_before != identity_opened:
+            raise BackupError("Additional backup source changed while it was being opened.")
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise BackupError("Additional backup source must be a private regular file.")
+        if os.name == "posix" and (
+            opened.st_uid != os.geteuid() or stat.S_IMODE(opened.st_mode) & 0o077
+        ):
+            raise BackupError("Additional backup source must be owned by the current user and private.")
+        if opened.st_size < 0 or opened.st_size > MAX_BACKUP_BYTES:
+            raise BackupError("An additional backup file exceeds the backup size limit.")
+        chunks = []
+        remaining = MAX_BACKUP_BYTES + 1
+        while remaining:
+            chunk = os.read(descriptor, min(1024 * 1024, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        payload = b"".join(chunks)
+        after = os.fstat(descriptor)
+        identity_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        if identity_opened != identity_after or len(payload) != opened.st_size:
+            raise BackupError("Additional backup source changed while it was being read.")
+        if len(payload) > MAX_BACKUP_BYTES:
+            raise BackupError("An additional backup file exceeds the backup size limit.")
+        return payload
+    finally:
+        os.close(descriptor)
+
 
 def create_encrypted_backup(
     source: Path, destination: Path, passphrase: str, *,
@@ -256,15 +299,7 @@ def create_encrypted_backup(
             raise BackupError("Additional backup file collides with an existing archive path.")
         used_paths.add(portable_key)
         item = Path(external_path).expanduser()
-        try:
-            info = item.lstat()
-        except OSError as exc:
-            raise BackupError("An additional backup file is unavailable.") from exc
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise BackupError("Additional backup source must be a private regular file.")
-        if os.name == "posix" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
-            raise BackupError("Additional backup source must be owned by the current user and private.")
-        archive_items.append((safe_relative.as_posix(), item))
+        archive_items.append((safe_relative.as_posix(), _read_additional_backup_file(item)))
     salt = os.urandom(SALT_BYTES)
     nonce = os.urandom(NONCE_BYTES)
     key = _derive(passphrase, salt, Scrypt)
