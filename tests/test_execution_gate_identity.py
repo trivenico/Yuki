@@ -200,6 +200,13 @@ class LinuxGateExecTransitionObserverTests(unittest.TestCase):
                 expected_argv=["/bin/true"], timeout_seconds=20,
             )
 
+        with self.assertRaisesRegex(ValueError, "invalid argument"):
+            observer.wait_for_exec(
+                gate_pid=self.pid, expected_uid=100123,
+                expected_argv=["/bin/true", "bad\x00argument"],
+                timeout_seconds=0.1,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
