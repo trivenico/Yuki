@@ -355,10 +355,30 @@ class SpecialistTaskWorker:
             else:
                 cleanup_child_session()
 
+        failures: list[tuple[int, BaseException, object]] = []
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="yuki-specialist") as pool:
-            futures = [pool.submit(drain, index) for index in range(max_workers)]
-            for future in futures:
-                future.result()
+            futures = [
+                (index, pool.submit(drain, index))
+                for index in range(max_workers)
+            ]
+            # Observe every child outcome before propagating an error. Calling
+            # result() in submission order can otherwise leave later failures
+            # unobserved when an earlier child raises.
+            for index, future in futures:
+                try:
+                    future.result()
+                except BaseException as exc:
+                    failures.append((index, exc, exc.__traceback__))
+        if failures:
+            _, primary_error, primary_traceback = failures[0]
+            add_note = getattr(primary_error, "add_note", None)
+            if callable(add_note):
+                for index, secondary_error, _ in failures[1:]:
+                    add_note(
+                        f"parallel child {index} also failed: "
+                        f"{type(secondary_error).__name__}"
+                    )
+            raise primary_error.with_traceback(primary_traceback)
         return tuple(results)
 
     def run_once(self) -> TaskRecord | None:
