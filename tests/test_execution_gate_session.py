@@ -160,6 +160,13 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         session.close()
         self.assertEqual(len(attempts), 2)
 
+    def test_listener_timeout_matches_transport_maximum(self):
+        session = self.build(listener_timeout_seconds=30)
+        self.assertEqual(session.listener.timeout_seconds, 30.0)
+        session.close()
+        with self.assertRaisesRegex(ValueError, "between 0.1 and 30"):
+            self.build(listener_timeout_seconds=30.1)
+
     def test_rejects_invalid_prepared_command(self):
         for command in ("python", (), ("python\x00-c",), ("x" * 4097,)):
             with self.subTest(command=command):
