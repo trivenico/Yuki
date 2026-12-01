@@ -201,6 +201,7 @@ class DockerGateContainerClient:
             or type(expected_workspace) is not str or not os.path.isabs(expected_workspace)
             or type(expected_workspace_writable) is not bool
             or type(expected_gate_directory) is not str or not os.path.isabs(expected_gate_directory)
+            or expected_workspace == expected_gate_directory
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
@@ -219,21 +220,20 @@ class DockerGateContainerClient:
             host_config = item.get("HostConfig")
             mounts = item.get("Mounts")
             expected_mounts = {
-                (expected_workspace, "/workspace"): expected_workspace_writable,
-                (expected_gate_directory, "/run/yuki-gate"): False,
+                (expected_workspace, "/workspace"): ("bind", expected_workspace_writable),
+                (expected_gate_directory, "/run/yuki-gate"): ("bind", False),
             }
             actual_mounts = {}
             if type(mounts) is list:
-                for mount in mounts:
+                for index, mount in enumerate(mounts):
                     if type(mount) is not dict:
+                        actual_mounts[("invalid-mount", str(index))] = None
                         continue
                     key = (mount.get("Source"), mount.get("Destination"))
                     if key in actual_mounts:
                         actual_mounts[key] = None
                     else:
-                        actual_mounts[key] = (
-                            mount.get("Type") == "bind" and mount.get("RW") is expected_mounts.get(key)
-                        )
+                        actual_mounts[key] = (mount.get("Type"), mount.get("RW"))
             if (
                 item.get("Id") != container.container_id
                 or item.get("Name") not in {container.name, "/" + container.name}
