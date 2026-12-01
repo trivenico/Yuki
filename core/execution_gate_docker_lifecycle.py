@@ -112,7 +112,7 @@ class DockerGateContainerClient:
                 # for operator reconciliation instead of risking removal of
                 # a pre-existing or foreign container after a name collision.
                 raise ExecutionGateDockerLifecycleError(
-                    "Docker create outcome is uncertain and no daemon ID was recorded"
+                    f"Docker create outcome is uncertain and no daemon ID was recorded; generated name {container_name!r} requires daemon-label reconciliation before cleanup"
                 ) from cause
         except BaseException as cleanup_error:
             raise ExecutionGateDockerLifecycleError(
