@@ -10,11 +10,11 @@ from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor
 from core.sandbox_executor import SandboxExecutionProfile
 
 
-def _supervisor(executor, profiles):
+def _supervisor(executor, profiles, recovery_callback=lambda: []):
     worker = SimpleNamespace(sandbox_executor=executor, sandbox_profiles=profiles)
     registered = object.__new__(RegisteredSpecialistWorker)
     registered.worker = worker
-    return SpecialistWorkerSupervisor((registered,))
+    return SpecialistWorkerSupervisor((registered,), recovery_callback=recovery_callback)
 
 
 def _valid_adapter():
@@ -43,6 +43,13 @@ def _valid_profiles():
     profile.spec_id = "spec-1"
     return MappingProxyType({"spec-1": profile})
 
+
+
+@pytest.mark.parametrize("callback", [None, []])
+def test_gate_first_deployment_requires_recovery_callback(callback):
+    supervisor = _supervisor(_valid_adapter(), _valid_profiles(), recovery_callback=callback)
+    with pytest.raises(RuntimeError, match="authorized task recovery callback"):
+        validate_gate_first_supervisor(supervisor)
 
 def test_gate_first_deployment_accepts_immutable_gate_first_workers():
     supervisor = _supervisor(_valid_adapter(), _valid_profiles())
