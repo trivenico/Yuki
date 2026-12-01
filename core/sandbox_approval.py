@@ -98,8 +98,8 @@ class SandboxApprovalStore:
         if not isinstance(request, SandboxExecutionRequest):
             raise ValueError("request must be a SandboxExecutionRequest")
         if (
-            type(request.image) is not str or not request.image or "\x00" in request.image
-            or type(request.workspace) is not str or not request.workspace or "\x00" in request.workspace
+            type(request.image) is not str or not request.image or len(request.image) > 4096 or "\x00" in request.image
+            or type(request.workspace) is not str or not request.workspace or len(request.workspace) > 4096 or "\x00" in request.workspace
             or type(request.command) is not tuple or not request.command or len(request.command) > 64
             or any(type(arg) is not str or not arg or "\x00" in arg or len(arg) > 2048 for arg in request.command)
             or sum(len(arg) for arg in request.command) > 8192
