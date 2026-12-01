@@ -788,6 +788,46 @@ class SpecialistWorkerTests(unittest.TestCase):
         finally:
             registered.close()
 
+    def test_recovered_expired_task_rejects_late_worker_result(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+
+        def slow_handler(_value):
+            started.set()
+            release.wait(5)
+            return "must not publish after recovery"
+
+        worker = self.worker({"code-review": slow_handler})
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.02
+        outcome = {}
+
+        def execute():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=execute)
+        thread.start()
+        self.assertTrue(started.wait(timeout=5), "handler did not start")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=? AND state='running'",
+                ("2000-01-01T00:00:00+00:00", task_id),
+            )
+        recovered = self.store.recover_expired_with_events(actor_id="worker-service")
+        self.assertEqual([task.run_id for task in recovered], [task_id])
+        self.assertEqual(self.store.get(task_id).state, "interrupted")
+        release.set()
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "worker did not exit after recovery")
+        self.assertIsInstance(outcome.get("error"), RuntimeError)
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "interrupted")
+        self.assertIsNone(current.result)
+
     def test_worker_discards_handler_output_when_lease_renewal_fails(self):
         task_id = self.create_task()
         started = Event()
