@@ -89,40 +89,13 @@ class DockerGateContainerClient:
         return ""
 
     def _remove_generated_name(self, *, container_name: str) -> bool:
-        """Resolve a unique Yuki name, then remove only by daemon-assigned ID."""
+        """Refuse name-only cleanup because a generated name does not prove ownership."""
         if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
             raise ValueError("container_name must be a generated Yuki container name")
-        result = self._run([
-            self.docker_binary, "inspect", "--type", "container",
-            "--format", "{{.Id}}", container_name,
-        ])
-        if getattr(result, "returncode", None) != 0:
-            diagnostic = self._diagnostic(result)
-            if (
-                getattr(result, "returncode", None) == 1
-                and container_name in diagnostic
-                and ("no such object:" in diagnostic or "no such container:" in diagnostic)
-            ):
-                return True
-            raise ExecutionGateDockerLifecycleError(
-                "Docker could not resolve the generated container name to a daemon ID: " + diagnostic
-            )
-        raw = getattr(result, "stdout", b"")
-        try:
-            if isinstance(raw, bytes) and len(raw) <= 128:
-                container_id = raw.decode("ascii", errors="strict").strip()
-            elif isinstance(raw, str) and len(raw) <= 128:
-                raw.encode("ascii", errors="strict")
-                container_id = raw.strip()
-            else:
-                container_id = ""
-        except UnicodeError:
-            container_id = ""
-        if not _CONTAINER_ID.fullmatch(container_id):
-            raise ExecutionGateDockerLifecycleError(
-                "Docker name resolution did not return one full daemon-assigned container ID"
-            )
-        return self.remove_container(container_id=container_id)
+        raise ExecutionGateDockerLifecycleError(
+            "container ownership cannot be established from a generated name; "
+            "an exact daemon ID or operator-verified identity is required"
+        )
 
     def _require_removed_after_uncertain_operation(
         self, *, operation: str, cause: BaseException,
@@ -135,9 +108,12 @@ class DockerGateContainerClient:
             if container_id is not None:
                 removed = self.remove_container(container_id=container_id)
             else:
-                # Before create returns an ID, resolve the unique generated
-                # name through Docker and remove only by its full daemon ID.
-                removed = self._remove_generated_name(container_name=container_name)
+                # A name is not an ownership credential. Preserve the intent
+                # for operator reconciliation instead of risking removal of
+                # a pre-existing or foreign container after a name collision.
+                raise ExecutionGateDockerLifecycleError(
+                    "Docker create outcome is uncertain and no daemon ID was recorded"
+                ) from cause
         except BaseException as cleanup_error:
             raise ExecutionGateDockerLifecycleError(
                 f"Docker {operation} outcome is uncertain and cleanup could not be verified"
