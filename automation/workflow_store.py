@@ -100,6 +100,18 @@ def _bounded_json(value: Any, limit: int, field: str) -> str:
     return encoded
 
 
+def _validated_owner_id(value: str | None, *, allow_none: bool = True) -> str | None:
+    if value is None and allow_none:
+        return None
+    if type(value) is not str or not value.strip() or len(value) > 200 or chr(0) in value:
+        raise ValueError("owner_id must be non-empty bounded text.")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError("owner_id must contain valid UTF-8 text.") from exc
+    return value.strip()
+
+
 @dataclass(frozen=True)
 class WorkflowRun:
     run_id: str
@@ -282,12 +294,7 @@ class WorkflowRunStore:
         from automation.agent_execution_spec import AgentExecutionSpec
         if not isinstance(spec, AgentExecutionSpec):
             raise TypeError("spec must be an AgentExecutionSpec.")
-        if owner_id is not None and (
-            not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 200 or "\\x00" in owner_id
-        ):
-            raise ValueError("owner_id must be non-empty bounded text.")
-        owner = owner_id.strip() if owner_id is not None else None
+        owner = _validated_owner_id(owner_id)
         value = spec.to_dict()
         encoded = _bounded_json(value, 16 * 1024, "agent execution spec")
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -318,12 +325,7 @@ class WorkflowRunStore:
         """Atomically register an owner-bound dependency graph of immutable specs."""
         from automation.agent_execution_spec import AgentExecutionSpec, validate_execution_graph
         order = validate_execution_graph(specs)
-        if owner_id is not None and (
-            not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 200 or "\\x00" in owner_id
-        ):
-            raise ValueError("owner_id must be non-empty bounded text.")
-        owner = owner_id.strip() if owner_id is not None else None
+        owner = _validated_owner_id(owner_id)
         by_id = {spec.spec_id: spec for spec in specs}
         encoded_by_id = {}
         for spec_id in order:
@@ -482,12 +484,7 @@ class WorkflowRunStore:
         ):
             raise ValueError("agent_execution_spec_id must be bounded non-empty text.")
         spec_id = agent_execution_spec_id.strip() if agent_execution_spec_id is not None else None
-        if owner_id is not None and (
-            not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 200 or "\x00" in owner_id
-        ):
-            raise ValueError("owner_id must be non-empty bounded text when provided.")
-        owner = owner_id.strip() if owner_id is not None else None
+        owner = _validated_owner_id(owner_id)
         if not isinstance(dependencies, tuple) or len(dependencies) > 32:
             raise ValueError("dependencies must be a tuple containing at most 32 task IDs.")
         if any(
@@ -1043,8 +1040,7 @@ class WorkflowRunStore:
         """Fetch a task only when its persisted immutable owner matches."""
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("run_id must be non-empty text.")
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or chr(0) in owner_id:
-            raise ValueError("owner_id must be non-empty bounded text.")
+        owner_id = _validated_owner_id(owner_id, allow_none=False)
         with self._connect() as db:
             row = db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=? AND owner_id=?",
@@ -1056,8 +1052,7 @@ class WorkflowRunStore:
         self, *, owner_id: str, state: str | None = None, limit: int = 50,
     ) -> list[WorkflowRun]:
         """List only records belonging to one immutable owner; legacy rows are excluded."""
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or chr(0) in owner_id:
-            raise ValueError("owner_id must be non-empty bounded text.")
+        owner_id = _validated_owner_id(owner_id, allow_none=False)
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if state is not None and state not in _STATES:
