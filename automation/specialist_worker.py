@@ -440,6 +440,8 @@ class SpecialistTaskWorker:
                     for attempt in range(3):
                         if self._registry_session_guard is not None:
                             self._registry_session_guard()
+                        if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
+                            return True
                         current = self.runtime.store.get(claimed.run_id)
                         if (
                             current is None or current.state != "running"
