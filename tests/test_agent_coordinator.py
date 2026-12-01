@@ -412,5 +412,37 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(task.state, "cancelled")
 
 
+    def test_concurrent_advances_converge_on_one_idempotent_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="parallel-advances",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        both_entered = threading.Barrier(2)
+        original_enqueue = self.runtime.enqueue
+        def synchronized_enqueue(**kwargs):
+            both_entered.wait(timeout=5)
+            return original_enqueue(**kwargs)
+        self.runtime.enqueue = synchronized_enqueue
+        errors = []
+        def dispatch():
+            try:
+                self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+            except Exception as exc:
+                errors.append(exc)
+        threads = [threading.Thread(target=dispatch) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=8)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertIsNotNone(final.subtasks[0].task_id)
+        self.assertEqual(final.subtasks[0].status, "queued")
+        tasks = self.runtime.list_tasks(actor_id="alice")
+        matching = [task for task in tasks if task.task_id == final.subtasks[0].task_id]
+        self.assertEqual(len(matching), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
