@@ -233,7 +233,10 @@ class DockerGateContainerClient:
                     if key in actual_mounts:
                         actual_mounts[key] = None
                     else:
-                        actual_mounts[key] = (mount.get("Type"), mount.get("RW"))
+                        actual_mounts[key] = (
+                            (mount.get("Type"), mount.get("RW"))
+                            if type(mount.get("RW")) is bool else None
+                        )
             if (
                 item.get("Id") != container.container_id
                 or item.get("Name") not in {container.name, "/" + container.name}
