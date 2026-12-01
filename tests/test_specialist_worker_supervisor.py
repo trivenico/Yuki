@@ -195,14 +195,18 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
             original_close()
 
         worker.close = fail_once
-        worker.worker.run_once.side_effect = lambda: supervisor.request_shutdown()
+        def end_loop_without_fencing():
+            supervisor._shutdown.set()
+            return None
+
+        worker.worker.run_once.side_effect = end_loop_without_fencing
 
         with self.assertRaisesRegex(RuntimeError, "failed to shut down"):
             supervisor.run_until_shutdown()
 
         self.assertTrue(supervisor._closed)
         self.assertFalse(worker.health_snapshot()["closed"])
-        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertEqual(self.registry.list_workers()[0].status, "active")
 
         supervisor.close()
 
