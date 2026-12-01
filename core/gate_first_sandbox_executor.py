@@ -24,7 +24,7 @@ from core.execution_gate_docker import (
 )
 from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
 from core.execution_gate_session import ExecutionGateAuthorizationSession
-from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor\nfrom core.gate_resource_reconciliation_journal import GateResourceReconciliationJournal
+from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor\nfrom core.gate_resource_reconciliation_journal import (\n    GateResourceReconciliationJournal, GateResourceReconciler,\n)
 from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResult
 from core.sandbox_policy import SandboxPolicy
 
@@ -99,6 +99,14 @@ class GateFirstDockerSandboxExecutor:
         self.session_factory = session_factory
         self.listener_timeout_seconds = float(listener_timeout_seconds)
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
+
+    def reconcile_pending_resources(self, *, limit: int = 100) -> tuple[str, ...]:
+        """Reconcile crash leftovers before accepting new gate-first work."""
+        reconciler = GateResourceReconciler(
+            journal=self.resource_journal, docker_client=self.docker_client,
+            private_directory_root=self.private_directory_root,
+        )
+        return reconciler.reconcile_pending(limit=limit)
 
     def validate_deployment_host(self) -> object:
         """Run the operator-owned host preflight before worker service startup."""
