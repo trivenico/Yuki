@@ -208,8 +208,8 @@ def validate_runtime_capabilities(
 
     A set of booleans is not evidence that the host runtime enforces isolation.
     """
-    if not isinstance(policy, SandboxPolicy):
-        raise TypeError("policy must be a SandboxPolicy")
+    if type(policy) is not SandboxPolicy:
+        raise TypeError("policy must be an exact SandboxPolicy instance")
     policy.validate()
     if not isinstance(capabilities, SandboxRuntimeCapabilities):
         raise TypeError("capabilities must be SandboxRuntimeCapabilities")
@@ -250,6 +250,8 @@ def build_docker_argv(
     write_workspace. Network allowlisting remains unsupported without a
     separately enforced egress gateway.
     """
+    if type(policy) is not SandboxPolicy:
+        raise SandboxRuntimeError("policy must be an exact SandboxPolicy instance")
     try:
         policy.validate()
     except (AttributeError, SandboxPolicyError) as exc:
