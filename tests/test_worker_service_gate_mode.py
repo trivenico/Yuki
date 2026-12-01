@@ -85,3 +85,40 @@ def test_unsupported_mode_never_invokes_factory():
     with pytest.raises(ValueError):
         build_configured_supervisor(lambda: called.append(True), "fallback")
     assert called == []
+
+def test_preflight_failure_closes_factory_supervisor_and_preserves_error():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    closed = []
+    supervisor.close = lambda: closed.append(True)
+
+    with pytest.raises(ValueError, match="TaskRuntime recovery callback"):
+        build_configured_supervisor(lambda: supervisor, "direct")
+
+    assert closed == [True]
+
+
+def test_preflight_cleanup_failure_does_not_mask_validation_error():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+
+    def fail_close():
+        raise OSError("cleanup detail must not replace validation failure")
+
+    supervisor.close = fail_close
+    with pytest.raises(ValueError, match="TaskRuntime recovery callback") as caught:
+        build_configured_supervisor(lambda: supervisor, "direct")
+
+    notes = getattr(caught.value, "__notes__", ())
+    assert any("cleanup also failed" in note for note in notes)
+
+
+def test_gate_first_validation_failure_closes_factory_supervisor():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = ()
+    supervisor.recovery_callback = _callback()
+    closed = []
+    supervisor.close = lambda: closed.append(True)
+
+    with pytest.raises(RuntimeError, match="at least one registered worker"):
+        build_configured_supervisor(lambda: supervisor, "gate_first")
+
+    assert closed == [True]
