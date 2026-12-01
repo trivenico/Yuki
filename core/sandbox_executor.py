@@ -395,8 +395,10 @@ class DockerSandboxExecutor:
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     pass
-            cleanup_ok = self._cleanup_container(cidfile_path)
-            cidfile_dir.cleanup()
+            try:
+                cleanup_ok = self._cleanup_container(cidfile_path)
+            finally:
+                cidfile_dir.cleanup()
         if not cleanup_ok:
             if lifecycle_callback is not None and not failure_audited:
                 lifecycle_callback("task.sandbox.failed", name, None)
