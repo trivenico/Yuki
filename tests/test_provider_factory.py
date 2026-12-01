@@ -81,6 +81,14 @@ class ProviderFactoryTests(unittest.TestCase):
         )
         self.assertEqual(hybrid.local_provider.timeout, 19)
 
+    def test_mock_provider_requires_explicit_test_only_opt_in(self):
+        with self.assertRaisesRegex(ValueError, "test-only"):
+            create_provider({"provider": "mock"}, environ={})
+        provider = create_provider(
+            {"provider": "mock"}, environ={}, allow_test_provider=True
+        )
+        self.assertIsInstance(provider, MockProvider)
+
     def test_unknown_provider_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "provider must be one of"):
             create_provider({"provider": "automatic-cloud-fallback"})
