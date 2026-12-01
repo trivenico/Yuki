@@ -15,7 +15,7 @@ def validate_gate_first_supervisor(supervisor: SpecialistWorkerSupervisor) -> Sp
         raise TypeError("gate-first deployment factory must return SpecialistWorkerSupervisor.")
     if not callable(getattr(supervisor, "recovery_callback", None)):
         raise RuntimeError(
-            "gate-first deployment requires an authorized task recovery callback."
+            "gate-first deployment requires a task recovery callback."
         )
     if not supervisor.workers:
         raise RuntimeError("gate-first deployment requires at least one registered worker.")
