@@ -159,6 +159,9 @@ class WorkerRegistry:
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
+            # Serialize schema initialization with WorkflowRunStore and other
+            # registry processes sharing this database.
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS automation_workers (
                     worker_id TEXT PRIMARY KEY,
