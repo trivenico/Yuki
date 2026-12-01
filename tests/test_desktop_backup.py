@@ -759,6 +759,8 @@ class DesktopBackupTests(unittest.TestCase):
             desktop.mkdir()
             native_memory = root / "yuki_memory.json"
             native_memory.write_text('{"notes": ["private"]}', encoding="utf-8")
+            if os.name == "posix":
+                native_memory.chmod(0o600)
             backup = root / "backup.yukibak"
             create_encrypted_backup(
                 desktop, backup, "a sufficiently long passphrase",
