@@ -762,6 +762,59 @@ class WorkflowRunStoreTests(unittest.TestCase):
             sum(event.kind == "task.interrupted" for event in events), 1,
         )
 
+    def test_parent_shutdown_fences_child_claim_renewal_and_completion(self):
+        registry = WorkerRegistry(self.store.database_path)
+        parent = registry.register("shutdown-parent-worker")
+        child = registry.register(
+            "shutdown-child-worker",
+            metadata={
+                "role": "specialist_pool_child",
+                "parent_worker_id": parent.worker_id,
+                "parent_session_hash": hashlib.sha256(
+                    parent.session_token.encode("utf-8")
+                ).hexdigest(),
+            },
+        )
+        run = self.create(key="parent-shutdown-child-lease")
+        run = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="parent-shutdown-approval",
+            expected_version=run.version,
+        )
+        claimed = self.store.claim_next(
+            worker_id=child.worker_id,
+            worker_session=(child.worker_id, child.session_token),
+        )
+        self.assertEqual(claimed.run_id, run.run_id)
+
+        registry.set_status(
+            parent.worker_id, session_token=parent.session_token, status="stopping",
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.claim_next(
+                worker_id=child.worker_id,
+                worker_session=(child.worker_id, child.session_token),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.renew_lease(
+                run.run_id, worker_id=child.worker_id,
+                expected_version=claimed.version, lease_seconds=60,
+                expected_worker_session=(child.worker_id, child.session_token),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                run.run_id, expected_version=claimed.version, to_state="succeeded",
+                event_kind="task.completed", actor_id="shutdown-child-worker",
+                event_payload={"state": "succeeded"}, result={"ok": True},
+                expected_lease_owner=child.worker_id,
+                expected_worker_session=(child.worker_id, child.session_token),
+            )
+        self.assertEqual(self.store.get(run.run_id).state, "running")
+
+        registry.set_status(
+            parent.worker_id, session_token=parent.session_token, status="stopped",
+        )
+        self.assertEqual(self.store.get(run.run_id).state, "running")
+
     def test_stale_parent_session_fences_child_lease_renewal_and_completion(self):
         registry = WorkerRegistry(self.store.database_path)
         parent = registry.register("parent-worker")
