@@ -108,7 +108,8 @@ class DigestBoundSBOMVerifier:
         expected = hmac.new(self._key, _canonical_bytes(unsigned), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise RuntimeInventoryError("SBOM publisher signature verification failed.")
-        if manifest.get("schema_version") != 1 or manifest.get("image_ref") != expected_image_ref:
+        if (type(manifest.get("schema_version")) is not int or manifest.get("schema_version") != 1
+                or manifest.get("image_ref") != expected_image_ref):
             raise RuntimeInventoryError("SBOM manifest is not bound to the requested immutable image.")
         generated, expires = manifest.get("generated_at"), manifest.get("expires_at")
         if type(generated) is not int or type(expires) is not int or expires <= generated:
