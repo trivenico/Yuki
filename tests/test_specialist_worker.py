@@ -125,6 +125,32 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(task.state, "failed")
         self.assertEqual(task.error_code, "task_lease_heartbeat_unavailable")
 
+    def test_unexpected_lease_heartbeat_termination_fences_handler_result(self):
+        from unittest.mock import patch
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _value: "must not publish"})
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
+        renewal_attempted = Event()
+
+        def terminate_heartbeat(**_kwargs):
+            renewal_attempted.set()
+            raise KeyboardInterrupt("simulated unexpected heartbeat termination")
+
+        def handler(_argument):
+            self.assertTrue(renewal_attempted.wait(timeout=5))
+            time.sleep(0.05)
+            return "late result"
+
+        worker.handlers["code-review"] = handler
+        with patch.object(worker.runtime, "renew_lease", side_effect=terminate_heartbeat):
+            with self.assertRaisesRegex(RuntimeError, "lease could not be renewed"):
+                worker.run_once()
+
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
+
     def test_lease_loss_during_artifact_storage_prevents_completion(self):
         from unittest.mock import patch
 
