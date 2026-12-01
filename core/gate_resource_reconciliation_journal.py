@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+import fcntl
 
 
 _CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
@@ -270,8 +271,41 @@ class GateResourceReconciler:
         self.docker_client = docker_client
         self.private_directory_root = root.resolve(strict=True)
 
+    @contextmanager
+    def _reconciliation_lock(self):
+        """Serialize operators across processes sharing this private resource root."""
+        lock_path = self.private_directory_root / ".gate-resource-reconciliation.lock"
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(lock_path, flags, 0o600)
+            info = os.fstat(descriptor)
+            if (
+                not os.path.isfile(lock_path)
+                or info.st_uid != os.getuid()
+                or info.st_nlink != 1
+                or info.st_mode & 0o077
+            ):
+                os.close(descriptor)
+                raise GateResourceJournalError("reconciliation lock file ownership or mode is unsafe")
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise GateResourceJournalError("another operator is already reconciling this resource root") from exc
+        except OSError as exc:
+            raise GateResourceJournalError("could not safely acquire reconciliation lock") from exc
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+
     def reconcile_one(self, execution_id: str) -> bool:
         """Return True only after both resources are verified absent and journaled."""
+        with self._reconciliation_lock():
+            return self._reconcile_one_locked(execution_id)
+
+    def _reconcile_one_locked(self, execution_id: str) -> bool:
         intent = self.journal.get(execution_id)
         if self.journal.owner_is_alive(intent):
             return False
