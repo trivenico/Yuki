@@ -1233,5 +1233,35 @@ class DesktopBackupTests(unittest.TestCase):
                 )
             self.assertEqual(len(destination_keyring.values), 1)
 
+    def test_restore_reports_post_publication_and_cleanup_failures_together(self):
+        from unittest.mock import patch
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "profile.json").write_text('{"safe": true}', encoding="utf-8")
+            archive = root / "backup.yukibak"
+            create_encrypted_backup(source, archive, "a sufficiently long passphrase")
+            destination = root / "restored"
+
+            with patch.object(
+                backup_module, "_fsync_directory",
+                side_effect=OSError("simulated parent fsync failure"),
+            ), patch.object(
+                tempfile.TemporaryDirectory, "_rmtree",
+                side_effect=OSError("simulated staging cleanup failure"),
+            ):
+                with self.assertRaisesRegex(
+                    BackupError,
+                    "post-publication operation and temporary staging cleanup both failed",
+                ):
+                    restore_encrypted_backup(
+                        archive, destination, "a sufficiently long passphrase",
+                    )
+
+            self.assertTrue((destination / "profile.json").exists())
+
 if __name__ == "__main__":
     unittest.main()
