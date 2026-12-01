@@ -87,7 +87,14 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
     def test_rejects_writable_packaged_interpreter(self):
         (self.rootfs / "usr/local/bin/python3.11").chmod(0o777)
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
-        with self.assertRaisesRegex(ExecutionGateIdentityError, "permissions are unsafe"):
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "permissions or ownership are unsafe"):
+            resolver(self.pid)
+
+    def test_rejects_process_owned_packaged_interpreter(self):
+        interpreter = self.rootfs / "usr/local/bin/python3.11"
+        self.write_process(uid=str(interpreter.stat().st_uid))
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "permissions or ownership are unsafe"):
             resolver(self.pid)
 
     def test_rejects_writable_packaged_gate_script(self):
