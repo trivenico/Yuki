@@ -20,7 +20,7 @@ import uuid
 
 _CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-_EXECUTION_ID = re.compile(r"^[0-9a-f]{32}$")\n_PRIVATE_DIRECTORY_NAME = re.compile(r"^yuki-gate-[0-9a-f]{32}$")
+_EXECUTION_ID = re.compile(r"^[0-9a-f]{32}$")\n_PRIVATE_DIRECTORY_NAME = re.compile(r"^yuki-gate-[0-9a-f]{32}$")\n_PRIVATE_DIRECTORY_NAME = re.compile(r"^yuki-gate-[0-9a-f]{32}$")
 
 
 class GateResourceJournalError(RuntimeError):
@@ -76,7 +76,7 @@ class GateResourceReconciliationJournal:
                     )
                 """)
                 db.execute("CREATE INDEX IF NOT EXISTS gate_resource_pending_idx ON gate_resource_intents(state, created_at)")
-            os.chmod(self.database_path, 0o600)\n            database_info = path.stat()\n            if database_info.st_uid != os.getuid() or database_info.st_nlink != 1:\n                raise ValueError("journal database must be service-owned and single-link")
+            os.chmod(self.database_path, 0o600)\n            database_info = path.stat()\n            if database_info.st_uid != os.getuid() or database_info.st_nlink != 1:\n                raise ValueError("journal database must be service-owned and single-link")\n            database_info = path.stat()\n            if database_info.st_uid != os.getuid() or database_info.st_nlink != 1:\n                raise ValueError("journal database must be service-owned and single-link")
         except (OSError, sqlite3.Error) as exc:
             raise GateResourceJournalError("gate resource journal initialization failed") from exc
 
