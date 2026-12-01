@@ -279,10 +279,8 @@ class TaskRuntime:
     ) -> TaskRecord | None:
         """Read an existing idempotent run only within the caller's task-read scope."""
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:read", idempotency_key):
+        if not self._allowed(actor, "task:read", ""):
             raise PermissionError("task access is not authorized.")
-        if self._allowed(actor, "task:owner:override", idempotency_key):
-            raise PermissionError("idempotency lookup requires an owner-scoped task identity.")
         run = self.store.get_by_idempotency_key(
             idempotency_key, owner_id=actor,
         )
