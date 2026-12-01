@@ -22,7 +22,7 @@ def _journal(tmp_path):
 
 def test_journal_persists_intent_and_container_identity_across_instances(tmp_path):
     root, journal = _journal(tmp_path)
-    private_dir = str(root / "yuki-gate-" + "a" * 32)
+    private_dir = str(root / ("yuki-gate-" + "a" * 32))
     intent = journal.begin(
         task_id="task-1", worker_id="worker-1",
         private_directory=private_dir, container_name="yuki-" + "b" * 32,
