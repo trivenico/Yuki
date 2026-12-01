@@ -262,6 +262,8 @@ def create_encrypted_backup(
             raise BackupError("An additional backup file is unavailable.") from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise BackupError("Additional backup source must be a private regular file.")
+        if os.name == "posix" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+            raise BackupError("Additional backup source must be owned by the current user and private.")
         archive_items.append((safe_relative.as_posix(), item))
     salt = os.urandom(SALT_BYTES)
     nonce = os.urandom(NONCE_BYTES)
