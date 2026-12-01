@@ -167,7 +167,7 @@ class ExecutionGateAuthorizationSession:
             return
         # Once cleanup starts, the session is terminal even if listener cleanup
         # fails. Keep close retryable so transient unlink/descriptor errors can
-        # be recovered without allowing the authorization session to be reused.
+        # be retried without allowing the authorization session to be reused.
         self._closing = True
         self._key = None
         self.listener.close()
