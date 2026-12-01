@@ -1,6 +1,7 @@
 import tempfile
 import time
 import unittest
+from threading import Event
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -198,8 +199,8 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
     def test_inflight_heartbeat_is_joined_before_session_is_stopped(self):
-        entered_heartbeat = __import__("threading").Event()
-        release_heartbeat = __import__("threading").Event()
+        entered_heartbeat = Event()
+        release_heartbeat = Event()
         original_heartbeat = self.registry.heartbeat
         heartbeat_results = []
 
