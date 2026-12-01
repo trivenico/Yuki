@@ -554,7 +554,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         thread = threading.Thread(target=retry)
         thread.start()
-        self.assertTrue(entered_retry.wait(timeout=5))
+        self.assertTrue(entered_retry.wait(timeout=5), f"retry thread failed before reservation: {errors!r}")
         cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(cancelled.subtasks[0].status, "cancelled")
         release_retry.set()
