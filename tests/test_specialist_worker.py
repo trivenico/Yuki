@@ -88,6 +88,58 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_parallel_child_failures_are_all_observed_and_primary_is_preserved(self):
+        from unittest.mock import patch
+
+        worker = self.worker({})
+        worker._registry_session = ("worker-a", "parent-session-token")
+        secondary_started = Event()
+        release_secondary = Event()
+        outcome = {}
+
+        def child_run_once(child):
+            if child.worker_id.endswith(".0"):
+                raise ValueError("first child failed")
+            secondary_started.set()
+            if not release_secondary.wait(timeout=5):
+                raise TimeoutError("secondary child release timed out")
+            raise OSError("second child failed")
+
+        def run_pool():
+            try:
+                worker.run_concurrently(
+                    max_workers=2,
+                    max_tasks=2,
+                    worker_session_factory=lambda worker_id: (
+                        worker_id, "child-session-token",
+                    ),
+                    worker_session_cleanup=lambda worker_id, session: None,
+                    worker_session_guard=lambda: None,
+                    worker_session_assertion=lambda worker_id, session: None,
+                    worker_session_heartbeat=lambda worker_id, session: None,
+                    worker_session_heartbeat_interval=300,
+                )
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        with patch.object(SpecialistTaskWorker, "run_once", child_run_once):
+            thread = Thread(target=run_pool)
+            thread.start()
+            self.assertTrue(secondary_started.wait(timeout=5))
+            # The first future has already failed, but the pool must still
+            # observe the second child's outcome before returning.
+            self.assertTrue(thread.is_alive())
+            release_secondary.set()
+            thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(outcome.get("error"), ValueError)
+        self.assertEqual(str(outcome["error"]), "first child failed")
+        self.assertTrue(
+            any("parallel child 1 also failed: OSError" in note
+                for note in getattr(outcome["error"], "__notes__", ()))
+        )
+
     def test_child_cleanup_failure_does_not_mask_worker_error(self):
         from unittest.mock import patch
 
