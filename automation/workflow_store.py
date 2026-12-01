@@ -1309,6 +1309,87 @@ class WorkflowRunStore:
                     "docker_label": "com.yuki.execution-reservation=" + reservation_id,
                     "argv_digest": argv_digest, "created_at": now}
 
+    def mark_execution_provisioning_reconciliation_required(
+        self, reservation_id: str, *, failure_code: str, actor: str = "trusted-execution-supervisor",
+    ) -> dict[str, Any]:
+        """Retain an ambiguous provisioning attempt for label-based recovery."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token.")
+        if type(failure_code) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", failure_code):
+            raise ValueError("failure_code must be a bounded lowercase identifier.")
+        if type(actor) is not str or not actor.strip() or len(actor) > 100 or chr(0) in actor:
+            raise ValueError("actor must be non-empty bounded text.")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE execution_provisioning_reservations SET state='reconciliation_required', "
+                "failure_code=?, updated_at=? WHERE reservation_id=? AND state='provisioning'",
+                (failure_code, now, reservation_id),
+            )
+            if updated.rowcount != 1:
+                raise WorkflowConflict("provisioning reservation is missing or no longer active.")
+            return {"reservation_id": reservation_id, "state": "reconciliation_required",
+                    "failure_code": failure_code, "actor": actor.strip(), "updated_at": now}
+
+    def finalize_absent_execution_provisioning_reservation(
+        self, reservation_id: str, *, evidence: dict[str, Any],
+        actor: str = "trusted-execution-supervisor",
+    ) -> dict[str, Any]:
+        """Interrupt the task only after label lookup proves absence or exact-ID cleanup is verified.
+
+        Evidence is supplied by the recovery caller and is persisted, not independently
+        verified by this SQLite store.
+        """
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token.")
+        if type(actor) is not str or not actor.strip() or len(actor) > 100 or chr(0) in actor:
+            raise ValueError("actor must be non-empty bounded text.")
+        if type(evidence) is not dict or evidence.get("daemon_absent") is not True:
+            raise WorkflowTransitionError("confirmed daemon absence is required.")
+        label_lookup = evidence.get("label_lookup_completed") is True
+        no_match = evidence.get("match_count") == 0 and type(evidence.get("match_count")) is int
+        exact_cleanup = (evidence.get("cleanup_method") == "exact_container_id"
+                         and evidence.get("cleanup_verified") is True)
+        if not label_lookup or not (no_match or exact_cleanup):
+            raise WorkflowTransitionError("reconciliation requires completed exact-label lookup and zero matches or verified exact-ID cleanup.")
+        evidence_json = _bounded_json(evidence, 8 * 1024, "provisioning reconciliation evidence")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reservation = db.execute(
+                "SELECT task_id, state FROM execution_provisioning_reservations WHERE reservation_id=?",
+                (reservation_id,),
+            ).fetchone()
+            if reservation is None or reservation["state"] != "reconciliation_required":
+                raise WorkflowConflict("provisioning reservation is not awaiting reconciliation.")
+            task = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (reservation["task_id"],)).fetchone()
+            if task is None or task["state"] != "running":
+                raise WorkflowConflict("reconciliation requires the task to remain running.")
+            self._append_task_event_in_transaction(
+                db, reservation["task_id"], kind="task.interrupted", actor_id=actor.strip(),
+                payload={"reason": "provisioning_reconciled_before_authorization",
+                         "reservation_id": reservation_id, "daemon_absent": True,
+                         "reconciliation_evidence": json.loads(evidence_json)},
+                expected_version=task["version"], now=now,
+            )
+            updated_task = db.execute(
+                "UPDATE workflow_runs SET state='interrupted', error_code='provisioning_reconciled', "
+                "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL, "
+                "lease_session_hash=NULL WHERE run_id=? AND version=? AND state='running'",
+                (now, reservation["task_id"], task["version"] + 1),
+            )
+            if updated_task.rowcount != 1:
+                raise WorkflowConflict("task changed while finalizing provisioning reconciliation.")
+            updated_reservation = db.execute(
+                "UPDATE execution_provisioning_reservations SET state='terminal', "
+                "failure_code='provisioning_reconciled' WHERE reservation_id=? AND state='reconciliation_required'",
+                (reservation_id,),
+            )
+            if updated_reservation.rowcount != 1:
+                raise WorkflowConflict("provisioning reservation changed during reconciliation.")
+            return {"reservation_id": reservation_id, "task_id": reservation["task_id"],
+                    "state": "terminal", "task_state": "interrupted", "updated_at": now}
     def get_execution_provisioning_reservation(self, reservation_id: str) -> dict[str, Any] | None:
         """Fetch a provisioning reservation; it never grants execution authority."""
         if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
