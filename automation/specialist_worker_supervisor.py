@@ -191,8 +191,33 @@ class SpecialistWorkerSupervisor:
             lifecycle_state = "shutdown_requested"
         else:
             lifecycle_state = "not_started"
+
+        fatal_worker_health = any(
+            item.get("registry_error") == "worker_session_lost"
+            or (
+                item.get("registered")
+                and not item.get("heartbeat_thread_alive")
+            )
+            for item in worker_health
+        )
+        if fatal_worker_health:
+            health_state = "unhealthy"
+        elif shutdown_pending or registry_errors:
+            health_state = "degraded"
+        elif shutdown_requested:
+            health_state = "shutting_down"
+        elif closed:
+            health_state = "stopped"
+        elif not running:
+            health_state = "not_started"
+        elif registered < len(worker_health):
+            health_state = "starting"
+        else:
+            health_state = "healthy"
+
         return {
             "lifecycle_state": lifecycle_state,
+            "health_state": health_state,
             "running": running,
             "shutdown_requested": shutdown_requested,
             "closed": closed,
