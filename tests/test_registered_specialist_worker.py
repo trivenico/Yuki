@@ -557,12 +557,18 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         with patch.object(self.registry, "set_status", side_effect=fail_stopped_once):
             with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
                 registered.close()
-            self.assertTrue(registered.health_snapshot()["closed"])
-            self.assertFalse(registered.health_snapshot()["heartbeat_thread_alive"])
+            pending_health = registered.health_snapshot()
+            self.assertTrue(pending_health["closed"])
+            self.assertTrue(pending_health["shutdown_pending"])
+            self.assertEqual(pending_health["lifecycle_state"], "shutdown_pending")
+            self.assertFalse(pending_health["heartbeat_thread_alive"])
             self.assertEqual(self.worker._registry_session, session)
             self.assertEqual(self.registry.list_workers()[0].status, "stopping")
 
             registered.close()
+            completed_health = registered.health_snapshot()
+            self.assertFalse(completed_health["shutdown_pending"])
+            self.assertEqual(completed_health["lifecycle_state"], "closed")
 
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertEqual(self.worker._registry_session, session)
