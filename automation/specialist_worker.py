@@ -360,7 +360,7 @@ class SpecialistTaskWorker:
                     result = worker.run_once()
                     if result is None:
                         permits.release()
-                        return
+                        break
                     with results_lock:
                         results.append(result)
             except BaseException as primary_error:
