@@ -428,3 +428,41 @@ def test_reconciliation_lock_closes_descriptor_when_validation_fails(tmp_path, m
     assert len(opened) == 1
     with pytest.raises(OSError):
         original_fstat(opened[0])
+
+
+
+def test_reconciler_removes_exact_container_id_after_worker_process_death(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    directory = root / ("yuki-gate-" + "a" * 32)
+    directory.mkdir(mode=0o700)
+    intent = journal.begin(
+        task_id="task-started", worker_id="worker-dead",
+        private_directory=str(directory), container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+    container_id = "c" * 64
+    journal.record_container(intent.execution_id, container_id)
+    with sqlite3.connect(journal.database_path) as db:
+        db.execute(
+            "UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?",
+            (intent.execution_id,),
+        )
+
+    calls = []
+
+    class Docker:
+        def remove_container(self, *, container_id):
+            calls.append(container_id)
+            return True
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+
+    assert reconciler.reconcile_one(intent.execution_id) is True
+    assert calls == [container_id]
+    assert not directory.exists()
+    assert journal.pending() == []
