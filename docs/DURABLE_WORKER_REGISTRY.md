@@ -581,3 +581,14 @@ authorities. Invalid setting values are rejected. This is a configuration
 preflight, not proof that the runtime uses the intended auth database: the
 operator must still use the authenticated runtime helper and verify the
 database identity and revoked/expired-session behavior in deployment tests.
+
+
+Strict-mode preflight also compares each registered worker's
+`WorkerRegistry.database_path` with its shared workflow store using filesystem
+identity (`os.path.samefile`) before any worker adapter starts. This prevents a
+multi-worker supervisor from partially registering workers before discovering
+a split registry/workflow database. The adapter repeats this check at startup.
+Combined with `build_authenticated_task_runtime`, this validates the
+auth/workflow/registry storage chain only when the operator uses that helper;
+the generic launcher cannot prove that the selected SQLite file contains the
+intended authentication tables or that revocation behavior is correct.
