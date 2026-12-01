@@ -380,6 +380,37 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.worker._registry_session, session)
         self.assertEqual(len(calls), 3)
 
+    def test_shutdown_retry_completes_when_stopped_write_fails(self):
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        registered.start()
+        session = self.worker._registry_session
+        original_set_status = self.registry.set_status
+        calls = []
+
+        def fail_stopped_once(worker_id, *, session_token, status):
+            calls.append(status)
+            if status == "stopped" and calls.count("stopped") == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return original_set_status(
+                worker_id, session_token=session_token, status=status,
+            )
+
+        import sqlite3
+
+        with patch.object(self.registry, "set_status", side_effect=fail_stopped_once):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+                registered.close()
+            self.assertTrue(registered.health_snapshot()["closed"])
+            self.assertIsNone(registered.health_snapshot()["heartbeat_thread_alive"] if registered._thread is None else None)
+            self.assertEqual(self.worker._registry_session, session)
+            self.assertEqual(self.registry.list_workers()[0].status, "stopping")
+
+            registered.close()
+
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertEqual(self.worker._registry_session, session)
+        self.assertEqual(calls, ["stopping", "stopped", "stopping", "stopped"])
+
     def test_invalid_heartbeat_interval_rejected(self):
         for interval in (0, 60, 300):
             with self.subTest(interval=interval):
