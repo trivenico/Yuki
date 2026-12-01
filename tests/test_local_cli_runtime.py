@@ -6,6 +6,7 @@ from pathlib import Path
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_owner_identity import load_or_create_local_owner_id
 from core.conversation_store import ConversationStore
+from core.json_file_store import atomic_write_json
 
 
 class FakeProvider:
@@ -39,6 +40,15 @@ class LocalOwnerIdentityTests(unittest.TestCase):
 
 
 class LocalCliRuntimeTests(unittest.TestCase):
+
+    def test_atomic_json_store_publishes_private_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "yuki_memory.json"
+            atomic_write_json(target, ["private memory"])
+            self.assertEqual(target.read_text(encoding="utf-8"), '[\n  "private memory"\n]')
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
     def test_invalid_agent_step_limit_is_rejected_before_provider_initialization(self):
         with tempfile.TemporaryDirectory() as directory:
             initialized = []
