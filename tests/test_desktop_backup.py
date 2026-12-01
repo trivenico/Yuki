@@ -1061,5 +1061,50 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertFalse((destination / ".yuki" / "profile.json").exists())
 
+
+    def test_backup_file_read_rejects_inode_replaced_after_inventory(self):
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "profile.json"
+            source.write_text('{"original": true}', encoding="utf-8")
+            info = source.lstat()
+            inventoried = (
+                info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns,
+            )
+            source.rename(root / "original.json")
+            source.write_text('{"attacker": true}', encoding="utf-8")
+
+            with self.assertRaisesRegex(BackupError, "changed after inventory"):
+                backup_module._read_backup_source_file(source, inventoried)
+
+    def test_sqlite_snapshot_rejects_inode_replaced_after_inventory(self):
+        from ui.desktop import backup as backup_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "tasks.sqlite3"
+            db = sqlite3.connect(source)
+            db.execute("CREATE TABLE tasks (name TEXT)")
+            db.commit()
+            db.close()
+            info = source.lstat()
+            inventoried = (
+                info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns,
+            )
+
+            source.rename(root / "original.sqlite3")
+            replacement = sqlite3.connect(source)
+            replacement.execute("CREATE TABLE tasks (name TEXT)")
+            replacement.execute("INSERT INTO tasks VALUES ('replacement')")
+            replacement.commit()
+            replacement.close()
+
+            with self.assertRaisesRegex(BackupError, "changed after inventory"):
+                backup_module._snapshot_sqlite_source(source, inventoried)
+
 if __name__ == "__main__":
     unittest.main()
