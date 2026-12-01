@@ -107,7 +107,7 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             replace(self.request, timeout_seconds=True),
             replace(self.request, command=["python", "-m", "pytest"]),
             replace(self.request, capabilities=frozenset()),
-            replace(self.request, command=("python\\x00bad",)),
+            replace(self.request, command=("python\x00bad",)),
         )
         for request in malformed:
             with self.subTest(request=request), self.assertRaises(ValueError):
