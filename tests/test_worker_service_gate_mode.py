@@ -1,6 +1,7 @@
 import pytest
 
 from automation.specialist_worker_supervisor import SpecialistWorkerSupervisor
+from automation.task_runtime import TaskRecoveryCallback
 from automation.worker_service import build_configured_supervisor, parse_execution_mode
 
 
@@ -22,22 +23,50 @@ def test_parse_execution_mode_rejects_unknown_values(value):
         parse_execution_mode(value)
 
 
+def _callback(runtime=None):
+    callback = object.__new__(TaskRecoveryCallback)
+    callback.runtime = runtime if runtime is not None else object()
+    callback.actor_id = "recovery-service"
+    callback.limit = 50
+    return callback
+
+
 def test_direct_mode_preserves_operator_factory_result():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
-    supervisor.recovery_callback = lambda: []
+    supervisor.workers = ()
+    supervisor.recovery_callback = _callback()
     assert build_configured_supervisor(lambda: supervisor, "direct") is supervisor
 
 
 def test_worker_service_rejects_supervisor_without_recovery_callback():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
-    with pytest.raises(ValueError, match="task recovery callback"):
+    with pytest.raises(ValueError, match="TaskRuntime recovery callback"):
         build_configured_supervisor(lambda: supervisor, "direct")
 
 
 def test_worker_service_rejects_non_callable_recovery_callback():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
     supervisor.recovery_callback = []
-    with pytest.raises(ValueError, match="task recovery callback"):
+    with pytest.raises(ValueError, match="TaskRuntime recovery callback"):
+        build_configured_supervisor(lambda: supervisor, "direct")
+
+
+
+def test_worker_service_rejects_untyped_callable():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = ()
+    supervisor.recovery_callback = lambda: []
+    with pytest.raises(ValueError, match="TaskRuntime recovery callback"):
+        build_configured_supervisor(lambda: supervisor, "direct")
+
+
+def test_worker_service_rejects_recovery_runtime_mismatch():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.recovery_callback = _callback()
+    worker = type("Worker", (), {"runtime": object()})()
+    registered = type("Registered", (), {"worker": worker})()
+    supervisor.workers = (registered,)
+    with pytest.raises(ValueError, match="share one TaskRuntime"):
         build_configured_supervisor(lambda: supervisor, "direct")
 
 
