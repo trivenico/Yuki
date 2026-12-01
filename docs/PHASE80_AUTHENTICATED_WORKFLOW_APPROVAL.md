@@ -17,6 +17,12 @@ A protected workflow can only receive durable approval through an application bo
 
 The workflow store adds an additive `approved_session_hash` column. Existing approval records created before this field existed are not treated as valid for protected claims after migration. Session identifiers are hashed before persistence; raw session IDs are not stored.
 
+## Active-session claim enforcement
+
+`WorkflowRunStore(database_path, require_active_approval_sessions=True)` enables a fail-closed claim-time check for approval-gated queued work. The auth service and workflow store must point to the same SQLite database so the claim transaction can verify the exact approval-session token hash against `auth_sessions` and require that the row is unrevoked and unexpired. A missing auth table fails closed. Non-approval work remains claimable without an approval session.
+
+This check is performed in the same `BEGIN IMMEDIATE` transaction as task selection and the queued-to-running transition. It closes the gap where asynchronous logout cleanup fails or is delayed. It does not cancel work that was already claimed before session revocation; existing queued-task cancellation remains a separate cleanup operation. Deployments using separate auth and workflow databases must not enable this option until they provide an equivalent transactional session authority.
+
 ## Scope limits
 
 This phase adds a reusable authenticated approval boundary; it does not claim a production HTTP route or identity provider is wired into Yuki's deployed application. The web/API integration must inject the actual authentication middleware. Session revocation, approval expiry, MFA/step-up authentication, and multi-approver policy remain follow-up controls for high-risk operations.
