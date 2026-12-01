@@ -1110,6 +1110,25 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.list_queued_approved_by_session("a" * 64, after=("2026-01-01T00:00:00+00:00", type("TextSubclass", (str,), {})("cursor")))
         self.assertEqual(self.store.get(run.run_id).run_id, run.run_id)
 
+    def test_transition_with_event_rejects_state_and_error_subclasses_before_mutation(self):
+        run = self.create(key="strict-event-state")
+        with self.assertRaises(ValueError):
+            self.store.transition_with_event(
+                run.run_id, expected_version=run.version,
+                to_state=type("StateSubclass", (str,), {})("failed"),
+                event_kind="task.failed", actor_id="worker", event_payload={},
+            )
+        with self.assertRaises(ValueError):
+            self.store.transition_with_event(
+                run.run_id, expected_version=run.version,
+                to_state="failed", event_kind="task.failed", actor_id="worker",
+                event_payload={}, error_code=type("CodeSubclass", (str,), {})("failed"),
+            )
+        persisted = self.store.get(run.run_id)
+        self.assertEqual(persisted.state, "queued")
+        self.assertEqual(persisted.version, run.version)
+
+
     def test_transition_rejects_error_code_string_subclass_before_mutation(self):
         run = self.create(key="strict-error-code")
         hostile = type("TextSubclass", (str,), {})("invalid_code")
