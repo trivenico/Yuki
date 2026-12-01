@@ -27,7 +27,10 @@ IMAGE = "python@sha256:" + "a" * 64
 
 
 class FakeProcess:
-    def __init__(self, *args, **kwargs):
+    def __init__(self, argv, *args, **kwargs):
+        if "--cidfile" in argv:
+            cidfile_path = argv[argv.index("--cidfile") + 1]
+            Path(cidfile_path).write_text("a" * 64, encoding="ascii")
         self.stdout = io.BytesIO(b"safe output")
         self.stderr = io.BytesIO(b"")
         self.returncode = 0
@@ -110,7 +113,7 @@ class DockerSandboxExecutorTests(unittest.TestCase):
         self.assertNotIn("seccomp=unconfined", argv)
         self.assertIn("apparmor=docker-default", argv)
         cleanup.assert_called_once()
-        self.assertEqual(cleanup.call_args.args[0][-2:], ["-f", result.container_id])
+        self.assertEqual(cleanup.call_args.args[0][-2:], ["-f", "a" * 64])
 
     @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
