@@ -1,0 +1,193 @@
+"""Durable intent journal for gate-first Docker resources.
+
+The journal is operational recovery metadata, not an authorization source.
+Its parent directory must be a service-owned private directory. SQLite FULL
+synchronous commits make each state transition durable before the caller
+continues allocating or releasing resources.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import threading
+import time
+import uuid
+
+
+_CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
+_CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
+_EXECUTION_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+class GateResourceJournalError(RuntimeError):
+    """The durable gate-resource journal could not safely record state."""
+
+
+@dataclass(frozen=True)
+class GateResourceIntent:
+    execution_id: str
+    task_id: str
+    worker_id: str
+    private_directory: str
+    container_name: str
+    container_id: str | None
+    state: str
+    created_at: float
+    updated_at: float
+
+
+class GateResourceReconciliationJournal:
+    """Cross-process SQLite journal retaining every unresolved resource intent."""
+
+    def __init__(self, *, database_path: str):
+        if type(database_path) is not str or not os.path.isabs(database_path):
+            raise ValueError("database_path must be absolute")
+        path = Path(database_path)
+        parent = path.parent
+        if parent.is_symlink() or not parent.is_dir():
+            raise ValueError("journal parent must be an existing real directory")
+        info = parent.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("journal parent must be service-owned and private")
+        if path.exists() and (path.is_symlink() or not path.is_file()):
+            raise ValueError("journal database must be a regular non-symlink file")
+        self.database_path = str(path)
+        self._thread_lock = threading.RLock()
+        try:
+            with self._connect() as db:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS gate_resource_intents (
+                        execution_id TEXT PRIMARY KEY,
+                        task_id TEXT NOT NULL,
+                        worker_id TEXT NOT NULL,
+                        private_directory TEXT NOT NULL,
+                        container_name TEXT NOT NULL UNIQUE,
+                        container_id TEXT UNIQUE,
+                        state TEXT NOT NULL CHECK(state IN (
+                            'intent', 'directory_ready', 'container_created',
+                            'container_absent', 'directory_absent'
+                        )),
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
+                    )
+                """)
+                db.execute("CREATE INDEX IF NOT EXISTS gate_resource_pending_idx ON gate_resource_intents(state, created_at)")
+            os.chmod(self.database_path, 0o600)
+        except (OSError, sqlite3.Error) as exc:
+            raise GateResourceJournalError("gate resource journal initialization failed") from exc
+
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level="IMMEDIATE")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    @staticmethod
+    def _validate_text(value: str, name: str) -> None:
+        if type(value) is not str or not value or len(value) > 200 or "\x00" in value:
+            raise ValueError(f"{name} must be a bounded non-empty string")
+
+    def begin(
+        self, *, task_id: str, worker_id: str,
+        private_directory: str, container_name: str,
+    ) -> GateResourceIntent:
+        self._validate_text(task_id, "task_id")
+        self._validate_text(worker_id, "worker_id")
+        if type(private_directory) is not str or not os.path.isabs(private_directory):
+            raise ValueError("private_directory must be absolute")
+        if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
+            raise ValueError("container_name must be a generated Yuki name")
+        execution_id = uuid.uuid4().hex
+        now = time.time()
+        try:
+            with self._thread_lock, self._connect() as db:
+                db.execute(
+                    """INSERT INTO gate_resource_intents
+                    (execution_id, task_id, worker_id, private_directory,
+                     container_name, container_id, state, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, NULL, 'intent', ?, ?)""",
+                    (execution_id, task_id, worker_id, private_directory, container_name, now, now),
+                )
+                db.commit()
+            return self.get(execution_id)
+        except (OSError, sqlite3.Error) as exc:
+            raise GateResourceJournalError("could not durably record gate resource intent") from exc
+
+    def _transition(self, execution_id: str, *, allowed: tuple[str, ...], state: str,
+                    container_id: str | None = None) -> GateResourceIntent:
+        if type(execution_id) is not str or not _EXECUTION_ID.fullmatch(execution_id):
+            raise ValueError("execution_id is invalid")
+        if container_id is not None and (type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id)):
+            raise ValueError("container_id must be a full daemon-assigned ID")
+        try:
+            with self._thread_lock, self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT state, container_id FROM gate_resource_intents WHERE execution_id=?", (execution_id,)).fetchone()
+                if row is None or row[0] not in allowed:
+                    raise GateResourceJournalError("gate resource journal transition is stale or missing")
+                if row[1] is not None and container_id is not None and row[1] != container_id:
+                    raise GateResourceJournalError("gate resource container identity cannot be replaced")
+                db.execute(
+                    "UPDATE gate_resource_intents SET state=?, container_id=COALESCE(container_id, ?), updated_at=? WHERE execution_id=?",
+                    (state, container_id, time.time(), execution_id),
+                )
+                db.commit()
+            return self.get(execution_id)
+        except sqlite3.Error as exc:
+            raise GateResourceJournalError("gate resource journal transition failed") from exc
+
+    def mark_directory_ready(self, execution_id: str) -> GateResourceIntent:
+        return self._transition(execution_id, allowed=("intent",), state="directory_ready")
+
+    def record_container(self, execution_id: str, container_id: str) -> GateResourceIntent:
+        return self._transition(execution_id, allowed=("directory_ready",), state="container_created", container_id=container_id)
+
+    def mark_container_absent(self, execution_id: str) -> GateResourceIntent:
+        return self._transition(execution_id, allowed=("intent", "directory_ready", "container_created"), state="container_absent")
+
+    def mark_directory_absent(self, execution_id: str) -> GateResourceIntent:
+        return self._transition(execution_id, allowed=("container_absent",), state="directory_absent")
+
+    def get(self, execution_id: str) -> GateResourceIntent:
+        with self._thread_lock, self._connect() as db:
+            row = db.execute(
+                """SELECT execution_id, task_id, worker_id, private_directory,
+                   container_name, container_id, state, created_at, updated_at
+                   FROM gate_resource_intents WHERE execution_id=?""",
+                (execution_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("gate resource intent not found")
+        return GateResourceIntent(*row)
+
+    def pending(self, *, limit: int = 100) -> list[GateResourceIntent]:
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._thread_lock, self._connect() as db:
+            rows = db.execute(
+                """SELECT execution_id, task_id, worker_id, private_directory,
+                   container_name, container_id, state, created_at, updated_at
+                   FROM gate_resource_intents WHERE state != 'directory_absent'
+                   ORDER BY created_at LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [GateResourceIntent(*row) for row in rows]
+
+    def complete(self, execution_id: str) -> None:
+        if type(execution_id) is not str or not _EXECUTION_ID.fullmatch(execution_id):
+            raise ValueError("execution_id is invalid")
+        try:
+            with self._thread_lock, self._connect() as db:
+                cursor = db.execute(
+                    "DELETE FROM gate_resource_intents WHERE execution_id=? AND state='directory_absent'",
+                    (execution_id,),
+                )
+                if cursor.rowcount != 1:
+                    raise GateResourceJournalError("cannot clear an unresolved gate resource intent")
+                db.commit()
+        except sqlite3.Error as exc:
+            raise GateResourceJournalError("could not clear completed gate resource intent") from exc
