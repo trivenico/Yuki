@@ -31,7 +31,12 @@ class GateUIDResolver(Protocol):
 
 
 class ExecutionGateAuthorizationSession:
-    """Own one listener, identity binding, signed release and exec observation."""
+    """Own the gate handoff after an upstream supervisor authorizes execution.
+
+    This class enforces prepared identity and one-shot transport invariants. It
+    does not decide task policy or approval; the trusted caller must complete
+    those checks before invoking release().
+    """
 
     def __init__(
         self,
@@ -130,7 +135,6 @@ class ExecutionGateAuthorizationSession:
         spec_id: str,
         image: str,
         command: Sequence[str],
-        evidence: object,
     ) -> None:
         if self._closed or self._released or self._key is None:
             raise ExecutionGateSessionError("gate authorization session is unavailable or already consumed")
