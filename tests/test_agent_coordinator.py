@@ -531,6 +531,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="alice", task_id=claimed.run_id, expected_version=claimed.version,
             worker_id="worker-retry-race", error_code="transient_failure",
         )
+        # Reconcile the durable runtime failure into the coordinator row before
+        # exercising the retry reservation race.
+        self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         entered_retry = threading.Event()
         release_retry = threading.Event()
         original_retry = self.runtime.retry_failed
