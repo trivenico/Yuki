@@ -991,5 +991,53 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.runtime.get(actor_id="alice", task_id=detached.task_id).state, "cancelled")
 
 
+    def test_multi_subtask_cancellation_resumes_only_unsettled_work(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="partial-multi-cancel-recovery",
+            subtasks=[
+                SubtaskSpec("a_collect", "Collect evidence", ("research",), requires_approval=False),
+                SubtaskSpec("b_analyze", "Analyze evidence", ("research",), requires_approval=False),
+                SubtaskSpec("c_write", "Write report", ("writer",), requires_approval=False),
+            ],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_ids = {item.subtask_id: item.task_id for item in dispatched.subtasks}
+        original_cancel = self.runtime.cancel
+        calls = {"a": 0, "b": 0, "c": 0}
+
+        def fail_once_on_second_subtask(*, actor_id, task_id, expected_version):
+            key = next(name for name, subtask_id in (
+                ("a", "a_collect"), ("b", "b_analyze"), ("c", "c_write")
+            ) if task_ids[subtask_id] == task_id)
+            calls[key] += 1
+            if key == "b" and calls[key] == 1:
+                raise RuntimeError("simulated cancellation transport failure")
+            return original_cancel(
+                actor_id=actor_id, task_id=task_id, expected_version=expected_version,
+            )
+
+        with patch.object(self.runtime, "cancel", side_effect=fail_once_on_second_subtask):
+            with self.assertRaisesRegex(RuntimeError, "simulated cancellation transport failure"):
+                self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+
+            partial = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+            states = {item.subtask_id: item.status for item in partial.subtasks}
+            self.assertEqual(states, {
+                "a_collect": "cancelled",
+                "b_analyze": "cancelling",
+                "c_write": "queued",
+            })
+            self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_ids["a_collect"]).state, "cancelled")
+            self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_ids["b_analyze"]).state, "queued")
+            self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_ids["c_write"]).state, "queued")
+
+            recovered = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+
+        self.assertTrue(all(item.status == "cancelled" for item in recovered.subtasks))
+        self.assertEqual(calls, {"a": 1, "b": 2, "c": 1})
+        for task_id in task_ids.values():
+            self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+
+
 if __name__ == "__main__":
     unittest.main()
