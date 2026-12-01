@@ -401,7 +401,7 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
             with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
                 registered.close()
             self.assertTrue(registered.health_snapshot()["closed"])
-            self.assertIsNone(registered.health_snapshot()["heartbeat_thread_alive"] if registered._thread is None else None)
+            self.assertFalse(registered.health_snapshot()["heartbeat_thread_alive"])
             self.assertEqual(self.worker._registry_session, session)
             self.assertEqual(self.registry.list_workers()[0].status, "stopping")
 
