@@ -175,6 +175,28 @@ class WorkerRegistryTests(unittest.TestCase):
         ).last_seen_at
         self.assertEqual(child_after, child_before)
 
+    def test_read_paths_fail_closed_on_tampered_metadata_shapes(self):
+        session = self.registry.register("worker-a")
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE automation_workers SET metadata_json='[]' WHERE worker_id=?",
+                ("worker-a",),
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.list_workers()
+        with self.assertRaises(WorkerSessionError):
+            self.registry.assert_current_session(
+                "worker-a", session_token=session.session_token,
+            )
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE automation_workers SET metadata_json='{}' WHERE worker_id=?",
+                ("worker-a",),
+            )
+        self.registry.assert_current_session(
+            "worker-a", session_token=session.session_token,
+        )
+
     def test_identity_and_metadata_reject_hostile_types_and_malformed_unicode(self):
         hostile_worker = type("WorkerIdSubclass", (str,), {})("worker-a")
         hostile_token = type("SessionTokenSubclass", (str,), {})("secret")
