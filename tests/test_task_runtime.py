@@ -1441,6 +1441,13 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runtime.build_recovery_callback("supervisor", limit=True)
 
+    def test_recovery_callback_binding_is_immutable(self):
+        callback = self.runtime.build_recovery_callback("supervisor")
+        with self.assertRaises(AttributeError):
+            callback.actor_id = "alice"
+        with self.assertRaises(AttributeError):
+            callback.runtime = TaskRuntime(self.store)
+
 
 if __name__ == "__main__":
     unittest.main()
