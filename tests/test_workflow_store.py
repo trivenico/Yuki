@@ -1065,6 +1065,39 @@ class WorkflowRunStoreTests(unittest.TestCase):
             for event in self.store.list_task_events(run.run_id)
         ))
 
+    def test_recovery_rolls_back_when_process_is_interrupted_during_audit_append(self):
+        run = self.create(key="recovery-interrupted-audit-rollback")
+        approved = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=run.version,
+        )
+        running = self.store.transition(
+            run.run_id, expected_version=approved.version, to_state="running",
+            lease_owner="worker-interrupted", lease_seconds=60,
+        )
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (expired_at, run.run_id),
+            )
+
+        with patch.object(
+            self.store, "_append_task_event_in_transaction",
+            side_effect=KeyboardInterrupt(),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.recover_expired_with_events(actor_id="recovery-service")
+
+        persisted = self.store.get(run.run_id)
+        self.assertEqual(persisted.state, "running")
+        self.assertEqual(persisted.lease_owner, "worker-interrupted")
+        self.assertEqual(persisted.version, running.version)
+        self.assertFalse(any(
+            event.kind == "task.interrupted"
+            for event in self.store.list_task_events(run.run_id)
+        ))
+
     def test_recovery_and_lease_renewal_race_is_serialized_across_store_instances(self):
         run = self.create(key="recovery-renewal-race")
         approved = self.store.approve(
