@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from threading import Event, Thread
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -49,6 +50,55 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
 
         self.assertEqual(observations, [True])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+
+    def test_concurrent_shutdown_callers_wait_for_all_session_fences(self):
+        first = self.make_registered("specialist-shutdown-first")
+        second = self.make_registered("specialist-shutdown-second")
+        supervisor = SpecialistWorkerSupervisor([first, second])
+        entered_close = Event()
+        release_close = Event()
+        second_returned = Event()
+        original_close = first.close
+
+        def blocked_close():
+            entered_close.set()
+            if not release_close.wait(2):
+                raise RuntimeError("test close release timed out")
+            original_close()
+
+        first.close = blocked_close
+        errors = []
+
+        def request_shutdown():
+            try:
+                supervisor.request_shutdown()
+            except Exception as exc:
+                errors.append(exc)
+
+        first_caller = Thread(target=request_shutdown)
+        first_caller.start()
+        self.assertTrue(entered_close.wait(2))
+
+        def second_request():
+            request_shutdown()
+            second_returned.set()
+
+        second_caller = Thread(target=second_request)
+        second_caller.start()
+        self.assertFalse(second_returned.wait(0.05))
+        release_close.set()
+        first_caller.join(2)
+        second_caller.join(2)
+
+        self.assertFalse(first_caller.is_alive())
+        self.assertFalse(second_caller.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(second_returned.is_set())
+        records = {item.worker_id: item.status for item in self.registry.list_workers()}
+        self.assertEqual(
+            records,
+            {"specialist-shutdown-first": "stopped", "specialist-shutdown-second": "stopped"},
+        )
 
     def test_supervisor_invokes_explicit_recovery_callback(self):
         worker = self.make_registered("specialist-recovery")
