@@ -24,6 +24,7 @@ class SpecialistWorkerSupervisor:
         idle_sleep_seconds: float = 0.25,
         recovery_callback: Callable[[], object] | None = None,
         recovery_interval_seconds: float = 15.0,
+        coordinator: object | None = None,
     ):
         items = tuple(workers)
         if not 1 <= len(items) <= 64:
@@ -50,6 +51,9 @@ class SpecialistWorkerSupervisor:
         self.workers = items
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.recovery_callback = recovery_callback
+        # Optional explicit composition reference lets the packaged service
+        # preflight validate coordinator/worker runtime identity.
+        self.coordinator = coordinator
         self.recovery_interval_seconds = float(recovery_interval_seconds)
         self._last_recovery_at: float | None = None
         self._last_recovery_count = 0
