@@ -262,3 +262,17 @@ being merged.
 - Hardened `core/local_owner_identity.py`: it now creates missing workspace directories through the shared private-directory helper, fsyncs the identity directory after first publication on POSIX, and rejects owner files with broad permissions, unexpected ownership, or multiple hard links. Added focused regression tests. Tests are committed but not run in this environment.
 - Native JSON memory remains plaintext at rest; restrictive filesystem permissions are not encryption. Do not migrate it into desktop encrypted memory or silently include it in a desktop restore until key ownership, user consent, compatibility, and restore collision semantics are defined.
 - Legacy module-relative installed-package data migration remains unimplemented. Any migration must be additive, integrity-checked, recoverable, and non-destructive; existing data must never be overwritten or silently abandoned.
+
+
+### Backup package scope verification (1 December 2026)
+
+The current desktop backup call path was traced end-to-end:
+
+- `DesktopCompanionController.create_backup()` passes `desktop_data_root()` as the primary source and the configured workspace as the only optional additional root.
+- `create_encrypted_backup()` archives primary-source files below `.yuki/` and workspace files below `workspace/`; its manifest schema v2 accepts only those two package roots.
+- Consequently, native CLI JSON files stored directly in `data_root()`—including `yuki_memory.json`, `yuki_tasks.json`, `yuki_learning.json`, and `yuki_audit.json`—are definitively outside the current desktop backup package. They are not merely an unverified inclusion.
+- The local persistent CLI owner identity is stored as `local-owner-id` in the configured workspace, so it is included when that same workspace is supplied to the desktop backup controller. The persistent conversation SQLite database is also included when it resides in that workspace.
+- Desktop profile databases/files under `.yuki/` are included in the primary profile inventory. The encrypted memory key remains excluded unless the user explicitly enables portable-memory export.
+- Restore publishes the package as a YUKI_HOME-style directory containing `.yuki/` and `workspace/`; it does not rewrite arbitrary native JSON files or merge them with desktop encrypted memory.
+
+No archive-format change was made in this pass. The next implementation must version the backup manifest and explicitly enumerate the native root-level state files, validate each file's type/size/permissions and integrity, and restore them to their canonical root-relative locations. It must also define collision handling and cross-version compatibility before rollout. The current desktop backup UI must not be described as backing up every native CLI data store.
