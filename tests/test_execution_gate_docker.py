@@ -67,7 +67,7 @@ class GateDockerCreateArgvTests(unittest.TestCase):
         mount = argv[argv.index("--mount") + 1]
         self.assertEqual(
             mount,
-            f"type=bind,src={self.private.resolve()},dst={GATE_SOCKET_DIRECTORY},rw",
+            f"type=bind,src={self.private.resolve()},dst={GATE_SOCKET_DIRECTORY},readonly",
         )
         image_index = argv.index(IMAGE)
         self.assertEqual(argv[image_index + 1:], self.arguments)
