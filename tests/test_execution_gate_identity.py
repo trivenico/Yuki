@@ -140,6 +140,36 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         with self.assertRaises(ExecutionGateIdentityError):
             binder(container_id, self.pid, inspected)
 
+    def test_binder_rejects_boolean_or_nonpositive_host_pid(self):
+        for host_pid in (True, False, 0, -1):
+            with self.subTest(host_pid=host_pid):
+                listener = FakeListener()
+                binder = ExecutionGateIdentityBinder(
+                    listener=listener, uid_resolver=FakeIdentityResolver(),
+                )
+                inspected = {
+                    "Id": "a" * 64,
+                    "State": {"Running": True, "Pid": self.pid},
+                    "RestartCount": 0,
+                }
+                with self.assertRaisesRegex(ExecutionGateIdentityError, "positive integer"):
+                    binder("a" * 64, host_pid, inspected)
+                self.assertEqual(listener.bound, [])
+
+    def test_binder_rejects_boolean_daemon_pid(self):
+        listener = FakeListener()
+        binder = ExecutionGateIdentityBinder(
+            listener=listener, uid_resolver=FakeIdentityResolver(),
+        )
+        inspected = {
+            "Id": "a" * 64,
+            "State": {"Running": True, "Pid": True},
+            "RestartCount": 0,
+        }
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "original running gate"):
+            binder("a" * 64, 1, inspected)
+        self.assertEqual(listener.bound, [])
+
     def test_binder_rejects_resolver_without_valid_start_time(self):
         class InvalidStartResolver:
             def resolve_identity(self, _pid):
