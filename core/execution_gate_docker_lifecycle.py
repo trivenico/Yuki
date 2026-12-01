@@ -32,6 +32,63 @@ class CreatedGateContainer:
     container_id: str
 
 
+def _bounded_subprocess_run(
+    argv, *, stdin, stdout, stderr, close_fds, timeout, check, env,
+):
+    """Run Docker CLI without unbounded stdout/stderr accumulation."""
+    import threading
+
+    process = subprocess.Popen(
+        argv, stdin=stdin, stdout=stdout, stderr=stderr,
+        close_fds=close_fds, env=env, start_new_session=True,
+    )
+    captures = {"stdout": bytearray(), "stderr": bytearray()}
+    overflow = threading.Event()
+    limit = 65_536
+
+    def drain(pipe, key):
+        while True:
+            chunk = pipe.read(8192)
+            if not chunk:
+                return
+            remaining = limit - len(captures[key])
+            if remaining > 0:
+                captures[key].extend(chunk[:remaining])
+            if len(chunk) > remaining:
+                overflow.set()
+
+    threads = [
+        threading.Thread(target=drain, args=(process.stdout, "stdout"), daemon=True),
+        threading.Thread(target=drain, args=(process.stderr, "stderr"), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=1.0)
+        raise
+    finally:
+        for thread in threads:
+            thread.join(timeout=1.0)
+    if any(thread.is_alive() for thread in threads):
+        raise ExecutionGateDockerLifecycleError("Docker CLI output streams did not close")
+    if overflow.is_set():
+        raise ExecutionGateDockerLifecycleError("Docker CLI output exceeded its bounded capture ceiling")
+    result = subprocess.CompletedProcess(
+        argv, int(process.returncode), bytes(captures["stdout"]),
+        bytes(captures["stderr"]),
+    )
+    if check and result.returncode:
+        raise subprocess.CalledProcessError(
+            result.returncode, argv, output=result.stdout, stderr=result.stderr,
+        )
+    return result
+
 class DockerGateContainerClient:
     """Create, start and remove a gate container using bounded Docker CLI calls."""
 
@@ -506,63 +563,7 @@ class DockerGateContainerClient:
         )
 
 
-def _bounded_subprocess_run(
-    argv, *, stdin, stdout, stderr, close_fds, timeout, check, env,
-):
-    """Run Docker CLI without unbounded stdout/stderr accumulation."""
-    import threading
-
-    process = subprocess.Popen(
-        argv, stdin=stdin, stdout=stdout, stderr=stderr,
-        close_fds=close_fds, env=env, start_new_session=True,
-    )
-    captures = {"stdout": bytearray(), "stderr": bytearray()}
-    overflow = threading.Event()
-    limit = 65_536
-
-    def drain(pipe, key):
-        while True:
-            chunk = pipe.read(8192)
-            if not chunk:
-                return
-            remaining = limit - len(captures[key])
-            if remaining > 0:
-                captures[key].extend(chunk[:remaining])
-            if len(chunk) > remaining:
-                overflow.set()
-
-    threads = [
-        threading.Thread(target=drain, args=(process.stdout, "stdout"), daemon=True),
-        threading.Thread(target=drain, args=(process.stderr, "stderr"), daemon=True),
-    ]
-    for thread in threads:
-        thread.start()
-    try:
-        process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait(timeout=1.0)
-        raise
-    finally:
-        for thread in threads:
-            thread.join(timeout=1.0)
-    if any(thread.is_alive() for thread in threads):
-        raise ExecutionGateDockerLifecycleError("Docker CLI output streams did not close")
-    if overflow.is_set():
-        raise ExecutionGateDockerLifecycleError("Docker CLI output exceeded its bounded capture ceiling")
-    result = subprocess.CompletedProcess(
-        argv, int(process.returncode), bytes(captures["stdout"]),
-        bytes(captures["stderr"]),
-    )
-    if check and result.returncode:
-        raise subprocess.CalledProcessError(
-            result.returncode, argv, output=result.stdout, stderr=result.stderr,
-        )
-    return result
-        self, *, operation: str, cause: BaseException,
+    def _require_removed_after_uncertain_operation(
         container_name: str | None = None, container_id: str | None = None,
     ) -> None:
         """Require daemon-confirmed cleanup using the strongest known identity."""
