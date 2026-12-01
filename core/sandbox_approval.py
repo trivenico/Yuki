@@ -267,6 +267,7 @@ class AuthenticatedSandboxApproval:
                 raise PermissionError("no trusted sandbox principal was resolved")
             if (
                 type(principal.actor_id) is not str or not principal.actor_id.strip()
+                or principal.actor_id != principal.actor_id.strip()
                 or len(principal.actor_id) > 200 or chr(0) in principal.actor_id
                 or type(principal.session_id) is not str or not principal.session_id.strip()
                 or len(principal.session_id) > 512 or chr(0) in principal.session_id
