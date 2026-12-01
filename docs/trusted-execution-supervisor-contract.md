@@ -236,3 +236,7 @@ through the supervisor. Until then, the direct
 `sandbox_executor.execute_authorized_task(...)` path remains a known
 architectural gap and must not be described as protected by the execution gate.
 Execution remains disabled pending independent security acceptance.
+
+A recovery orchestration primitive now exists in `core/execution_gate_provisioning_recovery.py`. `recover_provisioning_reservation(...)` loads the durable reservation, performs exact-label discovery, and applies conservative outcomes: zero matches are finalized as confirmed absence; multiple matches remain unresolved; daemon lookup errors remain unresolved; a single match is inspected by full daemon ID and must match the reserved generated name. Deletion is permitted only after a trusted supervisor-owned `verify_identity` callback returns the literal boolean `True`; removal uses the full daemon ID and must return verified absence before the store finalizes the task/reservation. Unit tests cover these branches.
+
+This is orchestration scaffolding, not a completed trusted supervisor. The callback is a mandatory trust boundary and must validate the entire immutable create contract, including digest-pinned image, all labels, fixed gate entrypoint/command, mounts, user, isolation controls, resource limits, and waiting-gate state. No production verifier is wired yet, so this primitive must not be invoked with an ad-hoc predicate or connected to the worker. Its store evidence remains caller-supplied and must be backed by the Docker client result.
