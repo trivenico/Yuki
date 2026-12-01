@@ -340,6 +340,10 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
                     for note in getattr(raised.exception, "__notes__", ())
                 ))
             self.assertEqual(self.registry.list_workers()[0].status, "active")
+            self.assertIsNotNone(self.worker._registry_session)
+            self.assertIs(self.worker._registry_session_guard, registered._ensure_current_session)
+            with self.assertRaisesRegex(RuntimeError, "registered worker is closed"):
+                self.worker._registry_session_guard()
             registered.close()
 
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
