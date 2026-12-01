@@ -88,6 +88,43 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(health["registry_error"], "worker_session_lost")
         registered.close()
 
+    def test_transient_registry_failure_is_reported_then_cleared_after_recovery(self):
+        failed_heartbeat = Event()
+        recovered_heartbeat = Event()
+        original_heartbeat = self.registry.heartbeat
+        calls = []
+
+        def fail_once_then_recover(worker_id, *, session_token):
+            calls.append(True)
+            if len(calls) == 1:
+                failed_heartbeat.set()
+                raise OSError("database temporarily unavailable")
+            result = original_heartbeat(worker_id, session_token=session_token)
+            recovered_heartbeat.set()
+            return result
+
+        registered = RegisteredSpecialistWorker(
+            self.worker, self.registry, heartbeat_interval=0.1,
+        )
+        with patch.object(
+            self.registry, "heartbeat", side_effect=fail_once_then_recover,
+        ):
+            registered.start()
+            self.assertTrue(failed_heartbeat.wait(2))
+            degraded = registered.health_snapshot()
+            self.assertTrue(degraded["registered"])
+            self.assertTrue(degraded["heartbeat_thread_alive"])
+            self.assertEqual(
+                degraded["registry_error"], "worker_registry_unavailable",
+            )
+
+            self.assertTrue(recovered_heartbeat.wait(2))
+            recovered = registered.health_snapshot()
+            self.assertTrue(recovered["heartbeat_thread_alive"])
+            self.assertIsNone(recovered["registry_error"])
+            self.assertIsNotNone(recovered["last_registry_heartbeat"])
+            registered.close()
+
     def test_registry_advertises_only_explicit_handler_capability_grants(self):
         self.worker.handler_capabilities = {
             "research-agent": frozenset({"research", "summarize"}),
