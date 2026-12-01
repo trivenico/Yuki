@@ -774,6 +774,32 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.store.get(other.task_id).state, "queued")
         self.assertEqual(self.store.get(unapproved.task_id).state, "queued")
 
+    def test_session_revocation_cancels_task_approved_by_non_owner_reviewer(self):
+        reviewer_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                (actor == "alice" and action in self.grants)
+                or (actor == "reviewer" and action in {"task:approve", "task:cancel"})
+            ),
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="reviewer-session-revocation",
+            name="reviewed-task",
+            steps=[{"name": "publish", "action": "emit", "argument": "release",
+                    "requires_approval": True}],
+        )
+        approved = reviewer_runtime.approve(
+            actor_id="reviewer", task_id=task.task_id,
+            session_id="reviewer-login-session", expected_version=task.version,
+        )
+        self.assertEqual(approved.approved_by, "reviewer")
+        self.assertNotEqual(approved.owner_id, approved.approved_by)
+
+        revoked = reviewer_runtime.revoke_session_approvals("reviewer-login-session")
+        self.assertEqual([item.task_id for item in revoked], [task.task_id])
+        self.assertEqual(self.store.get(task.task_id).state, "cancelled")
+        self.assertIsNone(self.store.claim_next(worker_id="worker-after-reviewer-logout"))
+
     def test_worker_claim_wins_race_with_session_approval_revocation(self):
         definition = [{
             "name": "review", "action": "emit", "argument": "bounded",
