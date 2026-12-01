@@ -59,6 +59,25 @@ class AgentExecutionSpecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.make_spec(approval_policy="automatic")
 
+    def test_rejects_malformed_unicode_and_string_subclasses_at_spec_boundaries(self):
+        bad = "bad-" + chr(0xD800)
+        text_subclass = type("TextSubclass", (str,), {})("planner")
+        for kwargs in (
+            {"spec_id": text_subclass},
+            {"role": text_subclass},
+            {"instructions": bad},
+            {"capabilities": (bad,)},
+            {"dependencies": (bad,)},
+            {"input_contract": {"prompt": bad}},
+            {"approval_policy": text_subclass},
+            {"retry_policy": text_subclass},
+        ):
+            with self.subTest(kwargs=tuple(kwargs)):
+                with self.assertRaises(ValueError):
+                    self.make_spec(**kwargs)
+        with self.assertRaisesRegex(ValueError, "built-in strings"):
+            self.make_spec(input_contract={text_subclass: "value"})
+
     def test_budget_rejects_bool_and_out_of_range_values(self):
         with self.assertRaises(ValueError):
             ExecutionBudget(max_runtime_seconds=True)
