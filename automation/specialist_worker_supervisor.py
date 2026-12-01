@@ -221,7 +221,7 @@ class SpecialistWorkerSupervisor:
         )
         if fatal_worker_health:
             health_state = "unhealthy"
-        elif shutdown_pending or registry_errors:
+        elif shutdown_pending or registry_errors or recovery_state == "failed":
             health_state = "degraded"
         elif shutdown_requested:
             health_state = "shutting_down"
