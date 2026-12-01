@@ -852,8 +852,16 @@ class SpecialistAgentCoordinator:
                             expected_version=task.version,
                         )
                 except WorkflowConflict:
-                    # A concurrent worker transition may have made it terminal.
-                    pass
+                    # A version conflict is not proof that the task is terminal.
+                    # Re-read under owner authorization; leave the durable
+                    # cancelling reservation in place if work is still active.
+                    current_task = self.runtime.get(
+                        actor_id=actor_id, task_id=task_id,
+                    )
+                    if current_task.state not in {
+                        "succeeded", "failed", "cancelled", "interrupted", "blocked",
+                    }:
+                        raise
 
             # Unexpected runtime errors leave cancelling durable for a later
             # authorized invocation; never finalize a cancellation prematurely.
