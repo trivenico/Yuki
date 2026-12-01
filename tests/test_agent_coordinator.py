@@ -482,14 +482,14 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         thread.start()
         self.assertTrue(entered_retry.wait(timeout=5))
         cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
-        self.assertEqual(cancelled.subtasks[0].status, "failed")
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
         release_retry.set()
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [])
 
         final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
-        self.assertEqual(final.subtasks[0].status, "failed")
+        self.assertEqual(final.subtasks[0].status, "cancelled")
         self.assertEqual(final.subtasks[0].task_id, original_task_id)
         retry_runs = [
             run for run in self.store.list_runs(limit=100)
