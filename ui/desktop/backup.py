@@ -37,6 +37,33 @@ class BackupError(RuntimeError):
     """Raised when a backup cannot be safely created or restored."""
 
 
+class _RestoreTemporaryDirectory(tempfile.TemporaryDirectory):
+    """Report cleanup failures without hiding whether restore publication occurred."""
+
+    def __init__(self, *args, publication_state, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._publication_state = publication_state
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            return super().__exit__(exc_type, exc, traceback)
+        except Exception as cleanup_error:
+            if self._publication_state["published"]:
+                raise BackupError(
+                    "Restore was published, but temporary staging cleanup failed; "
+                    "verify the destination before retrying."
+                ) from cleanup_error
+            if exc is not None:
+                raise BackupError(
+                    "Restore failed and temporary staging cleanup also failed; "
+                    "inspect the private staging directory before retrying."
+                ) from cleanup_error
+            raise BackupError(
+                "Restore staging cleanup failed; inspect the private staging "
+                "directory before retrying."
+            ) from cleanup_error
+
+
 def _fsync_directory(path: Path) -> None:
     """Persist directory-entry changes where directory descriptors are supported."""
     if os.name != "posix":
@@ -775,7 +802,11 @@ def restore_encrypted_backup(
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise BackupError("Restore destination must be empty; no existing data will be overwritten.")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".yuki-restore-", dir=str(target.parent)) as tmp:
+    publication_state = {"published": False}
+    with _RestoreTemporaryDirectory(
+        prefix=".yuki-restore-", dir=str(target.parent),
+        publication_state=publication_state,
+    ) as tmp:
         stage = Path(tmp) / "data"
         stage.mkdir(mode=0o700)
         manifest = None
@@ -999,6 +1030,7 @@ def restore_encrypted_backup(
                     raise BackupError("Portable memory key could not be safely installed in the destination OS keyring (metadata may be invalid or the keyring unavailable).") from exc
             try:
                 _rename_directory_noreplace(stage, target)
+                publication_state["published"] = True
             except Exception as exc:
                 if imported_key and imported_account is not None:
                     try:
