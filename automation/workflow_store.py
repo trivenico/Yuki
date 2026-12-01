@@ -730,12 +730,17 @@ class WorkflowRunStore:
         worker_session: tuple[str, str] | None = None,
     ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+        if type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
+        try:
+            worker_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("worker_id must contain valid UTF-8 text.") from exc
         if worker_session is not None and (
-            not isinstance(worker_session, tuple) or len(worker_session) != 2
+            type(worker_session) is not tuple or len(worker_session) != 2
+            or type(worker_session[0]) is not str or type(worker_session[1]) is not str
         ):
-            raise ValueError("worker_session must be a (worker_id, token) tuple.")
+            raise ValueError("worker_session must be a built-in (worker_id, token) tuple.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         now_dt = datetime.now(timezone.utc)
@@ -752,12 +757,20 @@ class WorkflowRunStore:
                 raise WorkflowTransitionError("registered workers must present their current session to claim tasks.")
             if worker_session is not None:
                 session_worker_id, session_token = worker_session
-                if not isinstance(session_worker_id, str) or not session_worker_id.strip() or "\x00" in session_worker_id:
+                if not session_worker_id.strip() or len(session_worker_id) > 200 or chr(0) in session_worker_id:
                     raise ValueError("worker session identity must be non-empty bounded text.")
+                try:
+                    session_worker_id.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("worker session identity must contain valid UTF-8 text.") from exc
                 if session_worker_id != worker_id:
                     raise WorkflowTransitionError("worker session identity does not match claim identity.")
-                if not isinstance(session_token, str) or not session_token or len(session_token) > 256 or "\x00" in session_token:
+                if not session_token or len(session_token) > 256 or chr(0) in session_token:
                     raise ValueError("worker session token must be bounded non-empty text.")
+                try:
+                    session_token.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("worker session token must contain valid UTF-8 text.") from exc
                 session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
                 current_session = db.execute(
                     "SELECT metadata_json FROM automation_workers "
