@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from automation.specialist_worker import SpecialistTaskWorker
-from automation.worker_registry import WorkerRegistry
+from automation.worker_registry import WorkerRegistry, WorkerSessionError
 from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 from automation.registered_specialist_worker import RegisteredSpecialistWorker
 
@@ -64,6 +64,29 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         records = self.registry.list_workers()
         self.assertEqual(records[0].metadata, {"role": "research", "capabilities": [], "worker_type": "specialist"})
         self.assertEqual(records[0].status, "active")
+
+    def test_lost_session_exposes_dead_heartbeat_even_while_registered(self):
+        heartbeat_failed = Event()
+
+        def lose_session(_worker_id, *, session_token):
+            heartbeat_failed.set()
+            raise WorkerSessionError("session expired")
+
+        registered = RegisteredSpecialistWorker(
+            self.worker, self.registry, heartbeat_interval=0.1,
+        )
+        with patch.object(self.registry, "heartbeat", side_effect=lose_session):
+            registered.start()
+            self.assertTrue(heartbeat_failed.wait(2))
+            thread = registered._thread
+            self.assertIsNotNone(thread)
+            thread.join(timeout=2)
+
+        health = registered.health_snapshot()
+        self.assertTrue(health["registered"])
+        self.assertFalse(health["heartbeat_thread_alive"])
+        self.assertEqual(health["registry_error"], "worker_session_lost")
+        registered.close()
 
     def test_registry_advertises_only_explicit_handler_capability_grants(self):
         self.worker.handler_capabilities = {
