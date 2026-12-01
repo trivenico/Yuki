@@ -6,8 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.portable_paths import data_root
 
-HISTORY_FILE = Path(__file__).with_name("yuki_learning.json")
+HISTORY_FILE = data_root() / "yuki_learning.json"
 MAX_RECORDS = 500
 MAX_TEXT = 1000
 _SECRET_PATTERNS = [
