@@ -8,6 +8,8 @@ of uncompressed backup data to keep memory use predictable.
 from __future__ import annotations
 
 import base64
+import ctypes
+import errno
 import hashlib
 import hmac
 import json
@@ -73,6 +75,55 @@ def _fsync_staged_tree(root: Path) -> None:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+
+
+
+def _rename_directory_noreplace(source: Path, destination: Path) -> None:
+    """Atomically publish a directory only if the destination does not exist.
+
+    Linux uses renameat2(RENAME_NOREPLACE); Windows os.rename already has
+    no-replace semantics. Other platforms fail closed rather than silently
+    falling back to a replace-capable rename.
+    """
+    if os.name == "nt":
+        try:
+            os.rename(source, destination)
+            return
+        except FileExistsError as exc:
+            raise BackupError("Restore destination appeared during publication; refusing to overwrite it.") from exc
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in {80, 183}:
+                raise BackupError("Restore destination appeared during publication; refusing to overwrite it.") from exc
+            raise
+
+    if not sys_platform_is_linux():
+        raise BackupError("Atomic no-replace directory publication is unsupported on this platform.")
+
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except (AttributeError, OSError) as exc:
+        raise BackupError("Atomic no-replace directory publication is unavailable on this system.") from exc
+
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
+    result = renameat2(
+        -100, os.fsencode(source),
+        -100, os.fsencode(destination),
+        1,  # RENAME_NOREPLACE
+    )
+    if result == 0:
+        return
+    error = ctypes.get_errno()
+    if error == errno.EEXIST:
+        raise BackupError("Restore destination appeared during publication; refusing to overwrite it.")
+    if error in {errno.ENOSYS, errno.EINVAL, getattr(errno, "EOPNOTSUPP", errno.EINVAL)}:
+        raise BackupError("Atomic no-replace directory publication is unsupported by this filesystem.")
+    raise OSError(error, os.strerror(error), os.fspath(destination))
+
+
+def sys_platform_is_linux() -> bool:
+    """Avoid importing platform solely for this one capability check."""
+    return os.name == "posix" and os.uname().sysname == "Linux"
 
 
 def _reject_symlink_path_components(path: Path, *, label: str) -> Path:
@@ -754,7 +805,7 @@ def restore_encrypted_backup(
                 except Exception as exc:
                     raise BackupError("Portable memory key could not be safely installed in the destination OS keyring (metadata may be invalid or the keyring unavailable).") from exc
             try:
-                stage.rename(target)
+                _rename_directory_noreplace(stage, target)
             except Exception as exc:
                 if imported_key and imported_account is not None:
                     try:
