@@ -11,7 +11,7 @@ import os
 import re
 import secrets
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Protocol, Sequence
 
 from core.execution_gate_identity import ExecutionGateIdentityBinder
 from core.execution_gate_protocol import ExecutionGateBinding, issue_execution_gate_authorization
@@ -20,6 +20,14 @@ from core.execution_gate_transport import ExecutionGateAuthorizationListener
 
 class ExecutionGateSessionError(RuntimeError):
     """A per-execution gate handoff could not be completed safely."""
+
+
+class GateUIDResolver(Protocol):
+    """Trusted host-procfs resolver used to bind a gate PID to UID and start time."""
+
+    def __call__(self, gate_pid: int) -> int: ...
+
+    def resolve_identity(self, gate_pid: int) -> tuple[int, str]: ...
 
 
 class ExecutionGateAuthorizationSession:
@@ -34,11 +42,11 @@ class ExecutionGateAuthorizationSession:
         spec_id: str,
         image: str,
         expected_host_uid: int,
-        uid_resolver: Callable[[int], int],
+        uid_resolver: GateUIDResolver,
         exec_observer: Callable[..., bool],
         listener_timeout_seconds: float = 30.0,
         exec_observation_timeout_seconds: float = 2.0,
-        key_factory: Callable[[], bytes] = secrets.token_bytes,
+        key_factory: Callable[[int], bytes] = secrets.token_bytes,
         listener_factory: Callable[..., object] = ExecutionGateAuthorizationListener,
     ) -> None:
         if type(private_gate_directory) is not str or not os.path.isabs(private_gate_directory):
