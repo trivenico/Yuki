@@ -239,3 +239,9 @@ The branch updates to native CLI I/O composition are source changes only. No
 local test execution is available through this repository inspection workflow.
 No exact-head CI result is asserted here. PR #1099 remains a draft and is not
 being merged.
+
+## Provider factory test-only boundary hardening (2026-12-01)
+- The provider registry did not expose the mock adapter, but the shared `create_provider()` factory still accepted `{"provider": "mock"}` from any caller despite describing the adapter as test-only.
+- Add an explicit `allow_test_provider=True` opt-in to the factory. Ordinary application/runtime construction now rejects mock selection; tests that deliberately need the mock must opt in at the call site.
+- Add a focused factory regression covering default rejection and explicit test opt-in.
+- This is a narrow provider-selection boundary fix, not provider-independent runtime support. The native terminal command remains a distinct deterministic command/task path; API, desktop and persistent CLI conversation generation still require a configured model provider. No local tests were run; exact-head CI remains the verification authority.
