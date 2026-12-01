@@ -1426,5 +1426,21 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(retry.owner_id, "alice")
 
 
+    def test_recovery_callback_is_bound_to_runtime_and_pre_authorized_actor(self):
+        callback = self.runtime.build_recovery_callback("supervisor", limit=7)
+        self.assertIs(callback.runtime, self.runtime)
+        self.assertEqual(callback.actor_id, "supervisor")
+        self.assertEqual(callback.limit, 7)
+        self.assertEqual(callback(), [])
+
+    def test_recovery_callback_rejects_actor_without_recovery_grant(self):
+        with self.assertRaisesRegex(PermissionError, "task:recover"):
+            self.runtime.build_recovery_callback("alice")
+
+    def test_recovery_callback_rejects_invalid_limit(self):
+        with self.assertRaises(ValueError):
+            self.runtime.build_recovery_callback("supervisor", limit=True)
+
+
 if __name__ == "__main__":
     unittest.main()
