@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.agent_coordinator import (
@@ -580,6 +581,41 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
         ]
         self.assertEqual(len(tasks), 1)
+
+    def test_advance_recovers_when_dispatcher_is_interrupted_after_enqueue(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-interrupted-after-enqueue",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        original_enqueue = self.runtime.enqueue
+
+        def enqueue_then_interrupt(**kwargs):
+            original_enqueue(**kwargs)
+            raise KeyboardInterrupt("simulated dispatcher termination")
+
+        with patch.object(self.runtime, "enqueue", side_effect=enqueue_then_interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+
+        with self.coordinator._connect() as db:
+            reserved = db.execute(
+                "SELECT status, task_id FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            ).fetchone()
+        self.assertEqual(reserved["status"], "dispatching")
+        self.assertIsNone(reserved["task_id"])
+
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        subtask = recovered.subtasks[0]
+        self.assertIsNotNone(subtask.task_id)
+        self.assertEqual(subtask.status, "queued")
+        matching = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+        ]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0].run_id, subtask.task_id)
 
     def test_advance_attaches_task_created_before_dispatcher_crash(self):
         plan = self.coordinator.submit(
