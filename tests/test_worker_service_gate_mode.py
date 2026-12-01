@@ -24,7 +24,21 @@ def test_parse_execution_mode_rejects_unknown_values(value):
 
 def test_direct_mode_preserves_operator_factory_result():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.recovery_callback = lambda: []
     assert build_configured_supervisor(lambda: supervisor, "direct") is supervisor
+
+
+def test_worker_service_rejects_supervisor_without_recovery_callback():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    with pytest.raises(ValueError, match="authorized task recovery callback"):
+        build_configured_supervisor(lambda: supervisor, "direct")
+
+
+def test_worker_service_rejects_non_callable_recovery_callback():
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.recovery_callback = []
+    with pytest.raises(ValueError, match="authorized task recovery callback"):
+        build_configured_supervisor(lambda: supervisor, "direct")
 
 
 def test_gate_first_mode_rejects_wrong_factory_return_before_startup():
