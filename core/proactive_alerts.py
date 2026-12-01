@@ -114,10 +114,14 @@ class ProactiveAlertStore:
 
     @staticmethod
     def _validate_text(value, field, maximum):
-        if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        if type(value) is not str or not value.strip() or len(value) > maximum:
             raise ValueError(f"{field} must be non-empty bounded text.")
         if "\x00" in value:
             raise ValueError(f"{field} contains invalid characters.")
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{field} must contain valid UTF-8 text.") from exc
         return value.strip()
 
     @staticmethod
