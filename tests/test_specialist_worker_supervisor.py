@@ -189,6 +189,24 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertIsNotNone(failed["last_recovery_attempt_at"])
         self.assertEqual(failed["last_recovery_error"], "OSError")
 
+    def test_shutdown_prevents_a_new_recovery_attempt(self):
+        worker = self.make_registered("specialist-recovery-after-shutdown")
+        calls = []
+        supervisor = SpecialistWorkerSupervisor(
+            [worker],
+            recovery_callback=lambda: calls.append("recover") or [],
+        )
+
+        supervisor.request_shutdown()
+        supervisor._run_recovery_if_due()
+
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(calls, [])
+        self.assertEqual(snapshot["recovery_state"], "idle")
+        self.assertEqual(snapshot["recovery_attempt_count"], 0)
+        self.assertIsNone(snapshot["last_recovery_attempt_at"])
+        self.assertIsNone(snapshot["last_recovery_succeeded_at"])
+
     def test_supervisor_exposes_recovery_callback_exception(self):
         worker = self.make_registered("specialist-recovery-exception")
 
