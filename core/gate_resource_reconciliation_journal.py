@@ -20,7 +20,7 @@ import uuid
 
 _CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-_EXECUTION_ID = re.compile(r"^[0-9a-f]{32}$")
+_EXECUTION_ID = re.compile(r"^[0-9a-f]{32}$")\n_PRIVATE_DIRECTORY_NAME = re.compile(r"^yuki-gate-[0-9a-f]{32}$")
 
 
 class GateResourceJournalError(RuntimeError):
@@ -53,7 +53,7 @@ class GateResourceReconciliationJournal:
         info = parent.stat()
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("journal parent must be service-owned and private")
-        if path.exists() and (path.is_symlink() or not path.is_file()):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("journal database must be a regular non-symlink file")
         self.database_path = str(path)
         self._thread_lock = threading.RLock()
@@ -76,7 +76,7 @@ class GateResourceReconciliationJournal:
                     )
                 """)
                 db.execute("CREATE INDEX IF NOT EXISTS gate_resource_pending_idx ON gate_resource_intents(state, created_at)")
-            os.chmod(self.database_path, 0o600)
+            os.chmod(self.database_path, 0o600)\n            database_info = path.stat()\n            if database_info.st_uid != os.getuid() or database_info.st_nlink != 1:\n                raise ValueError("journal database must be service-owned and single-link")
         except (OSError, sqlite3.Error) as exc:
             raise GateResourceJournalError("gate resource journal initialization failed") from exc
 
@@ -220,7 +220,7 @@ class GateResourceReconciler:
         directory = Path(intent.private_directory)
         if (
             directory.parent.resolve(strict=True) != self.private_directory_root
-            or not directory.name.startswith("yuki-gate-")
+            or not _PRIVATE_DIRECTORY_NAME.fullmatch(directory.name)
             or directory.is_symlink()
         ):
             raise GateResourceJournalError("journaled private directory is outside the trusted resource namespace")
