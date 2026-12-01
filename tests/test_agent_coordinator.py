@@ -582,6 +582,52 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         ]
         self.assertEqual(len(tasks), 1)
 
+    def test_cancel_during_inflight_dispatch_prevents_task_resurrection(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-inflight-dispatch",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        task_created = threading.Event()
+        release_dispatch = threading.Event()
+        original_enqueue = self.runtime.enqueue
+
+        def enqueue_then_pause(**kwargs):
+            task = original_enqueue(**kwargs)
+            task_created.set()
+            if not release_dispatch.wait(timeout=5):
+                raise TimeoutError("test did not release paused dispatcher")
+            return task
+
+        with patch.object(self.runtime, "enqueue", side_effect=enqueue_then_pause):
+            errors = []
+
+            def dispatch():
+                try:
+                    self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+                except Exception as exc:
+                    errors.append(exc)
+
+            thread = threading.Thread(target=dispatch)
+            thread.start()
+            self.assertTrue(task_created.wait(timeout=5))
+            cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+            self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+            self.assertIsNone(cancelled.subtasks[0].task_id)
+            release_dispatch.set()
+            thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(final.subtasks[0].status, "cancelled")
+        self.assertIsNone(final.subtasks[0].task_id)
+        tasks = [
+            task for task in self.store.list_runs(limit=100)
+            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+        ]
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].state, "cancelled")
+
     def test_advance_recovers_when_dispatcher_is_interrupted_after_enqueue(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="dispatch-interrupted-after-enqueue",
