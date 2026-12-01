@@ -314,7 +314,7 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
 
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertEqual(self.worker._registry_session, session)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_invalid_heartbeat_interval_rejected(self):
         with self.assertRaises(ValueError):
