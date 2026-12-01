@@ -754,3 +754,11 @@ rolled back rather than leaving a partially applied sequence of DDL changes.
 SQLite's configured busy timeout bounds lock waiting; deployments should still
 treat initialization lock timeouts as startup failures and investigate database
 contention rather than starting with a partially initialized coordinator.
+
+
+The workflow store and worker registry also initialize the shared
+`automation_workers` table under `BEGIN IMMEDIATE`. Their schema definitions
+must remain compatible: both components use the same columns and status
+constraint. A mixed-startup regression test exercises concurrent construction
+against one fresh database so future changes do not introduce incompatible
+table definitions or startup races.
