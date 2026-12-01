@@ -1,9 +1,11 @@
 import hashlib
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
+from automation.workflow_store import WorkflowRunStore
 from automation.worker_registry import (
     WorkerRegistry, WorkerSessionError,
 )
@@ -15,6 +17,41 @@ class WorkerRegistryTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.database = str(Path(self.tmp.name) / "workers.sqlite3")
         self.registry = WorkerRegistry(self.database)
+
+    def test_concurrent_worker_and_workflow_store_initialization(self):
+        database = str(Path(self.tmp.name) / "shared-init.sqlite3")
+        barrier = threading.Barrier(2)
+        instances = []
+        errors = []
+
+        def initialize(factory):
+            try:
+                barrier.wait(timeout=5)
+                instances.append(factory(database))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=initialize, args=(WorkerRegistry,)),
+            threading.Thread(target=initialize, args=(WorkflowRunStore,)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(instances), 2)
+        with sqlite3.connect(database) as db:
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        self.assertIn("automation_workers", tables)
+        self.assertIn("workflow_runs", tables)
+
 
     def test_register_and_heartbeat_persist_only_session_digest(self):
         session = self.registry.register(
