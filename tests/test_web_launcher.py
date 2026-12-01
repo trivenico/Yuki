@@ -2,9 +2,8 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.runtime import ConversationRuntime
 from scripts import run_web
