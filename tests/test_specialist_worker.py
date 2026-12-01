@@ -88,6 +88,37 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_child_session_is_not_stopped_if_heartbeat_thread_did_not_join(self):
+        from unittest.mock import patch
+
+        class StuckHeartbeatThread:
+            def __init__(self, **_kwargs):
+                self.started = False
+            def start(self):
+                self.started = True
+            def join(self, timeout=None):
+                return None
+            def is_alive(self):
+                return self.started
+
+        worker = self.worker({})
+        worker._registry_session = ("worker-a", "parent-session-token")
+        cleaned = []
+        with patch("automation.specialist_worker.Thread", StuckHeartbeatThread):
+            with self.assertRaisesRegex(RuntimeError, "child worker registry heartbeat did not stop"):
+                worker.run_concurrently(
+                    max_workers=1,
+                    max_tasks=1,
+                    worker_session_factory=lambda worker_id: (worker_id, "child-session-token"),
+                    worker_session_cleanup=lambda worker_id, session: cleaned.append((worker_id, session)),
+                    worker_session_guard=lambda: None,
+                    worker_session_assertion=lambda worker_id, session: None,
+                    worker_session_heartbeat=lambda worker_id, session: None,
+                    worker_session_heartbeat_interval=0.1,
+                )
+
+        self.assertEqual(cleaned, [])
+
     def test_parent_session_revocation_stops_child_task_lease_renewal(self):
         from unittest.mock import patch
 
