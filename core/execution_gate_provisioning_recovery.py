@@ -92,6 +92,17 @@ def recover_provisioning_reservation(
         )
         if inspected.get("name") != "/" + reservation["container_name"]:
             return unresolved("reserved_name_mismatch", container_id=container_id)
+        # A provisioning reservation is created before gate release. Recovery
+        # may only destroy the still-waiting, never-started gate container.
+        # A running/restarted/previously-exited container is an incident, not
+        # an ordinary provisioning orphan, and must not be auto-removed here.
+        if (
+            inspected.get("running") is not False
+            or inspected.get("status") != "created"
+            or inspected.get("restart_count") != 0
+            or inspected.get("daemon_inspect", {}).get("State", {}).get("Pid") != 0
+        ):
+            return unresolved("container_not_in_waiting_state", container_id=container_id)
         if verify_identity(reservation, inspected) is not True:
             return unresolved("container_identity_unverified", container_id=container_id)
     except DockerGateContainerNotFound:
