@@ -40,6 +40,8 @@ class GateResourceIntent:
     state: str
     created_at: float
     updated_at: float
+    owner_pid: int
+    owner_start_time: str
 
 
 class GateResourceReconciliationJournal:
@@ -74,9 +76,16 @@ class GateResourceReconciliationJournal:
                             'container_absent', 'directory_absent'
                         )),
                         created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL
+                        updated_at REAL NOT NULL,
+                        owner_pid INTEGER NOT NULL DEFAULT 0,
+                        owner_start_time TEXT NOT NULL DEFAULT ''
                     )
                 """)
+                columns = {row[1] for row in db.execute("PRAGMA table_info(gate_resource_intents)")}
+                if "owner_pid" not in columns:
+                    db.execute("ALTER TABLE gate_resource_intents ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0")
+                if "owner_start_time" not in columns:
+                    db.execute("ALTER TABLE gate_resource_intents ADD COLUMN owner_start_time TEXT NOT NULL DEFAULT ''")
                 db.execute("CREATE INDEX IF NOT EXISTS gate_resource_pending_idx ON gate_resource_intents(state, created_at)")
             os.chmod(self.database_path, 0o600)
             database_info = path.stat()
@@ -94,6 +103,28 @@ class GateResourceReconciliationJournal:
             yield db
         finally:
             db.close()
+
+    @staticmethod
+    def _process_start_time(pid: int) -> str | None:
+        try:
+            raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+            fields = raw.rsplit(")", 1)[1].split()
+            return fields[19] if len(fields) > 19 else None
+        except (OSError, IndexError):
+            return None
+
+    @classmethod
+    def _current_process_start_time(cls) -> str:
+        value = cls._process_start_time(os.getpid())
+        if value is None:
+            raise GateResourceJournalError("cannot establish process identity for resource ownership")
+        return value
+
+    @classmethod
+    def owner_is_alive(cls, intent: GateResourceIntent) -> bool:
+        if type(intent.owner_pid) is not int or intent.owner_pid <= 0 or not intent.owner_start_time:
+            return False
+        return cls._process_start_time(intent.owner_pid) == intent.owner_start_time
 
     @staticmethod
     def _validate_text(value: str, name: str) -> None:
@@ -117,9 +148,11 @@ class GateResourceReconciliationJournal:
                 db.execute(
                     """INSERT INTO gate_resource_intents
                     (execution_id, task_id, worker_id, private_directory,
-                     container_name, container_id, state, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, NULL, 'intent', ?, ?)""",
-                    (execution_id, task_id, worker_id, private_directory, container_name, now, now),
+                     container_name, container_id, state, created_at, updated_at,
+                     owner_pid, owner_start_time)
+                    VALUES (?, ?, ?, ?, ?, NULL, 'intent', ?, ?, ?, ?)""",
+                    (execution_id, task_id, worker_id, private_directory, container_name,
+                     now, now, os.getpid(), self._current_process_start_time()),
                 )
                 db.commit()
             return self.get(execution_id)
@@ -165,7 +198,8 @@ class GateResourceReconciliationJournal:
         with self._thread_lock, self._connect() as db:
             row = db.execute(
                 """SELECT execution_id, task_id, worker_id, private_directory,
-                   container_name, container_id, state, created_at, updated_at
+                   container_name, container_id, state, created_at, updated_at,
+                   owner_pid, owner_start_time
                    FROM gate_resource_intents WHERE execution_id=?""",
                 (execution_id,),
             ).fetchone()
@@ -226,6 +260,8 @@ class GateResourceReconciler:
     def reconcile_one(self, execution_id: str) -> bool:
         """Return True only after both resources are verified absent and journaled."""
         intent = self.journal.get(execution_id)
+        if self.journal.owner_is_alive(intent):
+            return False
         directory = Path(intent.private_directory)
         if (
             directory.parent.resolve(strict=True) != self.private_directory_root
