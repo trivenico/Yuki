@@ -772,3 +772,14 @@ they open a connection, rather than relying on a one-time database setting.
 The worker registry currently has no foreign-key declarations of its own; this
 keeps its connection behavior consistent and prevents future declared
 constraints from silently running unenforced.
+
+
+### Foreign-key integrity regression coverage
+
+The workflow-store regression suite verifies that an orphan task-event insert is
+rejected with foreign-key enforcement enabled and that
+`PRAGMA foreign_key_check` reports no violations in the initialized database.
+The coordinator suite separately verifies connection-level foreign-key
+enforcement and checks its persisted plan tables for violations. These are
+test-time integrity assertions; they do not replace operational database
+backup, restore, and integrity-check procedures.
