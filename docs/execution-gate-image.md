@@ -1,5 +1,7 @@
 # Dedicated execution-gate image
 
+This image is packaged and validated as a separate execution boundary on top of the durable worker-registry runtime.
+
 The gate-first Docker command builder pins the initial container process to
 `/usr/local/bin/yuki-execution-gate`. The general-purpose
 `docker/Dockerfile` is intentionally unchanged: it remains the interactive
