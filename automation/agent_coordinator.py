@@ -958,18 +958,61 @@ class SpecialistAgentCoordinator:
     @staticmethod
     def _read_plan(db: sqlite3.Connection, plan_id: str) -> AgentPlan:
         row = db.execute("SELECT * FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
-        subtasks = db.execute("SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)).fetchall()
+        if row is None:
+            raise KeyError("agent plan not found.")
+
+        allowed_statuses = {
+            "pending", "dispatching", "retrying", "cancelling", "queued",
+            "waiting_approval", "running", "succeeded", "failed", "cancelled",
+            "blocked", "interrupted",
+        }
+
+        def read_string_array(raw: str, field: str) -> tuple[str, ...]:
+            try:
+                value = json.loads(raw)
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise AgentPlanError(
+                    "persisted agent plan contains invalid structured data."
+                ) from exc
+            if (
+                not isinstance(value, list)
+                or len(value) > 32
+                or any(not isinstance(item, str) or not item or len(item) > 200 for item in value)
+                or len(set(value)) != len(value)
+            ):
+                raise AgentPlanError(
+                    "persisted agent plan contains invalid structured data."
+                )
+            return tuple(value)
+
+        subtasks = db.execute(
+            "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
+            (plan_id,),
+        ).fetchall()
+        planned = []
+        for item in subtasks:
+            status = item["status"]
+            if status not in allowed_statuses or item["requires_approval"] not in (0, 1):
+                raise AgentPlanError("persisted agent plan contains an unknown lifecycle state.")
+            task_id = item["task_id"]
+            if task_id is not None and (
+                not isinstance(task_id, str) or not task_id or len(task_id) > 200
+            ):
+                raise AgentPlanError("persisted agent plan contains an invalid task reference.")
+            planned.append(PlannedSubtask(
+                subtask_id=item["subtask_id"], agent_id=item["agent_id"],
+                description=item["description"],
+                required_capabilities=read_string_array(item["capabilities_json"], "capabilities"),
+                required_permissions=read_string_array(item["permissions_json"], "permissions"),
+                depends_on=read_string_array(item["dependencies_json"], "dependencies"),
+                requires_approval=bool(item["requires_approval"]),
+                task_id=task_id, status=status,
+            ))
         return AgentPlan(
             plan_id=row["plan_id"],
             idempotency_key=(row["client_idempotency_key"] or row["idempotency_key"]),
             created_at=row["created_at"],
-            subtasks=tuple(PlannedSubtask(
-                subtask_id=s["subtask_id"], agent_id=s["agent_id"], description=s["description"],
-                required_capabilities=tuple(json.loads(s["capabilities_json"])),
-                required_permissions=tuple(json.loads(s["permissions_json"])),
-                depends_on=tuple(json.loads(s["dependencies_json"])),
-                requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
-            ) for s in subtasks),
+            subtasks=tuple(planned),
         )
 
 
