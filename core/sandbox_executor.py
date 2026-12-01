@@ -424,7 +424,7 @@ class DockerSandboxExecutor:
         try:
             with open(cidfile_path, "r", encoding="ascii") as cidfile:
                 container_id = cidfile.read(128).strip()
-        except OSError:
+        except (OSError, UnicodeError):
             # No daemon-assigned ID means creation may have been rejected or
             # accepted with a lost response. Never guess by generated name.
             return False
