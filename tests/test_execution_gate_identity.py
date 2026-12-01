@@ -98,6 +98,25 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         with self.assertRaises(ExecutionGateIdentityError):
             resolver.resolve_identity(self.pid, expected_container_id="a" * 64)
 
+    def test_rejects_container_id_in_unrecognized_or_nested_cgroup_path(self):
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        container_id = "a" * 64
+        for path in (
+            f"/untrusted/{container_id}",
+            f"/system.slice/untrusted/docker-{container_id}.scope",
+            f"/docker/{container_id}/nested",
+        ):
+            with self.subTest(path=path):
+                (self.pid_dir / "cgroup").write_text(
+                    "0::" + path + "\\n", encoding="ascii",
+                )
+                with self.assertRaisesRegex(
+                    ExecutionGateIdentityError, "expected Docker container",
+                ):
+                    resolver.resolve_identity(
+                        self.pid, expected_container_id=container_id,
+                    )
+
     def test_rejects_invalid_expected_container_id(self):
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
         with self.assertRaises(ValueError):
