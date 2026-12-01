@@ -517,7 +517,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertIsNotNone(subtask.task_id)
         self.assertEqual(subtask.status, "queued")
         tasks = [
-            task for task in self.store.list_tasks(owner_id="alice", limit=100)
+            task for task in self.store.list_runs(limit=100)
             if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
         ]
         self.assertEqual(len(tasks), 1)
