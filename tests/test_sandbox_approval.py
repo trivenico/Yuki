@@ -150,7 +150,21 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             self.store.get(record.approval_id)
 
 
-    def test_store_rejects_wrong_integrity_key(self):\n        record = self.store.record_approval(\n            request=self.request, actor_id="operator-1", session_id="session-secret",\n        )\n        wrong_key_store = SandboxApprovalStore(\n            self.database, integrity_key=b"x" * 32,\n        )\n        with self.assertRaises(RuntimeError):\n            wrong_key_store.get(record.approval_id)\n\n    def test_store_requires_host_protected_integrity_key(self):\n        with self.assertRaises(ValueError):\n            SandboxApprovalStore(self.database, integrity_key=b"short")\n\n    def test_store_detects_actor_metadata_tampering(self):
+    def test_store_rejects_wrong_integrity_key(self):
+        record = self.store.record_approval(
+            request=self.request, actor_id="operator-1", session_id="session-secret",
+        )
+        wrong_key_store = SandboxApprovalStore(
+            self.database, integrity_key=b"x" * 32,
+        )
+        with self.assertRaises(RuntimeError):
+            wrong_key_store.get(record.approval_id)
+
+    def test_store_requires_host_protected_integrity_key(self):
+        with self.assertRaises(ValueError):
+            SandboxApprovalStore(self.database, integrity_key=b"short")
+
+    def test_store_detects_actor_metadata_tampering(self):
         record = self.store.record_approval(
             request=self.request, actor_id="operator-1", session_id="session-secret",
         )
