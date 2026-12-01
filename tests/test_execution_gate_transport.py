@@ -101,6 +101,20 @@ class ExecutionGateTransportTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(received["data"], b"")
 
+    def test_listener_unlinks_socket_path_even_if_descriptor_close_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root) / "private"
+            parent.mkdir(mode=0o700)
+            path = parent / "gate.sock"
+            listener = ExecutionGateAuthorizationListener(socket_path=str(path))
+            path.write_bytes(b"socket-placeholder")
+            class BrokenSocket:
+                def close(self):
+                    raise OSError("injected close failure")
+            listener._listener = BrokenSocket()
+            with self.assertRaisesRegex(ExecutionGateTransportError, "could not be closed"):
+                listener.close()
+            self.assertFalse(path.exists())
     def test_listener_requires_private_parent_and_bound_identity(self):
         with tempfile.TemporaryDirectory() as root:
             public = Path(root) / "public"
