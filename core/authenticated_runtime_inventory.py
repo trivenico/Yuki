@@ -114,6 +114,8 @@ class AuthenticatedRuntimeInventoryProvider:
                 or not isinstance(spec, AgentExecutionSpec)
                 or not isinstance(profile, SandboxExecutionProfile)):
             raise RuntimeInventoryError("runtime inventory request identity is invalid.")
+        if profile.spec_id != spec.spec_id:
+            raise RuntimeInventoryError("sandbox profile does not match the pinned execution specification.")
         if not isinstance(container_inspect, Mapping) or container_inspect.get("Id") != container_id:
             raise RuntimeInventoryError("runtime inventory request is not bound to the inspected container.")
         try:
