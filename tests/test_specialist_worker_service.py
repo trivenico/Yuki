@@ -93,6 +93,38 @@ class SpecialistWorkerServiceEntryTests(unittest.TestCase):
         supervisor.run_until_shutdown.assert_called_once()
         supervisor.close.assert_called_once()
 
+
+    def test_startup_signal_fence_failure_still_retries_supervisor_close(self):
+        from unittest.mock import Mock, patch
+        import signal
+
+        supervisor = Mock()
+        supervisor.request_shutdown.side_effect = RuntimeError("partial fence failure")
+        handlers = {}
+
+        def fake_signal(signum, handler):
+            if callable(handler):
+                handlers[signum] = handler
+            return signal.SIG_DFL
+
+        def load_factory(_spec):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return lambda: None
+
+        with patch.dict(
+            os.environ,
+            {"YUKI_WORKER_SUPERVISOR_FACTORY": "trusted_module:create_supervisor"},
+            clear=True,
+        ), patch("automation.worker_service.load_supervisor_factory", side_effect=load_factory), patch(
+            "automation.worker_service.build_configured_supervisor", return_value=supervisor
+        ), patch("automation.worker_service.signal.signal", side_effect=fake_signal):
+            with self.assertRaisesRegex(RuntimeError, "partial fence failure"):
+                main()
+
+        supervisor.request_shutdown.assert_called_once()
+        supervisor.run_until_shutdown.assert_not_called()
+        supervisor.close.assert_called_once()
+
     def test_signal_exit_is_not_masked_by_final_cleanup_failure(self):
         from unittest.mock import Mock, patch
         import signal
