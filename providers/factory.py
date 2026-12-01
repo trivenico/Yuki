@@ -11,13 +11,13 @@ from providers.llama_cpp import LlamaCppProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
 
-def create_provider(config=None, *, environ=None):
+def create_provider(config=None, *, environ=None, allow_test_provider=False):
     """Build the configured real provider without implicit fallback.
 
     OpenAI is the default. Hybrid routing keeps general tasks local and only
     routes explicitly allow-listed task names to cloud. API keys are read from
     the process environment, never from YAML or committed files. The mock
-    adapter remains available only to tests that call this factory explicitly.
+    adapter is available only when a test explicitly opts in.
     """
     cfg = dict(config or {})
     env = os.environ if environ is None else environ
@@ -29,6 +29,8 @@ def create_provider(config=None, *, environ=None):
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
     if selected == "mock":
+        if allow_test_provider is not True:
+            raise ValueError("mock provider is test-only; pass allow_test_provider=True explicitly.")
         return MockProvider()
     if selected == "llama_cpp":
         model_path = env.get("YUKI_LLAMA_CPP_MODEL_PATH", cfg.get("llama_cpp_model_path", ""))
