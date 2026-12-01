@@ -55,7 +55,7 @@ class LinuxGateProcessIdentityResolver:
             raise ExecutionGateIdentityError("proc start time is unavailable")
         return fields[19]
 
-    def _verify_interpreter(self, pid_dir: Path, argv0: str) -> None:
+    def _verify_interpreter(self, pid_dir: Path, argv0: str, *, process_uid: int) -> None:
         if argv0 != self.expected_interpreter_argv0:
             raise ExecutionGateIdentityError("gate argv does not name the configured Python interpreter")
         executable = pid_dir / "exe"
@@ -69,8 +69,12 @@ class LinuxGateProcessIdentityResolver:
             raise ExecutionGateIdentityError("gate interpreter is not a regular executable")
         if (running.st_dev, running.st_ino) != (packaged.st_dev, packaged.st_ino):
             raise ExecutionGateIdentityError("running interpreter does not match the container root filesystem")
-        if not (packaged.st_mode & 0o111) or (packaged.st_mode & 0o022):
-            raise ExecutionGateIdentityError("packaged interpreter permissions are unsafe")
+        if (
+            not (packaged.st_mode & 0o111)
+            or (packaged.st_mode & 0o022)
+            or packaged.st_uid == process_uid
+        ):
+            raise ExecutionGateIdentityError("packaged interpreter permissions or ownership are unsafe")
 
     def _verify_gate_script(self, pid_dir: Path, *, process_uid: int) -> None:
         script = pid_dir / "root" / self.expected_script.lstrip("/")
@@ -93,7 +97,6 @@ class LinuxGateProcessIdentityResolver:
             argv = [part.decode("utf-8", errors="strict") for part in raw_argv if part]
             if len(argv) < 2 or argv[1] != self.expected_script:
                 raise ExecutionGateIdentityError("host PID is not running the configured gate script")
-            self._verify_interpreter(pid_dir, argv[0])
             status = (pid_dir / "status").read_text(encoding="ascii")
             uid_line = next((line for line in status.splitlines() if line.startswith("Uid:")), None)
             if uid_line is None:
@@ -104,6 +107,7 @@ class LinuxGateProcessIdentityResolver:
             real_uid, effective_uid, saved_uid, fs_uid = (int(value) for value in values)
             if len({real_uid, effective_uid, saved_uid, fs_uid}) != 1:
                 raise ExecutionGateIdentityError("gate process has inconsistent UID credentials")
+            self._verify_interpreter(pid_dir, argv[0], process_uid=effective_uid)
             self._verify_gate_script(pid_dir, process_uid=effective_uid)
             start_after = self._start_time(pid_dir)
             if start_before != start_after:
