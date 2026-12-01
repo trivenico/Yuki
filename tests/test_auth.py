@@ -1,4 +1,5 @@
 import hashlib
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -223,7 +224,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         )
         self.assertTrue(runtime.store.require_active_approval_sessions)
         self.assertTrue(
-            __import__("os").path.samefile(
+            os.path.samefile(
                 runtime.store.database_path, self.auth.database_path,
             )
         )
