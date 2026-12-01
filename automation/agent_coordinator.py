@@ -763,7 +763,8 @@ class SpecialistAgentCoordinator:
                         expected_version=task.version,
                     )
                 state = (
-                    "succeeded" if task.state == "succeeded"
+                    "cancelled" if row["status"] == "retrying"
+                    else "succeeded" if task.state == "succeeded"
                     else "failed" if task.state in {"failed", "interrupted"}
                     else "cancelled"
                 )
@@ -772,7 +773,8 @@ class SpecialistAgentCoordinator:
                 # terminal result; reconcile from the authoritative task record.
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
                 state = (
-                    "succeeded" if task.state == "succeeded"
+                    "cancelled" if row["status"] == "retrying"
+                    else "succeeded" if task.state == "succeeded"
                     else "failed" if task.state in {"failed", "interrupted"}
                     else "cancelled" if task.state == "cancelled"
                     else row["status"]
