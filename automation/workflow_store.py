@@ -1459,6 +1459,97 @@ class WorkflowRunStore:
                 "state": to_state, "sequence": sequence, "updated_at": now,
             }
 
+    def finalize_reconciled_execution_intent(
+        self, intent_id: str, *, evidence: dict[str, Any],
+        actor: str = "trusted-execution-supervisor",
+    ) -> dict[str, Any]:
+        """Atomically close a reconciled intent and interrupt its still-running task.
+
+        The caller must independently establish exact-ID daemon absence before
+        supplying this evidence. This method persists that assertion; it does
+        not contact Docker or verify the daemon itself.
+        """
+        if type(intent_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", intent_id):
+            raise ValueError("intent_id must be a 64-character lowercase hex token.")
+        if type(actor) is not str or not actor.strip() or len(actor) > 100 or chr(0) in actor:
+            raise ValueError("actor must be non-empty bounded text.")
+        try:
+            actor.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("actor must contain valid UTF-8 text.") from exc
+        if type(evidence) is not dict:
+            raise ValueError("reconciliation evidence must be a built-in object.")
+        if (
+            evidence.get("daemon_absent") is not True
+            or evidence.get("cleanup_verified") is not True
+            or evidence.get("cleanup_method") != "exact_container_id"
+        ):
+            raise WorkflowTransitionError(
+                "reconciliation requires verified absence after exact container-ID cleanup."
+            )
+        evidence_json = _bounded_json(evidence, 8 * 1024, "release intent reconciliation evidence")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            intent = db.execute(
+                "SELECT task_id, state FROM execution_release_intents WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+            if intent is None:
+                raise KeyError("execution release intent not found.")
+            if intent["state"] != "reconciliation_required":
+                raise WorkflowConflict("execution release intent is not awaiting reconciliation.")
+            task = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (intent["task_id"],),
+            ).fetchone()
+            if task is None:
+                raise WorkflowConflict("reconciliation task record is missing.")
+            if task["state"] != "running":
+                raise WorkflowConflict("reconciliation requires the task to remain running.")
+            self._append_task_event_in_transaction(
+                db, intent["task_id"], kind="task.interrupted",
+                actor_id=actor.strip(),
+                payload={
+                    "reason": "execution_reconciled_after_ambiguous_release",
+                    "release_intent_id": intent_id,
+                    "daemon_absent": True,
+                    "cleanup_method": "exact_container_id",
+                },
+                expected_version=task["version"], now=now,
+            )
+            updated_task = db.execute(
+                "UPDATE workflow_runs SET state='interrupted', error_code='execution_reconciled', "
+                "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL, "
+                "lease_session_hash=NULL WHERE run_id=? AND version=? AND state='running'",
+                (now, intent["task_id"], task["version"] + 1),
+            )
+            if updated_task.rowcount != 1:
+                raise WorkflowConflict("task changed while finalizing execution reconciliation.")
+            updated_intent = db.execute(
+                "UPDATE execution_release_intents SET state='terminal', updated_at=?, "
+                "failure_code='reconciled_ambiguous_release' "
+                "WHERE intent_id=? AND state='reconciliation_required'",
+                (now, intent_id),
+            )
+            if updated_intent.rowcount != 1:
+                raise WorkflowConflict("execution release intent changed during reconciliation.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 "
+                "FROM execution_release_intent_events WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO execution_release_intent_events "
+                "(intent_id, sequence, from_state, to_state, actor, evidence_json, created_at) "
+                "VALUES (?, ?, 'reconciliation_required', 'terminal', ?, ?, ?)",
+                (intent_id, sequence, actor.strip(), evidence_json, now),
+            )
+            return {
+                "intent_id": intent_id, "task_id": intent["task_id"],
+                "state": "terminal", "task_state": "interrupted",
+                "sequence": sequence, "updated_at": now,
+            }
+
     def list_reconciliation_required_execution_intents(self, *, limit: int = 100) -> list[dict[str, Any]]:
         """List unresolved intents for an operator/supervisor recovery process."""
         if type(limit) is not int or not 1 <= limit <= 500:
