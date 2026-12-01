@@ -54,7 +54,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         ]
         self.write_process()
         (self.pid_dir / "cgroup").write_text(
-            "0::/system.slice/docker-" + ("a" * 64) + ".scope\\n",
+            "0::/system.slice/docker-" + ("a" * 64) + ".scope\n",
             encoding="ascii",
         )
 
@@ -85,7 +85,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
     def test_rejects_missing_or_mismatched_container_cgroup(self):
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
         (self.pid_dir / "cgroup").write_text(
-            "0::/system.slice/docker-" + ("b" * 64) + ".scope\\n",
+            "0::/system.slice/docker-" + ("b" * 64) + ".scope\n",
             encoding="ascii",
         )
         with self.assertRaisesRegex(ExecutionGateIdentityError, "expected Docker container"):
