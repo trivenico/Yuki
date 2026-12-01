@@ -182,6 +182,34 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(worker.health_snapshot()["closed"])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_run_cleanup_failure_can_be_retried_after_supervisor_is_closed(self):
+        worker = self.make_registered("specialist-run-cleanup-retry")
+        supervisor = SpecialistWorkerSupervisor([worker])
+        original_close = worker.close
+        calls = []
+
+        def fail_once():
+            calls.append("close")
+            if len(calls) == 1:
+                raise RuntimeError("simulated shutdown persistence failure")
+            original_close()
+
+        worker.close = fail_once
+        worker.worker.run_once.side_effect = lambda: supervisor.request_shutdown()
+
+        with self.assertRaisesRegex(RuntimeError, "failed to shut down"):
+            supervisor.run_until_shutdown()
+
+        self.assertTrue(supervisor._closed)
+        self.assertFalse(worker.health_snapshot()["closed"])
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+
+        supervisor.close()
+
+        self.assertTrue(worker.health_snapshot()["closed"])
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertGreaterEqual(len(calls), 2)
+
     def test_supervisor_can_be_closed_before_run(self):
         worker = self.make_registered("specialist-a")
         supervisor = SpecialistWorkerSupervisor([worker])
