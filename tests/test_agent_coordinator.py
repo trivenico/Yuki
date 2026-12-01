@@ -346,6 +346,36 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             bob_plan.plan_id,
         )
 
+    def test_concurrent_coordinator_initialization_serializes_schema_creation(self):
+        database_path = str(Path(self.tmp.name) / "concurrent-init.sqlite3")
+        barrier = threading.Barrier(2)
+        coordinators = []
+        errors = []
+
+        def initialize():
+            try:
+                barrier.wait(timeout=5)
+                coordinators.append(SpecialistAgentCoordinator(
+                    self.runtime, database_path, self.agents, authorize=self.agent_auth,
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=initialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(coordinators), 2)
+        self.assertEqual(
+            {item["agent_id"] for item in coordinators[0].list_agents(actor_id="alice")},
+            {item["agent_id"] for item in coordinators[1].list_agents(actor_id="alice")},
+        )
+
+
     def test_legacy_unowned_agent_plans_are_not_claimed_by_an_account(self):
         legacy = self.coordinator.submit(
             actor_id="alice", idempotency_key="legacy-owner-test",
