@@ -199,7 +199,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         from concurrent.futures import Future
         from unittest.mock import patch
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         accepted = Future()
         accepted.set_exception(ValueError("accepted child failed"))
 
@@ -231,7 +231,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_child_session_is_cleaned_up_when_heartbeat_thread_setup_fails(self):
         from unittest.mock import patch
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
         registered = []
         cleaned = []
@@ -265,7 +265,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_parallel_child_failures_are_all_observed_and_primary_is_preserved(self):
         from unittest.mock import patch
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
         secondary_started = Event()
         release_secondary = Event()
@@ -317,7 +317,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_child_cleanup_failure_does_not_mask_worker_error(self):
         from unittest.mock import patch
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
 
         def fail_cleanup(_worker_id, _session):
@@ -349,7 +349,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_child_cleanup_error_propagates_when_worker_succeeds(self):
         from unittest.mock import patch
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
 
         def fail_cleanup(_worker_id, _session):
@@ -383,7 +383,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             def is_alive(self):
                 return self.started
 
-        worker = self.worker({})
+        worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
         cleaned = []
         with patch("automation.specialist_worker.Thread", StuckHeartbeatThread), patch.object(
