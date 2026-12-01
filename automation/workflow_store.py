@@ -1611,6 +1611,7 @@ class WorkflowRunStore:
     ):
         """Atomically append a bounded task event under the exact worker lease."""
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
+        _validated_run_identifier(task_id, "task_id")
         if type(kind) is not str or kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
         if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
