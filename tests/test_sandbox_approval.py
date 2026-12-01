@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+from dataclasses import replace
 import unittest
 from unittest.mock import Mock
 
@@ -100,6 +101,17 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
                 store=self.store,
             )
 
+
+    def test_canonicalizer_rejects_malformed_request_shapes(self):
+        malformed = (
+            replace(self.request, timeout_seconds=True),
+            replace(self.request, command=["python", "-m", "pytest"]),
+            replace(self.request, capabilities=frozenset()),
+            replace(self.request, command=("python\\x00bad",)),
+        )
+        for request in malformed:
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                self.store.canonical_request(request)
 
     def test_store_binds_exact_request_and_hashes_session_secret(self):
         record = self.store.record_approval(
