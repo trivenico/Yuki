@@ -814,6 +814,27 @@ class DesktopBackupTests(unittest.TestCase):
         second = _portable_archive_key(_safe_archive_path("config.json"))
         self.assertEqual(first, second)
 
+    def test_backup_inventory_rejects_hard_linked_source_file(self):
+        if not hasattr(os, "link"):
+            self.skipTest("hard links unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "data"
+            source.mkdir()
+            original = source / "state.json"
+            original.write_text('{"state": true}', encoding="utf-8")
+            linked = root / "linked-copy.json"
+            try:
+                os.link(original, linked)
+            except OSError as exc:
+                self.skipTest(f"hard links unavailable: {exc}")
+            with self.assertRaisesRegex(BackupError, "hard-linked"):
+                create_encrypted_backup(
+                    source, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                )
+            self.assertFalse((root / "backup.yukibak").exists())
+
     def test_rejects_symbolic_link_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
