@@ -143,6 +143,19 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         self.assertEqual(self.listener.deliveries, [])
         session.close()
 
+    def test_release_rejects_container_id_different_from_bound_gate(self):
+        session = self.build()
+        session.open()
+        session.bind_gate_identity("d" * 64, 4321, self.inspected())
+        with self.assertRaisesRegex(ExecutionGateSessionError, "bound gate identity"):
+            session.release(
+                "task-1", "worker-1", "e" * 64, "profile-1", IMAGE,
+                ("/bin/true",), object(),
+            )
+        self.assertEqual(self.listener.deliveries, [])
+        self.assertEqual(self.observations, [])
+        session.close()
+
     def test_unobserved_exec_is_not_reported_as_started(self):
         session = self.build(exec_observer=lambda *_args, **_kwargs: False)
         session.open()
