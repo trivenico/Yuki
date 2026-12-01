@@ -149,15 +149,23 @@ identity. Do not implement this as an unrestricted wildcard or grant it to
 ordinary users or model-generated agents. Sandbox-enabled workers separately
 require `task:sandbox:execute` and `task:sandbox:audit` for each authorized
 task. A supervisor recovery callback separately requires `task:recover`. The finite-cycle `WorkerSupervisor` checks this grant during construction, before its first recovery cycle or task claim.
-The supervisor optionally accepts an explicit `recovery_callback` and bounded
-`recovery_interval_seconds`. Wire this only to an authorized
-`TaskRuntime.recover_expired(actor_id=...)` call using the deployment's
-pre-authorized service actor. The callback runs at startup and then periodically;
-it must return the list/tuple of recovered task records. Recovery only marks
-expired leases `interrupted` and journals the transition. It does not replay or
-requeue work, and it does not infer task expiry from a stale worker heartbeat.
-A recovery callback failure stops supervisor startup/operation and closes
-registered sessions rather than silently claiming recovery succeeded.
+Create the long-running service callback with
+`runtime.build_recovery_callback(actor_id=...)`. This returns an immutable,
+pre-authorized `TaskRecoveryCallback` bound to that exact `TaskRuntime`,
+service actor, and bounded recovery limit. The dedicated `yuki-workers`
+launcher rejects arbitrary callables and rejects any supervisor whose
+registered workers do not share the callback's exact runtime object. Gate-first
+deployment validation repeats the same binding check independently.
+Pass the callback to `SpecialistWorkerSupervisor(recovery_callback=...)`;
+the generic supervisor keeps this parameter optional for non-service use, but
+the dedicated worker service requires it. The callback runs at startup and then
+periodically; it returns the list of recovered task records. Recovery only
+marks expired leases `interrupted` and journals the transition. It does not
+replay or requeue work, and it does not infer task expiry from a stale worker
+heartbeat. Permission is checked when the binding is created and again when it
+executes, so later grant revocation is honored. A recovery callback failure
+stops supervisor startup/operation and closes registered sessions rather than
+silently claiming recovery succeeded.
 
 The launcher handles SIGINT/SIGTERM by requesting graceful shutdown; the
 supervisor stops new claims, allows active synchronous handlers to finish, and
