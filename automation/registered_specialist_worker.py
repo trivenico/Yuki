@@ -45,6 +45,10 @@ class RegisteredSpecialistWorker:
         self.learning_observer = learning_observer
         self._learning_error: str | None = None
         self._lock = Lock()
+        # Serialize the entire shutdown sequence, including joins and durable
+        # status writes. The state lock alone cannot prevent two close callers
+        # from interleaving stopping/stopped transitions.
+        self._close_lock = Lock()
         self._stop = Event()
         self._thread: Thread | None = None
         self._session: WorkerSession | None = None
@@ -307,38 +311,41 @@ class RegisteredSpecialistWorker:
             or not 0 <= join_timeout <= 30
         ):
             raise ValueError("join_timeout must be between 0 and 30 seconds.")
-        with self._lock:
-            # A previous close may have timed out while the heartbeat was inside
-            # SQLite. Keep the worker fenced, but allow a later close() to finish
-            # joining and persist the stopped state.
-            if self._closed and self._session is None:
-                return
-            session = self._session
-            thread = self._thread
-            self._closed = True
-            self._stop.set()
-        if thread is not None and thread is not current_thread():
-            thread.join(timeout=join_timeout)
-            if thread.is_alive():
-                # Never reopen task claims after shutdown has been requested.
-                raise RuntimeError("worker registry heartbeat did not stop.")
-        # Retain the now-revoked credentials and guard on the worker object.
-        # Clearing the tuple would make WorkflowRunStore treat a racing claim as
-        # an unregistered worker, bypassing its active-session requirement.
-        # The stale token is harmless: claim/renew operations validate it inside
-        # their own SQLite transaction and reject the stopped/replaced session.
-        if session is not None:
-            try:
-                self.registry.set_status(
-                    session.worker_id, session_token=session.session_token, status="stopping",
-                )
-                self.registry.set_status(
-                    session.worker_id, session_token=session.session_token, status="stopped",
-                )
-            except WorkerSessionError:
-                # A replacement process owns the row now; never mutate its state.
-                pass
-        with self._lock:
-            self._session = None
-            self._thread = None
-            self._started = False
+        # Serialize callers across the full operation. A second caller can retry
+        # after the first fails, but cannot race its registry status transitions.
+        with self._close_lock:
+            with self._lock:
+                # A previous close may have timed out while the heartbeat was inside
+                # SQLite. Keep the worker fenced, but allow a later close() to finish
+                # joining and persist the stopped state.
+                if self._closed and self._session is None:
+                    return
+                session = self._session
+                thread = self._thread
+                self._closed = True
+                self._stop.set()
+            if thread is not None and thread is not current_thread():
+                thread.join(timeout=join_timeout)
+                if thread.is_alive():
+                    # Never reopen task claims after shutdown has been requested.
+                    raise RuntimeError("worker registry heartbeat did not stop.")
+            # Retain the now-revoked credentials and guard on the worker object.
+            # Clearing the tuple would make WorkflowRunStore treat a racing claim as
+            # an unregistered worker, bypassing its active-session requirement.
+            # The stale token is harmless: claim/renew operations validate it inside
+            # their own SQLite transaction and reject the stopped/replaced session.
+            if session is not None:
+                try:
+                    self.registry.set_status(
+                        session.worker_id, session_token=session.session_token, status="stopping",
+                    )
+                    self.registry.set_status(
+                        session.worker_id, session_token=session.session_token, status="stopped",
+                    )
+                except WorkerSessionError:
+                    # A replacement process owns the row now; never mutate its state.
+                    pass
+            with self._lock:
+                self._session = None
+                self._thread = None
+                self._started = False
