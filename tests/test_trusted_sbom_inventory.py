@@ -117,10 +117,12 @@ class DigestBoundSBOMVerifierTests(unittest.TestCase):
 
     def test_rejects_invalid_schema_and_duplicate_normalized_names(self):
         wrong_schema = dict(self.unsigned, schema_version=2)
+        boolean_schema = dict(self.unsigned, schema_version=True)
+        float_schema = dict(self.unsigned, schema_version=1.0)
         duplicate = dict(self.unsigned, installed_dependencies={
             "my-package": "1.0", "my_package": "2.0",
         })
-        for manifest in (wrong_schema, duplicate):
+        for manifest in (wrong_schema, boolean_schema, float_schema, duplicate):
             with self.subTest(manifest=manifest):
                 with self.assertRaises(RuntimeInventoryError):
                     self.verifier.verify(self.signed(manifest), expected_image_ref=IMAGE)
