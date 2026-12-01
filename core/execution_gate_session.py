@@ -92,7 +92,7 @@ class ExecutionGateAuthorizationSession:
         self.private_gate_directory = str(resolved)
         self.socket_path = str(resolved / "authorization.sock")
         self.binding_fields = (task_id, worker_id, spec_id, image)
-        self.expected_command = tuple(expected_command)
+        self._expected_command = tuple(expected_command)
         self.expected_host_uid = expected_host_uid
         self.exec_observer = exec_observer
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
@@ -156,7 +156,7 @@ class ExecutionGateAuthorizationSession:
             spec_id=spec_id, image=image,
         )
         token = issue_execution_gate_authorization(
-            key=self._key, binding=binding, command=self.expected_command,
+            key=self._key, binding=binding, command=self._expected_command,
         )
         key = self._key
         self._key = None
@@ -169,7 +169,7 @@ class ExecutionGateAuthorizationSession:
             observed = self.exec_observer(
                 self._gate_pid,
                 expected_uid=self._gate_uid,
-                expected_argv=self.expected_command,
+                expected_argv=self._expected_command,
                 timeout_seconds=self.exec_observation_timeout_seconds,
                 expected_start_time=self._gate_start_time,
             )
