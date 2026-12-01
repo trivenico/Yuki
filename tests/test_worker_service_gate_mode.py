@@ -2,7 +2,11 @@ import pytest
 
 from automation.specialist_worker_supervisor import SpecialistWorkerSupervisor
 from automation.task_runtime import TaskRecoveryCallback
-from automation.worker_service import build_configured_supervisor, parse_execution_mode
+from automation.worker_service import (
+    build_configured_supervisor,
+    parse_active_approval_requirement,
+    parse_execution_mode,
+)
 
 
 @pytest.mark.parametrize(
@@ -119,5 +123,74 @@ def test_gate_first_validation_failure_closes_factory_supervisor():
 
     with pytest.raises(RuntimeError, match="at least one registered worker"):
         build_configured_supervisor(lambda: supervisor, "gate_first")
+
+    assert closed == [True]
+
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, False),
+        ("false", False),
+        ("0", False),
+        (" yes ", True),
+        ("TRUE", True),
+        ("on", True),
+    ],
+)
+def test_parse_active_approval_requirement(value, expected):
+    assert parse_active_approval_requirement(value) is expected
+
+
+@pytest.mark.parametrize("value", ["enabled", "sometimes", "2"])
+def test_parse_active_approval_requirement_rejects_ambiguous_values(value):
+    with pytest.raises(ValueError, match="YUKI_REQUIRE_ACTIVE_APPROVAL_SESSIONS"):
+        parse_active_approval_requirement(value)
+
+
+def test_worker_service_can_require_transactional_approval_session_fencing():
+    runtime = type(
+        "Runtime",
+        (),
+        {"store": type("Store", (), {"require_active_approval_sessions": True})()},
+    )()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = (type(
+        "Registered",
+        (),
+        {"worker": type("Worker", (), {"runtime": runtime})()},
+    )(),)
+    supervisor.recovery_callback = _callback(runtime)
+
+    assert build_configured_supervisor(
+        lambda: supervisor,
+        "direct",
+        require_active_approval_sessions=True,
+    ) is supervisor
+
+
+def test_worker_service_rejects_runtime_without_transactional_approval_session_fencing():
+    runtime = type(
+        "Runtime",
+        (),
+        {"store": type("Store", (), {"require_active_approval_sessions": False})()},
+    )()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = (type(
+        "Registered",
+        (),
+        {"worker": type("Worker", (), {"runtime": runtime})()},
+    )(),)
+    supervisor.recovery_callback = _callback(runtime)
+    closed = []
+    supervisor.close = lambda: closed.append(True)
+
+    with pytest.raises(ValueError, match="active approval-session checks"):
+        build_configured_supervisor(
+            lambda: supervisor,
+            "direct",
+            require_active_approval_sessions=True,
+        )
 
     assert closed == [True]
