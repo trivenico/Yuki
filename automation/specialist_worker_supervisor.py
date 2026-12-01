@@ -204,10 +204,10 @@ class SpecialistWorkerSupervisor:
             lifecycle_state = "shutdown_pending"
         elif closed:
             lifecycle_state = "closed"
-        elif running:
-            lifecycle_state = "running"
         elif shutdown_requested:
             lifecycle_state = "shutdown_requested"
+        elif running:
+            lifecycle_state = "running"
         else:
             lifecycle_state = "not_started"
 
