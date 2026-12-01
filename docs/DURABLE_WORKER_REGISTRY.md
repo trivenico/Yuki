@@ -704,3 +704,12 @@ being created, the row still points to the original failed task; copying that
 task's `failed` state back into the plan would erase the retry reservation and
 cause the retry caller to compensate a valid replacement run. The reservation
 remains authoritative until retry attachment or cancellation resolves it.
+
+
+Plan cancellation now claims each non-terminal subtask under an immediate
+SQLite write transaction before cancelling its runtime task. This makes the
+task ID used for cancellation authoritative: if retry attachment wins first,
+cancellation sees and cancels the replacement task; if cancellation wins first,
+the retry's conditional attachment fails and its caller compensates the
+replacement run. The persisted cancellation state also prevents downstream
+dispatch from reopening a plan while runtime cancellation is being finalized.
