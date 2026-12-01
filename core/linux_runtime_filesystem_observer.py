@@ -671,7 +671,7 @@ class LinuxRuntimeFilesystemObserver:
                         )
                     except OSError:
                         continue
-                    result = (pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts)
+                    result = (int(entry), pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts)
                     pid_fd = None
                     root_fd = None
                     return result
@@ -695,7 +695,7 @@ class LinuxRuntimeFilesystemObserver:
                 or type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id)
                 or type(image_ref) is not str or not _IMAGE_REF.fullmatch(image_ref)):
             raise RuntimeInventoryError("live runtime observer execution identity is invalid.")
-        pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts = self._find_container_root(container_id)
+        pid, pid_fd, root_fd, starttime, membership, mountinfo_raw, mounts = self._find_container_root(container_id)
         try:
             runtimes, packages = _walk_python_metadata(
                 root_fd,
