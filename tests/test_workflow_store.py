@@ -1,4 +1,5 @@
 import hashlib
+import json
 from contextlib import closing
 import sqlite3
 import tempfile
