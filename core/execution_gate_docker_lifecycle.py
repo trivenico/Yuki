@@ -374,19 +374,26 @@ class DockerGateContainerClient:
         import selectors
         import time
 
-        process = subprocess.Popen(
-            [self.docker_binary, "logs", "--follow", container_id],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            close_fds=True, env={
-                "PATH": os.path.dirname(self.docker_binary),
-                "LANG": "C.UTF-8", "DOCKER_HOST": self.docker_host,
-            }, start_new_session=True,
-        )
+        # Allocate selector resources before starting the child process. If
+        # selector initialization fails (for example, descriptor exhaustion),
+        # there must be no log-follower process left running outside cleanup.
+        selector = selectors.DefaultSelector()
+        try:
+            process = subprocess.Popen(
+                [self.docker_binary, "logs", "--follow", container_id],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                close_fds=True, env={
+                    "PATH": os.path.dirname(self.docker_binary),
+                    "LANG": "C.UTF-8", "DOCKER_HOST": self.docker_host,
+                }, start_new_session=True,
+            )
+        except BaseException:
+            selector.close()
+            raise
         output = {"stdout": bytearray(), "stderr": bytearray()}
         total = 0
         truncated = False
         stop_reason = None
-        selector = selectors.DefaultSelector()
         streams = (("stdout", process.stdout), ("stderr", process.stderr))
         started = time.monotonic()
 
