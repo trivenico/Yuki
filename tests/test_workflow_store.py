@@ -32,6 +32,43 @@ class WorkflowRunStoreTests(unittest.TestCase):
             definition=self.definition, owner_id="test-owner",
         )
 
+    def test_task_event_rejects_hostile_actor_payload_and_session_values(self):
+        class TextSubclass(str):
+            pass
+
+        class DictSubclass(dict):
+            pass
+
+        registry = WorkerRegistry(self.store.database_path)
+        session = registry.register("event-validation-worker")
+        task = self.create(key="event-validation-boundary")
+        task = self.store.approve(
+            task.run_id, actor_id="reviewer-1", session_id="event-validation-approval",
+            expected_version=task.version,
+        )
+        claimed = self.store.claim_next(
+            worker_id=session.worker_id,
+            worker_session=(session.worker_id, session.session_token),
+        )
+        base = {
+            "task_id": claimed.run_id, "kind": "task.progress",
+            "actor_id": "worker-service", "payload": {"percent": 10},
+            "expected_version": claimed.version,
+            "expected_lease_owner": claimed.lease_owner,
+            "expected_worker_session": (session.worker_id, session.session_token),
+        }
+        for changes in (
+            {"actor_id": TextSubclass("worker-service")},
+            {"actor_id": "bad-" + chr(0xD800)},
+            {"payload": DictSubclass({"percent": 10})},
+            {"expected_lease_owner": TextSubclass(claimed.lease_owner)},
+            {"expected_worker_session": (session.worker_id, "bad-" + chr(0xD800))},
+        ):
+            with self.subTest(changes=tuple(changes)):
+                with self.assertRaises((ValueError, WorkflowConflict)):
+                    self.store.append_task_event(**(base | changes))
+        self.assertEqual(self.store.list_task_events(claimed.run_id), [])
+
     def test_retry_must_preserve_dependency_graph(self):
         dependency = self.create(key="retry-lineage-prerequisite")
         dependency = self.store.approve(
