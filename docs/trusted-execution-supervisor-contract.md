@@ -45,6 +45,8 @@ The workflow store now persists a non-authorizing `execution_provisioning_reserv
 
 `create_execution_release_intent(...)` accepts an optional reservation ID and, when supplied, validates that the reservation is still provisioning and exactly matches the task/version, worker and parent session identities, owner, request digest, approval session, execution spec, image digest, and argv digest. In the same `BEGIN IMMEDIATE` transaction that inserts the one-shot release intent, it marks the reservation converted and stores the reservation ID on the intent. This closes the split-transaction conversion gap. The supervisor must always supply a reservation ID; the optional legacy path remains temporarily available for existing callers/tests and must be removed before worker integration.
 
+Recovery APIs now include `mark_execution_provisioning_reconciliation_required(...)`, `get_execution_provisioning_reservation(...)`, and `list_unresolved_execution_provisioning_reservations(...)`. `finalize_absent_execution_provisioning_reservation(...)` atomically interrupts the still-running task and closes the reservation only when caller evidence records a completed exact-label lookup and either zero matches or verified cleanup by the exact daemon container ID followed by confirmed absence. These methods persist caller assertions; the store does not query Docker or validate label results itself.
+
 Recovery must enumerate unresolved reservations and query Docker by the exact
 reservation label. It may remove a container only after validating the
 reservation label and all expected daemon-owned identity/configuration, then
