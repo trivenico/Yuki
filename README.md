@@ -153,6 +153,9 @@ Python 3.10+ and PyYAML:
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python yuki.py
+
+# After installing the package, the same provider-independent CLI is available as:
+yuki native
 ```
 
 Optional dependencies are separate:
