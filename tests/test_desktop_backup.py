@@ -1255,7 +1255,7 @@ class DesktopBackupTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(
                     BackupError,
-                    "post-publication operation and temporary staging cleanup both failed",
+                    "post-publication durability confirmation and temporary staging cleanup both failed",
                 ):
                     restore_encrypted_backup(
                         archive, destination, "a sufficiently long passphrase",
