@@ -274,6 +274,93 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+
+def _sqlite_source_identity(path: Path):
+    """Open and identify a SQLite source without following path symlinks."""
+    candidate = Path(os.path.abspath(path))
+    directory_fds = []
+    descriptor = None
+    try:
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+            current_fd = os.open(candidate.parts[0], os.O_RDONLY | os.O_DIRECTORY)
+            directory_fds.append(current_fd)
+            for component in candidate.parts[1:-1]:
+                current_fd = os.open(
+                    component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=current_fd,
+                )
+                directory_fds.append(current_fd)
+            before = os.stat(candidate.parts[-1], dir_fd=current_fd, follow_symlinks=False)
+            descriptor = os.open(
+                candidate.parts[-1], os.O_RDONLY | os.O_NOFOLLOW,
+                dir_fd=current_fd,
+            )
+        else:
+            _reject_symlink_path_components(candidate, label="SQLite backup source")
+            before = candidate.lstat()
+            descriptor = os.open(candidate, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        opened = os.fstat(descriptor)
+        identity = (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
+        before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or identity != before_identity:
+            raise BackupError("SQLite backup source changed or is not a single-link regular file.")
+        return descriptor, identity
+    except BackupError:
+        if descriptor is not None:
+            os.close(descriptor)
+        for fd in reversed(directory_fds):
+            os.close(fd)
+        raise
+    except OSError as exc:
+        if descriptor is not None:
+            os.close(descriptor)
+        for fd in reversed(directory_fds):
+            os.close(fd)
+        raise BackupError("SQLite backup source could not be opened safely.") from exc
+
+
+def _verify_sqlite_source_identity(path: Path, descriptor: int, expected) -> None:
+    try:
+        opened = os.fstat(descriptor)
+        current = path.lstat()
+    except OSError as exc:
+        raise BackupError("SQLite backup source changed during snapshot creation.") from exc
+    opened_identity = (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
+    current_identity = (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)
+    if not stat.S_ISREG(current.st_mode) or opened_identity != expected or current_identity != expected:
+        raise BackupError("SQLite backup source changed during snapshot creation.")
+
+
+def _snapshot_sqlite_source(path: Path) -> bytes:
+    """Use SQLite's online backup API while pinning and verifying its source inode."""
+    descriptor, identity = _sqlite_source_identity(path)
+    source_db = None
+    try:
+        _verify_sqlite_source_identity(path, descriptor, identity)
+        source_db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        _verify_sqlite_source_identity(path, descriptor, identity)
+        with tempfile.TemporaryDirectory() as snapshot_dir:
+            snapshot_path = Path(snapshot_dir) / "snapshot.sqlite3"
+            target_db = sqlite3.connect(snapshot_path)
+            try:
+                source_db.backup(target_db)
+                check = target_db.execute("PRAGMA integrity_check").fetchone()
+                if not check or check[0] != "ok":
+                    raise BackupError("SQLite integrity check failed during backup.")
+                target_db.commit()
+            finally:
+                target_db.close()
+            _verify_sqlite_source_identity(path, descriptor, identity)
+            return snapshot_path.read_bytes()
+    except sqlite3.Error as exc:
+        raise BackupError("SQLite source could not be snapshotted safely.") from exc
+    finally:
+        if source_db is not None:
+            source_db.close()
+        os.close(descriptor)
+
+
+
 def _read_backup_source_file(path: Path) -> bytes:
     """Read a regular backup source through a stable, no-follow file descriptor."""
     candidate = Path(path).expanduser()
@@ -527,23 +614,7 @@ def create_encrypted_backup(
                 if isinstance(item, bytes):
                     payload = item
                 elif item.suffix.lower() in SQLITE_SUFFIXES:
-                    src_db = sqlite3.connect(item.resolve().as_uri() + "?mode=ro", uri=True)
-                    try:
-                        # Close the temporary file handle before SQLite opens it (required on Windows).
-                        with tempfile.TemporaryDirectory() as snapshot_dir:
-                            snapshot_path = Path(snapshot_dir) / "snapshot.sqlite3"
-                            target_db = sqlite3.connect(snapshot_path)
-                            try:
-                                src_db.backup(target_db)
-                                check = target_db.execute("PRAGMA integrity_check").fetchone()
-                                if not check or check[0] != "ok":
-                                    raise BackupError(f"SQLite integrity check failed: {rel}")
-                                target_db.commit()
-                            finally:
-                                target_db.close()
-                            payload = snapshot_path.read_bytes()
-                    finally:
-                        src_db.close()
+                    payload = _snapshot_sqlite_source(item)
                 elif not isinstance(item, bytes):
                     payload = _read_backup_source_file(item)
                 if rel.casefold() == "yuki_backup_manifest.json":
