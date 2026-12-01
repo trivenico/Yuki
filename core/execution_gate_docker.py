@@ -152,7 +152,7 @@ def build_gate_container_create_argv(
         "--security-opt", f"apparmor={apparmor_profile}",
         "--entrypoint", GATE_ENTRYPOINT,
         "--mount",
-        f"type=bind,src={resolved_directory},dst={GATE_SOCKET_DIRECTORY},rw",
+        f"type=bind,src={resolved_directory},dst={GATE_SOCKET_DIRECTORY},readonly",
     ]
     for key in sorted(container_labels):
         value = container_labels[key]
