@@ -280,7 +280,7 @@ class AuthenticatedSandboxApproval:
                 raise PermissionError("no trusted sandbox principal was resolved")
             if (
                 not self._valid_principal_text(principal.actor_id, limit=200, canonical=True)
-                or not self._valid_principal_text(principal.session_id, limit=512)
+                or not self._valid_principal_text(principal.session_id, limit=512, canonical=True)
                 or type(principal.permissions) is not frozenset
                 or any(
                     not self._valid_principal_text(permission, limit=128, canonical=True)
