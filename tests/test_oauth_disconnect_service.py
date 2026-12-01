@@ -80,15 +80,16 @@ class Vault:
 
 
 class Transport:
-    def __init__(self, error=None):
+    def __init__(self, error=None, status=200):
         self.error = error
+        self.status = status
         self.calls = []
 
     def request_form_status(self, endpoint, *, fields):
         self.calls.append((endpoint, fields))
         if self.error:
             raise self.error
-        return 200
+        return self.status
 
 
 class OAuthDisconnectServiceTests(unittest.TestCase):
@@ -151,6 +152,27 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertEqual(vault.disconnect_kwargs["credential_generation"], "a" * 64)
         self.assertNotIn("secret-refresh-token", repr(result))
         self.assertEqual(vault.operation["state"], "local_deleted")
+
+    def test_non_2xx_and_malformed_statuses_remain_unknown(self):
+        for status in (302, 400, 401, 429, 500, None, True, "200"):
+            with self.subTest(status=status):
+                vault = Vault(self.credential())
+                transport = Transport(status=status)
+                result = self.disconnect(self.service(vault, transport))
+                self.assertEqual(len(transport.calls), 1)
+                self.assertFalse(vault.deleted)
+                self.assertFalse(result["remote_revoked"])
+                self.assertFalse(result["local_credential_deleted"])
+                self.assertEqual(vault.operation["remote_outcome"], "unknown")
+                self.assertEqual(vault.operation["state"], "outcome_unknown")
+
+    def test_valid_204_response_confirms_revocation(self):
+        vault = Vault(self.credential())
+        transport = Transport(status=204)
+        result = self.disconnect(self.service(vault, transport))
+        self.assertTrue(result["remote_revoked"])
+        self.assertTrue(result["local_credential_deleted"])
+        self.assertEqual(vault.operation["remote_outcome"], "succeeded")
 
     def test_remote_failure_keeps_grant_blocked_until_operator_resolution(self):
         vault, transport = Vault(self.credential()), Transport(RuntimeError("secret failure"))
