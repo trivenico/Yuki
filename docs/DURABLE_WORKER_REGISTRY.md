@@ -659,3 +659,33 @@ cancels the newly created run as compensation rather than replacing the
 cancelled/terminal plan state. Cancellation treats a `retrying` row as a
 cancellation intent even though its original task is already failed. A retry reservation left by a process crash can
 be resumed safely using the same runtime idempotency key.
+
+
+
+### Specialist plan dispatch and retry crash recovery
+
+The coordinator uses durable reservation states to recover a process that exits
+between the coordinator database write and the TaskRuntime write:
+
+- A subtask reserved as `dispatching` with no attached task ID is eligible for
+  another authorized `advance()`. Dispatch reconstructs the bounded task
+  definition and repeats the same plan/subtask idempotency key. If the prior
+  process created the task but did not attach its ID, TaskRuntime returns that
+  existing task; the coordinator then attaches its ID with a status-conditional
+  update.
+- A subtask reserved as `retrying` retains the original failed task ID. An
+  authorized repeat of `retry_subtask()` uses the original task's immutable
+  version and TaskRuntime's stable `retry:{task_id}:{version}` idempotency key.
+  This either creates the missing retry or returns the retry already created
+  before the crash.
+- Cancellation remains terminal. Recovery is entered only for `dispatching`
+  or `retrying` rows; cancelled rows are never changed back to active states.
+  If cancellation wins while a task creation call is in flight, the caller
+  compensates by cancelling the detached task rather than reattaching it.
+
+These are explicit, owner-authorized recovery operations, not a background
+scheduler. Operators must call `advance()` or `retry_subtask()` after restart
+to resume an in-flight reservation. The coordinator and TaskRuntime databases
+must remain durable and shared as configured. Regression tests cover crashes
+before and after each task creation boundary and cancellation non-resurrection;
+they are committed but require exact-head CI execution before verification.
