@@ -569,3 +569,15 @@ claim fencing as deployment-unverified, not as an end-to-end worker-service
 guarantee. Deployments using a different authentication system need a separately
 reviewed transactional session-authority design; do not point the helper at a
 different database or weaken strict mode to make startup succeed.
+
+
+The packaged launcher also supports the explicit deployment guard
+`YUKI_REQUIRE_ACTIVE_APPROVAL_SESSIONS=true` (accepted truthy values:
+`1`, `true`, `yes`, `on`). When enabled, the launcher rejects a supervisor
+before worker startup unless every registered worker's exact shared
+`TaskRuntime.store` has `require_active_approval_sessions=True`. The setting
+defaults to false for compatibility with deployments using other authentication
+authorities. Invalid setting values are rejected. This is a configuration
+preflight, not proof that the runtime uses the intended auth database: the
+operator must still use the authenticated runtime helper and verify the
+database identity and revoked/expired-session behavior in deployment tests.
