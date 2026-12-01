@@ -86,6 +86,18 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
             (100123, "987654"),
         )
 
+    def test_resolves_supported_cgroupfs_container_path(self):
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        container_id = "a" * 64
+        (self.pid_dir / "cgroup").write_text(
+            f"1:name=systemd:/docker/{container_id}\\n",
+            encoding="ascii",
+        )
+        self.assertEqual(
+            resolver.resolve_identity(self.pid, expected_container_id=container_id),
+            (100123, "987654"),
+        )
+
     def test_rejects_missing_or_mismatched_container_cgroup(self):
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
         (self.pid_dir / "cgroup").write_text(
