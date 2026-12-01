@@ -667,5 +667,24 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(matching), 1)
 
 
+
+    def test_advance_does_not_overwrite_inflight_retry_reservation(self):
+        plan, failed = self._failed_plan_subtask("retry-reservation-status-race")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='retrying' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+
+        observed = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(observed.subtasks[0].status, "retrying")
+        resumed = self.coordinator.retry_subtask(
+            actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+        )
+        self.assertNotEqual(resumed.subtasks[0].task_id, failed.task_id)
+        self.assertEqual(resumed.subtasks[0].status, "queued")
+
+
 if __name__ == "__main__":
     unittest.main()
