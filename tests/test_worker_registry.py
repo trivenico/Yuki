@@ -68,6 +68,66 @@ class WorkerRegistryTests(unittest.TestCase):
         ).last_seen_at
         self.assertEqual(after, before)
 
+    def test_child_registration_rejects_missing_or_invalid_parent_binding(self):
+        parent = self.registry.register("parent-worker")
+        parent_hash = hashlib.sha256(parent.session_token.encode("utf-8")).hexdigest()
+        with self.assertRaises(WorkerSessionError):
+            self.registry.register(
+                "orphan-child",
+                metadata={
+                    "role": "specialist_pool_child",
+                    "parent_worker_id": "missing-parent",
+                    "parent_session_hash": parent_hash,
+                },
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.register(
+                "self-child",
+                metadata={
+                    "role": "specialist_pool_child",
+                    "parent_worker_id": "self-child",
+                    "parent_session_hash": parent_hash,
+                },
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.register(
+                "wrong-binding-child",
+                metadata={
+                    "role": "specialist_pool_child",
+                    "parent_worker_id": parent.worker_id,
+                    "parent_session_hash": "0" * 64,
+                },
+            )
+        self.assertEqual(
+            {item.worker_id for item in self.registry.list_workers()},
+            {"parent-worker"},
+        )
+
+    def test_child_registration_rejects_stale_parent_and_preserves_existing_session(self):
+        existing = self.registry.register("child-worker", metadata={"generation": 1})
+        parent = self.registry.register("parent-worker")
+        parent_hash = hashlib.sha256(parent.session_token.encode("utf-8")).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE automation_workers SET last_seen_at='2000-01-01T00:00:00+00:00' "
+                "WHERE worker_id=?",
+                (parent.worker_id,),
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.register(
+                "child-worker",
+                metadata={
+                    "role": "specialist_pool_child",
+                    "parent_worker_id": parent.worker_id,
+                    "parent_session_hash": parent_hash,
+                },
+            )
+        self.registry.heartbeat(
+            existing.worker_id, session_token=existing.session_token,
+        )
+        records = {item.worker_id: item for item in self.registry.list_workers()}
+        self.assertEqual(records["child-worker"].metadata, {"generation": 1})
+
     def test_re_registration_fences_old_process_session(self):
         old = self.registry.register("worker-a")
         new = self.registry.register("worker-a", metadata={"generation": 2})
