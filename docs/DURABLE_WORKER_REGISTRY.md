@@ -592,3 +592,35 @@ Combined with `build_authenticated_task_runtime`, this validates the
 auth/workflow/registry storage chain only when the operator uses that helper;
 the generic launcher cannot prove that the selected SQLite file contains the
 intended authentication tables or that revocation behavior is correct.
+
+
+### Coordinator composition boundary
+
+`SpecialistAgentCoordinator` is a separate planning/dispatch component; it is
+not owned by `SpecialistWorkerSupervisor`. The generic `yuki-workers`
+preflight can verify exact `TaskRuntime` identity for each registered worker
+and the recovery callback, but it cannot discover a coordinator held privately
+inside an operator factory or another application process.
+
+When a deployment composes a coordinator with the supervised workers, the
+factory must pass the same `TaskRuntime` object to the coordinator and every
+worker. Add an integration assertion before returning the supervisor:
+
+```python
+assert coordinator.runtime is runtime
+assert all(registered.worker.runtime is runtime for registered in workers)
+assert recovery_callback.runtime is runtime
+```
+
+The coordinator's own `database_path` stores planning/agent-registry metadata;
+it is not a substitute for the workflow/worker-registry SQLite authority file.
+Do not require those metadata tables to share the workflow database merely
+because the coordinator shares the `TaskRuntime` object.
+
+Repository audit at this revision found no built-in production
+`YUKI_WORKER_SUPERVISOR_FACTORY` implementation. The packaged launcher is
+intentionally operator-composed. Therefore coordinator/runtime identity remains
+a deployment-factory contract, not a guarantee enforced by the generic
+supervisor. A deployment must not claim end-to-end composition verification
+until its actual factory and packaged-launcher integration test exercise this
+assertion with the real coordinator, workers, and recovery callback.
