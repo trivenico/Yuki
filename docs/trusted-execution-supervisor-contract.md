@@ -41,15 +41,9 @@ daemon creates the waiting container but before
 `create_execution_release_intent(...)` commits can therefore leave an
 untracked gate container.
 
-The supervisor must not be implemented until this is resolved. Add a durable
-**provisioning reservation** committed before invoking Docker. It must bind a
-random reservation ID, task/version, worker and worker-session identity,
-parent-session identity where applicable, lease expiry, request/spec digests,
-and a unique generated container name. Pass the reservation ID as an immutable
-Docker label. Once create, daemon inspection, and process identity binding
-succeed, atomically convert the reservation into the one-shot authorized
-release intent while revalidating all live authorization facts. A reservation
-must never itself authorize token delivery.
+The workflow store now persists a non-authorizing `execution_provisioning_reservations` record before Docker create. `create_execution_provisioning_reservation(...)` validates the current task version and session-fenced lease, fresh worker and parent sessions, owner-bound immutable execution spec, image/argv digests, and request-bound approval (including strict active-session checks). It generates a random reservation ID and unique container name and returns the exact Docker label `com.yuki.execution-reservation=<reservation_id>`. The reservation is not an authorization and cannot deliver a token.
+
+`create_execution_release_intent(...)` accepts an optional reservation ID and, when supplied, validates that the reservation is still provisioning and exactly matches the task/version, worker and parent session identities, owner, request digest, approval session, execution spec, image digest, and argv digest. In the same `BEGIN IMMEDIATE` transaction that inserts the one-shot release intent, it marks the reservation converted and stores the reservation ID on the intent. This closes the split-transaction conversion gap. The supervisor must always supply a reservation ID; the optional legacy path remains temporarily available for existing callers/tests and must be removed before worker integration.
 
 Recovery must enumerate unresolved reservations and query Docker by the exact
 reservation label. It may remove a container only after validating the
