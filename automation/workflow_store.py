@@ -91,7 +91,11 @@ def _bounded_json(value: Any, limit: int, field: str) -> str:
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field} must be JSON-serializable.") from exc
-    if len(encoded.encode("utf-8")) > limit:
+    try:
+        encoded_bytes = encoded.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{field} must contain valid UTF-8 text.") from exc
+    if len(encoded_bytes) > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
 
