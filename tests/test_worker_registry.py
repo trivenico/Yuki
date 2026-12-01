@@ -175,6 +175,35 @@ class WorkerRegistryTests(unittest.TestCase):
         ).last_seen_at
         self.assertEqual(child_after, child_before)
 
+    def test_child_parent_binding_rejects_malformed_persisted_parent_id(self):
+        parent = self.registry.register("parent-worker")
+        child = self.registry.register(
+            "child-worker",
+            metadata={
+                "role": "specialist_pool_child",
+                "parent_worker_id": parent.worker_id,
+                "parent_session_hash": hashlib.sha256(
+                    parent.session_token.encode("utf-8")
+                ).hexdigest(),
+            },
+        )
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE automation_workers SET metadata_json=? WHERE worker_id=?",
+                ('{"role":"specialist_pool_child","parent_worker_id":"\\ud800",'
+                 '"parent_session_hash":"' + hashlib.sha256(
+                     parent.session_token.encode("utf-8")
+                 ).hexdigest() + '"}', child.worker_id),
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.assert_current_session(
+                child.worker_id, session_token=child.session_token,
+            )
+        with self.assertRaises(WorkerSessionError):
+            self.registry.heartbeat(
+                child.worker_id, session_token=child.session_token,
+            )
+
     def test_read_paths_fail_closed_on_tampered_metadata_shapes(self):
         session = self.registry.register("worker-a")
         with sqlite3.connect(self.database) as db:
