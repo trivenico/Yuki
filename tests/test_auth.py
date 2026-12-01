@@ -126,6 +126,53 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(claimed.run_id, ordinary.run_id)
         self.assertEqual(store.get(protected.run_id).state, "queued")
 
+    def test_expired_approval_session_cannot_claim_queued_work(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
+        store = WorkflowRunStore(
+            self.auth.database_path, require_active_approval_sessions=True,
+        )
+        run = store.create(
+            idempotency_key="expired-approval-session",
+            workflow_name="protected-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release",
+                         "requires_approval": True}],
+            owner_id=admin.user_id,
+        )
+        service = WorkflowApprovalService(
+            store, principal_resolver=workflow_principal_resolver(self.auth),
+        )
+        service.approve(run.run_id, request_context=session.token, expected_version=run.version)
+        with self.auth._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET expires_at=? WHERE token_hash=?",
+                ("2000-01-01T00:00:00+00:00",
+                 __import__("hashlib").sha256(session.token.encode("utf-8")).hexdigest()),
+            )
+        self.assertIsNone(store.claim_next(worker_id="worker-after-expiry"))
+        self.assertEqual(store.get(run.run_id).state, "queued")
+
+    def test_disabled_approver_session_cannot_claim_queued_work(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
+        store = WorkflowRunStore(
+            self.auth.database_path, require_active_approval_sessions=True,
+        )
+        run = store.create(
+            idempotency_key="disabled-approver-session",
+            workflow_name="protected-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release",
+                         "requires_approval": True}],
+            owner_id=admin.user_id,
+        )
+        service = WorkflowApprovalService(
+            store, principal_resolver=workflow_principal_resolver(self.auth),
+        )
+        service.approve(run.run_id, request_context=session.token, expected_version=run.version)
+        self.assertTrue(self.auth.disable_user(admin.user_id))
+        self.assertIsNone(store.claim_next(worker_id="worker-after-disable"))
+        self.assertEqual(store.get(run.run_id).state, "queued")
+
     def test_strict_approval_session_mode_fails_closed_without_auth_table(self):
         store = WorkflowRunStore(
             str(Path(self.tmp.name) / "workflow-only.sqlite3"),
