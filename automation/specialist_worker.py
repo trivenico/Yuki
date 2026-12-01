@@ -464,12 +464,37 @@ class SpecialistTaskWorker:
                     lease_lost.set()
                     return
 
-        heartbeat = Thread(
-            target=renew_task_lease,
-            name=f"yuki-task-lease-{claimed.run_id[:12]}",
-            daemon=True,
-        )
-        heartbeat.start()
+        try:
+            heartbeat = Thread(
+                target=renew_task_lease,
+                name=f"yuki-task-lease-{claimed.run_id[:12]}",
+                daemon=True,
+            )
+            heartbeat.start()
+        except BaseException as primary_error:
+            # The task is already claimed. If its lease-renewal thread cannot
+            # start, do not invoke a handler without lease protection and do
+            # not leave the task running until passive lease expiry.
+            try:
+                current = self.runtime.store.get(claimed.run_id)
+                if (
+                    current is not None and current.state == "running"
+                    and current.lease_owner == self.worker_id
+                ):
+                    self.runtime.fail(
+                        actor_id=self.service_actor_id, task_id=claimed.run_id,
+                        expected_version=current.version, worker_id=self.worker_id,
+                        worker_session=self._registry_session,
+                        error_code="task_lease_heartbeat_unavailable",
+                    )
+            except BaseException as cleanup_error:
+                add_note = getattr(primary_error, "add_note", None)
+                if callable(add_note):
+                    add_note(
+                        "could not retire task after lease heartbeat startup failure: "
+                        f"{type(cleanup_error).__name__}"
+                    )
+            raise
         try:
             return self._execute_claimed(
                 claimed, lease_lost=lease_lost,
