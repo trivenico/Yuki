@@ -105,14 +105,18 @@ class LinuxGateProcessIdentityResolver:
                 matched = False
                 for line in cgroup_lines:
                     fields = line.split(":", 2)
-                    if len(fields) != 3 or not fields[2].startswith("/"):
+                    if len(fields) != 3:
                         continue
-                    for component in fields[2].split("/"):
-                        candidate = component.removesuffix(".scope").removeprefix("docker-")
-                        if candidate == expected_container_id:
-                            matched = True
-                            break
-                    if matched:
+                    # Accept only the two explicitly supported Docker layouts.
+                    # Merely finding the ID as an arbitrary path component is
+                    # insufficient: unrelated nested cgroups must not satisfy
+                    # the container ownership check.
+                    cgroup_path = fields[2]
+                    if cgroup_path in {
+                        f"/docker/{expected_container_id}",
+                        f"/system.slice/docker-{expected_container_id}.scope",
+                    }:
+                        matched = True
                         break
                 if not matched:
                     raise ExecutionGateIdentityError(
