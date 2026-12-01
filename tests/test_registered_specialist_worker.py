@@ -50,6 +50,64 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
             registered.start()
         self.assertEqual(self.registry.list_workers(), [])
 
+    def test_close_waits_for_startup_registration_then_stops_session(self):
+        registered = RegisteredSpecialistWorker(self.worker, self.registry)
+        original_register = self.registry.register
+        original_set_status = self.registry.set_status
+        registration_entered = Event()
+        release_registration = Event()
+        close_finished = Event()
+        errors = []
+        statuses = []
+
+        def blocked_register(worker_id, *, metadata=None):
+            registration_entered.set()
+            if not release_registration.wait(2):
+                raise RuntimeError("test registration release timed out")
+            return original_register(worker_id, metadata=metadata)
+
+        def record_status(worker_id, *, session_token, status):
+            statuses.append(status)
+            return original_set_status(
+                worker_id, session_token=session_token, status=status,
+            )
+
+        def start_worker():
+            try:
+                registered.start()
+            except Exception as exc:
+                errors.append(exc)
+
+        def close_worker():
+            try:
+                registered.close()
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                close_finished.set()
+
+        with patch.object(self.registry, "register", side_effect=blocked_register), \
+             patch.object(self.registry, "set_status", side_effect=record_status):
+            starter = Thread(target=start_worker)
+            closer = Thread(target=close_worker)
+            starter.start()
+            self.assertTrue(registration_entered.wait(2))
+            closer.start()
+            time.sleep(0.05)
+            self.assertFalse(close_finished.is_set())
+            self.assertEqual(statuses, [])
+
+            release_registration.set()
+            starter.join(timeout=2)
+            closer.join(timeout=2)
+
+        self.assertFalse(starter.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(statuses, ["stopping", "stopped"])
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertTrue(registered.health_snapshot()["closed"])
+
     def test_start_registers_and_heartbeat_updates_health(self):
         registered = RegisteredSpecialistWorker(
             self.worker, self.registry, heartbeat_interval=0.1,
