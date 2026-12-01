@@ -686,7 +686,12 @@ class SpecialistAgentCoordinator:
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)
             ).fetchall()]
         for row in rows:
-            if row["task_id"] is None or row["status"] in {"blocked", "failed", "cancelled"}:
+            # During retry reservation the row deliberately still references
+            # the original failed task. Its state must not overwrite the
+            # in-flight "retrying" intent while a replacement run is created.
+            if row["task_id"] is None or row["status"] in {
+                "blocked", "failed", "cancelled", "retrying",
+            }:
                 continue
             task = self.runtime.get(actor_id=actor_id, task_id=row["task_id"])
             if task.state == "succeeded":
