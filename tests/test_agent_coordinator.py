@@ -444,5 +444,60 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(matching), 1)
 
 
+    def test_retry_racing_with_plan_cancellation_compensates_retry_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="retry-cancel-race",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        original_task_id = dispatched.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-retry-race")
+        self.assertEqual(claimed.run_id, original_task_id)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=claimed.run_id, expected_version=claimed.version,
+            worker_id="worker-retry-race", error_code="transient_failure",
+        )
+        entered_retry = threading.Event()
+        release_retry = threading.Event()
+        original_retry = self.runtime.retry_failed
+
+        def blocked_retry(**kwargs):
+            entered_retry.set()
+            if not release_retry.wait(timeout=5):
+                raise TimeoutError("test did not release blocked retry")
+            return original_retry(**kwargs)
+
+        self.runtime.retry_failed = blocked_retry
+        errors = []
+
+        def retry():
+            try:
+                self.coordinator.retry_subtask(
+                    actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=retry)
+        thread.start()
+        self.assertTrue(entered_retry.wait(timeout=5))
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "failed")
+        release_retry.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+
+        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(final.subtasks[0].status, "failed")
+        self.assertEqual(final.subtasks[0].task_id, original_task_id)
+        retry_tasks = [
+            task for task in self.runtime.list_tasks(actor_id="alice")
+            if task.retry_of_task_id == failed.task_id
+        ]
+        self.assertEqual(len(retry_tasks), 1)
+        self.assertEqual(retry_tasks[0].state, "cancelled")
+
+
 if __name__ == "__main__":
     unittest.main()
