@@ -149,18 +149,31 @@ def test_parse_active_approval_requirement_rejects_ambiguous_values(value):
         parse_active_approval_requirement(value)
 
 
-def test_worker_service_can_require_transactional_approval_session_fencing():
+def test_worker_service_can_require_transactional_approval_session_fencing(tmp_path):
+    database = tmp_path / "shared.sqlite3"
+    database.touch()
     runtime = type(
         "Runtime",
         (),
-        {"store": type("Store", (), {"require_active_approval_sessions": True})()},
+        {"store": type(
+            "Store",
+            (),
+            {
+                "require_active_approval_sessions": True,
+                "database_path": str(database),
+            },
+        )()},
     )()
-    supervisor = object.__new__(SpecialistWorkerSupervisor)
-    supervisor.workers = (type(
+    registered = type(
         "Registered",
         (),
-        {"worker": type("Worker", (), {"runtime": runtime})()},
-    )(),)
+        {
+            "worker": type("Worker", (), {"runtime": runtime})(),
+            "registry": type("Registry", (), {"database_path": str(database)})(),
+        },
+    )()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = (registered,)
     supervisor.recovery_callback = _callback(runtime)
 
     assert build_configured_supervisor(
@@ -168,6 +181,47 @@ def test_worker_service_can_require_transactional_approval_session_fencing():
         "direct",
         require_active_approval_sessions=True,
     ) is supervisor
+
+
+def test_worker_service_rejects_split_registry_database_before_startup(tmp_path):
+    workflow_database = tmp_path / "workflow.sqlite3"
+    registry_database = tmp_path / "registry.sqlite3"
+    workflow_database.touch()
+    registry_database.touch()
+    runtime = type(
+        "Runtime",
+        (),
+        {"store": type(
+            "Store",
+            (),
+            {
+                "require_active_approval_sessions": True,
+                "database_path": str(workflow_database),
+            },
+        )()},
+    )()
+    registered = type(
+        "Registered",
+        (),
+        {
+            "worker": type("Worker", (), {"runtime": runtime})(),
+            "registry": type("Registry", (), {"database_path": str(registry_database)})(),
+        },
+    )()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = (registered,)
+    supervisor.recovery_callback = _callback(runtime)
+    closed = []
+    supervisor.close = lambda: closed.append(True)
+
+    with pytest.raises(ValueError, match="same SQLite database"):
+        build_configured_supervisor(
+            lambda: supervisor,
+            "direct",
+            require_active_approval_sessions=True,
+        )
+
+    assert closed == [True]
 
 
 def test_worker_service_rejects_runtime_without_transactional_approval_session_fencing():
