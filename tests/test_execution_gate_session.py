@@ -100,7 +100,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         session.bind_gate_identity("d" * 64, 4321, self.inspected())
         session.release(
             "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-            ("/usr/bin/python3", "-m", "worker"), object(),
+            ("/usr/bin/python3", "-m", "worker"),
         )
         self.assertEqual(len(self.listener.deliveries), 1)
         token, key = self.listener.deliveries[0]
@@ -116,7 +116,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaises(ExecutionGateSessionError):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
         session.close()
         self.assertTrue(self.listener.closed)
@@ -147,7 +147,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "unavailable or already consumed"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
 
         session.close()
@@ -167,7 +167,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "identity"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
         self.assertEqual(self.listener.deliveries, [])
         session.close()
@@ -179,7 +179,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "prepared execution"):
             session.release(
                 "another-task", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
         self.assertEqual(self.listener.deliveries, [])
         session.close()
@@ -191,7 +191,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "bound gate identity"):
             session.release(
                 "task-1", "worker-1", "e" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
         self.assertEqual(self.listener.deliveries, [])
         self.assertEqual(self.observations, [])
@@ -204,7 +204,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "not observed"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
+                ("/bin/true",),
             )
         self.assertEqual(len(self.listener.deliveries), 1)
         session.close()
