@@ -654,27 +654,63 @@ class SpecialistAgentCoordinator:
         with self._connect() as db:
             self._require_owned_plan(db, plan_id, actor_id)
             row = db.execute(
-                "SELECT task_id, agent_id FROM agent_plan_subtasks WHERE plan_id=? AND subtask_id=?",
+                "SELECT task_id, agent_id, status FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND subtask_id=?",
                 (plan_id, subtask_id),
             ).fetchone()
         if row is None:
             raise KeyError("plan subtask not found.")
         if row["task_id"] is None:
             raise AgentPlanError("subtask has not been dispatched.")
+        if row["status"] not in {"failed", "retrying"}:
+            raise AgentPlanError("only failed subtasks can be retried.")
+        original_task_id = row["task_id"]
         self._refresh_agent_registry()
         agent = self.agents.get(row["agent_id"])
         if agent is None or not agent.enabled:
             raise AgentPlanError("the assigned specialist is disabled; retry is not permitted.")
-        original = self.runtime.get(actor_id=actor_id, task_id=row["task_id"])
+        original = self.runtime.get(actor_id=actor_id, task_id=original_task_id)
         if original.state not in {"failed", "interrupted"}:
             raise AgentPlanError("only failed or interrupted subtasks can be retried.")
+        # Reserve retry ownership before touching TaskRuntime. Multiple callers
+        # may resume the retrying state; TaskRuntime's version-scoped idempotency
+        # key makes them converge on the same fresh run.
+        if not self._set_subtask(
+            plan_id, subtask_id, status="retrying",
+            expected_statuses=("failed", "retrying"),
+        ):
+            raise AgentPlanError("subtask changed while retry was being prepared.")
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original.task_id,
             expected_version=original.version,
         )
-        self._set_subtask(
-            plan_id, subtask_id, task_id=retried.task_id, status=retried.state,
+        attached = self._set_subtask(
+            plan_id, subtask_id, task_id=retried.task_id,
+            status=retried.state, expected_statuses=("retrying",),
         )
+        if not attached:
+            # Cancellation or another terminal transition won after the retry
+            # run was created. Do not leave that run executable outside the plan.
+            with self._connect() as db:
+                persisted = db.execute(
+                    "SELECT task_id, status FROM agent_plan_subtasks "
+                    "WHERE plan_id=? AND subtask_id=?",
+                    (plan_id, subtask_id),
+                ).fetchone()
+            if not (
+                persisted is not None
+                and persisted["task_id"] == retried.task_id
+                and persisted["status"] not in {"cancelled", "failed", "succeeded", "blocked"}
+            ):
+                current = self.runtime.get(actor_id=actor_id, task_id=retried.task_id)
+                if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    try:
+                        self.runtime.cancel(
+                            actor_id=actor_id, task_id=retried.task_id,
+                            expected_version=current.version,
+                        )
+                    except WorkflowConflict:
+                        pass
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
