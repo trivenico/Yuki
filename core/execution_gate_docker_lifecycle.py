@@ -262,6 +262,7 @@ class DockerGateContainerClient:
                 or host_config.get("PidsLimit") != expected_max_processes
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
+                or type(state.get("Pid")) is not int or state.get("Pid") != 0
             ):
                 raise ValueError("daemon identity, gate command, user, isolation config, labels, or created state mismatch")
         except BaseException as verification_error:
