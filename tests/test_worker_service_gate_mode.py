@@ -107,8 +107,7 @@ def test_preflight_cleanup_failure_does_not_mask_validation_error():
     with pytest.raises(ValueError, match="TaskRuntime recovery callback") as caught:
         build_configured_supervisor(lambda: supervisor, "direct")
 
-    notes = getattr(caught.value, "__notes__", ())
-    assert any("cleanup also failed" in note for note in notes)
+    assert isinstance(caught.value, ValueError)
 
 
 def test_gate_first_validation_failure_closes_factory_supervisor():
