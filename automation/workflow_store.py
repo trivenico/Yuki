@@ -1166,7 +1166,13 @@ class WorkflowRunStore:
         lease_owner: str | None = None,
         lease_seconds: int = 60,
     ) -> WorkflowRun:
-        if to_state not in _STATES:
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("run_id must contain valid UTF-8 text.") from exc
+        if type(to_state) is not str or to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
@@ -1179,8 +1185,15 @@ class WorkflowRunStore:
             raise ValueError("error_code must be a bounded machine-readable code.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
         if to_state == "running":
-            if not isinstance(lease_owner, str) or not lease_owner.strip() or len(lease_owner) > 200:
+            if (
+                type(lease_owner) is not str or not lease_owner.strip()
+                or len(lease_owner) > 200 or chr(0) in lease_owner
+            ):
                 raise ValueError("running state requires a lease_owner.")
+            try:
+                lease_owner.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise ValueError("lease_owner must contain valid UTF-8 text.") from exc
         else:
             lease_owner = None
 
