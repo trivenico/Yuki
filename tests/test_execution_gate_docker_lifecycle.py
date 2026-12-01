@@ -49,6 +49,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "yuki.worker_id": "worker-1", "yuki.owner_sha256": "d" * 64,
             "yuki.profile_id": "python-review",
             "yuki.image_digest": "sha256:" + "c" * 64,
+            "com.yuki.execution-reservation": "e" * 64,
         }
         self.argv = build_gate_container_create_argv(
             docker_binary=str(self.docker), policy=SandboxPolicy().validate(),
@@ -63,6 +64,68 @@ class DockerGateContainerClientTests(unittest.TestCase):
     @staticmethod
     def result(code=0, stdout=b"", stderr=b""):
         return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
+
+    def test_reservation_label_lookup_returns_only_full_unique_daemon_ids(self):
+        self.responses.append(self.result(stdout=(CONTAINER_ID + "\n").encode()))
+        found = self.client.find_containers_by_reservation(reservation_id="e" * 64)
+        self.assertEqual(found, [CONTAINER_ID])
+        self.assertEqual(self.calls[0][0], [
+            str(self.docker.resolve()), "ps", "--all", "--quiet", "--no-trunc",
+            "--filter", "label=com.yuki.execution-reservation=" + "e" * 64,
+        ])
+
+    def test_reservation_label_lookup_accepts_zero_matches(self):
+        self.responses.append(self.result(stdout=b""))
+        self.assertEqual(self.client.find_containers_by_reservation(reservation_id="e" * 64), [])
+
+    def test_reservation_label_lookup_rejects_abbreviated_duplicate_and_malformed_ids(self):
+        outputs = (b"short\n", (CONTAINER_ID + "\n" + CONTAINER_ID + "\n").encode(),
+                   (CONTAINER_ID + "\nnot-an-id\n").encode())
+        for output in outputs:
+            self.responses.append(self.result(stdout=output))
+            with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed reservation-label"):
+                self.client.find_containers_by_reservation(reservation_id="e" * 64)
+
+    def test_reservation_label_lookup_fails_closed_when_daemon_unavailable(self):
+        self.responses.append(self.result(code=1, stderr=b"Cannot connect to the Docker daemon"))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "daemon state is unknown"):
+            self.client.find_containers_by_reservation(reservation_id="e" * 64)
+
+    def test_inspect_reservation_container_requires_exact_daemon_label(self):
+        import json
+        payload = [{
+            "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+            "Config": {"Image": IMAGE, "Labels": {
+                "com.yuki.execution-reservation": "e" * 64,
+            }},
+            "State": {"Running": False, "Status": "created", "Pid": 0,
+                      "ExitCode": 0, "OOMKilled": False},
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "RestartCount": 0,
+        }]
+        self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+        inspected = self.client.inspect_reservation_container(
+            container_id=CONTAINER_ID, reservation_id="e" * 64,
+        )
+        self.assertEqual(inspected["container_id"], CONTAINER_ID)
+
+    def test_inspect_reservation_container_rejects_wrong_label(self):
+        import json
+        payload = [{
+            "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+            "Config": {"Image": IMAGE, "Labels": {
+                "com.yuki.execution-reservation": "f" * 64,
+            }},
+            "State": {"Running": False, "Status": "created", "Pid": 0,
+                      "ExitCode": 0, "OOMKilled": False},
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "RestartCount": 0,
+        }]
+        self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "exact expected provisioning"):
+            self.client.inspect_reservation_container(
+                container_id=CONTAINER_ID, reservation_id="e" * 64,
+            )
 
     def test_create_returns_full_daemon_id_then_start_uses_that_id(self):
         self.responses.extend([
