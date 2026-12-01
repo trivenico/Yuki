@@ -470,3 +470,74 @@ def test_executor_does_not_remove_preexisting_directory_on_uuid_path_collision(t
     pending = executor.resource_journal.pending()
     assert len(pending) == 1
     assert pending[0].state == "intent"
+
+
+
+def test_executor_removes_exact_created_container_if_journal_recording_fails(tmp_path, monkeypatch):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    client = _docker_client(tmp_path)
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    client.create = lambda **kwargs: container
+    client.verify_created_container = lambda **kwargs: None
+    client.start = lambda created: pytest.fail("container must not start before its ID is durably recorded")
+    removed_ids = []
+    client.remove_container = lambda **kwargs: (
+        removed_ids.append(kwargs["container_id"]) or True
+    )
+
+    class FakeSession:
+        private_gate_directory = "/private/gate"
+        gate_arguments = ("--gate",)
+
+        def __init__(self, **kwargs):
+            pass
+
+        def open(self):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(
+        "core.gate_first_sandbox_executor.build_gate_container_create_argv",
+        lambda **kwargs: ("docker", "create", "gate-only"),
+    )
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=client,
+        docker_binary=str(tmp_path / "docker"),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+        session_factory=FakeSession,
+    )
+
+    def fail_record(_execution_id, _container_id):
+        raise RuntimeError("injected journal write failure")
+
+    monkeypatch.setattr(executor.resource_journal, "record_container", fail_record)
+    spec = AgentExecutionSpec(
+        spec_id="spec-1", role="reviewer", instructions="Run the approved task",
+        capabilities=("sandbox.execute",),
+        budget=ExecutionBudget(max_runtime_seconds=30, max_memory_mb=128),
+    )
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(timeout_seconds=30, memory_mb=128).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
+    )
+    task = SimpleNamespace(
+        run_id="task-1", owner_id="owner-1", state="running",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+    )
+
+    with pytest.raises(RuntimeError, match="journal write failure"):
+        executor.execute(task=task, worker_id="worker-1", execution_spec=spec, profile=profile)
+
+    assert removed_ids == [container.container_id]
+    assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
+    assert executor.resource_journal.pending() == []
