@@ -187,7 +187,7 @@
     let callbackUrl = window.location.href;
     // Authorization codes and state are bearer-like, short-lived credentials.
     // Remove them from the address bar and browser history before any async work.
-    window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+    window.history.replaceState({}, document.title, window.location.pathname);
     if (!state.token) {
       callbackUrl = "";
       toast("Sign in first, then start the provider connection again.");
