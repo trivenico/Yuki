@@ -106,15 +106,47 @@ class RuntimeEnvironmentReadinessTests(unittest.TestCase):
         self.assertEqual(result.status, "blocked")
         self.assertTrue(any("requests" in reason for reason in result.reasons))
 
-    def test_workspace_escape_symlink_and_write_failure_block(self):
+    def test_nested_workspace_identity_and_read_only_policy_are_accepted(self):
+        evidence = self.make_evidence(
+            workspace_root_id="nested-workspace-object",
+            approved_workspace_root_id="approved-parent-object",
+            workspace_writable=False,
+        )
+        self.assertEqual(self.assess(evidence=evidence).status, "ready_for_approval")
+
+    def test_workspace_escape_symlink_and_unexpected_write_state_block(self):
         for changes in (
             {"workspace_within_approved_root": False},
             {"workspace_symlink_free": False},
-            {"workspace_writable": False},
-            {"approved_workspace_root_id": "different-root"},
+            {"workspace_writable": True},
         ):
             with self.subTest(changes=changes):
                 self.assertEqual(self.assess(evidence=self.make_evidence(**changes)).status, "blocked")
+
+    def test_write_capability_requires_effectively_writable_workspace(self):
+        write_policy = SandboxPolicy(
+            timeout_seconds=120, memory_mb=256, cpu_millis=500,
+            capabilities=frozenset({"read_workspace", "write_workspace"}),
+        ).validate()
+        write_profile = SandboxExecutionProfile(
+            spec_id="runtime-check", image=self.profile.image, policy=write_policy,
+            command=self.profile.command, workspace_resolver=self.profile.workspace_resolver,
+        )
+        evidence = self.make_evidence(
+            workspace_root_id="nested-workspace-object",
+            approved_workspace_root_id="approved-parent-object",
+            workspace_writable=False,
+            sandbox_policy_sha256=DockerSandboxExecutor._policy_digest(write_policy),
+        )
+        result = self.assess(profile=write_profile, evidence=evidence)
+        self.assertEqual(result.status, "blocked")
+        writable_evidence = self.make_evidence(
+            workspace_root_id="nested-workspace-object",
+            approved_workspace_root_id="approved-parent-object",
+            workspace_writable=True,
+            sandbox_policy_sha256=DockerSandboxExecutor._policy_digest(write_policy),
+        )
+        self.assertEqual(self.assess(profile=write_profile, evidence=writable_evidence).status, "ready_for_approval")
 
     def test_resource_shortfalls_block(self):
         evidence = self.make_evidence(cpu_millis=100, memory_mb=128, disk_free_mb=10)
