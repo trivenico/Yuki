@@ -339,7 +339,10 @@ class DesktopBackupTests(unittest.TestCase):
             )
             destination_keyring = Keyring()
             destination = root / "restored"
-            with patch.object(Path, "rename", side_effect=OSError("simulated publication failure")):
+            with patch(
+                "ui.desktop.backup._rename_directory_noreplace",
+                side_effect=OSError("simulated publication failure"),
+            ):
                 with self.assertRaisesRegex(BackupError, "invalid"):
                     restore_encrypted_backup(
                         backup, destination, "a sufficiently long passphrase",
