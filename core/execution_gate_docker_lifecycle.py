@@ -15,7 +15,7 @@ from typing import Callable, Sequence
 
 
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-_CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
+_CONTAINER_NAME = re.compile(r"^yuki-(?:gate-)?[0-9a-f]{32}$")
 
 
 class ExecutionGateDockerLifecycleError(RuntimeError):
@@ -300,6 +300,65 @@ class DockerGateContainerClient:
                 container_id=container.container_id, operation="start", cause=operation_error,
             )
             raise operation_error
+
+    def find_containers_by_reservation(self, *, reservation_id: str) -> list[str]:
+        """Find daemon IDs using the exact immutable provisioning label."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token")
+        label = "com.yuki.execution-reservation=" + reservation_id
+        result = self._run([
+            self.docker_binary, "ps", "--all", "--quiet", "--no-trunc",
+            "--filter", "label=" + label,
+        ])
+        if getattr(result, "returncode", None) != 0:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker reservation-label lookup failed; daemon state is unknown: " + self._diagnostic(result)
+            )
+        raw = getattr(result, "stdout", b"")
+        try:
+            if isinstance(raw, bytes):
+                if len(raw) > 16_384:
+                    raise ValueError("label lookup output exceeds limit")
+                output = raw.decode("ascii", errors="strict")
+            elif isinstance(raw, str):
+                if len(raw) > 16_384:
+                    raise ValueError("label lookup output exceeds limit")
+                raw.encode("ascii", errors="strict")
+                output = raw
+            else:
+                raise ValueError("invalid label lookup output")
+            lines = output.splitlines()
+            if len(lines) > 128:
+                raise ValueError("too many containers share one reservation label")
+            ids = []
+            for line in lines:
+                value = line.strip()
+                if not _CONTAINER_ID.fullmatch(value):
+                    raise ValueError("Docker returned a malformed or abbreviated container ID")
+                if value in ids:
+                    raise ValueError("Docker returned a duplicate container ID")
+                ids.append(value)
+            return ids
+        except (UnicodeError, ValueError) as exc:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker returned malformed reservation-label lookup results"
+            ) from exc
+
+    def inspect_reservation_container(
+        self, *, container_id: str, reservation_id: str,
+    ) -> dict[str, object]:
+        """Inspect an exact daemon ID and verify its reservation ownership label."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token")
+        item = self.inspect_container(container_id=container_id)
+        daemon = item.get("daemon_inspect")
+        config = daemon.get("Config") if type(daemon) is dict else None
+        labels = config.get("Labels") if type(config) is dict else None
+        if type(labels) is not dict or labels.get("com.yuki.execution-reservation") != reservation_id:
+            raise ExecutionGateDockerLifecycleError(
+                "daemon container does not carry the exact expected provisioning reservation label"
+            )
+        return item
 
     def inspect_container(self, *, container_id: str) -> dict[str, object]:
         """Return daemon-authoritative state for one exact container identity."""
