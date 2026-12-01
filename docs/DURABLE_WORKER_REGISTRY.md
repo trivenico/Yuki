@@ -811,3 +811,17 @@ runtime cancellation commits successfully, then the coordinator process is
 interrupted before it can finalize the durable subtask state. The row remains
 `cancelling`; a later authorized `cancel_plan()` observes the already-terminal
 runtime task and safely finalizes the row without issuing a second cancellation.
+
+
+
+### Partial multi-subtask cancellation recovery
+
+Plan cancellation processes subtasks independently and records each unsettled row as
+`cancelling` before invoking TaskRuntime. If cancellation fails for one subtask,
+that row remains resumable and later subtasks are left untouched for that call.
+A subsequent authorized `cancel_plan()` skips already-terminal subtasks, resumes
+the `cancelling` row, and continues through the remaining non-terminal rows.
+This prevents a partial failure from reopening completed cancellation work or
+silently abandoning later subtasks. The regression test injects a one-time
+runtime cancellation failure on the second subtask, then verifies that recovery
+cancels only the unsettled work and does not re-cancel the first task.
