@@ -256,11 +256,16 @@ def build_docker_argv(
         not isinstance(command, (list, tuple))
         or not command
         or len(command) > 64
-        or any(not isinstance(arg, str) or not arg or len(arg) > 4096 or "\x00" in arg for arg in command)
+        or any(type(arg) is not str or not arg or len(arg) > 4096 or "\x00" in arg for arg in command)
     ):
         raise SandboxRuntimeError("command must be a non-empty sequence of NUL-free strings")
+    try:
+        for arg in command:
+            arg.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise SandboxRuntimeError("command contains invalid Unicode") from exc
     path = _validate_workspace_directory(workspace)
-    if not isinstance(network_allowlist, (list, tuple)) or any(not isinstance(item, str) or not item for item in network_allowlist):
+    if not isinstance(network_allowlist, (list, tuple)) or any(type(item) is not str or not item for item in network_allowlist):
         raise SandboxRuntimeError("network_allowlist must be a sequence of non-empty strings")
     if policy.network_mode == "none":
         if network_allowlist:
