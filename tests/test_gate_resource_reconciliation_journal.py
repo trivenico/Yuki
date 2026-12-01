@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import sqlite3
 
@@ -314,3 +315,50 @@ def test_reconciliation_lock_rejects_symlink_lock_path(tmp_path):
     with pytest.raises(GateResourceJournalError):
         with reconciler._reconciliation_lock():
             pass
+
+
+
+def test_concurrent_startup_serializes_additive_schema_migration(tmp_path):
+    root = tmp_path / "private"
+    root.mkdir(mode=0o700)
+    root.chmod(0o700)
+    database_path = root / "gate-resources.sqlite3"
+
+    # Model a database created by the previous schema, before process-owner
+    # identity columns were introduced.
+    with sqlite3.connect(database_path) as db:
+        db.execute("""
+            CREATE TABLE gate_resource_intents (
+                execution_id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                worker_id TEXT NOT NULL,
+                private_directory TEXT NOT NULL,
+                container_name TEXT NOT NULL UNIQUE,
+                container_id TEXT UNIQUE,
+                state TEXT NOT NULL CHECK(state IN (
+                    'intent', 'directory_ready', 'container_created',
+                    'container_absent', 'directory_absent'
+                )),
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+        """)
+
+    def initialize():
+        return GateResourceReconciliationJournal(
+            database_path=str(database_path)
+        )
+
+    # Independent journal instances use independent SQLite connections,
+    # matching multiple worker processes starting against one shared root.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        journals = list(pool.map(lambda _: initialize(), range(8)))
+
+    assert len(journals) == 8
+    with sqlite3.connect(database_path) as db:
+        columns = {
+            row[1] for row in db.execute(
+                "PRAGMA table_info(gate_resource_intents)"
+            )
+        }
+    assert {"owner_pid", "owner_start_time"} <= columns
