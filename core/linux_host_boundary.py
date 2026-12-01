@@ -324,6 +324,8 @@ class LinuxHostRuntimeEvidenceBuilder:
     ) -> RuntimeEnvironmentEvidence:
         if not isinstance(spec, AgentExecutionSpec) or not isinstance(profile, SandboxExecutionProfile):
             raise TypeError("pinned execution spec and sandbox profile are required.")
+        if profile.spec_id != spec.spec_id:
+            raise RuntimeInventoryError("sandbox profile does not match the pinned execution specification.")
         if (type(task_id) is not str or not task_id.strip() or len(task_id) > 128
                 or type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200):
             raise RuntimeInventoryError("task and worker execution identities must be bounded non-empty text.")
