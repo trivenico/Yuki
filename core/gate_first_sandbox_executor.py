@@ -135,6 +135,18 @@ class GateFirstDockerSandboxExecutor:
             raise GateFirstExecutionError("gate-first host preflight Docker executable does not match executor")
         if report.get("docker_socket") != self.docker_client.docker_host.removeprefix("unix://"):
             raise GateFirstExecutionError("gate-first host preflight Docker socket does not match lifecycle client")
+        try:
+            self.reconcile_pending_resources(limit=1000)
+            if self.resource_journal.pending(limit=1):
+                raise GateFirstExecutionError(
+                    "unresolved gate resources remain; worker startup is blocked pending operator reconciliation"
+                )
+        except GateFirstExecutionError:
+            raise
+        except Exception as exc:
+            raise GateFirstExecutionError(
+                "durable gate resource reconciliation failed; worker startup is blocked"
+            ) from exc
         return report
 
     def execute(
