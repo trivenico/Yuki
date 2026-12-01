@@ -105,8 +105,10 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
     def test_canonicalizer_rejects_malformed_request_shapes(self):
         malformed = (
             replace(self.request, timeout_seconds=True),
+            replace(self.request, timeout_seconds=3601),
             replace(self.request, command=["python", "-m", "pytest"]),
             replace(self.request, capabilities=frozenset()),
+            replace(self.request, capabilities=frozenset({"read_workspace", "admin"})),
             replace(self.request, command=("python\x00bad",)),
         )
         for request in malformed:
