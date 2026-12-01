@@ -814,6 +814,16 @@ class DesktopBackupTests(unittest.TestCase):
         second = _portable_archive_key(_safe_archive_path("config.json"))
         self.assertEqual(first, second)
 
+    def test_portable_archive_keys_normalize_unicode_compatibility_collisions(self):
+        from ui.desktop.backup import _portable_archive_key, _safe_archive_path
+
+        composed = _portable_archive_key(_safe_archive_path("caf\u00e9/data.json"))
+        decomposed = _portable_archive_key(_safe_archive_path("cafe\u0301/data.json"))
+        compatibility = _portable_archive_key(_safe_archive_path("Ａudit/log.json"))
+        ascii_name = _portable_archive_key(_safe_archive_path("audit/log.json"))
+        self.assertEqual(composed, decomposed)
+        self.assertEqual(compatibility, ascii_name)
+
     def test_backup_inventory_rejects_hard_linked_source_file(self):
         if not hasattr(os, "link"):
             self.skipTest("hard links unavailable")
