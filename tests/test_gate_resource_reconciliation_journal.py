@@ -90,6 +90,8 @@ def test_reconciler_resolves_unknown_create_outcome_by_generated_name(tmp_path):
         private_directory=str(directory), container_name="yuki-" + "b" * 32,
     )
     journal.mark_directory_ready(intent.execution_id)
+    with sqlite3.connect(journal.database_path) as db:
+        db.execute("UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?", (intent.execution_id,))
     calls = []
 
     class Docker:
@@ -121,6 +123,8 @@ def test_reconciler_retains_intent_when_docker_absence_is_unverified(tmp_path):
         private_directory=str(directory), container_name="yuki-" + "b" * 32,
     )
     journal.mark_directory_ready(intent.execution_id)
+    with sqlite3.connect(journal.database_path) as db:
+        db.execute("UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?", (intent.execution_id,))
 
     class Docker:
         def _remove_generated_name(self, *, container_name):
@@ -128,6 +132,34 @@ def test_reconciler_retains_intent_when_docker_absence_is_unverified(tmp_path):
 
         def remove_container(self, *, container_id):
             return False
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    assert reconciler.reconcile_one(intent.execution_id) is False
+    assert directory.is_dir()
+    assert journal.get(intent.execution_id).state == "directory_ready"
+
+
+def test_reconciler_never_touches_resources_owned_by_live_process(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    directory = root / ("yuki-gate-" + "a" * 32)
+    directory.mkdir(mode=0o700)
+    intent = journal.begin(
+        task_id="task-live", worker_id="worker-live",
+        private_directory=str(directory), container_name="yuki-" + "b" * 32,
+    )
+    journal.mark_directory_ready(intent.execution_id)
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            raise AssertionError("live worker resource must not be touched")
+
+        def remove_container(self, *, container_id):
+            raise AssertionError("live worker resource must not be touched")
 
     reconciler = GateResourceReconciler(
         journal=journal, docker_client=Docker(),
