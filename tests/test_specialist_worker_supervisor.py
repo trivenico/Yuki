@@ -198,7 +198,7 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
 
         running = supervisor.health_snapshot()
         self.assertEqual(running["recovery_state"], "running")
-        self.assertEqual(running["health_state"], "starting")
+        self.assertEqual(running["health_state"], "healthy")
 
         supervisor.request_shutdown()
         shutting_down = supervisor.health_snapshot()
