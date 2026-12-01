@@ -470,6 +470,30 @@ class DockerGateContainerClientTests(unittest.TestCase):
         self.assertFalse(truncated)
         self.assertEqual(reason, "cancelled")
 
+    def test_follow_logs_rechecks_lease_while_output_stream_remains_open(self):
+        self.docker.write_text(
+            "#!/bin/sh\\nwhile :; do printf x; sleep 0.02; done\\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
+        checks = []
+
+        def lose_lease_after_multiple_polls():
+            checks.append(len(checks))
+            return "cancelled" if len(checks) >= 4 else None
+
+        stdout, stderr, truncated, reason = self.client.follow_logs(
+            container_id=CONTAINER_ID,
+            should_stop=lose_lease_after_multiple_polls,
+            timeout_seconds=2.0,
+            output_limit_bytes=4096,
+        )
+        self.assertGreaterEqual(len(checks), 4)
+        self.assertTrue(stdout)
+        self.assertEqual(stderr, b"")
+        self.assertFalse(truncated)
+        self.assertEqual(reason, "cancelled")
+
     def test_follow_logs_reaps_process_group_when_stop_callback_is_interrupted(self):
         pid_file = Path(self.temp.name) / "follower.pid"
         self.docker.write_text(
