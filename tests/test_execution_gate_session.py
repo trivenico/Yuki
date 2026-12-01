@@ -99,6 +99,11 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         )
         session.open()
         session.bind_gate_identity("d" * 64, 4321, self.inspected())
+        with self.assertRaises(TypeError):
+            session.release(
+                "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
+                ("/bin/true",),
+            )
         session.release(
             "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
         )
