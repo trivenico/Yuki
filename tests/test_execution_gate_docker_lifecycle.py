@@ -118,7 +118,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
                 {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
             ],
-            "State": {"Running": False, "Status": "created"},
+            "State": {"Running": False, "Status": "created", "Pid": 0},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         container = CreatedGateContainer(CONTAINER_NAME, CONTAINER_ID)
@@ -193,7 +193,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": 0},
                 {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
             ]},
-            {"State": {"Running": True, "Status": "running"}},
+            {"State": {"Running": True, "Status": "running", "Pid": 1234}},
+            {"State": {"Running": False, "Status": "created", "Pid": 1234}},
         )
         for overrides in cases:
             with self.subTest(overrides=overrides):
@@ -205,7 +206,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                                "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
                     "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
                                    "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
-                    "State": {"Running": False, "Status": "created"},
+                    "State": {"Running": False, "Status": "created", "Pid": 0},
                     **overrides,
                 }]
                 self.responses.extend([
