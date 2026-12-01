@@ -477,6 +477,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         registered = RegisteredSpecialistWorker(
             worker, self.registry, heartbeat_interval=0.1,
         )
+        # Stop the parent registry heartbeat before TemporaryDirectory cleanup;
+        # on Windows an open SQLite handle prevents removal of the database file.
+        self.addCleanup(registered.close)
 
         def fail_child_heartbeat(*_args, **_kwargs):
             heartbeat_failed.set()
