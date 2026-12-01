@@ -159,7 +159,7 @@ class LinuxGateExecTransitionObserver:
             raise ValueError("expected_uid must be non-negative")
         if type(expected_argv) not in (list, tuple) or not expected_argv or len(expected_argv) > 64:
             raise ValueError("expected_argv must be a bounded non-empty sequence")
-        if any(type(arg) is not str or not arg or len(arg) > 4096 or "\\x00" in arg for arg in expected_argv):
+        if any(type(arg) is not str or not arg or len(arg) > 4096 or "\x00" in arg for arg in expected_argv):
             raise ValueError("expected_argv contains an invalid argument")
         if type(timeout_seconds) not in (int, float) or isinstance(timeout_seconds, bool) or not 0.05 <= timeout_seconds <= 10:
             raise ValueError("timeout_seconds must be between 0.05 and 10 seconds")
