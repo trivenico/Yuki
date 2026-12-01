@@ -74,33 +74,41 @@ def _assert_session_fresh(last_seen_at: str, *, now: datetime | None = None) -> 
 
 def _validate_worker_id(worker_id: str) -> str:
     if (
-        not isinstance(worker_id, str)
+        type(worker_id) is not str
         or not worker_id.strip()
         or len(worker_id) > _MAX_WORKER_ID
-        or "\x00" in worker_id
+        or chr(0) in worker_id
     ):
         raise ValueError("worker_id must be non-empty bounded text.")
+    try:
+        worker_id.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError("worker_id must contain valid UTF-8 text.") from exc
     return worker_id.strip()
 
 
 def _session_digest(session_token: str) -> str:
     if (
-        not isinstance(session_token, str)
+        type(session_token) is not str
         or not session_token
         or len(session_token) > _MAX_SESSION_TOKEN
-        or "\x00" in session_token
+        or chr(0) in session_token
     ):
         raise ValueError("session_token must be non-empty bounded text.")
-    return hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+    try:
+        encoded = session_token.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError("session_token must contain valid UTF-8 text.") from exc
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _validate_metadata(metadata: Any) -> tuple[dict[str, Any], str]:
     if metadata is None:
         metadata = {}
-    if not isinstance(metadata, dict) or len(metadata) > _MAX_METADATA_FIELDS:
+    if type(metadata) is not dict or len(metadata) > _MAX_METADATA_FIELDS:
         raise ValueError("metadata must be an object with at most 32 fields.")
     if any(
-        not isinstance(key, str) or not key or len(key) > 64 or "\x00" in key
+        type(key) is not str or not key or len(key) > 64 or chr(0) in key
         for key in metadata
     ):
         raise ValueError("metadata keys must be bounded non-empty text.")
@@ -111,7 +119,11 @@ def _validate_metadata(metadata: Any) -> tuple[dict[str, Any], str]:
         )
     except (TypeError, ValueError) as exc:
         raise ValueError("metadata must contain finite JSON-compatible values.") from exc
-    if len(encoded.encode("utf-8")) > _MAX_METADATA_BYTES:
+    try:
+        encoded_size = len(encoded.encode("utf-8", errors="strict"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("metadata must contain valid UTF-8 text.") from exc
+    if encoded_size > _MAX_METADATA_BYTES:
         raise ValueError("metadata exceeds the 4096-byte limit.")
     return dict(metadata), encoded
 
@@ -198,6 +210,8 @@ class WorkerRegistry:
 
     @staticmethod
     def _assert_parent_fresh(db: sqlite3.Connection, metadata: dict[str, Any]) -> None:
+        if type(metadata) is not dict:
+            raise WorkerSessionError("worker registry metadata is invalid.")
         if metadata.get("role") != "specialist_pool_child":
             return
         parent_id = metadata.get("parent_worker_id")
