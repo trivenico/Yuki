@@ -6,6 +6,7 @@ run_until_shutdown() from its chosen process/thread lifecycle.
 from __future__ import annotations
 
 from threading import Event, Lock
+import sys
 from time import monotonic
 from typing import Callable, Iterable
 
@@ -131,6 +132,10 @@ class SpecialistWorkerSupervisor:
                 if not did_work and not self._shutdown.wait(self.idle_sleep_seconds):
                     continue
         finally:
+            # Preserve an in-flight startup/worker exception if cleanup also
+            # fails; replacing it with a generic shutdown error hides the
+            # operational failure that caused the supervisor to exit.
+            active_error = sys.exc_info()[1]
             errors = []
             # Close every configured adapter, not only workers recorded in
             # the local started list. A failure/interrupt can occur after an
@@ -144,7 +149,17 @@ class SpecialistWorkerSupervisor:
                 self._running = False
                 self._closed = True
             if errors:
-                raise RuntimeError("one or more supervised workers failed to shut down.")
+                cleanup_error = RuntimeError(
+                    "one or more supervised workers failed to shut down."
+                )
+                if active_error is not None:
+                    add_note = getattr(active_error, "add_note", None)
+                    if callable(add_note):
+                        add_note(str(cleanup_error))
+                    else:
+                        active_error.__context__ = cleanup_error
+                else:
+                    raise cleanup_error
 
     def close(self) -> None:
         """Request shutdown; close immediately only when the loop is not running."""
