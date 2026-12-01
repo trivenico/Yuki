@@ -5,7 +5,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver
 
 
@@ -101,12 +101,14 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             workflow_name="protected-release",
             definition=[{"name": "publish", "action": "emit", "argument": "release",
                          "requires_approval": True}],
+            owner_id=admin.user_id,
         )
         ordinary = store.create(
             idempotency_key="revoked-session-ordinary",
             workflow_name="ordinary-work",
             definition=[{"name": "prepare", "action": "emit", "argument": "draft",
                          "requires_approval": False}],
+            owner_id=admin.user_id,
         )
         service = WorkflowApprovalService(
             store, principal_resolver=workflow_principal_resolver(self.auth),
@@ -134,6 +136,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             workflow_name="protected-release",
             definition=[{"name": "publish", "action": "emit", "argument": "release",
                          "requires_approval": True}],
+            owner_id="reviewer",
         )
         # Persisting a syntactically valid approval is insufficient when the
         # configured session authority is absent.
@@ -141,7 +144,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             protected.run_id, actor_id="reviewer", session_id="reviewer-session",
             expected_version=protected.version,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(WorkflowTransitionError):
             store.claim_next(worker_id="worker")
         self.assertEqual(store.get(approved.run_id).state, "queued")
 
