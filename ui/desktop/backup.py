@@ -273,6 +273,66 @@ def _sha256_file(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+
+def _read_backup_source_file(path: Path) -> bytes:
+    """Read a regular backup source through a stable, no-follow file descriptor."""
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    candidate = Path(os.path.abspath(candidate))
+    directory_fds = []
+    descriptor = None
+    try:
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+            current_fd = os.open(candidate.parts[0], os.O_RDONLY | os.O_DIRECTORY)
+            directory_fds.append(current_fd)
+            for component in candidate.parts[1:-1]:
+                current_fd = os.open(
+                    component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=current_fd,
+                )
+                directory_fds.append(current_fd)
+            before = os.stat(candidate.parts[-1], dir_fd=current_fd, follow_symlinks=False)
+            descriptor = os.open(
+                candidate.parts[-1], os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW,
+                dir_fd=current_fd,
+            )
+        else:
+            _reject_symlink_path_components(candidate, label="Backup source file")
+            before = candidate.lstat()
+            descriptor = os.open(candidate, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        opened = os.fstat(descriptor)
+        identity = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or identity(before) != identity(opened):
+            raise BackupError("Backup source file changed or is not a single-link regular file.")
+        if opened.st_size < 0 or opened.st_size > MAX_BACKUP_BYTES:
+            raise BackupError("Backup source file exceeds the supported size limit.")
+        chunks = []
+        remaining = MAX_BACKUP_BYTES + 1
+        while remaining:
+            chunk = os.read(descriptor, min(1024 * 1024, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        payload = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if identity(opened) != identity(after) or len(payload) != opened.st_size:
+            raise BackupError("Backup source file changed while it was being read.")
+        if len(payload) > MAX_BACKUP_BYTES:
+            raise BackupError("Backup source file exceeds the supported size limit.")
+        return payload
+    except BackupError:
+        raise
+    except OSError as exc:
+        raise BackupError("Backup source file could not be opened safely.") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        for directory_fd in reversed(directory_fds):
+            os.close(directory_fd)
+
+
 def _read_additional_backup_file(path: Path) -> bytes:
     """Read one allowlisted source without following any path-component symlink."""
     candidate = Path(path).expanduser()
@@ -379,8 +439,9 @@ def create_encrypted_backup(
         if safe_prefix.as_posix() != "workspace":
             raise BackupError("Additional backup directories must be placed under workspace/.")
         extra_root = Path(additional_root).expanduser()
-        if extra_root.is_symlink():
-            raise BackupError("Additional backup directory must not be a symbolic link.")
+        extra_root = _reject_symlink_path_components(
+            extra_root, label="Additional backup directory",
+        )
         try:
             extra_root = extra_root.resolve(strict=True)
         except OSError as exc:
@@ -484,7 +545,7 @@ def create_encrypted_backup(
                     finally:
                         src_db.close()
                 elif not isinstance(item, bytes):
-                    payload = item.read_bytes()
+                    payload = _read_backup_source_file(item)
                 if rel.casefold() == "yuki_backup_manifest.json":
                     raise BackupError("Source contains a reserved backup manifest filename.")
                 if rel.casefold() == ".yuki/memory_key_export.json" and memory_key_export is None:
