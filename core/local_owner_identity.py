@@ -43,7 +43,7 @@ def load_or_create_local_owner_id(root: str | Path | None = None) -> str:
         else:
             try:
                 with os.fdopen(fd, "w", encoding="ascii") as stream:
-                    stream.write(value + "\\n")
+                    stream.write(value + "\n")
                     stream.flush()
                     os.fsync(stream.fileno())
                 if os.name == "posix":
