@@ -453,6 +453,50 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(renewed.version, claimed.version + 1)
         self.assertEqual(renewed.lease_owner, session.worker_id)
 
+    def test_lease_renewal_rejects_hostile_session_types_and_unicode(self):
+        class TextSubclass(str):
+            pass
+
+        class TupleSubclass(tuple):
+            pass
+
+        registry = WorkerRegistry(self.store.database_path)
+        session = registry.register("strict-renew-worker")
+        queued = self.create(key="strict-renewal-boundary")
+        queued = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="strict-renewal-approval",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(
+            worker_id=session.worker_id,
+            worker_session=(session.worker_id, session.session_token),
+        )
+        invalid_sessions = (
+            TupleSubclass((session.worker_id, session.session_token)),
+            (TextSubclass(session.worker_id), session.session_token),
+            (session.worker_id, TextSubclass(session.session_token)),
+            (session.worker_id, "bad-" + chr(0xD800)),
+        )
+        for invalid in invalid_sessions:
+            with self.subTest(session_type=type(invalid).__name__):
+                with self.assertRaises(ValueError):
+                    self.store.renew_lease(
+                        claimed.run_id, worker_id=session.worker_id,
+                        expected_version=claimed.version, expected_worker_session=invalid,
+                    )
+        with self.assertRaises(ValueError):
+            self.store.renew_lease(
+                TextSubclass(claimed.run_id), worker_id=session.worker_id,
+                expected_version=claimed.version,
+                expected_worker_session=(session.worker_id, session.session_token),
+            )
+        renewed = self.store.renew_lease(
+            claimed.run_id, worker_id=session.worker_id,
+            expected_version=claimed.version,
+            expected_worker_session=(session.worker_id, session.session_token),
+        )
+        self.assertEqual(renewed.version, claimed.version + 1)
+
     def test_lease_renewal_rejects_nul_identifiers(self):
         with self.assertRaises(ValueError):
             self.store.renew_lease("bad\x00run", worker_id="worker-a", expected_version=0)
