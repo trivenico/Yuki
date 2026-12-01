@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -24,15 +25,18 @@ class SandboxApprovalRecord:
     session_sha256: str
     request_json: str
     created_at: str
-    integrity_sha256: str
+    integrity_hmac: str | None
 
 
 class SandboxApprovalStore:
     """Append-only audit of explicitly confirmed, exact sandbox requests."""
 
-    def __init__(self, database_path: str) -> None:
+    def __init__(self, database_path: str, *, integrity_key: bytes) -> None:
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path")
+        if type(integrity_key) is not bytes or len(integrity_key) < 32:
+            raise ValueError("integrity_key must be at least 32 bytes of host-protected key material")
+        self._integrity_key = integrity_key
         self.database_path = str(Path(database_path).expanduser())
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
@@ -144,7 +148,7 @@ class SandboxApprovalStore:
         request_digest = hashlib.sha256(request_bytes).hexdigest()
         session_sha256 = hashlib.sha256(session_bytes).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat()
-        integrity_sha256 = self._record_digest(
+        integrity_hmac = self._record_digest(
             approval_id, request_digest, actor_id, session_sha256, request_json, created_at,
         )
         record = SandboxApprovalRecord(
@@ -158,7 +162,7 @@ class SandboxApprovalStore:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO sandbox_approvals "
-                "(approval_id, request_digest, actor_id, session_sha256, request_json, created_at, integrity_sha256) "
+                "(approval_id, request_digest, actor_id, session_sha256, request_json, created_at, integrity_hmac) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (record.approval_id, record.request_digest, record.actor_id,
                  record.session_sha256, record.request_json, record.created_at, record.integrity_sha256),
@@ -210,7 +214,7 @@ class SandboxApprovalStore:
             if created.tzinfo is None or created.utcoffset() is None:
                 raise ValueError("approval timestamp is not timezone-aware")
         except (TypeError, ValueError, UnicodeEncodeError) as exc:
-            raise RuntimeError("stored sandbox approval record is corrupt") from exc
+            raise RuntimeError("stored sandbox approval record is corrupt or lacks host-key verification") from exc
         return record
 
 
