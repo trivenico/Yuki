@@ -28,3 +28,14 @@ This check is performed in the same `BEGIN IMMEDIATE` transaction as task select
 This phase adds a reusable authenticated approval boundary; it does not claim a production HTTP route or identity provider is wired into Yuki's deployed application. The web/API integration must inject the actual authentication middleware. Session revocation, approval expiry, MFA/step-up authentication, and multi-approver policy remain follow-up controls for high-risk operations.
 
 Run workflow-store and approval-service tests plus all required cross-platform quality gates on the exact PR head before merge.
+## Composition audit — deployment gate
+
+The current application composition does not construct a `WorkflowRunStore` from the `BuiltInAuthService` database path, nor does it enable `require_active_approval_sessions`. `build_conversation_runtime` receives the auth service and task runtime as separate injected dependencies; the existing API-runtime integration test deliberately uses `auth.sqlite` and `tasks.sqlite`. The dedicated worker service also delegates construction to an operator-supplied factory, so its database topology cannot be inferred from the generic entry point.
+
+Consequently, claim-time active-session enforcement is implemented and regression-tested as an opt-in store capability, but it is **not established as active in the application's composed runtime**. Do not describe approval-session revocation as enforced end-to-end in a deployment that has not verified this wiring.
+
+Before enabling it in a deployment, the trusted composition factory must either:
+1. construct auth and workflow services over the same protected SQLite database and set `require_active_approval_sessions=True`; or
+2. provide a separately reviewed transactional session-authority design that gives the claim transaction an equally strong revocation/expiry fence.
+
+The factory must fail startup if it cannot prove the selected topology and enforcement mode. Add a composition-level integration test that revokes/expires an approval session and proves the worker cannot claim the queued task. Separate-database deployments must remain explicitly unsupported for this guarantee until option 2 exists.
