@@ -220,7 +220,7 @@ class DockerGateContainerClient:
             mounts = item.get("Mounts")
             expected_mounts = {
                 (expected_workspace, "/workspace"): expected_workspace_writable,
-                (expected_gate_directory, "/run/yuki-gate"): True,
+                (expected_gate_directory, "/run/yuki-gate"): False,
             }
             actual_mounts = {}
             if type(mounts) is list:
