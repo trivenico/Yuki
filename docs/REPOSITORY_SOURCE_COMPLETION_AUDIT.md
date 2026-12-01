@@ -245,3 +245,10 @@ being merged.
 - Add an explicit `allow_test_provider=True` opt-in to the factory. Ordinary application/runtime construction now rejects mock selection; tests that deliberately need the mock must opt in at the call site.
 - Add a focused factory regression covering default rejection and explicit test opt-in.
 - This is a narrow provider-selection boundary fix, not provider-independent runtime support. The native terminal command remains a distinct deterministic command/task path; API, desktop and persistent CLI conversation generation still require a configured model provider. No local tests were run; exact-head CI remains the verification authority.
+
+## Native CLI portable data-root alignment (2026-12-01)
+- Move native CLI JSON stores for notes, task list, learning history and metadata-only audit events from paths beside the installed Python module to the shared `core.portable_paths.data_root()` location. Source-checkout defaults remain repository-root compatible; installed deployments now resolve to the per-user/portable application data root.
+- Move native CLI durable-task and skill-approval SQLite databases to `desktop_data_root()` (the `.yuki` child of the same portable root), matching the desktop services' profile storage directory rather than the package installation directory.
+- Native note writes establish the data directory through `ensure_private_directory`; task, learning and audit JSON stores already use `core.json_file_store`, which creates private parent directories and atomic locked writes.
+- This aligns storage locations, but does not yet unify native CLI's local-owner identity with the desktop profile UUID, encrypt native JSON notes, or define cross-surface retention/export semantics. Existing installed-package data migration from historical module-relative paths is not automatic and must be designed before rollout to avoid silently orphaning user data.
+- Tests have not been run locally. Exact-head CI remains required.
