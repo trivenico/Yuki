@@ -32,13 +32,29 @@ restart or rolling deployment.
 
 The journal records the owning worker PID and Linux process start time. The reconciler refuses to touch any intent whose exact owner process is still alive, preventing PID reuse from being mistaken for the original worker. The operator stop-service procedure remains mandatory as an additional deployment-level fence.
 
-The reconciler removes a container by its persisted full daemon ID when known.
-If Docker create had an uncertain outcome before an ID was returned, it
-resolves only the generated Yuki container name, validates the daemon-returned
-full ID, and removes by that ID. It never performs broad label-based or
-name-prefix deletion. It removes a private directory only when its recorded
-path is a direct child of the configured private root, has the generated
-Yuki directory-name shape, is not a symlink, and is still service-owned and
+The reconciler removes a container only by its persisted full daemon
+ID. A generated Docker name is not proof of ownership: after a create timeout,
+lost response, or malformed create response, the daemon may have created the
+container, or the name may belong to a pre-existing container after a collision.
+For that reason the reconciler deliberately refuses name-only removal and
+leaves the intent and private directory pending for operator investigation.
+It never performs broad label-based or name-prefix deletion.
+
+For an intent with no persisted daemon ID, the operator must inspect the exact
+generated name on the configured Docker daemon, verify the complete Yuki
+ownership labels (managed-by, task ID, worker ID, owner hash, profile ID, and
+image digest), immutable image and gate configuration, and creation timing
+against the journal before taking action. If ownership cannot be established
+unambiguously, do not remove the container; escalate for manual investigation.
+If the exact container is verified as belonging to the intent, remove it by
+its full daemon ID and verify absence. If inspection confirms that no container
+belonging to this intent exists, the operator may mark the journal's container
+resource absent using the recorded execution ID, then rerun normal
+reconciliation. Never infer ownership from the generated name alone.
+
+The reconciler removes a private directory only when its recorded path is a
+direct child of the configured private root, has the generated Yuki
+directory-name shape, is not a symlink, and is still service-owned and
 private.
 
 A failed or ambiguous operation leaves its journal row pending. Rows are
@@ -54,8 +70,8 @@ are checked before use.
 ## Verification boundary
 
 Unit tests cover journal persistence across instances, ordered state
-transitions, identity replacement rejection, generated-name recovery,
-unverified cleanup retention, startup fencing, ambiguous intent preservation,
+transitions, identity replacement rejection, exact-ID-only recovery,
+unverified cleanup retention, startup fencing, ambiguous intent preservation without name-based deletion,
 process-identity fail-closed behavior, and concurrent-operator exclusion. These tests have not been
 executed in the current engineering environment. Real Docker daemon recovery,
 crash injection, and rootless/user-namespace integration remain required.
