@@ -43,6 +43,47 @@ def test_gate_first_executor_uses_builtin_post_exec_monitor(tmp_path):
     assert isinstance(executor.post_exec_monitor, DockerGatePostExecMonitor)
 
 
+
+def test_executor_removes_private_directory_when_initial_chmod_fails(tmp_path, monkeypatch):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=_docker_client(tmp_path),
+        docker_binary=str(tmp_path / "docker"),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+    )
+    original_chmod = __import__("os").chmod
+
+    def fail_private_chmod(path, mode, *args, **kwargs):
+        if str(path).startswith(str(private_root) + "/yuki-gate-"):
+            raise OSError("injected chmod failure")
+        return original_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr("core.gate_first_sandbox_executor.os.chmod", fail_private_chmod)
+    spec = AgentExecutionSpec(
+        spec_id="spec-1", role="reviewer", instructions="Run the approved task",
+        capabilities=("sandbox.execute",),
+        budget=ExecutionBudget(max_runtime_seconds=30, max_memory_mb=128),
+    )
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(timeout_seconds=30, memory_mb=128).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
+    )
+    task = SimpleNamespace(
+        run_id="task-1", owner_id="owner-1", state="running",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+    )
+    with pytest.raises(OSError, match="chmod failure"):
+        executor.execute(task=task, worker_id="worker-1", execution_spec=spec, profile=profile)
+    assert list(private_root.iterdir()) == []
+
 def test_gate_first_executor_rejects_symlinked_private_root_ancestor(tmp_path):
     real_parent = tmp_path / "real-parent"
     real_parent.mkdir(mode=0o700)
