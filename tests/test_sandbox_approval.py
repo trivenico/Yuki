@@ -184,6 +184,23 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(ValueError):
                 self.store.canonical_request(request)
 
+    def test_store_rejects_noncanonical_actor_and_session_identifiers(self):
+        invalid_pairs = (
+            (" operator-1", "session-secret"),
+            ("operator-1", " session-secret"),
+            ("operator-1", "session-secret "),
+            ("operator-1", "s" * 513),
+            ("operator-1", "\\ud800"),
+        )
+        for actor_id, session_id in invalid_pairs:
+            with self.subTest(actor_id=repr(actor_id), session_id=repr(session_id)):
+                with self.assertRaises(ValueError):
+                    self.store.record_approval(
+                        request=self.request, actor_id=actor_id, session_id=session_id,
+                    )
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sandbox_approvals").fetchone()[0], 0)
+
     def test_store_binds_exact_request_and_hashes_session_secret(self):
         record = self.store.record_approval(
             request=self.request, actor_id=self.principal.actor_id,
