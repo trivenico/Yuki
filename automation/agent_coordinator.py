@@ -778,72 +778,66 @@ class SpecialistAgentCoordinator:
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        """Cancel every non-terminal subtask in a plan using versioned task transitions.
+        """Atomically reserve cancellation before cancelling attached runtime tasks.
 
-        Pending subtasks are marked cancelled without creating runtime tasks.
-        Dispatched tasks are cancelled through TaskRuntime so authorization,
-        state transitions, and audit events remain centralized.
+        The reservation fences dispatch/retry attachment: if cancellation wins,
+        their conditional attachment fails and their callers compensate any
+        task they created. If attachment wins first, cancellation reads and
+        cancels that newly attached task rather than a stale task ID.
         """
         if not self._allowed(actor_id, "agent:cancel", plan_id):
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             self._require_owned_plan(db, plan_id, actor_id)
-            rows = [dict(row) for row in db.execute(
-                "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
-                (plan_id,),
-            ).fetchall()]
+            subtask_ids = [
+                row["subtask_id"] for row in db.execute(
+                    "SELECT subtask_id FROM agent_plan_subtasks "
+                    "WHERE plan_id=? ORDER BY subtask_id",
+                    (plan_id,),
+                ).fetchall()
+            ]
 
-        for row in rows:
-            if row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
-                continue
-            task_id = row["task_id"]
-            if task_id is None:
-                # Cancel only while the row is still unassigned. If a dispatcher
-                # attached a task after our snapshot, reload and cancel that task.
-                with self._connect() as db:
-                    cursor = db.execute(
-                        "UPDATE agent_plan_subtasks SET status='cancelled' "
-                        "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
-                        "AND status NOT IN ('succeeded','failed','cancelled','blocked')",
-                        (plan_id, row["subtask_id"]),
-                    )
-                    if cursor.rowcount == 1:
-                        continue
-                    current = db.execute(
-                        "SELECT task_id, status FROM agent_plan_subtasks "
-                        "WHERE plan_id=? AND subtask_id=?",
-                        (plan_id, row["subtask_id"]),
-                    ).fetchone()
-                if current is None or current["task_id"] is None:
-                    continue
-                if current["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
+        for subtask_id in subtask_ids:
+            # Serialize the read/claim against dispatch and retry attachment.
+            # BEGIN IMMEDIATE makes the selected task_id the one cancellation
+            # actually fences, even when a retry swaps it concurrently.
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute(
+                    "SELECT task_id, status FROM agent_plan_subtasks "
+                    "WHERE plan_id=? AND subtask_id=?",
+                    (plan_id, subtask_id),
+                ).fetchone()
+                if current is None or current["status"] in {
+                    "succeeded", "failed", "cancelled", "blocked",
+                }:
                     continue
                 task_id = current["task_id"]
+                cursor = db.execute(
+                    "UPDATE agent_plan_subtasks SET status='cancelled' "
+                    "WHERE plan_id=? AND subtask_id=? AND status=?",
+                    (plan_id, subtask_id, current["status"]),
+                )
+                if cursor.rowcount != 1:
+                    continue
+
+            # Cancellation intent is now durable. A dispatcher/retrier that
+            # has not attached yet will lose its status CAS and compensate.
+            if task_id is None:
+                continue
             try:
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
-                if task.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
-                    task = self.runtime.cancel(
+                if task.state not in {
+                    "succeeded", "failed", "cancelled", "interrupted", "blocked",
+                }:
+                    self.runtime.cancel(
                         actor_id=actor_id, task_id=task_id,
                         expected_version=task.version,
                     )
-                state = (
-                    "cancelled" if row["status"] == "retrying"
-                    else "succeeded" if task.state == "succeeded"
-                    else "failed" if task.state in {"failed", "interrupted"}
-                    else "cancelled"
-                )
             except WorkflowConflict:
-                # A worker may have completed concurrently. Never overwrite its
-                # terminal result; reconcile from the authoritative task record.
-                task = self.runtime.get(actor_id=actor_id, task_id=task_id)
-                state = (
-                    "cancelled" if row["status"] == "retrying"
-                    else "succeeded" if task.state == "succeeded"
-                    else "failed" if task.state in {"failed", "interrupted"}
-                    else "cancelled" if task.state == "cancelled"
-                    else row["status"]
-                )
-            self._set_subtask(plan_id, row["subtask_id"], status=state)
+                # A worker may have completed concurrently. The plan remains
+                # cancelled: cancellation intent must not reopen downstream work.
+                pass
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
