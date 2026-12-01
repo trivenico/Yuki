@@ -335,6 +335,9 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         with patch.object(self.registry, "heartbeat", side_effect=blocked_heartbeat):
             registered.start()
             self.assertTrue(entered_heartbeat.wait(2))
+            blocked_health = registered.health_snapshot()
+            self.assertTrue(blocked_health["heartbeat_thread_alive"])
+            self.assertTrue(blocked_health["heartbeat_in_progress"])
 
             with self.assertRaisesRegex(RuntimeError, "heartbeat did not stop"):
                 registered.close(join_timeout=0)
@@ -346,6 +349,7 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
             registered.close(join_timeout=2)
 
         self.assertEqual(len(heartbeat_results), 1)
+        self.assertFalse(registered.health_snapshot()["heartbeat_in_progress"])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertFalse(registered._thread)
 
