@@ -5,15 +5,24 @@ import pytest
 from automation.gate_first_worker_deployment import validate_gate_first_supervisor
 from automation.registered_specialist_worker import RegisteredSpecialistWorker
 from automation.specialist_worker_supervisor import SpecialistWorkerSupervisor
+from automation.task_runtime import TaskRecoveryCallback
 from core.gate_first_sandbox_adapter import GateFirstSandboxExecutorAdapter
 from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor
 from core.sandbox_executor import SandboxExecutionProfile
 
 
-def _supervisor(executor, profiles, recovery_callback=lambda: []):
-    worker = SimpleNamespace(sandbox_executor=executor, sandbox_profiles=profiles)
+def _supervisor(executor, profiles, recovery_callback="valid"):
+    runtime = object()
+    worker = SimpleNamespace(
+        sandbox_executor=executor, sandbox_profiles=profiles, runtime=runtime,
+    )
     registered = object.__new__(RegisteredSpecialistWorker)
     registered.worker = worker
+    if recovery_callback == "valid":
+        recovery_callback = object.__new__(TaskRecoveryCallback)
+        recovery_callback.runtime = runtime
+        recovery_callback.actor_id = "recovery-service"
+        recovery_callback.limit = 50
     return SpecialistWorkerSupervisor((registered,), recovery_callback=recovery_callback)
 
 
@@ -48,8 +57,27 @@ def _valid_profiles():
 @pytest.mark.parametrize("callback", [None, []])
 def test_gate_first_deployment_requires_recovery_callback(callback):
     supervisor = _supervisor(_valid_adapter(), _valid_profiles(), recovery_callback=callback)
-    with pytest.raises(RuntimeError, match="task recovery callback"):
+    with pytest.raises(RuntimeError, match="TaskRuntime recovery callback"):
         validate_gate_first_supervisor(supervisor)
+
+
+def test_gate_first_deployment_rejects_recovery_runtime_mismatch():
+    supervisor = _supervisor(_valid_adapter(), _valid_profiles())
+    other_runtime = object()
+    callback = object.__new__(TaskRecoveryCallback)
+    callback.runtime = other_runtime
+    callback.actor_id = "recovery-service"
+    callback.limit = 50
+    supervisor.recovery_callback = callback
+    with pytest.raises(RuntimeError, match="share one TaskRuntime"):
+        validate_gate_first_supervisor(supervisor)
+
+
+def test_gate_first_deployment_rejects_untyped_recovery_callable():
+    supervisor = _supervisor(_valid_adapter(), _valid_profiles(), recovery_callback=lambda: [])
+    with pytest.raises(RuntimeError, match="TaskRuntime recovery callback"):
+        validate_gate_first_supervisor(supervisor)
+
 
 def test_gate_first_deployment_accepts_immutable_gate_first_workers():
     supervisor = _supervisor(_valid_adapter(), _valid_profiles())
