@@ -67,6 +67,10 @@ class DockerSandboxArgvTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image="python; invalid",
                 workspace=self.tmp.name, command=["python", "--version"])
+        image_subclass = type("ImageSubclass", (str,), {})
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(SandboxPolicy(), image=image_subclass(IMAGE),
+                workspace=self.tmp.name, command=["python", "--version"])
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
                 workspace=self.tmp.name, command="python --version")
