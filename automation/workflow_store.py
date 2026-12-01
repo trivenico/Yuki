@@ -1486,6 +1486,8 @@ class WorkflowRunStore:
                 if (reservation["task_id"] != task_id or reservation["task_version"] != expected_version
                     or reservation["worker_id"] != worker_id
                     or reservation["worker_session_hash"] != worker_session_hash
+                    or reservation["parent_worker_id"] != parent_worker_id
+                    or reservation["parent_session_hash"] != parent_session_hash
                     or reservation["owner_id"] != row["owner_id"]
                     or reservation["request_digest"] != row["request_digest"]
                     or reservation["execution_spec_id"] != execution_spec_id
