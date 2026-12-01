@@ -822,7 +822,7 @@ class SpecialistAgentCoordinator:
                         continue
 
             # Find a task persisted before a dispatcher crashed prior to attach.
-            if task_id is None and prior_status == "dispatching":
+            if task_id is None:
                 detached = self.runtime.get_by_idempotency_key(
                     actor_id=actor_id,
                     idempotency_key=f"agent-plan:{plan_key}:{subtask_id}",
