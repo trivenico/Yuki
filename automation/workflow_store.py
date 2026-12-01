@@ -1391,6 +1391,24 @@ class WorkflowRunStore:
         evidence_json = _bounded_json(evidence, 8 * 1024, "release intent evidence")
         if type(cleanup_verified) is not bool:
             raise ValueError("cleanup_verified must be a boolean.")
+        if expected_state == "delivering" and to_state == "released" and (
+            evidence.get("delivery_acknowledged") is not True
+            or evidence.get("exec_observed") is not True
+        ):
+            raise WorkflowTransitionError(
+                "released state requires delivery acknowledgement and observed exec transition."
+            )
+        if expected_state == "released" and to_state == "running" and (
+            evidence.get("monitor_started") is not True
+        ):
+            raise WorkflowTransitionError("running state requires monitoring-start evidence.")
+        if expected_state == "running" and to_state == "terminal" and (
+            cleanup_verified is not True or evidence.get("daemon_absent") is not True
+            or evidence.get("result_recorded") is not True
+        ):
+            raise WorkflowTransitionError(
+                "terminal state requires recorded result and verified daemon absence."
+            )
         if expected_state == "reconciliation_required" and (
             to_state != "terminal" or cleanup_verified is not True
             or evidence.get("daemon_absent") is not True
@@ -1398,6 +1416,11 @@ class WorkflowRunStore:
             raise WorkflowTransitionError(
                 "reconciliation requires explicit verified daemon absence evidence."
             )
+        failure_code = evidence.get("failure_code")
+        if failure_code is not None and (
+            type(failure_code) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", failure_code)
+        ):
+            raise ValueError("failure_code must be a bounded lowercase identifier.")
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1414,7 +1437,7 @@ class WorkflowRunStore:
                 "WHERE intent_id=? AND state=?",
                 (
                     to_state, now,
-                    evidence.get("failure_code") if to_state == "reconciliation_required" else None,
+                    failure_code if to_state == "reconciliation_required" else None,
                     intent_id, expected_state,
                 ),
             )
