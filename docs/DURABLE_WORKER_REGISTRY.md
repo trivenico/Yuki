@@ -520,3 +520,10 @@ checks to `TaskRuntime.get_artifact`, returns an opaque attachment filename,
 and sets `private, no-store` and `nosniff` response headers. The artifact store's
 16 MiB maximum bounds response size. Without the optional `task_runtime`
 argument, existing API deployments are unchanged.
+
+
+### Recovery health and process lifetime
+
+Recovery health is scoped to one `SpecialistWorkerSupervisor` process instance. Attempt counters and UTC attempt/success timestamps are in-memory operational telemetry; they reset when a replacement supervisor process is constructed and are not a durable recovery audit. The durable task event journal remains the source of truth for task interruption and recovery outcomes.
+
+Recovery callback failures are fail-fast: the supervisor records the exception class (not its potentially sensitive message), marks recovery as `failed`, and unwinds the run loop while closing registered worker sessions. Its terminal snapshot intentionally reports `lifecycle_state="closed"` together with `health_state="degraded"` so operators can distinguish a failed recovery shutdown from a clean `health_state="stopped"`. The failed callback is not automatically retried by that supervisor instance. A new process may construct a new supervisor, but operators should investigate the failure and reconcile task state before restarting service; expired task leases are still recovered as durable `interrupted` events and are never automatically replayed.
