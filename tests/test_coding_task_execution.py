@@ -25,6 +25,11 @@ class CodingTaskExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(CodingTaskExecutionError, "reviewed patch staging"):
             self.call()
         self.assertEqual(self.tasks.get(self.task.task_id).state, "approved")
+        with __import__("sqlite3").connect(self.evidence.database_path) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM coding_task_execution_evidence").fetchone()[0],
+                0,
+            )
 
     def test_evidence_rejects_malformed_records_and_is_append_only(self):
         import sqlite3
