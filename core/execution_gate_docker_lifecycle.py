@@ -353,6 +353,11 @@ class DockerGateContainerClient:
                 "restart_policy": restart_name, "restart_count": restart_count,
                 "running": running, "status": status,
                 "exit_code": exit_code, "oom_killed": oom_killed,
+                # Preserve the daemon's validated inspect document for the
+                # supervisor's one-shot gate PID/UID identity binder. Callers
+                # must still validate State.Pid and process identity; this is
+                # evidence, not an attestation.
+                "daemon_inspect": item,
             }
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
             raise ExecutionGateDockerLifecycleError(
