@@ -37,7 +37,7 @@ class RuntimeEnvironmentReadinessTests(unittest.TestCase):
             installed_dependencies={"pyyaml": "6.0.3"}, cpu_millis=1000,
             memory_mb=512, disk_free_mb=2048, workspace_root_id="workspace-root",
             approved_workspace_root_id="workspace-root", workspace_within_approved_root=True,
-            workspace_symlink_free=True, workspace_writable=True,
+            workspace_symlink_free=True, workspace_writable=False,
             sandbox_policy_sha256=DockerSandboxExecutor._policy_digest(self.profile.policy),
         )
         values.update(overrides)
