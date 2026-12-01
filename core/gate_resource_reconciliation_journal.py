@@ -191,3 +191,71 @@ class GateResourceReconciliationJournal:
                 db.commit()
         except sqlite3.Error as exc:
             raise GateResourceJournalError("could not clear completed gate resource intent") from exc
+
+
+class GateResourceReconciler:
+    """Reconcile journaled resources using exact daemon identity and a private root."""
+
+    def __init__(self, *, journal: GateResourceReconciliationJournal,
+                 docker_client, private_directory_root: str):
+        if not isinstance(journal, GateResourceReconciliationJournal):
+            raise TypeError("journal must be a GateResourceReconciliationJournal")
+        if not callable(getattr(docker_client, "remove_container", None)) or not callable(
+            getattr(docker_client, "_remove_generated_name", None)
+        ):
+            raise TypeError("docker_client must expose exact-ID and generated-name reconciliation")
+        root = Path(private_directory_root)
+        if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+            raise ValueError("private_directory_root must be an existing real directory")
+        info = root.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("private_directory_root must be service-owned and private")
+        self.journal = journal
+        self.docker_client = docker_client
+        self.private_directory_root = root.resolve(strict=True)
+
+    def reconcile_one(self, execution_id: str) -> bool:
+        """Return True only after both resources are verified absent and journaled."""
+        intent = self.journal.get(execution_id)
+        directory = Path(intent.private_directory)
+        if (
+            directory.parent.resolve(strict=True) != self.private_directory_root
+            or not directory.name.startswith("yuki-gate-")
+            or directory.is_symlink()
+        ):
+            raise GateResourceJournalError("journaled private directory is outside the trusted resource namespace")
+
+        if intent.state not in {"container_absent", "directory_absent"}:
+            if intent.container_id is not None:
+                removed = self.docker_client.remove_container(container_id=intent.container_id)
+            else:
+                removed = self.docker_client._remove_generated_name(
+                    container_name=intent.container_name
+                )
+            if removed is not True:
+                return False
+            self.journal.mark_container_absent(execution_id)
+
+        current = self.journal.get(execution_id)
+        if current.state != "directory_absent":
+            if directory.exists():
+                info = directory.stat()
+                if not directory.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise GateResourceJournalError("journaled private directory ownership or mode is unsafe")
+                shutil.rmtree(directory)
+            if directory.exists() or directory.is_symlink():
+                return False
+            self.journal.mark_directory_absent(execution_id)
+        self.journal.complete(execution_id)
+        return True
+
+    def reconcile_pending(self, *, limit: int = 100) -> tuple[str, ...]:
+        """Attempt a bounded batch; individual failures remain durably pending."""
+        completed: list[str] = []
+        for intent in self.journal.pending(limit=limit):
+            try:
+                if self.reconcile_one(intent.execution_id):
+                    completed.append(intent.execution_id)
+            except Exception:
+                continue
+        return tuple(completed)
