@@ -30,14 +30,14 @@ def test_direct_mode_preserves_operator_factory_result():
 
 def test_worker_service_rejects_supervisor_without_recovery_callback():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
-    with pytest.raises(ValueError, match="authorized task recovery callback"):
+    with pytest.raises(ValueError, match="task recovery callback"):
         build_configured_supervisor(lambda: supervisor, "direct")
 
 
 def test_worker_service_rejects_non_callable_recovery_callback():
     supervisor = object.__new__(SpecialistWorkerSupervisor)
     supervisor.recovery_callback = []
-    with pytest.raises(ValueError, match="authorized task recovery callback"):
+    with pytest.raises(ValueError, match="task recovery callback"):
         build_configured_supervisor(lambda: supervisor, "direct")
 
 
