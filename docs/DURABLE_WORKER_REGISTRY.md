@@ -791,3 +791,10 @@ asserts that closing the interrupted SQLite connection rolls back the lease
 state transition and leaves no partial interruption event. This exercises
 connection-level rollback behavior; it is not a substitute for process-kill
 and filesystem/power-loss testing on the deployment storage stack.
+
+
+The coordinator regression suite also injects an abrupt interruption immediately
+after `TaskRuntime.enqueue` has durably created a task but before the coordinator
+attaches its task ID. A subsequent authorized `advance()` must discover the
+owner-scoped idempotent task, attach that same run, and leave exactly one run
+for the plan/subtask key.
