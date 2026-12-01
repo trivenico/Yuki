@@ -472,7 +472,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
 
     def test_follow_logs_rechecks_lease_while_output_stream_remains_open(self):
         self.docker.write_text(
-            "#!/bin/sh\\nwhile :; do printf x; sleep 0.02; done\\n",
+            "#!/bin/sh\nwhile :; do printf x; sleep 0.02; done\n",
             encoding="utf-8",
         )
         self.docker.chmod(0o700)
