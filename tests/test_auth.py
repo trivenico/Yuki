@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -147,7 +148,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             db.execute(
                 "UPDATE auth_sessions SET expires_at=? WHERE token_hash=?",
                 ("2000-01-01T00:00:00+00:00",
-                 __import__("hashlib").sha256(session.token.encode("utf-8")).hexdigest()),
+                 hashlib.sha256(session.token.encode("utf-8")).hexdigest()),
             )
         self.assertIsNone(store.claim_next(worker_id="worker-after-expiry"))
         self.assertEqual(store.get(run.run_id).state, "queued")
