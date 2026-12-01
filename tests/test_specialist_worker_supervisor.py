@@ -244,6 +244,44 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
         self.assertGreaterEqual(len(calls), 2)
 
+    def test_close_fences_active_worker_but_run_loop_owner_must_join(self):
+        worker = self.make_registered("specialist-active-close")
+        supervisor = SpecialistWorkerSupervisor([worker])
+        handler_entered = Event()
+        release_handler = Event()
+        run_errors = []
+
+        def blocked_run():
+            handler_entered.set()
+            if not release_handler.wait(2):
+                raise RuntimeError("test handler release timed out")
+            return None
+
+        worker.worker.run_once.side_effect = blocked_run
+
+        def run_supervisor():
+            try:
+                supervisor.run_until_shutdown()
+            except Exception as exc:
+                run_errors.append(exc)
+
+        run_thread = Thread(target=run_supervisor)
+        run_thread.start()
+        self.assertTrue(handler_entered.wait(2))
+
+        supervisor.close()
+
+        self.assertTrue(worker.health_snapshot()["closed"])
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertTrue(run_thread.is_alive())
+
+        release_handler.set()
+        run_thread.join(2)
+
+        self.assertFalse(run_thread.is_alive())
+        self.assertEqual(run_errors, [])
+        self.assertTrue(supervisor._closed)
+
     def test_supervisor_can_be_closed_before_run(self):
         worker = self.make_registered("specialist-a")
         supervisor = SpecialistWorkerSupervisor([worker])
