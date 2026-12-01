@@ -215,7 +215,7 @@ class GateResourceReconciliationJournal:
                 """SELECT execution_id, task_id, worker_id, private_directory,
                    container_name, container_id, state, created_at, updated_at,
                    owner_pid, owner_start_time
-                   FROM gate_resource_intents WHERE state != 'directory_absent'
+                   FROM gate_resource_intents
                    ORDER BY created_at LIMIT ?""",
                 (limit,),
             ).fetchall()
