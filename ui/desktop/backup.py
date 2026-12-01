@@ -429,6 +429,7 @@ def _read_additional_backup_file(path: Path) -> bytes:
     candidate = Path(path).expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
+    candidate = Path(os.path.abspath(candidate))
     parts = candidate.parts
     if not parts:
         raise BackupError("Additional backup source must be a private regular file.")
