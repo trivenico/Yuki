@@ -788,7 +788,8 @@ class SpecialistAgentCoordinator:
         if not self._allowed(actor_id, "agent:cancel", plan_id):
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
-            self._require_owned_plan(db, plan_id, actor_id)
+            plan = self._require_owned_plan(db, plan_id, actor_id)
+            plan_key = plan["idempotency_key"]
             subtask_ids = [
                 row["subtask_id"] for row in db.execute(
                     "SELECT subtask_id FROM agent_plan_subtasks "
@@ -810,6 +811,7 @@ class SpecialistAgentCoordinator:
                 }:
                     continue
                 task_id = current["task_id"]
+                prior_status = current["status"]
                 if current["status"] != "cancelling":
                     cursor = db.execute(
                         "UPDATE agent_plan_subtasks SET status='cancelling' "
@@ -819,8 +821,16 @@ class SpecialistAgentCoordinator:
                     if cursor.rowcount != 1:
                         continue
 
-            # With no attached task, dispatch/retry loses its status CAS and
-            # must compensate any task it creates.
+            # Find a task persisted before a dispatcher crashed prior to attach.
+            if task_id is None and prior_status == "dispatching":
+                detached = self.runtime.get_by_idempotency_key(
+                    actor_id=actor_id,
+                    idempotency_key=f"agent-plan:{plan_key}:{subtask_id}",
+                )
+                if detached is not None:
+                    task_id = detached.task_id
+
+            # A creator still in flight loses its status CAS and compensates.
             if task_id is not None:
                 try:
                     task = self.runtime.get(actor_id=actor_id, task_id=task_id)
