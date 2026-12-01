@@ -120,6 +120,42 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         session.close()
         self.assertTrue(self.listener.closed)
 
+
+    def test_failed_close_is_retryable_but_session_cannot_be_reused(self):
+        session = self.build()
+        session.open()
+        original_close = self.listener.close
+        attempts = []
+
+        def fail_once():
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise OSError("injected transient close failure")
+            original_close()
+
+        self.listener.close = fail_once
+        with self.assertRaisesRegex(OSError, "transient"):
+            session.close()
+
+        self.assertIsNone(session._key)
+        self.assertFalse(session._closed)
+        with self.assertRaisesRegex(ExecutionGateSessionError, "closing"):
+            session.open()
+        with self.assertRaisesRegex(ExecutionGateSessionError, "closed or already consumed"):
+            session.bind_gate_identity("d" * 64, 4321, self.inspected())
+        with self.assertRaisesRegex(ExecutionGateSessionError, "unavailable or already consumed"):
+            session.release(
+                "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
+                ("/bin/true",), object(),
+            )
+
+        session.close()
+        self.assertTrue(session._closed)
+        self.assertTrue(self.listener.closed)
+        self.assertEqual(len(attempts), 2)
+        session.close()
+        self.assertEqual(len(attempts), 2)
+
     def test_release_before_identity_binding_fails_closed(self):
         session = self.build()
         session.open()
