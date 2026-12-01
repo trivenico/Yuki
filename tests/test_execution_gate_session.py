@@ -23,7 +23,7 @@ class FakeListener:
     def open(self):
         self.opened = True
 
-    def bind_gate_identity(self, *, gate_pid, gate_uid):
+    def bind_gate_identity(self, *, gate_pid, gate_uid, gate_start_time):
         if self.expected_gate_uid is not None:
             raise RuntimeError("already bound")
         self.expected_gate_uid = gate_uid
