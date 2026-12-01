@@ -1650,5 +1650,73 @@ class WorkflowRunStoreTests(unittest.TestCase):
             "authorized",
         )
 
+    def test_reconciliation_finalization_interrupts_task_and_closes_intent_atomically(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "ambiguous_delivery"},
+        )
+        result = store.finalize_reconciled_execution_intent(
+            intent["intent_id"],
+            evidence={
+                "daemon_absent": True,
+                "cleanup_verified": True,
+                "cleanup_method": "exact_container_id",
+                "daemon_inspect_absent": True,
+            },
+        )
+        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(result["task_state"], "interrupted")
+        task = store.get(claimed.run_id)
+        self.assertEqual(task.state, "interrupted")
+        self.assertEqual(task.error_code, "execution_reconciled")
+        self.assertIsNone(task.lease_owner)
+        with store._connect() as db:
+            events = db.execute(
+                "SELECT kind, payload_json FROM task_events WHERE task_id=? ORDER BY sequence",
+                (claimed.run_id,),
+            ).fetchall()
+        terminal_events = [row for row in events if row["kind"] == "task.interrupted"]
+        self.assertEqual(len(terminal_events), 1)
+        self.assertEqual(
+            json.loads(terminal_events[0]["payload_json"])["release_intent_id"],
+            intent["intent_id"],
+        )
+        persisted_intent = store.get_execution_release_intent(intent["intent_id"])
+        self.assertEqual(persisted_intent["state"], "terminal")
+        self.assertEqual(
+            persisted_intent["events"][-1]["to_state"], "terminal",
+        )
+
+    def test_reconciliation_finalization_requires_exact_id_cleanup_evidence(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "daemon_unknown"},
+        )
+        for evidence in (
+            {"daemon_absent": True, "cleanup_verified": True, "cleanup_method": "name"},
+            {"daemon_absent": False, "cleanup_verified": True, "cleanup_method": "exact_container_id"},
+            {"daemon_absent": True, "cleanup_verified": False, "cleanup_method": "exact_container_id"},
+        ):
+            with self.subTest(evidence=evidence):
+                with self.assertRaises(WorkflowTransitionError):
+                    store.finalize_reconciled_execution_intent(
+                        intent["intent_id"], evidence=evidence,
+                    )
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_release_intent(intent["intent_id"])["state"],
+            "reconciliation_required",
+        )
+
 if __name__ == "__main__":
     unittest.main()
