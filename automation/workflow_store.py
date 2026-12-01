@@ -903,10 +903,15 @@ class WorkflowRunStore:
         expected_worker_session: tuple[str, str] | None = None,
     ) -> WorkflowRun:
         """Renew only the active worker's unexpired lease using compare-and-swap."""
-        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200 or "\x00" in run_id:
+        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
             raise ValueError("run_id must be non-empty bounded text.")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+        if type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
+        try:
+            run_id.encode("utf-8", errors="strict")
+            worker_id.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("lease identifiers must contain valid UTF-8 text.") from exc
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
@@ -933,17 +938,20 @@ class WorkflowRunStore:
                 raise WorkflowConflict("registered workers must present the session that owns the task lease.")
             if expected_worker_session is not None:
                 if (
-                    not isinstance(expected_worker_session, tuple)
+                    type(expected_worker_session) is not tuple
                     or len(expected_worker_session) != 2
+                    or type(expected_worker_session[0]) is not str
                     or expected_worker_session[0] != worker_id
+                    or type(expected_worker_session[1]) is not str
                 ):
-                    raise ValueError("expected_worker_session must match worker_id.")
+                    raise ValueError("expected_worker_session must be a built-in tuple matching worker_id.")
                 session_worker_id, session_token = expected_worker_session
-                if (
-                    not isinstance(session_token, str) or not session_token
-                    or len(session_token) > 256 or chr(0) in session_token
-                ):
+                if not session_token or len(session_token) > 256 or chr(0) in session_token:
                     raise ValueError("worker session token must be bounded non-empty text.")
+                try:
+                    session_token.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("worker session token must contain valid UTF-8 text.") from exc
                 session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
                 active_session = db.execute(
                     "SELECT metadata_json FROM automation_workers "
@@ -964,8 +972,8 @@ class WorkflowRunStore:
                     parent_id = session_metadata.get("parent_worker_id")
                     parent_hash = session_metadata.get("parent_session_hash")
                     if (
-                        not isinstance(parent_id, str) or not parent_id
-                        or not isinstance(parent_hash, str)
+                        type(parent_id) is not str or not parent_id
+                        or type(parent_hash) is not str
                         or not re.fullmatch(r"[0-9a-f]{64}", parent_hash)
                         or not _parent_worker_session_is_fresh(db, parent_id, parent_hash, now)
                     ):
