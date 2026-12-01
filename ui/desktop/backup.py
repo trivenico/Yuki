@@ -204,16 +204,49 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 def _read_additional_backup_file(path: Path) -> bytes:
-    """Read one allowlisted source through a verified no-follow descriptor."""
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    """Read one allowlisted source without following any path-component symlink."""
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    parts = candidate.parts
+    if not parts:
+        raise BackupError("Additional backup source must be a private regular file.")
+
+    directory_fds = []
+    descriptor = None
     try:
-        before = path.lstat()
-        if stat.S_ISLNK(before.st_mode):
-            raise BackupError("Additional backup source must be a private regular file.")
-        descriptor = os.open(path, flags)
-    except OSError as exc:
-        raise BackupError("An additional backup file could not be opened safely.") from exc
-    try:
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+            # Walk from the filesystem root using directory descriptors. O_NOFOLLOW
+            # applies to every component, closing the parent-directory symlink gap
+            # that remains when only the final file is opened with O_NOFOLLOW.
+            current_fd = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY)
+            directory_fds.append(current_fd)
+            for component in parts[1:-1]:
+                current_fd = os.open(
+                    component,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=current_fd,
+                )
+                directory_fds.append(current_fd)
+            before = os.stat(parts[-1], dir_fd=current_fd, follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):
+                raise BackupError("Additional backup source must be a private regular file.")
+            descriptor = os.open(
+                parts[-1],
+                os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW,
+                dir_fd=current_fd,
+            )
+        else:
+            # On platforms without dir_fd/O_NOFOLLOW support, retain the
+            # conservative final-component checks and verify the resolved path.
+            before = candidate.lstat()
+            if stat.S_ISLNK(before.st_mode):
+                raise BackupError("Additional backup source must be a private regular file.")
+            resolved = candidate.resolve(strict=True)
+            if resolved != candidate:
+                raise BackupError("Additional backup source path must not traverse symbolic links.")
+            descriptor = os.open(candidate, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+
         opened = os.fstat(descriptor)
         identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
         identity_opened = (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
@@ -243,8 +276,15 @@ def _read_additional_backup_file(path: Path) -> bytes:
         if len(payload) > MAX_BACKUP_BYTES:
             raise BackupError("An additional backup file exceeds the backup size limit.")
         return payload
+    except BackupError:
+        raise
+    except OSError as exc:
+        raise BackupError("An additional backup file could not be opened safely.") from exc
     finally:
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
+        for directory_fd in reversed(directory_fds):
+            os.close(directory_fd)
 
 
 def create_encrypted_backup(
