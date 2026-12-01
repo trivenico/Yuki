@@ -83,7 +83,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
             listener=listener, uid_resolver=FakeIdentityResolver(),
         )
         container_id = "a" * 64
-        inspected = {"Id": container_id, "State": {"Running": True, "Pid": self.pid}}
+        inspected = {"Id": container_id, "State": {"Running": True, "Pid": self.pid}, "RestartCount": 0}
         binder(container_id, self.pid, inspected)
         self.assertEqual(listener.bound, [(self.pid, 100123, "987654")])
         self.assertEqual(binder.start_time, "987654")
@@ -100,7 +100,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateIdentityError, "start-time"):
             binder(
                 "a" * 64, self.pid,
-                {"Id": "a" * 64, "State": {"Running": True, "Pid": self.pid}},
+                {"Id": "a" * 64, "State": {"Running": True, "Pid": self.pid}, "RestartCount": 0},
             )
         self.assertEqual(listener.bound, [])
 
@@ -111,6 +111,23 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
                 listener=listener, uid_resolver=lambda _pid: 100123,
             )
         self.assertEqual(listener.bound, [])
+
+    def test_binder_rejects_missing_or_nonzero_restart_count(self):
+        for restart_count in (None, 1):
+            with self.subTest(restart_count=restart_count):
+                listener = FakeListener()
+                binder = ExecutionGateIdentityBinder(
+                    listener=listener, uid_resolver=FakeIdentityResolver(),
+                )
+                inspected = {
+                    "Id": "a" * 64,
+                    "State": {"Running": True, "Pid": self.pid},
+                }
+                if restart_count is not None:
+                    inspected["RestartCount"] = restart_count
+                with self.assertRaisesRegex(ExecutionGateIdentityError, "original running gate"):
+                    binder("a" * 64, self.pid, inspected)
+                self.assertEqual(listener.bound, [])
 
     def test_binder_rejects_mismatched_docker_inspection(self):
         listener = FakeListener()
