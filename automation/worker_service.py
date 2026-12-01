@@ -90,8 +90,13 @@ def main() -> None:
 
     previous_handlers = {}
 
-    def request_shutdown(_signum, _frame):
-        supervisor.request_shutdown()
+    def request_shutdown(signum, _frame):
+        # Do not acquire supervisor/worker locks or join heartbeat threads from
+        # a Python signal callback. Raising unwinds the run loop through its
+        # existing finally block, which performs the normal session fencing.
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        raise SystemExit(128 + signum)
 
     try:
         for signum in (signal.SIGINT, signal.SIGTERM):
