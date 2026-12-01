@@ -79,8 +79,8 @@ def _get_skill_approval_store():
     return SkillApprovalStore(_SKILL_APPROVAL_DB)
 
 
-def show_help():
-    print("""
+def show_help(output_fn=print):
+    output_fn("""
 Yuki commands:
   /help                           Show this help
   /status                         Show provider status
@@ -116,7 +116,7 @@ Yuki starts in native-only mode unless YUKI_PROVIDER is explicitly configured or
 """)
 
 
-def handle_command(message, memory, tasks, agent, providers, policy=None):
+def handle_command(message, memory, tasks, agent, providers, policy=None, *, output_fn=print):
     command = message.strip()
     if not command:
         return ""
@@ -126,7 +126,7 @@ def handle_command(message, memory, tasks, agent, providers, policy=None):
     if command in ("/quit", "/exit"):
         return "__QUIT__"
     if command == "/help":
-        show_help()
+        show_help(output_fn)
         return ""
     if command == "/status":
         current = providers.current()
@@ -413,22 +413,26 @@ def handle_command(message, memory, tasks, agent, providers, policy=None):
     return response
 
 
-def _approve_native_action(request):
+def _approve_native_action(request, *, input_fn=input, output_fn=print):
     """Ask for fresh interactive approval before a native skill invocation."""
-    print(f"\nYuki requests approval for {request.action}.")
-    print(f"Reason: {request.reason}")
+    output_fn(f"\nYuki requests approval for {request.action}.")
+    output_fn(f"Reason: {request.reason}")
     try:
-        answer = input("Allow this invocation? [y/N] ").strip().casefold()
+        answer = input_fn("Allow this invocation? [y/N] ").strip().casefold()
     except (EOFError, KeyboardInterrupt):
         return False
     return answer in {"y", "yes"}
 
 
-def main():
+def main(*, input_fn=input, output_fn=print):
     try:
         providers = ProviderManager()
         native_agent = YukiCoreAgent(
-            permission_gate=PermissionGate(approver=_approve_native_action)
+            permission_gate=PermissionGate(
+                approver=lambda request: _approve_native_action(
+                    request, input_fn=input_fn, output_fn=output_fn
+                )
+            )
         )
         agent = YukiAgent(
             provider=providers.create_selected_adapter(),
@@ -440,28 +444,30 @@ def main():
         tasks = load_tasks()
     except Exception as error:
         record_diagnostic_event("cli", "startup_failed", error)
-        print(f"Yuki could not start ({type(error).__name__}).")
+        output_fn(f"Yuki could not start ({type(error).__name__}).")
         return 2
 
-    print("Yuki terminal prototype. Type /help for commands; /quit to exit.")
-    print("Safety note: tools are allow-listed; audit records contain metadata, not command arguments.")
+    output_fn("Yuki terminal prototype. Type /help for commands; /quit to exit.")
+    output_fn("Safety note: tools are allow-listed; audit records contain metadata, not command arguments.")
     record_diagnostic_event("cli", "started")
     while True:
         try:
-            message = input("\nYou > ")
+            message = input_fn("\nYou > ")
         except (EOFError, KeyboardInterrupt):
-            print("\nGoodbye.")
+            output_fn("\nGoodbye.")
             break
         try:
-            response = handle_command(message, memory, tasks, agent, providers, policy)
+            response = handle_command(
+                message, memory, tasks, agent, providers, policy, output_fn=output_fn
+            )
         except Exception as error:
             record_diagnostic_event("cli", "command_failed", error)
             response = f"Yuki encountered a recoverable error: {type(error).__name__}."
         if response == "__QUIT__":
-            print("Yuki > Goodbye.")
+            output_fn("Yuki > Goodbye.")
             break
         if response:
-            print(f"Yuki > {response}")
+            output_fn(f"Yuki > {response}")
     record_diagnostic_event("cli", "stopped")
     return 0
 
