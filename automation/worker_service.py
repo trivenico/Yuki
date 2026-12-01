@@ -45,7 +45,7 @@ def build_configured_supervisor(
         raise TypeError("worker factory must return SpecialistWorkerSupervisor.")
     if not callable(getattr(supervisor, "recovery_callback", None)):
         raise ValueError(
-            "worker supervisor factory must configure an authorized task recovery callback."
+            "worker supervisor factory must configure a task recovery callback."
         )
     if mode == "gate_first":
         from automation.gate_first_worker_deployment import validate_gate_first_supervisor
