@@ -1160,5 +1160,51 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertFalse(destination.exists())
 
+
+    def test_memory_key_import_reports_uncertain_keyring_write(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+                self.fail_readback = False
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                if self.fail_readback and (service, account) in self.values:
+                    raise RuntimeError("simulated keyring read failure")
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+                self.fail_readback = True
+            def delete_password(self, service, account):
+                self.values.pop((service, account), None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile_dir = root / "profile"
+            profile_dir.mkdir()
+            profile_id = load_or_create_profile_id(profile_dir)
+            source_keyring = type("SourceKeyring", (), {
+                "get_keyring": lambda self: type("Backend", (), {"priority": 1})(),
+                "get_password": lambda self, service, account: self.value,
+                "set_password": lambda self, service, account, value: setattr(self, "value", value),
+            })()
+            store = EncryptedMemoryStore(
+                profile_dir / "memory.enc.json", keyring_module=source_keyring,
+                keyring_account=profile_memory_keyring_account(profile_id),
+            )
+            store.add("verify keyring write recovery")
+            payload = store.export_key_for_encrypted_backup(profile_id)
+            destination_keyring = Keyring()
+            with self.assertRaisesRegex(RuntimeError, "outcome is uncertain"):
+                EncryptedMemoryStore.import_key_from_encrypted_backup(
+                    payload, profile_id, keyring_module=destination_keyring,
+                    memory_path=profile_dir / "memory.enc.json",
+                )
+            self.assertEqual(len(destination_keyring.values), 1)
+
 if __name__ == "__main__":
     unittest.main()
