@@ -194,12 +194,17 @@ class WorkerRegistry:
     ) -> WorkerSession:
         """Start a new process session, invalidating any older session for this ID."""
         worker_id = _validate_worker_id(worker_id)
-        _, metadata_json = _validate_metadata(metadata)
+        metadata_dict, metadata_json = _validate_metadata(metadata)
         now = _timestamp(_utc_now())
         token = secrets.token_urlsafe(32)
         digest = _session_digest(token)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if metadata_dict.get("role") == "specialist_pool_child":
+                parent_id = metadata_dict.get("parent_worker_id")
+                if parent_id == worker_id:
+                    raise WorkerSessionError("child worker cannot be its own parent.")
+                self._assert_parent_fresh(db, metadata_dict)
             db.execute("""
                 INSERT INTO automation_workers (
                     worker_id, session_hash, status, started_at, last_seen_at, metadata_json
