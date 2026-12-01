@@ -121,6 +121,13 @@ class TaskRuntime:
         """Bind recovery to this runtime and pre-authorize its service actor."""
         return TaskRecoveryCallback(self, actor_id, limit=limit)
 
+    def is_execution_approval_active(self, task_id: str) -> bool:
+        """Return a fail-closed approval/session decision for a running task."""
+        try:
+            return self.store.execution_approval_is_active(task_id) is True
+        except Exception:
+            return False
+
     def is_authorized(self, actor_id: str, action: str, task_id: str) -> bool:
         """Expose a fail-closed authorization decision to trusted execution adapters."""
         try:
