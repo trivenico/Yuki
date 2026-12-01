@@ -271,7 +271,17 @@ class GateResourceReconciler:
         ):
             raise GateResourceJournalError("journaled private directory is outside the trusted resource namespace")
 
-        if intent.state not in {"container_absent", "directory_absent"}:
+        # In the initial intent state Docker create has not been attempted:
+        # the executor only attempts it after directory_ready is committed.
+        # If the path already exists here, it may be a collision that this
+        # execution never owned. Preserve it rather than infer ownership from
+        # its name, mode, or service UID. A crash between mkdir and the
+        # directory_ready commit therefore requires operator investigation.
+        if intent.state == "intent":
+            if directory.exists() or directory.is_symlink():
+                return False
+            self.journal.mark_container_absent(execution_id)
+        elif intent.state not in {"container_absent", "directory_absent"}:
             if intent.container_id is not None:
                 removed = self.docker_client.remove_container(container_id=intent.container_id)
             else:
