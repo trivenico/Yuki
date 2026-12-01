@@ -197,19 +197,24 @@ class GateFirstDockerSandboxExecutor:
             task_id=task_id, worker_id=worker_id,
             private_directory=private_dir, container_name=container_name,
         )
+        directory_created = False
         try:
             os.mkdir(private_dir, 0o700)
+            directory_created = True
             os.chmod(private_dir, 0o700)
             self.resource_journal.mark_directory_ready(intent.execution_id)
         except BaseException as setup_error:
             try:
-                if os.path.lexists(private_dir):
+                # Never remove a path this invocation did not successfully create.
+                # A collision or pre-existing path is an unresolved intent for
+                # explicit reconciliation after this process has exited.
+                if directory_created:
                     if os.path.islink(private_dir) or not os.path.isdir(private_dir):
                         raise GateFirstExecutionError("partial private gate path changed identity during setup")
                     os.rmdir(private_dir)
-                self.resource_journal.mark_container_absent(intent.execution_id)
-                self.resource_journal.mark_directory_absent(intent.execution_id)
-                self.resource_journal.complete(intent.execution_id)
+                    self.resource_journal.mark_container_absent(intent.execution_id)
+                    self.resource_journal.mark_directory_absent(intent.execution_id)
+                    self.resource_journal.complete(intent.execution_id)
             except BaseException as cleanup_error:
                 raise GateFirstExecutionError(
                     "private gate directory setup failed and durable reconciliation is required"
