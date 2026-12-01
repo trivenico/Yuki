@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from automation.specialist_worker_supervisor import SpecialistWorkerSupervisor
+from automation.task_runtime import TaskRecoveryCallback
 from core.gate_first_sandbox_adapter import GateFirstSandboxExecutorAdapter
 from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor
 from core.sandbox_executor import SandboxExecutionProfile
@@ -13,14 +14,19 @@ def validate_gate_first_supervisor(supervisor: SpecialistWorkerSupervisor) -> Sp
     """Reject supervisors that can execute sandbox work outside the gated path."""
     if not isinstance(supervisor, SpecialistWorkerSupervisor):
         raise TypeError("gate-first deployment factory must return SpecialistWorkerSupervisor.")
-    if not callable(getattr(supervisor, "recovery_callback", None)):
+    recovery_callback = getattr(supervisor, "recovery_callback", None)
+    if not isinstance(recovery_callback, TaskRecoveryCallback):
         raise RuntimeError(
-            "gate-first deployment requires a task recovery callback."
+            "gate-first deployment requires a pre-authorized TaskRuntime recovery callback."
         )
     if not supervisor.workers:
         raise RuntimeError("gate-first deployment requires at least one registered worker.")
     for registered in supervisor.workers:
         worker = registered.worker
+        if worker.runtime is not recovery_callback.runtime:
+            raise RuntimeError(
+                "gate-first recovery callback and workers must share one TaskRuntime."
+            )
         executor = getattr(worker, "sandbox_executor", None)
         profiles = getattr(worker, "sandbox_profiles", None)
         if not isinstance(executor, GateFirstSandboxExecutorAdapter):
