@@ -20,6 +20,7 @@ on:
       - "pyproject.toml"
       - "requirements.txt"
       - "tests/test_execution_gate_image_contract.py"
+      - "tests/test_execution_gate_docker_socket_integration.py"
       - ".github/workflows/execution-gate-image.yml"
   workflow_dispatch:
 
