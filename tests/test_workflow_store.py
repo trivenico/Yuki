@@ -32,6 +32,18 @@ class WorkflowRunStoreTests(unittest.TestCase):
             definition=self.definition, owner_id="test-owner",
         )
 
+    def test_foreign_keys_reject_orphan_events_and_database_has_no_fk_violations(self):
+        with self.store._connect() as db:
+            self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "INSERT INTO task_events "
+                    "(task_id, sequence, kind, actor_id, payload_json, created_at) "
+                    "VALUES (?, 1, 'task.progress', 'worker', '{}', '2026-01-01T00:00:00Z')",
+                    ("missing-task",),
+                )
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_task_event_rejects_hostile_actor_payload_and_session_values(self):
         class TextSubclass(str):
             pass
