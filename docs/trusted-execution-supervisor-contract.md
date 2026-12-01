@@ -5,8 +5,8 @@ The repository contains the gate image, Docker lifecycle client, identity
 binder, authorization session, and durable release-intent store APIs. The
 store persists one-shot authorization and CAS-guarded lifecycle evidence, but
 no trusted supervisor composes these pieces, no recovery process independently
-reconciles Docker state, and worker sandbox execution is not protected by the
-gate.
+reconciles Docker state, pre-authorization provisioning has an unresolved
+crash-recovery gap, and worker sandbox execution is not protected by the gate.
 
 ## Security objective
 
@@ -27,6 +27,41 @@ validated, from the shared durable store:
 
 All decisions must fail closed. The worker's current point-in-time approval
 check is not a release authorization boundary.
+
+## Pre-authorization provisioning crash gap
+
+A further crash boundary must be closed before a supervisor can be considered
+safe: the current release-intent row is created only after Docker has returned
+a container ID and the gate PID has been bound. The Docker client deliberately
+refuses name-only cleanup when `docker create` times out or loses its response,
+because a generated name is not proof of ownership. That is the correct
+fail-closed behavior, but today there is no durable store record to connect
+that ambiguous create to a later recovery process. A process crash after the
+daemon creates the waiting container but before
+`create_execution_release_intent(...)` commits can therefore leave an
+untracked gate container.
+
+The supervisor must not be implemented until this is resolved. Add a durable
+**provisioning reservation** committed before invoking Docker. It must bind a
+random reservation ID, task/version, worker and worker-session identity,
+parent-session identity where applicable, lease expiry, request/spec digests,
+and a unique generated container name. Pass the reservation ID as an immutable
+Docker label. Once create, daemon inspection, and process identity binding
+succeed, atomically convert the reservation into the one-shot authorized
+release intent while revalidating all live authorization facts. A reservation
+must never itself authorize token delivery.
+
+Recovery must enumerate unresolved reservations and query Docker by the exact
+reservation label. It may remove a container only after validating the
+reservation label and all expected daemon-owned identity/configuration, then
+must remove by the returned full daemon ID and verify absence. Zero matches,
+multiple matches, malformed inspect data, or an unavailable daemon must be
+recorded as unresolved incidents; do not guess by name or start/release any
+container. A reservation whose daemon state is confirmed absent can be
+finalized as interrupted without ever issuing authorization. Add fault-injection
+tests for crashes before create, after daemon create but before response, after
+response but before inspect, after inspect but before identity binding, and
+during reservation-to-release-intent conversion.
 
 ## Authorization linearization and revocation semantics
 
