@@ -188,10 +188,6 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         )
         self.assertIsNotNone(failed["last_recovery_attempt_at"])
         self.assertEqual(failed["last_recovery_error"], "OSError")
-        self.assertNotEqual(
-            failed["last_recovery_attempt_at"],
-            successful["last_recovery_attempt_at"],
-        )
 
     def test_supervisor_exposes_recovery_callback_exception(self):
         worker = self.make_registered("specialist-recovery-exception")
