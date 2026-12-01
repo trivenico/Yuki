@@ -50,12 +50,14 @@ def build_docker_release_record_lifecycle_callback(
     if type(image_ref) is not str or not _IMAGE_REF.fullmatch(image_ref):
         raise ValueError("image_ref must be an immutable digest-pinned image reference.")
 
-    def lifecycle_callback(event: str, container_name: str, result) -> object:
+    def lifecycle_callback(event: str, container_reference: str, result) -> object:
         if event == "task.sandbox.started":
-            if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
+            if (type(container_reference) is not str
+                    or not (_CONTAINER_NAME.fullmatch(container_reference)
+                            or _CONTAINER_ID.fullmatch(container_reference))):
                 raise RuntimeInventoryError("started event does not identify an exact Yuki container.")
             inspect = docker_api.get_json(
-                "/containers/" + quote(container_name, safe="") + "/json"
+                "/containers/" + quote(container_reference, safe="") + "/json"
             )
             state = inspect.get("State") if isinstance(inspect, Mapping) else None
             config = inspect.get("Config") if isinstance(inspect, Mapping) else None
@@ -70,7 +72,9 @@ def build_docker_release_record_lifecycle_callback(
             }
             if (
                 type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id)
-                or inspect.get("Name") != "/" + container_name
+                or (inspect.get("Name") != "/" + container_reference
+                    if _CONTAINER_NAME.fullmatch(container_reference)
+                    else container_id != container_reference)
                 or not isinstance(state, Mapping) or state.get("Running") is not True
                 or not isinstance(config, Mapping) or config.get("Image") != image_ref
                 or not isinstance(labels, Mapping)
@@ -85,7 +89,7 @@ def build_docker_release_record_lifecycle_callback(
                 task_id, worker_id, container_id, image_ref, spec_id
             )
         if downstream_callback is not None:
-            return downstream_callback(event, container_name, result)
+            return downstream_callback(event, container_reference, result)
         return None
 
     return lifecycle_callback
