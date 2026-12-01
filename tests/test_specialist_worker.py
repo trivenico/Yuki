@@ -88,6 +88,40 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_child_session_is_cleaned_up_when_heartbeat_thread_setup_fails(self):
+        from unittest.mock import patch
+
+        worker = self.worker({})
+        worker._registry_session = ("worker-a", "parent-session-token")
+        registered = []
+        cleaned = []
+
+        def register(worker_id):
+            session = (worker_id, "child-session-token")
+            registered.append(session)
+            return session
+
+        def thread_setup_failure(**_kwargs):
+            raise RuntimeError("heartbeat thread setup failed")
+
+        with patch("automation.specialist_worker.Thread", side_effect=thread_setup_failure):
+            with self.assertRaisesRegex(RuntimeError, "heartbeat thread setup failed"):
+                worker.run_concurrently(
+                    max_workers=1,
+                    max_tasks=1,
+                    worker_session_factory=register,
+                    worker_session_cleanup=lambda worker_id, session: cleaned.append(
+                        (worker_id, session)
+                    ),
+                    worker_session_guard=lambda: None,
+                    worker_session_assertion=lambda worker_id, session: None,
+                    worker_session_heartbeat=lambda worker_id, session: None,
+                    worker_session_heartbeat_interval=300,
+                )
+
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(cleaned, [(registered[0][0], registered[0])])
+
     def test_parallel_child_failures_are_all_observed_and_primary_is_preserved(self):
         from unittest.mock import patch
 
