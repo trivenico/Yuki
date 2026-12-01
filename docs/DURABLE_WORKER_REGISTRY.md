@@ -689,3 +689,11 @@ to resume an in-flight reservation. The coordinator and TaskRuntime databases
 must remain durable and shared as configured. Regression tests cover crashes
 before and after each task creation boundary and cancellation non-resurrection;
 they are committed but require exact-head CI execution before verification.
+
+
+If the assigned specialist is disabled after a dispatch task was durably created
+but before its task ID was attached, `advance()` performs an owner-scoped
+idempotency lookup and validates the existing task's name, definition, and
+dependency edges against the persisted plan. It may attach that already-created
+task, but it does not create new work for a disabled specialist. If cancellation
+wins the attachment race, the detached task is compensated by cancellation.
