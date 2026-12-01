@@ -620,6 +620,30 @@ class DesktopBackupTests(unittest.TestCase):
                     additional_roots={"workspace": link},
                 )
 
+
+    def test_additional_workspace_root_rejects_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / "desktop"
+            desktop.mkdir()
+            real_parent = root / "real-parent"
+            real_parent.mkdir()
+            workspace = real_parent / "workspace"
+            workspace.mkdir()
+            (workspace / "notes.txt").write_text("private")
+            linked_parent = root / "linked-parent"
+            try:
+                linked_parent.symlink_to(real_parent, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            with self.assertRaisesRegex(BackupError, "symbolic links"):
+                create_encrypted_backup(
+                    desktop, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                    additional_roots={"workspace": linked_parent / "workspace"},
+                )
+            self.assertFalse((root / "backup.yukibak").exists())
+
     def test_additional_backup_file_cannot_shadow_reserved_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
