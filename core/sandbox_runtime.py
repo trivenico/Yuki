@@ -256,7 +256,7 @@ def build_docker_argv(
         policy.validate()
     except (AttributeError, SandboxPolicyError) as exc:
         raise SandboxRuntimeError("invalid sandbox policy") from exc
-    if not isinstance(image, str) or not _IMAGE_RE.fullmatch(image):
+    if type(image) is not str or not _IMAGE_RE.fullmatch(image):
         raise SandboxRuntimeError("sandbox image must be pinned by an immutable sha256 digest")
     if (
         not isinstance(command, (list, tuple))
