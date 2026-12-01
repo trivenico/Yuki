@@ -695,8 +695,7 @@ class WorkflowRunStore:
 
     def approve(self, run_id: str, *, actor_id: str, session_id: str, expected_version: int) -> WorkflowRun:
         """Persist approval for this exact definition; caller must authenticate actor_id."""
-        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
-            raise ValueError("run_id must be non-empty bounded text.")
+        _validated_run_identifier(run_id)
         if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
         if type(session_id) is not str or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
@@ -1080,8 +1079,7 @@ class WorkflowRunStore:
 
     def get_owned(self, run_id: str, *, owner_id: str) -> WorkflowRun | None:
         """Fetch a task only when its persisted immutable owner matches."""
-        if not isinstance(run_id, str) or not run_id:
-            raise ValueError("run_id must be non-empty text.")
+        _validated_run_identifier(run_id)
         owner_id = _validated_owner_id(owner_id, allow_none=False)
         with self._connect() as db:
             row = db.execute(
@@ -1182,12 +1180,7 @@ class WorkflowRunStore:
         lease_owner: str | None = None,
         lease_seconds: int = 60,
     ) -> WorkflowRun:
-        if type(run_id) is not str or not run_id.strip() or len(run_id) > 200 or chr(0) in run_id:
-            raise ValueError("run_id must be non-empty bounded text.")
-        try:
-            run_id.encode("utf-8", errors="strict")
-        except UnicodeEncodeError as exc:
-            raise ValueError("run_id must contain valid UTF-8 text.") from exc
+        _validated_run_identifier(run_id)
         if type(to_state) is not str or to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         if type(expected_version) is not int or expected_version < 0:
@@ -1476,7 +1469,7 @@ class WorkflowRunStore:
             raise ValueError("transition identifiers must contain valid UTF-8 text.") from exc
         if type(event_kind) is not str:
             raise ValueError("event_kind must be built-in text.")
-        if to_state not in _STATES:
+        if type(to_state) is not str or to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         terminal_events = {
             "succeeded": "task.completed", "failed": "task.failed",
@@ -1491,7 +1484,7 @@ class WorkflowRunStore:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         if error_code is not None and (
-            not isinstance(error_code, str) or not error_code or len(error_code) > 100
+            type(error_code) is not str or not error_code or len(error_code) > 100
             or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
