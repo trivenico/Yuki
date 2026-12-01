@@ -827,5 +827,30 @@ class DesktopBackupTests(unittest.TestCase):
                 )
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX descriptor-relative path semantics only")
+    def test_additional_native_source_rejects_symlinked_parent_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / ".yuki"
+            desktop.mkdir()
+            actual_dir = root / "actual"
+            actual_dir.mkdir()
+            native = actual_dir / "yuki_memory.json"
+            native.write_text("[]", encoding="utf-8")
+            native.chmod(0o600)
+            linked_dir = root / "linked"
+            try:
+                linked_dir.symlink_to(actual_dir, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            with self.assertRaises(BackupError):
+                create_encrypted_backup(
+                    desktop, root / "backup.yukibak",
+                    "a sufficiently long passphrase",
+                    additional_files={"yuki_memory.json": linked_dir / "yuki_memory.json"},
+                )
+            self.assertFalse((root / "backup.yukibak").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
