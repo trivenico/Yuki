@@ -33,9 +33,9 @@ class RegisteredSpecialistWorker:
         if (
             isinstance(heartbeat_interval, bool)
             or not isinstance(heartbeat_interval, (int, float))
-            or not 0.1 <= heartbeat_interval <= 300
+            or not 0.1 <= heartbeat_interval <= 30
         ):
-            raise ValueError("heartbeat_interval must be between 0.1 and 300 seconds.")
+            raise ValueError("heartbeat_interval must be between 0.1 and 30 seconds.")
         self.worker = worker
         self.registry = registry
         self.heartbeat_interval = float(heartbeat_interval)
