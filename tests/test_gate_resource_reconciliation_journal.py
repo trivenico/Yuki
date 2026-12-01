@@ -362,3 +362,45 @@ def test_concurrent_startup_serializes_additive_schema_migration(tmp_path):
             )
         }
     assert {"owner_pid", "owner_start_time"} <= columns
+
+
+
+def test_reconciliation_lock_closes_descriptor_when_validation_fails(tmp_path, monkeypatch):
+    import core.gate_resource_reconciliation_journal as journal_module
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            return True
+
+        def remove_container(self, *, container_id):
+            return True
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    original_open = os.open
+    original_fstat = os.fstat
+    opened = []
+
+    def tracking_open(*args, **kwargs):
+        descriptor = original_open(*args, **kwargs)
+        opened.append(descriptor)
+        return descriptor
+
+    def failing_fstat(_descriptor):
+        raise OSError("simulated descriptor validation failure")
+
+    monkeypatch.setattr(journal_module.os, "open", tracking_open)
+    monkeypatch.setattr(journal_module.os, "fstat", failing_fstat)
+
+    with pytest.raises(GateResourceJournalError):
+        with reconciler._reconciliation_lock():
+            pass
+
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        original_fstat(opened[0])
