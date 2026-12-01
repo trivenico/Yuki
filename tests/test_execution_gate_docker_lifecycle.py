@@ -76,42 +76,30 @@ class DockerGateContainerClientTests(unittest.TestCase):
         self.assertEqual(self.calls[1][0], [str(self.docker.resolve()), "start", CONTAINER_ID])
         self.assertEqual(self.calls[0][1]["env"]["DOCKER_HOST"], "unix:///run/user/1000/docker.sock")
 
-    def test_invalid_create_id_triggers_remove_and_fails_closed(self):
-        self.responses.extend([
-            self.result(stdout=b"short-id\n"),
-            self.result(stdout=(CONTAINER_ID + "\n").encode()),
-            self.result(),
-            self.result(code=1, stderr=b"Error: No such object: " + CONTAINER_ID.encode()),
-        ])
-        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "full daemon-assigned"):
+    def test_invalid_create_id_does_not_delete_container_by_name(self):
+        self.responses.append(self.result(stdout=b"short-id\n"))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
-        self.assertEqual(self.calls[1][0][-3:], ["--format", "{{.Id}}", CONTAINER_NAME])
-        self.assertEqual(self.calls[2][0][-3:], ["rm", "-f", CONTAINER_ID])
+        self.assertEqual(len(self.calls), 1)
 
-    def test_create_failure_attempts_cleanup(self):
-        self.responses.extend([
-            self.result(code=1, stderr=b"daemon error"),
-            self.result(code=1, stderr=b"Error: No such object: " + CONTAINER_NAME.encode()),
-        ])
+    def test_create_name_collision_does_not_inspect_or_remove_existing_container(self):
+        self.responses.append(self.result(code=1, stderr=b"Conflict. The container name is already in use"))
         with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "refused to create"):
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
-        self.assertEqual(self.calls[1][0][-3:], ["--format", "{{.Id}}", CONTAINER_NAME])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][0], self.argv)
 
-    def test_create_failure_surfaces_unverified_cleanup(self):
-        self.responses.extend([
-            self.result(code=1, stderr=b"daemon disconnected"),
-            self.result(code=1, stderr=b"connection refused"),
-        ])
+    def test_create_daemon_error_preserves_generated_name_without_cleanup_attempt(self):
+        self.responses.append(self.result(code=1, stderr=b"daemon disconnected"))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "refused to create"):
+            self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_create_interruption_does_not_delete_by_generated_name(self):
+        self.responses.append(KeyboardInterrupt())
         with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
-
-    def test_create_interruption_reconciles_and_surfaces_cleanup_uncertainty(self):
-        self.responses.extend([
-            KeyboardInterrupt(),
-            self.result(code=1, stderr=b"connection refused"),
-        ])
-        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
-            self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
+        self.assertEqual(len(self.calls), 1)
 
     def test_verify_created_container_accepts_exact_daemon_identity(self):
         import json
@@ -259,17 +247,11 @@ class DockerGateContainerClientTests(unittest.TestCase):
         self.assertEqual(self.calls[2][0][-3:], ["rm", "-f", CONTAINER_ID])
 
 
-    def test_create_timeout_resolves_name_and_removes_by_daemon_id(self):
-        self.responses.extend([
-            subprocess.TimeoutExpired(cmd="docker create", timeout=10),
-            self.result(stdout=(CONTAINER_ID + "\n").encode()),
-            self.result(),
-            self.result(code=1, stderr=b"Error: No such object: " + CONTAINER_ID.encode()),
-        ])
-        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "could not complete"):
+    def test_create_timeout_preserves_ambiguous_container_for_operator_reconciliation(self):
+        self.responses.append(subprocess.TimeoutExpired(cmd="docker create", timeout=10))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
-        self.assertEqual(self.calls[1][0][-3:], ["--format", "{{.Id}}", CONTAINER_NAME])
-        self.assertEqual(self.calls[2][0][-3:], ["rm", "-f", CONTAINER_ID])
+        self.assertEqual(len(self.calls), 1)
 
     def test_start_timeout_reconciles_container_by_unique_name(self):
         self.responses.extend([
