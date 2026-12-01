@@ -79,13 +79,28 @@ def _fsync_staged_tree(root: Path) -> None:
 
 
 
-def _rename_directory_noreplace(source: Path, destination: Path) -> None:
-    """Atomically publish a directory only if the destination does not exist.
+def _open_directory_nofollow(path: Path) -> int:
+    """Pin a directory by walking every absolute path component without following symlinks."""
+    candidate = Path(os.path.abspath(path))
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise BackupError("Race-resistant directory publication is unsupported on this platform.")
+    descriptor = os.open(candidate.parts[0], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for component in candidate.parts[1:]:
+            next_descriptor = os.open(
+                component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=descriptor,
+            )
+            os.close(descriptor)
+            descriptor = next_descriptor
+        return descriptor
+    except OSError as exc:
+        os.close(descriptor)
+        raise BackupError("Restore publication directory changed or contains a symbolic link.") from exc
 
-    Linux uses renameat2(RENAME_NOREPLACE); Windows os.rename already has
-    no-replace semantics. Other platforms fail closed rather than silently
-    falling back to a replace-capable rename.
-    """
+
+def _rename_directory_noreplace(source: Path, destination: Path) -> None:
+    """Atomically publish a directory without following mutable parent pathnames."""
     if os.name == "nt":
         try:
             os.rename(source, destination)
@@ -100,32 +115,38 @@ def _rename_directory_noreplace(source: Path, destination: Path) -> None:
     if os.name != "posix":
         raise BackupError("Atomic no-replace directory publication is unsupported on this platform.")
 
-    platform_name = os.uname().sysname
+    source_fd = _open_directory_nofollow(source.parent)
+    destination_fd = None
     try:
+        destination_fd = _open_directory_nofollow(destination.parent)
+        platform_name = os.uname().sysname
         libc = ctypes.CDLL(None, use_errno=True)
         if platform_name == "Linux":
             rename = libc.renameat2
             rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
             rename.restype = ctypes.c_int
-            result = rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1)  # RENAME_NOREPLACE
+            result = rename(source_fd, os.fsencode(source.name), destination_fd, os.fsencode(destination.name), 1)
         elif platform_name == "Darwin":
-            rename = libc.renamex_np
-            rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+            rename = libc.renameatx_np
+            rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
             rename.restype = ctypes.c_int
-            result = rename(os.fsencode(source), os.fsencode(destination), 0x00000004)  # RENAME_EXCL
+            result = rename(source_fd, os.fsencode(source.name), destination_fd, os.fsencode(destination.name), 0x00000004)
         else:
             raise BackupError("Atomic no-replace directory publication is unsupported on this platform.")
-    except (AttributeError, OSError) as exc:
+        if result == 0:
+            return
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise BackupError("Restore destination appeared during publication; refusing to overwrite it.")
+        if error in {errno.ENOSYS, errno.EINVAL, getattr(errno, "EOPNOTSUPP", errno.EINVAL)}:
+            raise BackupError("Atomic no-replace directory publication is unsupported by this filesystem.")
+        raise OSError(error, os.strerror(error), os.fspath(destination))
+    except AttributeError as exc:
         raise BackupError("Atomic no-replace directory publication is unavailable on this system.") from exc
-
-    if result == 0:
-        return
-    error = ctypes.get_errno()
-    if error == errno.EEXIST:
-        raise BackupError("Restore destination appeared during publication; refusing to overwrite it.")
-    if error in {errno.ENOSYS, errno.EINVAL, getattr(errno, "EOPNOTSUPP", errno.EINVAL)}:
-        raise BackupError("Atomic no-replace directory publication is unsupported by this filesystem.")
-    raise OSError(error, os.strerror(error), os.fspath(destination))
+    finally:
+        os.close(source_fd)
+        if destination_fd is not None:
+            os.close(destination_fd)
 
 
 def _reject_symlink_path_components(path: Path, *, label: str) -> Path:
