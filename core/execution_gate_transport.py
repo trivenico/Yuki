@@ -100,7 +100,8 @@ class ExecutionGateAuthorizationListener:
 
     def __init__(
         self, *, socket_path: str, expected_gate_pid: int | None = None,
-        expected_gate_uid: int | None = None, timeout_seconds: float = 10.0,
+        expected_gate_uid: int | None = None, expected_gate_start_time: str | None = None,
+        timeout_seconds: float = 10.0, proc_root: str = "/proc",
     ) -> None:
         if type(socket_path) is not str or not os.path.isabs(socket_path):
             raise ValueError("socket_path must be absolute")
@@ -112,6 +113,10 @@ class ExecutionGateAuthorizationListener:
             raise ValueError("expected_gate_pid must be positive when supplied")
         if expected_gate_uid is not None and (type(expected_gate_uid) is not int or expected_gate_uid < 0):
             raise ValueError("expected_gate_uid must be non-negative when supplied")
+        if expected_gate_start_time is not None and (type(expected_gate_start_time) is not str or not expected_gate_start_time.isdigit()):
+            raise ValueError("expected_gate_start_time must be a procfs start-time token")
+        if type(proc_root) is not str or not os.path.isabs(proc_root):
+            raise ValueError("proc_root must be absolute")
         if type(timeout_seconds) not in (int, float) or isinstance(timeout_seconds, bool) or not 0.1 <= timeout_seconds <= 30:
             raise ValueError("timeout_seconds must be between 0.1 and 30")
         path = Path(socket_path)
@@ -127,11 +132,13 @@ class ExecutionGateAuthorizationListener:
         self.socket_path = str(path)
         self.expected_gate_pid = expected_gate_pid
         self.expected_gate_uid = expected_gate_uid
+        self.expected_gate_start_time = expected_gate_start_time
+        self.proc_root = Path(proc_root)
         self.timeout_seconds = float(timeout_seconds)
         self._listener: socket.socket | None = None
         self._consumed = False
 
-    def bind_gate_identity(self, *, gate_pid: int, gate_uid: int) -> None:
+    def bind_gate_identity(self, *, gate_pid: int, gate_uid: int, gate_start_time: str) -> None:
         """Bind the listener once Docker inspect reveals the actual gate process identity."""
         if self._listener is None or self._consumed:
             raise ExecutionGateTransportError("gate listener must be open and unused before identity binding")
@@ -139,8 +146,11 @@ class ExecutionGateAuthorizationListener:
             raise ExecutionGateTransportError("gate process identity is immutable once bound")
         if type(gate_pid) is not int or gate_pid <= 0 or type(gate_uid) is not int or gate_uid < 0:
             raise ValueError("inspected gate PID and UID must be valid")
+        if type(gate_start_time) is not str or not gate_start_time.isdigit():
+            raise ValueError("inspected gate process start time must be a procfs token")
         self.expected_gate_pid = gate_pid
         self.expected_gate_uid = gate_uid
+        self.expected_gate_start_time = gate_start_time
 
     def open(self) -> None:
         if self._listener is not None or self._consumed:
@@ -160,11 +170,22 @@ class ExecutionGateAuthorizationListener:
                 pass
             raise
 
+    def _read_process_start_time(self, pid: int) -> str:
+        raw = (self.proc_root / str(pid) / "stat").read_text(encoding="ascii")
+        close = raw.rfind(")")
+        if close < 0:
+            raise ValueError("proc stat record is malformed")
+        fields = raw[close + 2:].split()
+        if len(fields) <= 19 or not fields[19].isdigit():
+            raise ValueError("proc start time is malformed")
+        return fields[19]
+
     def deliver(self, *, token: str, key: bytes) -> None:
         """Accept exactly the expected gate process and deliver one authorization."""
         if self._listener is None or self._consumed:
             raise ExecutionGateTransportError("gate listener is not open or was already consumed")
-        if self.expected_gate_pid is None or self.expected_gate_uid is None:
+        if (self.expected_gate_pid is None or self.expected_gate_uid is None
+                or self.expected_gate_start_time is None):
             raise ExecutionGateTransportError("Docker-inspected gate process identity has not been bound")
         if type(token) is not str or not 1 <= len(token.encode("ascii", errors="ignore")) <= 32_768:
             raise ValueError("token is missing or oversized")
@@ -186,6 +207,12 @@ class ExecutionGateAuthorizationListener:
                     ))
                     if pid != self.expected_gate_pid or uid != self.expected_gate_uid:
                         continue
+                    try:
+                        peer_start_time = self._read_process_start_time(pid)
+                    except (OSError, UnicodeError, ValueError) as exc:
+                        raise ExecutionGateTransportError("gate peer process identity is unavailable") from exc
+                    if peer_start_time != self.expected_gate_start_time:
+                        raise ExecutionGateTransportError("gate peer PID was reused after identity binding")
                     payload = json.dumps({
                         "protocol": "yuki.execution-gate.transport.v1",
                         "token": token,
