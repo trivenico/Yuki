@@ -32,6 +32,61 @@ class WorkflowRunStoreTests(unittest.TestCase):
             definition=self.definition, owner_id="test-owner",
         )
 
+    def test_execution_approval_check_fails_closed_after_session_revocation(self):
+        strict_store = WorkflowRunStore(
+            str(Path(self.tmp.name) / "approval-sessions.sqlite3"),
+            require_active_approval_sessions=True,
+        )
+        with strict_store._connect() as db:
+            db.execute("""
+                CREATE TABLE auth_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT
+                )
+            """)
+        run = strict_store.create(
+            idempotency_key="approval-revocation-during-run",
+            workflow_name="release-check",
+            definition=self.definition,
+            owner_id="test-owner",
+        )
+        session_id = "approval-session-for-running-task"
+        session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        with strict_store._connect() as db:
+            db.execute(
+                "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                "VALUES (?, ?, NULL)",
+                (session_hash, expires_at),
+            )
+        approved = strict_store.approve(
+            run.run_id, actor_id="reviewer-1", session_id=session_id,
+            expected_version=run.version,
+        )
+        self.assertTrue(strict_store.execution_approval_is_active(run.run_id))
+        with strict_store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), session_hash),
+            )
+        self.assertFalse(strict_store.execution_approval_is_active(run.run_id))
+
+    def test_execution_approval_check_rejects_missing_and_stale_approval(self):
+        run = self.create(key="approval-check-missing")
+        self.assertFalse(self.store.execution_approval_is_active(run.run_id))
+        approved = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="approval-check-session",
+            expected_version=run.version,
+        )
+        self.assertTrue(self.store.execution_approval_is_active(approved.run_id))
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET approval_digest=? WHERE run_id=?",
+                ("0" * 64, approved.run_id),
+            )
+        self.assertFalse(self.store.execution_approval_is_active(approved.run_id))
+
     def test_foreign_keys_reject_orphan_events_and_database_has_no_fk_violations(self):
         with self.store._connect() as db:
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
