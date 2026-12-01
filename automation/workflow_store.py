@@ -100,6 +100,16 @@ def _bounded_json(value: Any, limit: int, field: str) -> str:
     return encoded
 
 
+def _validated_run_identifier(value: str, field: str = "run_id") -> str:
+    if type(value) is not str or not value.strip() or len(value) > 200 or chr(0) in value:
+        raise ValueError(f"{field} must be non-empty bounded text.")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{field} must contain valid UTF-8 text.") from exc
+    return value
+
+
 def _validated_owner_id(value: str | None, *, allow_none: bool = True) -> str | None:
     if value is None and allow_none:
         return None
@@ -723,8 +733,7 @@ class WorkflowRunStore:
             ).fetchone())
 
     def get_dependencies(self, task_id: str) -> tuple[str, ...]:
-        if not isinstance(task_id, str) or not task_id:
-            raise ValueError("task_id must be non-empty text.")
+        _validated_run_identifier(task_id, "task_id")
         with self._connect() as db:
             rows = db.execute(
                 "SELECT depends_on_task_id FROM workflow_run_dependencies "
@@ -1064,8 +1073,7 @@ class WorkflowRunStore:
             return _parent_worker_session_is_fresh(db, parent_id, parent_hash, now)
 
     def get(self, run_id: str) -> WorkflowRun | None:
-        if not isinstance(run_id, str) or not run_id:
-            raise ValueError("run_id must be non-empty text.")
+        _validated_run_identifier(run_id)
         with self._connect() as db:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
@@ -1126,17 +1134,25 @@ class WorkflowRunStore:
         after: tuple[str, str] | None = None,
     ) -> list[WorkflowRun]:
         """Page queued tasks approved by one exact session without exposing other tasks."""
-        if not isinstance(session_hash, str) or len(session_hash) != 64 or any(
+        if type(session_hash) is not str or len(session_hash) != 64 or any(
             char not in "0123456789abcdef" for char in session_hash
         ):
             raise ValueError("session_hash must be a lowercase SHA-256 digest.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if after is not None and (
-            not isinstance(after, tuple) or len(after) != 2
-            or not all(isinstance(value, str) and value for value in after)
+            type(after) is not tuple or len(after) != 2
+            or type(after[0]) is not str or not after[0] or len(after[0]) > 64
+            or type(after[1]) is not str or not after[1].strip()
+            or len(after[1]) > 200 or chr(0) in after[0] or chr(0) in after[1]
         ):
-            raise ValueError("after must be a (created_at, run_id) cursor.")
+            raise ValueError("after must be a bounded (created_at, run_id) cursor.")
+        if after is not None:
+            for field, value in zip(("created_at", "run_id"), after):
+                try:
+                    value.encode("utf-8", errors="strict")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(f"cursor {field} must contain valid UTF-8 text.") from exc
         with self._connect() as db:
             if after is None:
                 rows = db.execute(
@@ -1179,7 +1195,7 @@ class WorkflowRunStore:
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if error_code is not None and (
-            not isinstance(error_code, str) or not error_code or len(error_code) > 100
+            type(error_code) is not str or not error_code or len(error_code) > 100
             or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
@@ -1294,6 +1310,7 @@ class WorkflowRunStore:
     ):
         """Insert one event and advance its task version inside the caller's transaction."""
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
+        _validated_run_identifier(task_id, "task_id")
         if type(kind) is not str or kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
         if type(actor_id) is not str or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
