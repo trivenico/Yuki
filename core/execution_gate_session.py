@@ -58,6 +58,11 @@ class ExecutionGateAuthorizationSession:
             raise ValueError("image must be pinned by an immutable sha256 digest")
         if type(expected_host_uid) is not int or expected_host_uid <= 0:
             raise ValueError("expected_host_uid must be a non-root UID")
+        # The listener is created by this host service, so SO_PEERCRED at the
+        # container must report this exact host-visible UID. In the supported
+        # rootful/no-userns mode the gate runs with the same UID.
+        if not hasattr(os, "getuid") or expected_host_uid != os.getuid():
+            raise ValueError("expected_host_uid must match the host service UID")
         if not callable(uid_resolver) or not callable(exec_observer):
             raise TypeError("trusted UID resolver and exec observer are required")
         if type(listener_timeout_seconds) not in (int, float) or isinstance(listener_timeout_seconds, bool) or not 0.1 <= listener_timeout_seconds <= 120:
