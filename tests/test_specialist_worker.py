@@ -125,6 +125,50 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(task.state, "failed")
         self.assertEqual(task.error_code, "task_lease_heartbeat_unavailable")
 
+    def test_lease_loss_during_artifact_storage_prevents_completion(self):
+        from unittest.mock import patch
+
+        task_id = self.create_task()
+        worker = self.worker({"code-review": lambda _value: "review result"})
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
+        artifact_started = Event()
+        release_artifact = Event()
+        renewal_failed = Event()
+        outcome = {}
+
+        class BlockingArtifactStore:
+            def put(self, **_kwargs):
+                artifact_started.set()
+                if not release_artifact.wait(timeout=5):
+                    raise TimeoutError("artifact test timed out")
+                return "yuki-artifact://sha256/" + ("a" * 64)
+
+        def lose_lease(**_kwargs):
+            renewal_failed.set()
+            raise RuntimeError("simulated lease renewal failure")
+
+        worker.runtime.artifact_store = BlockingArtifactStore()
+
+        def run():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        with patch.object(worker.runtime, "renew_lease", side_effect=lose_lease):
+            thread = Thread(target=run)
+            thread.start()
+            self.assertTrue(artifact_started.wait(timeout=5), "artifact storage did not start")
+            self.assertTrue(renewal_failed.wait(timeout=5), "lease heartbeat did not fail")
+            release_artifact.set()
+            thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "worker did not exit after artifact storage")
+        self.assertIsInstance(outcome.get("error"), WorkflowConflict)
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
+
     def test_partial_pool_submission_observes_accepted_child_failures(self):
         from concurrent.futures import Future
         from unittest.mock import patch
