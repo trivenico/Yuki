@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from threading import Event, Thread
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from automation.registered_specialist_worker import RegisteredSpecialistWorker
 from automation.specialist_worker import SpecialistTaskWorker
