@@ -152,15 +152,23 @@ class EncryptedMemoryStore(MemoryStore):
                 stored = keyring_module.get_password(_SERVICE, account)
                 if stored != encoded:
                     raise ValueError("keyring did not persist the imported memory key")
-            except Exception:
+            except Exception as write_error:
                 # set_password may have committed before reporting an error.
-                # Remove only the exact value this operation attempted to add.
+                # Never delete an entry unless read-back proves it is ours.
                 try:
-                    if keyring_module.get_password(_SERVICE, account) == encoded:
+                    stored_after_error = keyring_module.get_password(_SERVICE, account)
+                except Exception as readback_error:
+                    raise RuntimeError(
+                        "Keyring write outcome is uncertain; inspect the destination keyring before retrying."
+                    ) from readback_error
+                if stored_after_error == encoded:
+                    try:
                         keyring_module.delete_password(_SERVICE, account)
-                except Exception:
-                    pass
-                raise
+                    except Exception as rollback_error:
+                        raise RuntimeError(
+                            "Keyring write failed and the newly written key could not be removed; preserve it for recovery."
+                        ) from rollback_error
+                raise write_error
             return True
         except Exception as exc:
             raise RuntimeError("Could not safely import the encrypted-memory key into the OS keyring.") from exc
