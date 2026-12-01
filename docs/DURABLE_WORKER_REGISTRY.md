@@ -762,3 +762,13 @@ must remain compatible: both components use the same columns and status
 constraint. A mixed-startup regression test exercises concurrent construction
 against one fresh database so future changes do not introduce incompatible
 table definitions or startup races.
+
+
+### Connection-level SQLite integrity settings
+
+Foreign-key enforcement is connection-local in SQLite. The coordinator, workflow
+store, and worker registry therefore enable `PRAGMA foreign_keys=ON` whenever
+they open a connection, rather than relying on a one-time database setting.
+The worker registry currently has no foreign-key declarations of its own; this
+keeps its connection behavior consistent and prevents future declared
+constraints from silently running unenforced.
