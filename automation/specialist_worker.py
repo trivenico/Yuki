@@ -303,11 +303,27 @@ class SpecialistTaskWorker:
                             # more work after losing registry liveness.
                             heartbeat_failed.set()
                             return
-                heartbeat_thread = Thread(
-                    target=heartbeat_loop,
-                    name="yuki-specialist-child-heartbeat",
-                    daemon=True,
-                )
+                try:
+                    heartbeat_thread = Thread(
+                        target=heartbeat_loop,
+                        name="yuki-specialist-child-heartbeat",
+                        daemon=True,
+                    )
+                except BaseException as primary_error:
+                    # Session registration has already succeeded. If heartbeat
+                    # infrastructure cannot even be constructed, close that
+                    # child session rather than stranding an active registry row.
+                    try:
+                        if worker_session_cleanup is not None:
+                            worker_session_cleanup(worker_id, session)
+                    except BaseException as cleanup_error:
+                        add_note = getattr(primary_error, "add_note", None)
+                        if callable(add_note):
+                            add_note(
+                                "child worker cleanup also failed: "
+                                f"{type(cleanup_error).__name__}"
+                            )
+                    raise
             def cleanup_child_session() -> None:
                 heartbeat_stop.set()
                 heartbeat_join_failed = False
