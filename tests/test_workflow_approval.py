@@ -86,6 +86,38 @@ class WorkflowApprovalServiceTests(unittest.TestCase):
             )
         self.assertIsNone(self.store.get(self.run.run_id).approved_by)
 
+    def test_noncanonical_or_malformed_principal_is_rejected_before_persistence(self):
+        valid = self.contexts["valid-request"]
+        invalid_principals = (
+            AuthenticatedPrincipal(" user-42", valid.session_id, valid.permissions),
+            AuthenticatedPrincipal(valid.actor_id, " session-abc", valid.permissions),
+            AuthenticatedPrincipal(valid.actor_id, valid.session_id, frozenset({"workflow:approve", 7})),
+            AuthenticatedPrincipal("bad-\\ud800", valid.session_id, valid.permissions),
+        )
+        for principal in invalid_principals:
+            with self.subTest(principal=principal):
+                service = WorkflowApprovalService(
+                    self.store, principal_resolver=lambda _ctx, value=principal: value,
+                )
+                with self.assertRaises(PermissionError):
+                    service.approve(
+                        self.run.run_id, request_context="invalid",
+                        expected_version=self.run.version,
+                    )
+                self.assertIsNone(self.store.get(self.run.run_id).approved_by)
+
+    def test_principal_resolver_exception_fails_closed(self):
+        service = WorkflowApprovalService(
+            self.store,
+            principal_resolver=lambda _ctx: (_ for _ in ()).throw(RuntimeError("resolver detail")),
+        )
+        with self.assertRaises(PermissionError):
+            service.approve(
+                self.run.run_id, request_context="resolver-error",
+                expected_version=self.run.version,
+            )
+        self.assertIsNone(self.store.get(self.run.run_id).approved_by)
+
     def test_untrusted_resolver_result_is_rejected(self):
         service = WorkflowApprovalService(self.store, principal_resolver=lambda ctx: {
             "actor_id": "forged", "session_id": "forged",
