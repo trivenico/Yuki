@@ -254,6 +254,35 @@ class WorkflowRunStore:
                 "ON agent_execution_specs(owner_id, spec_id)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS execution_provisioning_reservations (
+                    reservation_id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL UNIQUE,
+                    task_version INTEGER NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    worker_session_hash TEXT NOT NULL,
+                    parent_worker_id TEXT,
+                    parent_session_hash TEXT,
+                    owner_id TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    approval_session_hash TEXT,
+                    execution_spec_id TEXT NOT NULL,
+                    execution_spec_digest TEXT NOT NULL,
+                    image_digest TEXT NOT NULL,
+                    argv_json TEXT NOT NULL,
+                    argv_digest TEXT NOT NULL,
+                    container_name TEXT NOT NULL UNIQUE,
+                    state TEXT NOT NULL CHECK(state IN ('provisioning', 'reconciliation_required', 'converted', 'terminal')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    failure_code TEXT,
+                    FOREIGN KEY(task_id) REFERENCES workflow_runs(run_id) ON DELETE RESTRICT
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_execution_provisioning_state "
+                "ON execution_provisioning_reservations(state, updated_at)"
+            )
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS execution_release_intents (
                     intent_id TEXT PRIMARY KEY,
                     task_id TEXT NOT NULL UNIQUE,
