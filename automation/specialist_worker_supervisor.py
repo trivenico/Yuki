@@ -52,6 +52,8 @@ class SpecialistWorkerSupervisor:
         self.recovery_interval_seconds = float(recovery_interval_seconds)
         self._last_recovery_at: float | None = None
         self._last_recovery_count = 0
+        self._recovery_state = "disabled" if recovery_callback is None else "idle"
+        self._last_recovery_error: str | None = None
         self._shutdown = Event()
         self._lock = Lock()
         self._shutdown_lock = Lock()
@@ -74,11 +76,25 @@ class SpecialistWorkerSupervisor:
             return
         # The callback must be a pre-authorized TaskRuntime.recover_expired
         # invocation. It interrupts only expired leases; it never requeues work.
-        recovered = self.recovery_callback()
-        if not isinstance(recovered, (list, tuple)):
-            raise TypeError("recovery_callback must return a list or tuple of recovered tasks.")
-        self._last_recovery_count = len(recovered)
-        self._last_recovery_at = monotonic()
+        with self._lock:
+            self._recovery_state = "running"
+            self._last_recovery_error = None
+        try:
+            recovered = self.recovery_callback()
+            if not isinstance(recovered, (list, tuple)):
+                raise TypeError(
+                    "recovery_callback must return a list or tuple of recovered tasks."
+                )
+        except Exception as exc:
+            with self._lock:
+                self._recovery_state = "failed"
+                self._last_recovery_error = type(exc).__name__
+            raise
+        with self._lock:
+            self._last_recovery_count = len(recovered)
+            self._last_recovery_at = monotonic()
+            self._recovery_state = "succeeded"
+            self._last_recovery_error = None
 
     def request_shutdown(self) -> None:
         """Fence sessions immediately so active sandboxes observe cancellation.
@@ -181,6 +197,9 @@ class SpecialistWorkerSupervisor:
             running = self._running
             closed = self._closed
             shutdown_requested = self._shutdown.is_set()
+            recovery_state = self._recovery_state
+            last_recovery_error = self._last_recovery_error
+            last_recovery_count = self._last_recovery_count
         if shutdown_pending:
             lifecycle_state = "shutdown_pending"
         elif closed:
@@ -228,7 +247,9 @@ class SpecialistWorkerSupervisor:
             "heartbeat_in_progress_count": heartbeat_in_progress,
             "registry_error_worker_count": registry_errors,
             "workers": worker_health,
-            "last_recovery_count": self._last_recovery_count,
+            "recovery_state": recovery_state,
+            "last_recovery_error": last_recovery_error,
+            "last_recovery_count": last_recovery_count,
         }
 
     def close(self) -> None:
