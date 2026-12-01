@@ -182,6 +182,37 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(worker.health_snapshot()["closed"])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_health_snapshot_marks_dead_heartbeat_and_registry_failures(self):
+        worker = self.make_registered("specialist-health-degraded")
+        supervisor = SpecialistWorkerSupervisor([worker])
+
+        worker.health_snapshot = Mock(return_value={
+            "worker_id": "specialist-health-degraded",
+            "registered": True,
+            "heartbeat_thread_alive": False,
+            "heartbeat_in_progress": False,
+            "registry_error": "worker_session_lost",
+            "shutdown_pending": False,
+            "closed": False,
+        })
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot["health_state"], "unhealthy")
+        self.assertEqual(snapshot["registered_worker_count"], 1)
+        self.assertEqual(snapshot["heartbeat_thread_alive_count"], 0)
+        self.assertEqual(snapshot["registry_error_worker_count"], 1)
+
+        worker.health_snapshot = Mock(return_value={
+            "worker_id": "specialist-health-degraded",
+            "registered": True,
+            "heartbeat_thread_alive": True,
+            "heartbeat_in_progress": False,
+            "registry_error": "worker_registry_unavailable",
+            "shutdown_pending": False,
+            "closed": False,
+        })
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot["health_state"], "degraded")
+
     def test_health_snapshot_reports_partial_shutdown_until_retry_completes(self):
         worker = self.make_registered("specialist-health-shutdown")
         worker.start()
