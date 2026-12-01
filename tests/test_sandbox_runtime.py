@@ -73,6 +73,16 @@ class DockerSandboxArgvTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
                 workspace=self.tmp.name, command=["python", "bad\x00arg"])
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(SandboxPolicy(), image=IMAGE,
+                workspace=self.tmp.name, command=["python", chr(0xD800)])
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(SandboxPolicy(), image=IMAGE,
+                workspace=self.tmp.name + chr(0xD800), command=["python"])
+        string_subclass = type("StringSubclass", (str,), {})
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(SandboxPolicy(), image=IMAGE,
+                workspace=self.tmp.name, command=[string_subclass("python")])
 
     @patch("core.sandbox_runtime.os.getgid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=getattr(os, 'getuid', lambda: 1000)(), create=True)
