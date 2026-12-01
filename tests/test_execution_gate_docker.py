@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,7 +35,7 @@ class GateDockerCreateArgvTests(unittest.TestCase):
             "yuki.image_digest": "sha256:" + "a" * 64,
         }
         self.arguments = [
-            "--host-uid", "1000",
+            "--host-uid", str(os.getuid()),
             "--task-id", "task-123",
             "--worker-id", "worker-456",
             "--spec-id", "python-review",
@@ -81,6 +82,20 @@ class GateDockerCreateArgvTests(unittest.TestCase):
         self.assertIn("none", argv)
         for key, value in self.labels.items():
             self.assertIn(f"{key}={value}", argv)
+
+    def test_requires_host_uid_to_match_the_service_uid(self):
+        arguments = list(self.arguments)
+        index = arguments.index("--host-uid")
+        arguments[index + 1] = str(os.getuid() + 1)
+        with self.assertRaisesRegex(ValueError, "host service UID"):
+            self.build(gate_arguments=arguments)
+
+    def test_container_user_matches_host_service_uid_and_gid(self):
+        argv = self.build()
+        self.assertEqual(
+            argv[argv.index("--user") + 1],
+            f"{os.getuid()}:{os.getgid()}",
+        )
 
     def test_rejects_symlink_private_directory(self):
         link = self.root / "gate-link"
