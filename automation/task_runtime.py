@@ -115,6 +115,10 @@ class TaskRuntime:
                 "worker service actor is missing required task capability: task:recover"
             )
 
+    def build_recovery_callback(self, actor_id: str, *, limit: int = 50) -> "TaskRecoveryCallback":
+        """Bind recovery to this runtime and pre-authorize its service actor."""
+        return TaskRecoveryCallback(self, actor_id, limit=limit)
+
     def is_authorized(self, actor_id: str, action: str, task_id: str) -> bool:
         """Expose a fail-closed authorization decision to trusted execution adapters."""
         try:
@@ -613,3 +617,22 @@ class TaskRuntime:
             event_payload={"state_version": expected_version + 2},
         )
         return self._record(cancelled)
+
+class TaskRecoveryCallback:
+    """Callable recovery binding tied to one runtime and pre-authorized actor."""
+
+    __slots__ = ("runtime", "actor_id", "limit")
+
+    def __init__(self, runtime: TaskRuntime, actor_id: str, *, limit: int = 50):
+        if not isinstance(runtime, TaskRuntime):
+            raise TypeError("runtime must be a TaskRuntime.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        actor = runtime._actor(actor_id)
+        runtime.assert_recovery_permissions(actor)
+        self.runtime = runtime
+        self.actor_id = actor
+        self.limit = limit
+
+    def __call__(self) -> list[TaskRecord]:
+        return self.runtime.recover_expired(actor_id=self.actor_id, limit=self.limit)
