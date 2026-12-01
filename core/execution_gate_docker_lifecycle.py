@@ -334,6 +334,7 @@ class DockerGateContainerClient:
             status = state.get("Status")
             exit_code = state.get("ExitCode")
             oom_killed = state.get("OOMKilled")
+            host_pid = state.get("Pid")
             if (
                 type(name) is not str or not name.startswith("/") or len(name) > 256
                 or type(image) is not str or not image
@@ -343,6 +344,9 @@ class DockerGateContainerClient:
                 or status not in {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
                 or type(exit_code) is not int or not 0 <= exit_code <= 255
                 or type(oom_killed) is not bool
+                or type(host_pid) is not int or host_pid < 0
+                or (running and host_pid <= 0)
+                or (not running and host_pid != 0)
                 or (running and status in {"exited", "dead", "removing"})
                 or (not running and status in {"running", "paused", "restarting"})
                 or (oom_killed and exit_code == 0)
