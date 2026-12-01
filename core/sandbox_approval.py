@@ -98,10 +98,24 @@ class SandboxApprovalStore:
         if not isinstance(request, SandboxExecutionRequest):
             raise ValueError("request must be a SandboxExecutionRequest")
         if (
-            type(request.capabilities) is not frozenset
-            or any(type(item) is not str for item in request.capabilities)
+            type(request.image) is not str or not request.image or "\\x00" in request.image
+            or type(request.workspace) is not str or not request.workspace or "\\x00" in request.workspace
+            or type(request.command) is not tuple or not request.command or len(request.command) > 64
+            or any(type(arg) is not str or not arg or "\\x00" in arg or len(arg) > 2048 for arg in request.command)
+            or sum(len(arg) for arg in request.command) > 8192
         ):
-            raise ValueError("request capabilities must be an immutable string set")
+            raise ValueError("request image, workspace, or command is malformed")
+        for name in ("timeout_seconds", "memory_mb", "cpu_millis", "max_output_bytes"):
+            value = getattr(request, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"request {name} must be a positive integer")
+        if (
+            type(request.capabilities) is not frozenset
+            or not request.capabilities
+            or any(type(item) is not str or not item or "\\x00" in item or len(item) > 128 for item in request.capabilities)
+            or len(request.capabilities) > 32
+        ):
+            raise ValueError("request capabilities must be a bounded immutable string set")
         payload = {
             "image": request.image,
             "workspace": request.workspace,
