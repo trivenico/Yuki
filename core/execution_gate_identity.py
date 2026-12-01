@@ -103,7 +103,7 @@ class ExecutionGateIdentityBinder:
             raise ExecutionGateIdentityError("host gate start-time identity is invalid")
         if type(uid) is not int or uid < 0:
             raise ExecutionGateIdentityError("host gate UID resolver returned an invalid UID")
-        self.listener.bind_gate_identity(gate_pid=host_pid, gate_uid=uid)
+        self.listener.bind_gate_identity(gate_pid=host_pid, gate_uid=uid, gate_start_time=start_time)
         self.start_time = start_time
         self._bound = True
 
