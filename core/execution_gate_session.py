@@ -79,6 +79,7 @@ class ExecutionGateAuthorizationSession:
         self._gate_uid: int | None = None
         self._gate_start_time: str | None = None
         self._released = False
+        self._closing = False
         self._closed = False
         self.listener = listener_factory(
             socket_path=self.socket_path, timeout_seconds=float(listener_timeout_seconds),
@@ -102,13 +103,13 @@ class ExecutionGateAuthorizationSession:
         )
 
     def open(self) -> "ExecutionGateAuthorizationSession":
-        if self._closed:
-            raise ExecutionGateSessionError("gate session is already closed")
+        if self._closing or self._closed:
+            raise ExecutionGateSessionError("gate session is closing or already closed")
         self.listener.open()
         return self
 
     def bind_gate_identity(self, container_id: str, host_pid: int, inspected_container: dict) -> None:
-        if self._closed or self._released or self._gate_pid is not None:
+        if self._closing or self._closed or self._released or self._gate_pid is not None:
             raise ExecutionGateSessionError("gate identity binding is closed or already consumed")
         self._identity_binder(container_id, host_pid, inspected_container)
         self._gate_pid = host_pid
@@ -126,7 +127,7 @@ class ExecutionGateAuthorizationSession:
         command: Sequence[str],
         evidence: object,
     ) -> None:
-        if self._closed or self._released or self._key is None:
+        if self._closing or self._closed or self._released or self._key is None:
             raise ExecutionGateSessionError("gate authorization session is unavailable or already consumed")
         if self._gate_pid is None or self._gate_uid is None:
             raise ExecutionGateSessionError("gate process identity has not been bound")
@@ -164,9 +165,13 @@ class ExecutionGateAuthorizationSession:
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
+        # Once cleanup starts, the session is terminal even if listener cleanup
+        # fails. Keep close retryable so transient unlink/descriptor errors can
+        # be recovered without allowing the authorization session to be reused.
+        self._closing = True
         self._key = None
         self.listener.close()
+        self._closed = True
 
     def __enter__(self) -> "ExecutionGateAuthorizationSession":
         return self.open()
