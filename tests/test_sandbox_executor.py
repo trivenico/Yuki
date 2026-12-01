@@ -277,6 +277,13 @@ class DockerSandboxExecutorTests(unittest.TestCase):
             self.assertFalse(self.executor._cleanup_container(str(missing)))
         docker.assert_not_called()
 
+    def test_cleanup_rejects_non_ascii_daemon_container_id(self):
+        cidfile = self.root / "container-id"
+        cidfile.write_bytes(b"\\xff" * 64)
+        with patch("core.sandbox_executor.subprocess.run") as docker:
+            self.assertFalse(self.executor._cleanup_container(str(cidfile)))
+        docker.assert_not_called()
+
     def test_cleanup_rejects_malformed_daemon_container_id(self):
         cidfile = self.root / "container-id"
         cidfile.write_text("not-a-container-id", encoding="ascii")
