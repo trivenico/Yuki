@@ -35,6 +35,25 @@ class ExecutionGateImageContractTests(unittest.TestCase):
         ):
             self.assertIn(pattern, rules)
 
+    def test_ci_builds_image_and_exercises_real_gate_entrypoint(self):
+        workflow = (
+            ROOT / ".github" / "workflows" / "execution-gate-image.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "docker build --pull --file docker/Dockerfile",
+            workflow,
+        )
+        self.assertIn(
+            "docker run --rm yuki-execution-gate:ci --help",
+            workflow,
+        )
+        self.assertIn(
+            "authorization failed: ExecutionGateTransportError",
+            workflow,
+        )
+        self.assertIn('test "$result" -eq 126', workflow)
+        self.assertIn('test "$(id -u)" = "10001"', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
