@@ -84,6 +84,9 @@ def build_local_worker_runtime(
     approval_session_hash = hashlib.sha256(
         approval_session_id.encode("utf-8")
     ).hexdigest()
+    store = WorkflowRunStore(
+        database_path, require_active_approval_sessions=True,
+    )
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(hours=12)).isoformat()
     with sqlite3.connect(database_path, timeout=5.0) as db:
@@ -105,7 +108,7 @@ def build_local_worker_runtime(
         )
         db.commit()
     runtime = TaskRuntime(
-        WorkflowRunStore(database_path, require_active_approval_sessions=True),
+        store,
         authorize=authorize,
     )
     coordinator = SpecialistAgentCoordinator(
