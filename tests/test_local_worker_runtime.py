@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +100,25 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ))
             self.assertNotEqual(first.approval_session_id, second.approval_session_id)
             self.assertGreaterEqual(len(first.approval_session_id), 32)
+            self.assertTrue(first.runtime.store.require_active_approval_sessions)
+            first_hash = hashlib.sha256(
+                first.approval_session_id.encode("utf-8")
+            ).hexdigest()
+            second_hash = hashlib.sha256(
+                second.approval_session_id.encode("utf-8")
+            ).hexdigest()
+            with first.runtime.store._connect() as db:
+                first_session = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (first_hash,),
+                ).fetchone()
+                second_session = db.execute(
+                    "SELECT revoked_at, expires_at FROM auth_sessions WHERE token_hash=?",
+                    (second_hash,),
+                ).fetchone()
+            self.assertIsNotNone(first_session["revoked_at"])
+            self.assertIsNone(second_session["revoked_at"])
+            self.assertTrue(second_session["expires_at"])
 
     def test_local_operator_can_cancel_a_plan_through_authorized_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
