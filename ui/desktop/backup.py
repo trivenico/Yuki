@@ -50,8 +50,9 @@ class _RestoreTemporaryDirectory(tempfile.TemporaryDirectory):
         except Exception as cleanup_error:
             if self._publication_state["published"] and exc is not None:
                 raise BackupError(
-                    "Restore was published, but a post-publication operation and "
-                    "temporary staging cleanup both failed; verify the destination "
+                    "Restore was published, but post-publication durability confirmation and "
+                    "temporary staging cleanup both failed; durability is unconfirmed. "
+                    "Verify the destination "
                     "and inspect the private staging directory before retrying."
                 ) from cleanup_error
             if self._publication_state["published"]:
