@@ -240,6 +240,10 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(
         if cleanup_verified else ["task.sandbox.started", "container_removed"]
     )
     assert not any(path.name.startswith("yuki-gate-") for path in private_root.iterdir())
+    pending = executor.resource_journal.pending()
+    assert len(pending) == (0 if cleanup_verified else 1)
+    if pending:
+        assert pending[0].container_id == container.container_id
 
 def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
     calls = []
