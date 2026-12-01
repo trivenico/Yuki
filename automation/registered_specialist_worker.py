@@ -324,7 +324,12 @@ class RegisteredSpecialistWorker:
                 thread = self._thread
                 self._closed = True
                 self._stop.set()
-            if thread is not None and thread is not current_thread():
+            if thread is current_thread():
+                # The heartbeat cannot join itself. Leave the worker fenced and
+                # retain the session so an external owner can finish durable
+                # shutdown after this heartbeat operation unwinds.
+                raise RuntimeError("worker registry heartbeat cannot close itself.")
+            if thread is not None:
                 thread.join(timeout=join_timeout)
                 if thread.is_alive():
                     # Never reopen task claims after shutdown has been requested.
