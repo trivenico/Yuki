@@ -618,21 +618,22 @@ class TaskRuntime:
         )
         return self._record(cancelled)
 
+@dataclass(frozen=True)
 class TaskRecoveryCallback:
-    """Callable recovery binding tied to one runtime and pre-authorized actor."""
+    """Immutable recovery binding tied to one runtime and pre-authorized actor."""
 
-    __slots__ = ("runtime", "actor_id", "limit")
+    runtime: TaskRuntime
+    actor_id: str
+    limit: int = 50
 
-    def __init__(self, runtime: TaskRuntime, actor_id: str, *, limit: int = 50):
-        if not isinstance(runtime, TaskRuntime):
+    def __post_init__(self) -> None:
+        if not isinstance(self.runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
-        if type(limit) is not int or not 1 <= limit <= 100:
+        if type(self.limit) is not int or not 1 <= self.limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
-        actor = runtime._actor(actor_id)
-        runtime.assert_recovery_permissions(actor)
-        self.runtime = runtime
-        self.actor_id = actor
-        self.limit = limit
+        actor = self.runtime._actor(self.actor_id)
+        self.runtime.assert_recovery_permissions(actor)
+        object.__setattr__(self, "actor_id", actor)
 
     def __call__(self) -> list[TaskRecord]:
         return self.runtime.recover_expired(actor_id=self.actor_id, limit=self.limit)
