@@ -372,19 +372,33 @@ class SpecialistTaskWorker:
                 cleanup_child_session()
 
         failures: list[tuple[int, BaseException, object]] = []
+        submission_failure: tuple[BaseException, object] | None = None
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="yuki-specialist") as pool:
-            futures = [
-                (index, pool.submit(drain, index))
-                for index in range(max_workers)
-            ]
-            # Observe every child outcome before propagating an error. Calling
-            # result() in submission order can otherwise leave later failures
-            # unobserved when an earlier child raises.
+            futures = []
+            for index in range(max_workers):
+                try:
+                    futures.append((index, pool.submit(drain, index)))
+                except BaseException as exc:
+                    # A pool can fail after accepting earlier children. Keep
+                    # their futures so every started child outcome is observed.
+                    submission_failure = (exc, exc.__traceback__)
+                    break
+            # Observe every accepted child outcome before propagating an error.
             for index, future in futures:
                 try:
                     future.result()
                 except BaseException as exc:
                     failures.append((index, exc, exc.__traceback__))
+        if submission_failure is not None:
+            primary_error, primary_traceback = submission_failure
+            add_note = getattr(primary_error, "add_note", None)
+            if callable(add_note):
+                for index, secondary_error, _ in failures:
+                    add_note(
+                        f"parallel child {index} also failed after pool submission "
+                        f"failed: {type(secondary_error).__name__}"
+                    )
+            raise primary_error.with_traceback(primary_traceback)
         if failures:
             _, primary_error, primary_traceback = failures[0]
             add_note = getattr(primary_error, "add_note", None)
