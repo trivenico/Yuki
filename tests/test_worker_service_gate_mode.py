@@ -194,3 +194,78 @@ def test_worker_service_rejects_runtime_without_transactional_approval_session_f
         )
 
     assert closed == [True]
+
+
+def test_strict_authenticated_runtime_is_enforced_through_real_worker_supervisor(tmp_path):
+    from core.auth import BuiltInAuthService
+    from automation.authenticated_task_runtime import build_authenticated_task_runtime
+    from automation.registered_specialist_worker import RegisteredSpecialistWorker
+    from automation.specialist_worker import SpecialistTaskWorker
+    from automation.worker_registry import WorkerRegistry
+
+    auth = BuiltInAuthService(str(tmp_path / "shared.sqlite3"))
+    owner = auth.bootstrap_admin("owner.user", "Correct horse battery staple 9!")
+    approval_session = auth.authenticate(
+        "owner.user", "Correct horse battery staple 9!",
+    )
+    grants = {
+        owner.user_id: frozenset({"task:create", "task:approve", "task:read"}),
+        "worker-service": frozenset({
+            "task:lease:renew", "task:complete", "task:fail",
+            "task:recover", "task:owner:override",
+        }),
+    }
+
+    def authorize(actor, action, _task_id):
+        return action in grants.get(actor, frozenset())
+
+    runtime = build_authenticated_task_runtime(auth, authorize=authorize)
+    task = runtime.enqueue(
+        actor_id=owner.user_id,
+        idempotency_key="strict-supervisor-revocation",
+        name="approval-protected-task",
+        steps=[{
+            "name": "publish",
+            "action": "emit",
+            "argument": "release",
+            "requires_approval": True,
+        }],
+    )
+    approved = runtime.approve(
+        actor_id=owner.user_id,
+        task_id=task.task_id,
+        session_id=approval_session.token,
+        expected_version=task.version,
+    )
+
+    worker = SpecialistTaskWorker(
+        runtime,
+        worker_id="strict-worker",
+        service_actor_id="worker-service",
+        handlers={"research": lambda _request: "unused"},
+    )
+    registered = RegisteredSpecialistWorker(
+        worker, WorkerRegistry(auth.database_path),
+    )
+    supervisor = SpecialistWorkerSupervisor(
+        [registered],
+        recovery_callback=runtime.build_recovery_callback("worker-service"),
+    )
+    configured = build_configured_supervisor(
+        lambda: supervisor,
+        "direct",
+        require_active_approval_sessions=True,
+    )
+    assert configured is supervisor
+
+    try:
+        assert auth.revoke_session(approval_session.token) is True
+        # Exercise the registered worker's actual claim path after the service
+        # preflight, not only WorkflowRunStore.claim_next in isolation.
+        assert registered.run_once() is None
+        current = runtime.store.get(task.task_id)
+        assert current is not None
+        assert current.state == "queued"
+        assert current.version == approved.version
+    finally:
+        supervisor.close()
