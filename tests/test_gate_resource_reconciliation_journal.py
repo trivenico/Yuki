@@ -201,3 +201,69 @@ def test_reconciler_finishes_journal_delete_after_directory_absence_crash(tmp_pa
     assert [row.execution_id for row in journal.pending()] == [intent.execution_id]
     assert reconciler.reconcile_pending() == (intent.execution_id,)
     assert journal.pending() == []
+
+
+
+def test_reconciler_preserves_directory_after_ambiguous_intent_crash(tmp_path):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    directory = root / ("yuki-gate-" + "a" * 32)
+    directory.mkdir(mode=0o700)
+    intent = journal.begin(
+        task_id="task-collision", worker_id="worker-old",
+        private_directory=str(directory), container_name="yuki-" + "b" * 32,
+    )
+    with sqlite3.connect(journal.database_path) as db:
+        db.execute(
+            "UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?",
+            (intent.execution_id,),
+        )
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            raise AssertionError("Docker create was never attempted for an intent-only row")
+
+        def remove_container(self, *, container_id):
+            raise AssertionError("Docker create was never attempted for an intent-only row")
+
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    assert reconciler.reconcile_one(intent.execution_id) is False
+    assert directory.is_dir()
+    assert journal.get(intent.execution_id).state == "intent"
+
+
+def test_reconciler_fails_closed_when_owner_procfs_identity_is_inaccessible(tmp_path, monkeypatch):
+    from core.gate_resource_reconciliation_journal import GateResourceReconciler
+
+    root, journal = _journal(tmp_path)
+    intent = journal.begin(
+        task_id="task-procfs", worker_id="worker-old",
+        private_directory=str(root / ("yuki-gate-" + "a" * 32)),
+        container_name="yuki-" + "b" * 32,
+    )
+
+    class Docker:
+        def _remove_generated_name(self, *, container_name):
+            raise AssertionError("unknown owner liveness must not touch Docker")
+
+        def remove_container(self, *, container_id):
+            raise AssertionError("unknown owner liveness must not touch Docker")
+
+    def inaccessible(_pid):
+        raise GateResourceJournalError("procfs identity is inaccessible")
+
+    monkeypatch.setattr(
+        GateResourceReconciliationJournal, "_process_start_time",
+        staticmethod(inaccessible),
+    )
+    reconciler = GateResourceReconciler(
+        journal=journal, docker_client=Docker(),
+        private_directory_root=str(root),
+    )
+    with pytest.raises(GateResourceJournalError):
+        reconciler.reconcile_one(intent.execution_id)
+    assert journal.get(intent.execution_id).state == "intent"
