@@ -136,7 +136,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_concurrent_store_initialization_serializes_legacy_migrations(self):
         database = str(Path(self.tmp.name) / "legacy-workflows.sqlite3")
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("""
                 CREATE TABLE workflow_runs (
                     run_id TEXT PRIMARY KEY,
@@ -184,7 +184,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             workflow_columns = {
                 row[1] for row in db.execute("PRAGMA table_info(workflow_runs)")
             }
