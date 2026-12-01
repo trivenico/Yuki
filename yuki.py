@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from core.portable_paths import data_root, desktop_data_root, ensure_private_directory
+from core.json_file_store import atomic_write_json
 
 from yuki_agent import YukiAgent
 from core.agent import YukiCoreAgent
@@ -43,16 +44,10 @@ def save_memory(memory):
     ensure_private_directory(MEMORY_FILE.parent)
     safe_memory = [sanitize_text(item, MAX_MEMORY_TEXT) for item in memory[-MAX_MEMORY_ITEMS:]
                    if isinstance(item, str) and item.strip()]
-    temp = MEMORY_FILE.with_suffix(".tmp")
     try:
-        temp.write_text(json.dumps(safe_memory, indent=2, ensure_ascii=False), encoding="utf-8")
-        temp.replace(MEMORY_FILE)
+        atomic_write_json(MEMORY_FILE, safe_memory)
         return True
     except OSError:
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError:
-            pass
         return False
 
 
