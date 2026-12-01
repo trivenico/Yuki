@@ -88,6 +88,39 @@ class SpecialistWorkerTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_partial_pool_submission_observes_accepted_child_failures(self):
+        from concurrent.futures import Future
+        from unittest.mock import patch
+
+        worker = self.worker({})
+        accepted = Future()
+        accepted.set_exception(ValueError("accepted child failed"))
+
+        class FailingPool:
+            def __init__(self, **_kwargs):
+                self.submissions = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def submit(self, _fn, _index):
+                self.submissions += 1
+                if self.submissions == 1:
+                    return accepted
+                raise OSError("pool submission failed")
+
+        with patch("automation.specialist_worker.ThreadPoolExecutor", FailingPool):
+            with self.assertRaisesRegex(OSError, "pool submission failed") as raised:
+                worker.run_concurrently(max_workers=2, max_tasks=1)
+
+        self.assertTrue(any(
+            "parallel child 0 also failed after pool submission failed: ValueError" in note
+            for note in getattr(raised.exception, "__notes__", ())
+        ))
+
     def test_child_session_is_cleaned_up_when_heartbeat_thread_setup_fails(self):
         from unittest.mock import patch
 
