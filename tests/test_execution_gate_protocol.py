@@ -98,6 +98,13 @@ class ExecutionGateProtocolTests(unittest.TestCase):
                 with self.assertRaises(ExecutionGateAuthorizationError):
                     self.consume(token, expected=binding)
 
+    def test_rejects_non_ascii_token_without_silently_dropping_bytes(self):
+        token = self.issue()
+        with self.assertRaisesRegex(
+            ExecutionGateAuthorizationError, "only ASCII",
+        ):
+            self.consume(token + chr(233))
+
     def test_rejects_tampered_or_truncated_token(self):
         token = self.issue()
         replacement = "A" if token[-3] != "A" else "B"
