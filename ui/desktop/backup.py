@@ -192,8 +192,12 @@ def _inventory(root: Path) -> list[Path]:
                 raise BackupError("Backup source contains a symbolic link.")
         for name in names:
             item = base / name
-            if item.is_symlink() or not item.is_file():
-                raise BackupError("Backup source contains an unsupported file.")
+            try:
+                info = item.lstat()
+            except OSError as exc:
+                raise BackupError("Backup source changed during inventory.") from exc
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise BackupError("Backup source contains an unsupported or hard-linked file.")
             relative = PurePosixPath(item.relative_to(root).as_posix())
             try:
                 validated = _safe_archive_path(relative.as_posix())
