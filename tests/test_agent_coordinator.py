@@ -46,7 +46,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     @staticmethod
     def _dispatch_key(plan, subtask_id):
         scoped_plan_key = hashlib.sha256(
-            ("yuki-agent-idempotency\\0alice\\0" + plan.idempotency_key).encode("utf-8")
+            ("yuki-agent-idempotency\0alice\0" + plan.idempotency_key).encode("utf-8")
         ).hexdigest()
         return f"agent-plan:{scoped_plan_key}:{subtask_id}"
 
