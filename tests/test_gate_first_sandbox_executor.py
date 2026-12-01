@@ -230,6 +230,35 @@ def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
     assert calls[0][-2:] == ["inspect", "c" * 64]
 
 
+def test_post_exec_monitor_rejects_dead_container_even_with_zero_exit_code(tmp_path):
+    client = _docker_client(tmp_path)
+    client.follow_logs = lambda **kwargs: (b"", b"", False, None)
+    client.inspect_container = lambda **kwargs: {
+        "container_id": "c" * 64,
+        "name": "/yuki-" + "b" * 32,
+        "image": "python@sha256:" + "a" * 64,
+        "restart_policy": "no",
+        "restart_count": 0,
+        "running": False,
+        "status": "dead",
+        "exit_code": 0,
+        "oom_killed": False,
+    }
+    monitor = DockerGatePostExecMonitor(docker_client=client)
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy().validate(), command=("python", "-V"),
+        workspace_resolver=lambda task: "/tmp",
+    )
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="exit, identity"):
+        monitor(
+            container=container, snapshot=object(), task=object(),
+            execution_spec=object(), profile=profile,
+            started_at=__import__("time").monotonic(),
+        )
+
+
 def test_post_exec_monitor_cancels_and_removes_container(tmp_path):
     calls = []
     def runner(argv, **kwargs):
