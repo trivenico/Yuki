@@ -1287,7 +1287,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.recover_expired_with_events(actor_id=hostile_actor)
         with self.assertRaises(ValueError):
-            self.store.recover_expired_with_events(actor_id="scheduler", now=type("DateSubclass", (datetime,), {})())
+            self.store.recover_expired_with_events(actor_id="scheduler", now=type("DateSubclass", (datetime,), {})(2026, 1, 1, tzinfo=timezone.utc))
         persisted = self.store.get(run.run_id)
         self.assertEqual(persisted.state, "running")
         self.assertEqual(persisted.version, running.version)
