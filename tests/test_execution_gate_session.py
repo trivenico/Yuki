@@ -155,6 +155,12 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         session.close()
         self.assertEqual(len(attempts), 2)
 
+    def test_rejects_invalid_prepared_command(self):
+        for command in ("python", (), ("python\\x00-c",), ("x" * 4097,)):
+            with self.subTest(command=command):
+                with self.assertRaises(ValueError):
+                    self.build(expected_command=command)
+
     def test_rejects_host_uid_that_does_not_match_listener_owner(self):
         with self.assertRaisesRegex(ValueError, "match the host service UID"):
             self.build(expected_host_uid=os.getuid() + 1)
