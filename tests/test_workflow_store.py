@@ -1382,3 +1382,136 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def _prepared_release_fixture(self, *, strict_sessions=False):
+        from automation.agent_execution_spec import AgentExecutionSpec
+        from automation.worker_registry import WorkerRegistry
+
+        database = str(Path(self.tmp.name) / (
+            "strict-release.sqlite3" if strict_sessions else "release.sqlite3"
+        ))
+        store = WorkflowRunStore(
+            database, require_active_approval_sessions=strict_sessions,
+        )
+        if strict_sessions:
+            with store._connect() as db:
+                db.execute("""
+                    CREATE TABLE auth_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        expires_at TEXT NOT NULL,
+                        revoked_at TEXT
+                    )
+                """)
+        spec = AgentExecutionSpec(
+            spec_id="release-intent-spec", role="release-check",
+            instructions="Run only the approved bounded task.",
+        )
+        store.register_agent_execution_spec(spec, owner_id="test-owner")
+        run = store.create(
+            idempotency_key="release-intent-task",
+            workflow_name="release-check",
+            definition=[{
+                "name": "review", "action": "emit", "argument": "safe",
+                "requires_approval": True,
+            }],
+            agent_execution_spec_id=spec.spec_id,
+            owner_id="test-owner",
+        )
+        approval_session = "release-approval-session"
+        approval_hash = hashlib.sha256(approval_session.encode("utf-8")).hexdigest()
+        if strict_sessions:
+            expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+            with store._connect() as db:
+                db.execute(
+                    "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                    "VALUES (?, ?, NULL)", (approval_hash, expires),
+                )
+        run = store.approve(
+            run.run_id, actor_id="reviewer", session_id=approval_session,
+            expected_version=run.version,
+        )
+        registry = WorkerRegistry(database)
+        session = registry.register("release-worker")
+        claimed = store.claim_next(
+            worker_id=session.worker_id,
+            worker_session=(session.worker_id, session.session_token),
+        )
+        self.assertIsNotNone(claimed)
+        args = {
+            "task_id": claimed.run_id,
+            "expected_version": claimed.version,
+            "worker_id": session.worker_id,
+            "worker_session": (session.worker_id, session.session_token),
+            "execution_spec_id": spec.spec_id,
+            "execution_spec_digest": claimed.agent_execution_spec_digest,
+            "image_digest": "a" * 64,
+            "argv": ["/usr/local/bin/yuki-approved-analysis", "--safe-mode"],
+            "container_id": "b" * 64,
+            "gate_pid": 1234,
+        }
+        return store, registry, session, claimed, args, approval_hash
+
+    def test_execution_release_intent_atomically_binds_approved_task_and_gate(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        self.assertEqual(intent["state"], "authorized")
+        self.assertEqual(intent["task_id"], claimed.run_id)
+        self.assertEqual(intent["container_id"], "b" * 64)
+        self.assertEqual(
+            intent["argv_digest"],
+            hashlib.sha256(
+                b'["/usr/local/bin/yuki-approved-analysis","--safe-mode"]'
+            ).hexdigest(),
+        )
+        with store._connect() as db:
+            row = db.execute(
+                "SELECT state, worker_session_hash, approval_session_hash, "
+                "execution_spec_digest, image_digest, argv_json, container_id, gate_pid "
+                "FROM execution_release_intents WHERE task_id=?",
+                (claimed.run_id,),
+            ).fetchone()
+        self.assertEqual(row["state"], "authorized")
+        self.assertEqual(
+            row["worker_session_hash"],
+            hashlib.sha256(args["worker_session"][1].encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(row["approval_session_hash"], _approval_hash)
+        self.assertEqual(row["execution_spec_digest"], args["execution_spec_digest"])
+        self.assertEqual(row["image_digest"], "a" * 64)
+        self.assertEqual(row["container_id"], "b" * 64)
+        self.assertEqual(row["gate_pid"], 1234)
+        with self.assertRaisesRegex(WorkflowConflict, "already has a one-shot"):
+            store.create_execution_release_intent(**args)
+
+    def test_execution_release_intent_fails_when_approval_session_was_revoked(self):
+        store, _registry, _session, _claimed, args, approval_hash = (
+            self._prepared_release_fixture(strict_sessions=True)
+        )
+        with store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), approval_hash),
+            )
+        with self.assertRaisesRegex(WorkflowConflict, "revoked, expired"):
+            store.create_execution_release_intent(**args)
+        with store._connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM execution_release_intents"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_execution_release_intent_fences_replaced_worker_session(self):
+        store, registry, session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        registry.register(session.worker_id)
+        with self.assertRaisesRegex(WorkflowConflict, "not current or fresh"):
+            store.create_execution_release_intent(**args)
+        with store._connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM execution_release_intents"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
