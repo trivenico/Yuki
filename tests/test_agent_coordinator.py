@@ -631,5 +631,41 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(retries, [])
 
 
+
+    def test_disabled_agent_reconciles_existing_detached_dispatch_without_creating_work(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="disabled-detached-dispatch",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        existing = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-research-collect",
+            steps=[{
+                "name": "collect", "action": "emit",
+                "argument": "Collect evidence", "requires_approval": True,
+            }],
+            dependencies=(),
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='dispatching', task_id=NULL "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        self.coordinator.set_agent_enabled(
+            actor_id="alice", agent_id="research", enabled=False,
+        )
+
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].task_id, existing.task_id)
+        self.assertEqual(recovered.subtasks[0].status, "queued")
+        matching = [
+            run for run in self.store.list_runs(limit=100)
+            if run.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+        ]
+        self.assertEqual(len(matching), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
