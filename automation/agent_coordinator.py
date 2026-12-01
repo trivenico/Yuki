@@ -106,6 +106,9 @@ class SpecialistAgentCoordinator:
             agent_map[agent.agent_id] = agent
         self.agents = agent_map
         with self._connect() as db:
+            # Serialize schema inspection and additive ALTERs across processes.
+            # SQLite rolls this DDL transaction back if any migration step fails.
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_plans (
                     plan_id TEXT PRIMARY KEY,
