@@ -181,10 +181,11 @@ def assess_runtime_environment(
             reasons.append("Host runtime evidence is expired or has invalid timestamps.")
         if (evidence.expires_at - evidence.captured_at).total_seconds() > 3600:
             reasons.append("Host runtime evidence validity exceeds the one-hour limit.")
-        if evidence.workspace_root_id != evidence.approved_workspace_root_id or not evidence.workspace_within_approved_root or not evidence.workspace_symlink_free:
+        if not evidence.workspace_within_approved_root or not evidence.workspace_symlink_free:
             reasons.append("Workspace is outside its approved root or contains an untrusted symlink.")
-        if not evidence.workspace_writable:
-            reasons.append("Workspace does not satisfy the configured write requirement.")
+        expected_workspace_writable = "write_workspace" in profile.policy.capabilities if profile is not None else None
+        if expected_workspace_writable is not None and evidence.workspace_writable is not expected_workspace_writable:
+            reasons.append("Workspace write state does not match the configured sandbox capability.")
 
     if spec is not None and requirements is not None and evidence is not None:
         # AgentExecutionSpec.dependencies are execution-spec graph IDs, not package names.
