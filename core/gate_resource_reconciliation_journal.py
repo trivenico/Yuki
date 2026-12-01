@@ -97,6 +97,9 @@ class GateResourceReconciliationJournal:
                 if "owner_start_time" not in columns:
                     db.execute("ALTER TABLE gate_resource_intents ADD COLUMN owner_start_time TEXT NOT NULL DEFAULT ''")
                 db.execute("CREATE INDEX IF NOT EXISTS gate_resource_pending_idx ON gate_resource_intents(state, created_at)")
+                # _connect() closes the connection but does not commit its transaction.
+                # Persist the complete migration before another process opens the journal.
+                db.commit()
             os.chmod(self.database_path, 0o600)
             database_info = path.stat()
             if database_info.st_uid != os.getuid() or database_info.st_nlink != 1:
