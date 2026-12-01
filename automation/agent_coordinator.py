@@ -811,7 +811,6 @@ class SpecialistAgentCoordinator:
                 }:
                     continue
                 task_id = current["task_id"]
-                prior_status = current["status"]
                 if current["status"] != "cancelling":
                     cursor = db.execute(
                         "UPDATE agent_plan_subtasks SET status='cancelling' "
