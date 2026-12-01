@@ -96,7 +96,10 @@ def main():
         raise SystemExit("YUKI_WEB_PORT must be an integer.") from exc
     if not 1 <= port <= 65535:
         raise SystemExit("YUKI_WEB_PORT must be between 1 and 65535.")
-    uvicorn.run(create_app(), host=host, port=port, lifespan="on")
+    # OAuth authorization codes arrive on the callback query string. Uvicorn's
+    # default access log includes the raw request target, so disable it here;
+    # deployments must also redact query strings on any TLS reverse proxy.
+    uvicorn.run(create_app(), host=host, port=port, lifespan="on", access_log=False)
 
 
 if __name__ == "__main__":
