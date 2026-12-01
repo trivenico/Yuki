@@ -1,9 +1,12 @@
 # Trusted execution supervisor: authorization and recovery contract
 
-**Status: design contract; not implemented.** The execution gate image, Docker
-lifecycle client, identity binder, authorization session, and existing worker
-remain separate components. This document does not claim that they currently
-form a trusted supervisor or that sandbox execution is protected by the gate.
+**Status: partially implemented store foundation; supervisor not implemented.**
+The execution gate image, Docker lifecycle client, identity binder,
+authorization session, and existing worker remain separate components. The
+workflow store now persists a one-shot authorization intent under a serialized
+SQLite write transaction, but no trusted supervisor consumes it, no delivery
+or recovery transitions are implemented, and worker sandbox execution is not
+protected by the gate.
 
 ## Security objective
 
@@ -76,6 +79,35 @@ the exact daemon-assigned container ID, verify daemon absence, persist
 reconciliation evidence, and leave the task failed/interrupted for explicit
 operator handling. If daemon state cannot be established, retain an
 unreconciled security incident and keep execution disabled.
+
+## Implemented store foundation
+
+The current branch adds `execution_release_intents` and
+`WorkflowRunStore.create_execution_release_intent(...)`. The operation:
+
+- uses `BEGIN IMMEDIATE` on the workflow/worker registry database;
+- requires the exact running task version, unexpired lease owner, and current
+  worker-session hash;
+- validates a fresh parent session for specialist pool child workers;
+- requires an account-owned task and exact persisted execution-spec ID/digest
+  with matching owner and verified stored digest;
+- validates request-bound approval and, in strict mode, the active approving
+  session in the same transaction;
+- binds image digest, canonical argv JSON/digest, daemon container ID and
+  positive gate PID;
+- creates at most one intent per task and refuses a duplicate.
+
+The store tests cover successful binding, duplicate intent rejection,
+approval-session revocation before intent creation, intent creation before a
+later revocation, and worker-session replacement. These tests are committed but
+must pass CI before this foundation is considered verified.
+
+This is deliberately only the authorization-intent persistence boundary. It
+does not prove that the supplied container/PID/argv came from a real verified
+gate preparation; the future supervisor must establish that evidence before
+calling the store API. It also does not send a token, transition intent state,
+observe exec, monitor the process, clean up Docker, or reconcile crashes. The
+specialist worker still uses its existing direct sandbox-executor call.
 
 ## Transactional validation requirements
 
