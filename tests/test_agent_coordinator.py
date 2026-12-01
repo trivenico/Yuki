@@ -248,6 +248,30 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(task.state, "cancelled")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task.task_id)[-1].kind, "task.cancelled")
 
+    def test_read_plan_fails_closed_on_corrupt_json_and_unknown_status(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="corrupt-persisted-plan",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET capabilities_json='{' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET capabilities_json='[\\"research\\"]', status='mystery' "
+                "WHERE plan_id=? AND subtask_id='collect'",
+                (plan.plan_id,),
+            )
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+
+
     def test_plan_cancellation_requires_permission_and_unknown_plan_fails(self):
         plan = self.coordinator.submit(actor_id="alice", idempotency_key="cancel-auth", subtasks=[
             SubtaskSpec("collect", "Collect evidence", ("research",)),
