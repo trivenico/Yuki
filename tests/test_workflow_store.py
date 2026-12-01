@@ -1086,5 +1086,42 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "workflows.sqlite3").exists())
 
 
+    def test_read_and_pagination_boundaries_reject_hostile_text_before_query(self):
+        run = self.create(key="strict-read-boundaries")
+        bad_text = ("bad-" + chr(0xD800), type("TextSubclass", (str,), {})("hostile"))
+        for value in bad_text:
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(ValueError):
+                    self.store.get(value)
+                with self.assertRaises(ValueError):
+                    self.store.get_owned(value, owner_id="owner")
+                with self.assertRaises(ValueError):
+                    self.store.get_dependencies(value)
+                with self.assertRaises(ValueError):
+                    self.store.append_task_event(
+                        value, kind="task.progress", actor_id="worker",
+                        payload={}, expected_version=run.version,
+                    )
+        with self.assertRaises(ValueError):
+            self.store.list_queued_approved_by_session(type("TextSubclass", (str,), {})("a" * 64))
+        with self.assertRaises(ValueError):
+            self.store.list_queued_approved_by_session("a" * 64, after=("bad-" + chr(0xD800), run.run_id))
+        with self.assertRaises(ValueError):
+            self.store.list_queued_approved_by_session("a" * 64, after=("2026-01-01T00:00:00+00:00", type("TextSubclass", (str,), {})("cursor")))
+        self.assertEqual(self.store.get(run.run_id).run_id, run.run_id)
+
+    def test_transition_rejects_error_code_string_subclass_before_mutation(self):
+        run = self.create(key="strict-error-code")
+        hostile = type("TextSubclass", (str,), {})("invalid_code")
+        with self.assertRaises(ValueError):
+            self.store.transition(
+                run.run_id, expected_version=run.version,
+                to_state="cancelled", error_code=hostile,
+            )
+        persisted = self.store.get(run.run_id)
+        self.assertEqual(persisted.state, "queued")
+        self.assertEqual(persisted.version, run.version)
+
+
 if __name__ == "__main__":
     unittest.main()
