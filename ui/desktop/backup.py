@@ -27,6 +27,7 @@ NONCE_BYTES = 12
 MAX_BACKUP_BYTES = 512 * 1024 * 1024
 MAX_FILES = 10_000
 SQLITE_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
+NATIVE_ROOT_BACKUP_FILES = frozenset({"yuki_memory.json", "yuki_tasks.json", "yuki_learning.json", "yuki_audit.json"})
 
 
 class BackupError(RuntimeError):
@@ -248,8 +249,8 @@ def create_encrypted_backup(
         safe_relative = _safe_archive_path(relative)
         if safe_relative.as_posix().casefold() == "yuki_backup_manifest.json":
             raise BackupError("Additional backup file cannot shadow the reserved backup manifest.")
-        if not safe_relative.as_posix().startswith((".yuki/", "workspace/")):
-            raise BackupError("Additional backup files must be placed under .yuki/ or workspace/.")
+        if not (safe_relative.as_posix().startswith((".yuki/", "workspace/")) or (len(safe_relative.parts) == 1 and safe_relative.name in NATIVE_ROOT_BACKUP_FILES)):
+            raise BackupError("Additional backup files must use an approved Yuki profile or native root path.")
         portable_key = _portable_archive_key(safe_relative)
         if portable_key in used_paths:
             raise BackupError("Additional backup file collides with an existing archive path.")
@@ -352,7 +353,7 @@ def create_encrypted_backup(
                 if archive_file.tell() > MAX_BACKUP_BYTES:
                     raise BackupError("Backup archive exceeds the 512 MiB limit.")
             metadata = json.dumps(
-                {"schema_version": 2, "product": "Yuki Desktop", "layout": "yuki-home", "files": manifest_files},
+                {"schema_version": 3, "product": "Yuki Desktop", "layout": "yuki-home", "files": manifest_files},
                 sort_keys=True, separators=(",", ":"),
             ).encode("utf-8")
             info = tarfile.TarInfo(name="YUKI_BACKUP_MANIFEST.json")
@@ -509,10 +510,10 @@ def restore_encrypted_backup(
                     source_stream = archive.extractfile(member)
                     with out.open("xb") as destination_stream:
                         shutil.copyfileobj(source_stream, destination_stream, length=1024 * 1024)
-            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2}:
+            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2, 3}:
                 raise BackupError("Backup manifest is missing or unsupported.")
             schema_version = manifest["schema_version"]
-            if schema_version == 2 and manifest.get("layout") != "yuki-home":
+            if schema_version in {2, 3} and manifest.get("layout") != "yuki-home":
                 raise BackupError("Backup profile layout is unsupported.")
             entries = manifest.get("files")
             if not isinstance(entries, list) or len(entries) > MAX_FILES:
@@ -542,6 +543,8 @@ def restore_encrypted_backup(
                     raise BackupError("Backup manifest contains an unsafe path.") from exc
                 if schema_version == 2 and not rel.startswith((".yuki/", "workspace/")):
                     raise BackupError("Backup manifest contains a path outside the Yuki profile package.")
+                if schema_version == 3 and not (rel.startswith((".yuki/", "workspace/")) or (len(_safe_archive_path(rel).parts) == 1 and rel in NATIVE_ROOT_BACKUP_FILES)):
+                    raise BackupError("Backup manifest contains a path outside the approved Yuki profile package.")
                 expected_path = rel
                 if schema_version == 1 and not rel.startswith(("workspace/", ".yuki/")):
                     expected_path = ".yuki/" + rel
@@ -558,7 +561,7 @@ def restore_encrypted_backup(
                     if child.name in {"workspace", ".yuki"}:
                         continue
                     child.rename(desktop_root / child.name)
-            if schema_version == 2:
+            if schema_version in {2, 3}:
                 (stage / ".yuki").mkdir(mode=0o700, exist_ok=True)
             actual = {p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()}
             secret_entry = expected.pop(".yuki/memory_key_export.json", None)
