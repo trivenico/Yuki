@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,7 +23,9 @@ class FakeIdentityResolver:
     def __call__(self, pid):
         return self.resolve_identity(pid)[0]
 
-    def resolve_identity(self, pid):
+    def resolve_identity(self, pid, *, expected_container_id=None):
+        if expected_container_id is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_container_id):
+            raise ValueError("invalid expected container ID")
         return (100123, "987654") if pid == 4321 else (-1, "987654")
 
 
@@ -50,6 +53,10 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
             "--socket", "/run/yuki-gate/authorization.sock",
         ]
         self.write_process()
+        (self.pid_dir / "cgroup").write_text(
+            "0::/system.slice/docker-" + ("a" * 64) + ".scope\\n",
+            encoding="ascii",
+        )
 
     def tearDown(self):
         self.temp.cleanup()
@@ -67,6 +74,30 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
             f"Name:\tyuki-gate\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
             encoding="ascii",
         )
+
+    def test_resolves_only_when_cgroup_matches_expected_docker_id(self):
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        self.assertEqual(
+            resolver.resolve_identity(self.pid, expected_container_id="a" * 64),
+            (100123, "987654"),
+        )
+
+    def test_rejects_missing_or_mismatched_container_cgroup(self):
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        (self.pid_dir / "cgroup").write_text(
+            "0::/system.slice/docker-" + ("b" * 64) + ".scope\\n",
+            encoding="ascii",
+        )
+        with self.assertRaisesRegex(ExecutionGateIdentityError, "expected Docker container"):
+            resolver.resolve_identity(self.pid, expected_container_id="a" * 64)
+        (self.pid_dir / "cgroup").unlink()
+        with self.assertRaises(ExecutionGateIdentityError):
+            resolver.resolve_identity(self.pid, expected_container_id="a" * 64)
+
+    def test_rejects_invalid_expected_container_id(self):
+        resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
+        with self.assertRaises(ValueError):
+            resolver.resolve_identity(self.pid, expected_container_id="short")
 
     def test_resolves_host_visible_effective_uid_for_exact_gate_argv(self):
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
