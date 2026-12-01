@@ -120,6 +120,40 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(second_session["revoked_at"])
             self.assertTrue(second_session["expires_at"])
 
+    def test_restarting_local_runtime_invalidates_existing_task_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = build_local_worker_runtime(directory, FakeProvider())
+            plan = first.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="local-approval-session-rotation",
+                subtasks=[SubtaskSpec(
+                    "research", "Research an approved task", ("research",),
+                    requires_approval=True,
+                )],
+            )
+            plan = first.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task_id = plan.subtasks[0].task_id
+            task = first.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+            )
+            approved = first.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+                session_id=first.approval_session_id,
+                expected_version=task.version,
+            )
+            self.assertTrue(first.runtime.store.execution_approval_is_active(task_id))
+            second = build_local_worker_runtime(directory, FakeProvider())
+            self.assertFalse(second.runtime.store.execution_approval_is_active(task_id))
+            self.assertIsNone(second.supervisor.worker.run_once())
+            self.assertEqual(
+                second.runtime.get(
+                    actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+                ).state,
+                "queued",
+            )
+
     def test_local_operator_can_cancel_a_plan_through_authorized_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
