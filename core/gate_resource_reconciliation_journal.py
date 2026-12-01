@@ -8,7 +8,6 @@ continues allocating or releasing resources.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import errno
 import os
 from pathlib import Path
 import re
