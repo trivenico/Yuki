@@ -32,6 +32,10 @@ def _validate_workspace_directory(workspace: str) -> Path:
     """
     if type(workspace) is not str or not os.path.isabs(workspace):
         raise SandboxRuntimeError("workspace must be an absolute path")
+    try:
+        workspace.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise SandboxRuntimeError("workspace path contains invalid Unicode") from exc
     if not hasattr(os, "getuid"):
         raise SandboxRuntimeError("workspace ownership validation requires POSIX UID support")
     path = Path(workspace).expanduser()
