@@ -521,14 +521,20 @@ class SpecialistAgentCoordinator:
                     if isinstance(output, str) and output.strip():
                         dependency_outputs.append((dep_id, output.replace("\x00", " ").strip()))
             if blocked:
-                self._set_subtask(plan_id, row["subtask_id"], status="blocked")
+                self._set_subtask(
+                    plan_id, row["subtask_id"], status="blocked",
+                    expected_statuses=(row["status"],),
+                )
                 row["status"] = "blocked"
                 continue
             if waiting:
                 continue
             agent = self.agents.get(row["agent_id"])
             if agent is None or not agent.enabled:
-                self._set_subtask(plan_id, row["subtask_id"], status="failed")
+                self._set_subtask(
+                    plan_id, row["subtask_id"], status="failed",
+                    expected_statuses=(row["status"],),
+                )
                 row["status"] = "failed"
                 continue
             argument = row["description"]
@@ -631,7 +637,10 @@ class SpecialistAgentCoordinator:
             else:
                 state = task.state
             if state != row["status"]:
-                self._set_subtask(plan_id, row["subtask_id"], status=state)
+                self._set_subtask(
+                    plan_id, row["subtask_id"], status=state,
+                    expected_statuses=(row["status"],),
+                )
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def retry_subtask(
