@@ -16,6 +16,7 @@ from pathlib import Path
 from core.sqlite_file_security import prepare_private_sqlite_path
 import secrets
 import sqlite3
+import time
 from typing import Any
 
 
@@ -156,7 +157,19 @@ class WorkflowRunStore:
         self.database_path = prepare_private_sqlite_path(database_path)
         self.require_active_approval_sessions = require_active_approval_sessions
         with self._connect() as db:
-            db.execute("PRAGMA journal_mode=WAL")
+            # Switching a database into WAL mode is itself a schema-level
+            # operation. SQLite may return SQLITE_BUSY immediately when
+            # multiple processes attempt this pragma during cold startup, even
+            # when the connection has a busy timeout. Retry only that lock
+            # condition; never hide unrelated database errors.
+            for attempt in range(20):
+                try:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).lower() or attempt == 19:
+                        raise
+                    time.sleep(min(0.05 * (attempt + 1), 0.5))
             db.execute("PRAGMA synchronous=FULL")
             # Serialize schema creation and additive migrations across processes.
             # Without this reservation, concurrent starters can both observe a
