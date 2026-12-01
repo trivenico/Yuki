@@ -776,6 +776,8 @@ def restore_encrypted_backup(
                 if len(members) > MAX_FILES + 1:
                     raise BackupError("Backup contains too many archive entries.")
                 for member in members:
+                    if isinstance(member.size, bool) or not isinstance(member.size, int) or member.size < 0 or member.size > MAX_BACKUP_BYTES:
+                        raise BackupError("Backup archive contains an invalid or oversized member.")
                     name = _safe_archive_path(member.name)
                     portable_name = _portable_archive_key(name)
                     if member.name in seen or portable_name in seen_portable:
@@ -819,7 +821,12 @@ def restore_encrypted_backup(
                     source_stream = archive.extractfile(member)
                     with out.open("xb") as destination_stream:
                         shutil.copyfileobj(source_stream, destination_stream, length=1024 * 1024)
-            if not isinstance(manifest, dict) or manifest.get("schema_version") not in {1, 2, 3}:
+            if (
+                not isinstance(manifest, dict)
+                or isinstance(manifest.get("schema_version"), bool)
+                or not isinstance(manifest.get("schema_version"), int)
+                or manifest.get("schema_version") not in {1, 2, 3}
+            ):
                 raise BackupError("Backup manifest is missing or unsupported.")
             schema_version = manifest["schema_version"]
             if schema_version in {2, 3} and manifest.get("layout") != "yuki-home":
@@ -843,6 +850,7 @@ def restore_encrypted_backup(
                     or isinstance(size, bool)
                     or not isinstance(size, int)
                     or size < 0
+                    or size > MAX_BACKUP_BYTES
                     or rel in expected
                 ):
                     raise BackupError("Backup manifest entry is invalid or duplicated.")
