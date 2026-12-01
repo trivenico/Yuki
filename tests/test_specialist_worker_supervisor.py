@@ -182,6 +182,41 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(worker.health_snapshot()["closed"])
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_health_snapshot_reports_partial_shutdown_until_retry_completes(self):
+        worker = self.make_registered("specialist-health-shutdown")
+        worker.start()
+        original_set_status = self.registry.set_status
+        failed = []
+
+        def fail_stopping_once(worker_id, *, session_token, status):
+            if status == "stopping" and not failed:
+                failed.append(status)
+                raise RuntimeError("simulated registry write failure")
+            return original_set_status(
+                worker_id, session_token=session_token, status=status,
+            )
+
+        supervisor = SpecialistWorkerSupervisor([worker])
+        with patch.object(self.registry, "set_status", side_effect=fail_stopping_once):
+            with self.assertRaisesRegex(RuntimeError, "could not be fenced"):
+                supervisor.close()
+
+            pending = supervisor.health_snapshot()
+            self.assertEqual(pending["lifecycle_state"], "shutdown_pending")
+            self.assertEqual(pending["shutdown_pending_worker_count"], 1)
+            self.assertEqual(pending["registered_worker_count"], 0)
+            self.assertTrue(pending["workers"][0]["closed"])
+            self.assertTrue(pending["workers"][0]["shutdown_pending"])
+
+            supervisor.close()
+            completed = supervisor.health_snapshot()
+            self.assertEqual(completed["lifecycle_state"], "closed")
+            self.assertEqual(completed["shutdown_pending_worker_count"], 0)
+            self.assertEqual(completed["registered_worker_count"], 0)
+            self.assertFalse(completed["workers"][0]["shutdown_pending"])
+
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+
     def test_run_cleanup_failure_can_be_retried_after_supervisor_is_closed(self):
         worker = self.make_registered("specialist-run-cleanup-retry")
         supervisor = SpecialistWorkerSupervisor([worker])
