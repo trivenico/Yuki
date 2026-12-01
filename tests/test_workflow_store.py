@@ -848,6 +848,24 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.store.list_runs(), [])
 
+    def test_execution_spec_owner_validation_rejects_nul_surrogates_and_subclasses(self):
+        from automation.agent_execution_spec import AgentExecutionSpec
+
+        spec = AgentExecutionSpec(
+            spec_id="owner-validation-spec", role="worker", instructions="Execute reviewed work.",
+        )
+        invalid_owners = (
+            "tenant" + chr(0) + "suffix", "bad-" + chr(0xD800),
+            type("TextSubclass", (str,), {})("tenant-a"),
+        )
+        for owner in invalid_owners:
+            with self.subTest(owner=repr(owner)):
+                with self.assertRaises(ValueError):
+                    self.store.register_agent_execution_spec(spec, owner_id=owner)
+                with self.assertRaises(ValueError):
+                    self.store.register_agent_execution_specs((spec,), owner_id=owner)
+        self.assertIsNone(self.store.get_agent_execution_spec("owner-validation-spec", owner_id=None))
+
     def test_payload_and_result_limits(self):
         with self.assertRaises(ValueError):
             self.store.create(
