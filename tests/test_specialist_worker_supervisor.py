@@ -170,6 +170,52 @@ class SpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(snapshot["last_recovery_count"], 0)
         self.assertTrue(worker.health_snapshot()["closed"])
 
+    def test_health_snapshot_tracks_inflight_recovery_during_shutdown(self):
+        worker = self.make_registered("specialist-recovery-inflight")
+        recovery_entered = Event()
+        release_recovery = Event()
+        run_errors = []
+
+        def blocked_recovery():
+            recovery_entered.set()
+            if not release_recovery.wait(2):
+                raise RuntimeError("test recovery release timed out")
+            return []
+
+        supervisor = SpecialistWorkerSupervisor(
+            [worker], recovery_callback=blocked_recovery,
+        )
+
+        def run_supervisor():
+            try:
+                supervisor.run_until_shutdown()
+            except Exception as exc:
+                run_errors.append(exc)
+
+        run_thread = Thread(target=run_supervisor)
+        run_thread.start()
+        self.assertTrue(recovery_entered.wait(2))
+
+        running = supervisor.health_snapshot()
+        self.assertEqual(running["recovery_state"], "running")
+        self.assertEqual(running["health_state"], "starting")
+
+        supervisor.request_shutdown()
+        shutting_down = supervisor.health_snapshot()
+        self.assertEqual(shutting_down["lifecycle_state"], "shutdown_requested")
+        self.assertEqual(shutting_down["health_state"], "shutting_down")
+        self.assertEqual(shutting_down["recovery_state"], "running")
+        self.assertTrue(run_thread.is_alive())
+
+        release_recovery.set()
+        run_thread.join(2)
+        self.assertFalse(run_thread.is_alive())
+        self.assertEqual(run_errors, [])
+        stopped = supervisor.health_snapshot()
+        self.assertEqual(stopped["recovery_state"], "succeeded")
+        self.assertEqual(stopped["health_state"], "stopped")
+        self.assertEqual(stopped["lifecycle_state"], "closed")
+
     def test_supervisor_recovery_configuration_is_validated(self):
         worker = self.make_registered("specialist-recovery-config")
         with self.assertRaises(TypeError):
