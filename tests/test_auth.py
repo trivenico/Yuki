@@ -88,6 +88,63 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BuiltInAuthService(str(Path(self.tmp.name) / "bad.sqlite3"), password_iterations=1)
 
+    def test_revoked_approval_session_cannot_claim_queued_work(self):
+        admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
+        # Auth and workflow tables share one SQLite database so claim can
+        # validate the session inside its BEGIN IMMEDIATE transaction.
+        store = WorkflowRunStore(
+            self.auth.database_path, require_active_approval_sessions=True,
+        )
+        protected = store.create(
+            idempotency_key="revoked-session-protected",
+            workflow_name="protected-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release",
+                         "requires_approval": True}],
+        )
+        ordinary = store.create(
+            idempotency_key="revoked-session-ordinary",
+            workflow_name="ordinary-work",
+            definition=[{"name": "prepare", "action": "emit", "argument": "draft",
+                         "requires_approval": False}],
+        )
+        service = WorkflowApprovalService(
+            store, principal_resolver=workflow_principal_resolver(self.auth),
+        )
+        approved = service.approve(
+            protected.run_id, request_context=session.token,
+            expected_version=protected.version,
+        )
+        self.assertEqual(approved.approved_by, admin.user_id)
+        self.assertTrue(self.auth.revoke_session(session.token))
+
+        # A stale persisted approval is not eligible, even if asynchronous
+        # cancellation has not yet run. Unprotected work remains claimable.
+        claimed = store.claim_next(worker_id="worker-after-logout")
+        self.assertEqual(claimed.run_id, ordinary.run_id)
+        self.assertEqual(store.get(protected.run_id).state, "queued")
+
+    def test_strict_approval_session_mode_fails_closed_without_auth_table(self):
+        store = WorkflowRunStore(
+            str(Path(self.tmp.name) / "workflow-only.sqlite3"),
+            require_active_approval_sessions=True,
+        )
+        protected = store.create(
+            idempotency_key="strict-mode-missing-auth-table",
+            workflow_name="protected-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release",
+                         "requires_approval": True}],
+        )
+        # Persisting a syntactically valid approval is insufficient when the
+        # configured session authority is absent.
+        approved = store.approve(
+            protected.run_id, actor_id="reviewer", session_id="reviewer-session",
+            expected_version=protected.version,
+        )
+        with self.assertRaises(Exception):
+            store.claim_next(worker_id="worker")
+        self.assertEqual(store.get(approved.run_id).state, "queued")
+
     def test_workflow_approval_uses_authenticated_identity_not_request_claims(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         session = self.auth.authenticate("root.user", "Correct horse battery staple 9!")
