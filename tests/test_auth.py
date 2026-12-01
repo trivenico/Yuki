@@ -209,7 +209,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         service = WorkflowApprovalService(store, principal_resolver=workflow_principal_resolver(self.auth))
         approved = service.approve(run.run_id, request_context=session.token, expected_version=run.version)
         self.assertEqual(approved.approved_by, admin.user_id)
-        with self.assertRaises(AuthenticationError):
+        with self.assertRaisesRegex(PermissionError, "Trusted principal resolution failed closed"):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
 
 
