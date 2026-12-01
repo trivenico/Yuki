@@ -11,7 +11,6 @@ import hashlib
 import os
 import re
 import shutil
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -24,7 +23,10 @@ from core.execution_gate_docker import (
 )
 from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
 from core.execution_gate_session import ExecutionGateAuthorizationSession
-from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor\nfrom core.gate_resource_reconciliation_journal import (\n    GateResourceReconciliationJournal, GateResourceReconciler,\n)
+from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor
+from core.gate_resource_reconciliation_journal import (
+    GateResourceReconciliationJournal, GateResourceReconciler,
+)
 from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResult
 from core.sandbox_policy import SandboxPolicy
 
@@ -57,6 +59,7 @@ class GateFirstDockerSandboxExecutor:
         session_factory: Callable[..., ExecutionGateAuthorizationSession] = ExecutionGateAuthorizationSession,
         listener_timeout_seconds: float = 30.0,
         exec_observation_timeout_seconds: float = 2.0,
+        resource_journal: GateResourceReconciliationJournal | None = None,
     ) -> None:
         if not isinstance(docker_client, DockerGateContainerClient):
             raise TypeError("docker_client must be a DockerGateContainerClient")
@@ -83,6 +86,11 @@ class GateFirstDockerSandboxExecutor:
         self.docker_binary = os.path.realpath(docker_binary)
         self.apparmor_profile = apparmor_profile
         self.private_directory_root = root
+        if resource_journal is not None and not isinstance(resource_journal, GateResourceReconciliationJournal):
+            raise TypeError("resource_journal must be a GateResourceReconciliationJournal")
+        self.resource_journal = resource_journal or GateResourceReconciliationJournal(
+            database_path=str(Path(root) / "gate-resource-reconciliation.sqlite3")
+        )
         self.expected_gate_host_uid = expected_gate_host_uid
         self.uid_resolver = uid_resolver
         self.exec_observer = exec_observer
@@ -252,7 +260,9 @@ class GateFirstDockerSandboxExecutor:
             )
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task was cancelled before gate container creation")
-            create_attempted = True\n            container = self.docker_client.create(argv=create_argv, container_name=container_name)\n            self.resource_journal.record_container(intent.execution_id, container.container_id)
+            create_attempted = True
+            container = self.docker_client.create(argv=create_argv, container_name=container_name)
+            self.resource_journal.record_container(intent.execution_id, container.container_id)
             self.docker_client.verify_created_container(
                 container=container, expected_image=profile.image,
                 expected_labels=labels,
