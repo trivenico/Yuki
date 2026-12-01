@@ -12,5 +12,5 @@ def test_exec_observer_rejects_nul_in_expected_argv_before_procfs_access(tmp_pat
         observer.wait_for_exec(
             gate_pid=123,
             expected_uid=1000,
-            expected_argv=("python\\x00--invalid",),
+            expected_argv=("python\x00--invalid",),
         )
