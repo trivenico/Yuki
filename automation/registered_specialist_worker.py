@@ -278,6 +278,13 @@ class RegisteredSpecialistWorker:
             return {
                 "worker_id": self.worker.worker_id,
                 "registered": self._started and not self._closed,
+                # Registration is a lifecycle fact, not proof that the heartbeat
+                # loop is still able to renew the durable session. Expose thread
+                # liveness separately so operators can detect a permanently
+                # exited heartbeat loop (for example, after session loss).
+                "heartbeat_thread_alive": bool(
+                    self._thread is not None and self._thread.is_alive()
+                ),
                 "last_registry_heartbeat": self._last_heartbeat,
                 "registry_error": self._heartbeat_error,
                 "closed": self._closed,
