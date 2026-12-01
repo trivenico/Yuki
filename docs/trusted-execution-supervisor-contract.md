@@ -1,12 +1,12 @@
 # Trusted execution supervisor: authorization and recovery contract
 
-**Status: partially implemented store foundation; supervisor not implemented.**
-The execution gate image, Docker lifecycle client, identity binder,
-authorization session, and existing worker remain separate components. The
-workflow store now persists a one-shot authorization intent under a serialized
-SQLite write transaction, but no trusted supervisor consumes it, no delivery
-or recovery transitions are implemented, and worker sandbox execution is not
-protected by the gate.
+**Status: partially implemented primitives; trusted supervisor not implemented.**
+The repository contains the gate image, Docker lifecycle client, identity
+binder, authorization session, and durable release-intent store APIs. The
+store persists one-shot authorization and CAS-guarded lifecycle evidence, but
+no trusted supervisor composes these pieces, no recovery process independently
+reconciles Docker state, and worker sandbox execution is not protected by the
+gate.
 
 ## Security objective
 
