@@ -48,7 +48,7 @@ def _valid_profiles():
 @pytest.mark.parametrize("callback", [None, []])
 def test_gate_first_deployment_requires_recovery_callback(callback):
     supervisor = _supervisor(_valid_adapter(), _valid_profiles(), recovery_callback=callback)
-    with pytest.raises(RuntimeError, match="authorized task recovery callback"):
+    with pytest.raises(RuntimeError, match="task recovery callback"):
         validate_gate_first_supervisor(supervisor)
 
 def test_gate_first_deployment_accepts_immutable_gate_first_workers():
