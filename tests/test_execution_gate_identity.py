@@ -203,7 +203,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
 
     def test_binder_rejects_resolver_without_valid_start_time(self):
         class InvalidStartResolver:
-            def resolve_identity(self, _pid):
+            def resolve_identity(self, _pid, *, expected_container_id=None):
                 return 100123, "not-a-start-time"
 
         listener = FakeListener()
