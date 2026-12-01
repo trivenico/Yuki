@@ -161,6 +161,51 @@ class SpecialistWorkerSupervisor:
                 else:
                     raise cleanup_error
 
+    def health_snapshot(self) -> dict[str, object]:
+        """Return aggregate lifecycle and per-worker health without hiding partial shutdown."""
+        worker_health = tuple(worker.health_snapshot() for worker in self.workers)
+        shutdown_pending = sum(
+            1 for item in worker_health if item.get("shutdown_pending")
+        )
+        registered = sum(1 for item in worker_health if item.get("registered"))
+        heartbeat_alive = sum(
+            1 for item in worker_health if item.get("heartbeat_thread_alive")
+        )
+        heartbeat_in_progress = sum(
+            1 for item in worker_health if item.get("heartbeat_in_progress")
+        )
+        registry_errors = sum(
+            1 for item in worker_health if item.get("registry_error") is not None
+        )
+        with self._lock:
+            running = self._running
+            closed = self._closed
+            shutdown_requested = self._shutdown.is_set()
+        if shutdown_pending:
+            lifecycle_state = "shutdown_pending"
+        elif closed:
+            lifecycle_state = "closed"
+        elif running:
+            lifecycle_state = "running"
+        elif shutdown_requested:
+            lifecycle_state = "shutdown_requested"
+        else:
+            lifecycle_state = "not_started"
+        return {
+            "lifecycle_state": lifecycle_state,
+            "running": running,
+            "shutdown_requested": shutdown_requested,
+            "closed": closed,
+            "worker_count": len(worker_health),
+            "registered_worker_count": registered,
+            "shutdown_pending_worker_count": shutdown_pending,
+            "heartbeat_thread_alive_count": heartbeat_alive,
+            "heartbeat_in_progress_count": heartbeat_in_progress,
+            "registry_error_worker_count": registry_errors,
+            "workers": worker_health,
+            "last_recovery_count": self._last_recovery_count,
+        }
+
     def close(self) -> None:
         """Fence worker sessions; the run-loop owner must join its own thread.
 
