@@ -92,7 +92,9 @@ class WorkflowApprovalServiceTests(unittest.TestCase):
             AuthenticatedPrincipal(" user-42", valid.session_id, valid.permissions),
             AuthenticatedPrincipal(valid.actor_id, " session-abc", valid.permissions),
             AuthenticatedPrincipal(valid.actor_id, valid.session_id, frozenset({"workflow:approve", 7})),
-            AuthenticatedPrincipal("bad-\\ud800", valid.session_id, valid.permissions),
+            AuthenticatedPrincipal(valid.actor_id, valid.session_id, frozenset({"workflow:approve", " workflow:read"})),
+            AuthenticatedPrincipal(valid.actor_id, valid.session_id, frozenset({"workflow:approve", "bad-" + chr(0xD800)})),
+            AuthenticatedPrincipal("bad-" + chr(0xD800), valid.session_id, valid.permissions),
         )
         for principal in invalid_principals:
             with self.subTest(principal=principal):
