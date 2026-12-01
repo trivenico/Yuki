@@ -135,7 +135,8 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertIsNone(retry.approved_by)
         self.assertIsNone(retry.approved_at)
-        self.assertIsNone(retry.approved_session_hash)
+        # Session hashes remain private to the persistence layer.
+        self.assertIsNone(self.store.get(retry.task_id).approved_session_hash)
         self.assertIsNone(self.store.claim_next(worker_id="retry-worker"))
 
         fresh_approval = self.runtime.approve(
