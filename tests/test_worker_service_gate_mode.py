@@ -323,3 +323,27 @@ def test_strict_authenticated_runtime_is_enforced_through_real_worker_supervisor
         assert current.version == approved.version
     finally:
         supervisor.close()
+
+
+# Coordinator composition preflight regression coverage.
+def test_coordinator_runtime_mismatch_is_rejected_and_supervisor_closed():
+    runtime = object()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    supervisor.workers = ()
+    supervisor.recovery_callback = _callback(runtime)
+    supervisor.coordinator = type('Coordinator', (), {'runtime': object()})()
+    closed = []
+    supervisor.close = lambda: closed.append(True)
+    with pytest.raises(ValueError, match='coordinator.*share one TaskRuntime'):
+        build_configured_supervisor(lambda: supervisor, 'direct')
+    assert closed == [True]
+
+
+def test_coordinator_runtime_match_is_accepted():
+    runtime = object()
+    supervisor = object.__new__(SpecialistWorkerSupervisor)
+    worker = type('Worker', (), {'runtime': runtime})()
+    supervisor.workers = (type('Registered', (), {'worker': worker})(),)
+    supervisor.recovery_callback = _callback(runtime)
+    supervisor.coordinator = type('Coordinator', (), {'runtime': runtime})()
+    assert build_configured_supervisor(lambda: supervisor, 'direct') is supervisor
