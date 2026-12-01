@@ -122,6 +122,70 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 0)
         self.assertEqual(first.definition, self.definition)
 
+    def test_concurrent_store_initialization_serializes_legacy_migrations(self):
+        database = str(Path(self.tmp.name) / "legacy-workflows.sqlite3")
+        with sqlite3.connect(database) as db:
+            db.execute("""
+                CREATE TABLE workflow_runs (
+                    run_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    request_digest TEXT NOT NULL,
+                    workflow_name TEXT NOT NULL,
+                    definition_json TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    result_json TEXT,
+                    error_code TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    lease_owner TEXT,
+                    lease_expires_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE TABLE agent_execution_specs (
+                    spec_id TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL,
+                    spec_json TEXT NOT NULL,
+                    spec_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+
+        barrier = threading.Barrier(8)
+        errors = []
+
+        def initialize():
+            try:
+                barrier.wait(timeout=3)
+                WorkflowRunStore(database)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=initialize) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        with sqlite3.connect(database) as db:
+            workflow_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(workflow_runs)")
+            }
+            spec_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(agent_execution_specs)")
+            }
+        self.assertTrue({
+            "approved_by", "approved_at", "approval_digest", "approved_session_hash",
+            "agent_execution_spec_id", "agent_execution_spec_digest", "owner_id",
+            "lease_session_hash",
+        }.issubset(workflow_columns))
+        self.assertIn("owner_id", spec_columns)
+
     def test_concurrent_idempotent_creates_return_same_run(self):
         results = []
         errors = []
