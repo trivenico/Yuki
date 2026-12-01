@@ -197,6 +197,40 @@ class RegisteredSpecialistWorkerTests(unittest.TestCase):
         self.assertIsNotNone(self.worker._registry_session)
         self.assertEqual(self.registry.list_workers()[0].status, "stopped")
 
+    def test_inflight_heartbeat_is_joined_before_session_is_stopped(self):
+        entered_heartbeat = __import__("threading").Event()
+        release_heartbeat = __import__("threading").Event()
+        original_heartbeat = self.registry.heartbeat
+        heartbeat_results = []
+
+        def blocked_heartbeat(worker_id, *, session_token):
+            entered_heartbeat.set()
+            if not release_heartbeat.wait(2):
+                raise RuntimeError("test heartbeat release timed out")
+            result = original_heartbeat(worker_id, session_token=session_token)
+            heartbeat_results.append(result)
+            return result
+
+        registered = RegisteredSpecialistWorker(
+            self.worker, self.registry, heartbeat_interval=0.1,
+        )
+        with patch.object(self.registry, "heartbeat", side_effect=blocked_heartbeat):
+            registered.start()
+            self.assertTrue(entered_heartbeat.wait(2))
+
+            with self.assertRaisesRegex(RuntimeError, "heartbeat did not stop"):
+                registered.close(join_timeout=0)
+
+            self.assertTrue(registered.health_snapshot()["closed"])
+            self.assertEqual(self.registry.list_workers()[0].status, "active")
+
+            release_heartbeat.set()
+            registered.close(join_timeout=2)
+
+        self.assertEqual(len(heartbeat_results), 1)
+        self.assertEqual(self.registry.list_workers()[0].status, "stopped")
+        self.assertFalse(registered._thread)
+
     def test_invalid_heartbeat_interval_rejected(self):
         with self.assertRaises(ValueError):
             RegisteredSpecialistWorker(self.worker, self.registry, heartbeat_interval=0)
