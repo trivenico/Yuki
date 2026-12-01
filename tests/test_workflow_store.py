@@ -1449,6 +1449,43 @@ class WorkflowRunStoreTests(unittest.TestCase):
         }
         return store, registry, session, claimed, args, approval_hash
 
+    def test_provisioning_reservation_precedes_docker_and_converts_atomically(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        self.assertEqual(reservation["state"], "provisioning")
+        self.assertTrue(reservation["container_name"].startswith("yuki-gate-"))
+        self.assertEqual(reservation["docker_label"],
+                         "com.yuki.execution-reservation=" + reservation["reservation_id"])
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "provisioning")
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations()[0]["reservation_id"],
+                         reservation["reservation_id"])
+        with store._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM execution_release_intents").fetchone()[0], 0)
+        intent = store.create_execution_release_intent(**args, reservation_id=reservation["reservation_id"])
+        self.assertEqual(intent["state"], "authorized")
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "converted")
+        with store._connect() as db:
+            row = db.execute("SELECT provisioning_reservation_id FROM execution_release_intents WHERE task_id=?",
+                             (claimed.run_id,)).fetchone()
+        self.assertEqual(row["provisioning_reservation_id"], reservation["reservation_id"])
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
+
+    def test_provisioning_reservation_conversion_rejects_mismatched_argv(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        changed = dict(args)
+        changed["argv"] = ["/usr/bin/unexpected-command"]
+        with self.assertRaisesRegex(WorkflowConflict, "does not match"):
+            store.create_execution_release_intent(**changed, reservation_id=reservation["reservation_id"])
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "provisioning")
+        with store._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM execution_release_intents").fetchone()[0], 0)
     def test_execution_release_intent_atomically_binds_approved_task_and_gate(self):
         store, _registry, _session, claimed, args, _approval_hash = (
             self._prepared_release_fixture()
