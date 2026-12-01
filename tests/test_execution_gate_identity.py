@@ -90,7 +90,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         resolver = LinuxGateProcessIdentityResolver(proc_root=str(self.root))
         container_id = "a" * 64
         (self.pid_dir / "cgroup").write_text(
-            f"1:name=systemd:/docker/{container_id}\\n",
+            f"1:name=systemd:/docker/{container_id}\n",
             encoding="ascii",
         )
         self.assertEqual(
