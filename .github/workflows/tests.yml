@@ -142,3 +142,5 @@ jobs:
           PY
       - name: Verify installed gate command starts and exposes its parser
         run: docker run --rm yuki-execution-gate:ci --help
+      - name: Verify private socket access and host peer credentials with real Docker
+        run: python tests/test_execution_gate_docker_socket_integration.py
