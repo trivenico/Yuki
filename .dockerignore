@@ -1,0 +1,55 @@
+# Version control and developer tooling
+.git
+.github
+.vscode
+.idea
+.DS_Store
+
+# Python build/runtime artifacts
+__pycache__
+**/__pycache__
+*.py[cod]
+*.egg-info
+.venv
+venv
+build
+dist
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Secrets and local credentials (never part of an image build context)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+token.json
+google_oauth_client.json
+google_token.json
+
+# Private user data, databases, logs and backups
+YukiData
+.yuki
+BACKUP
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.lock
+yuki_memory.json
+yuki_reminders.json
+yuki_health.json
+yuki_knowledge_graph.json
+yuki_tasks.json
+yuki_learning.json
+yuki_audit.json
+yuki_workspace
+audio_private
+models
+
+# Non-runtime repository content
+tests
+benchmarks
+docs
