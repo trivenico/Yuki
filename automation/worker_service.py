@@ -44,20 +44,37 @@ def build_configured_supervisor(
     supervisor = factory()
     if not isinstance(supervisor, SpecialistWorkerSupervisor):
         raise TypeError("worker factory must return SpecialistWorkerSupervisor.")
-    recovery_callback = getattr(supervisor, "recovery_callback", None)
-    if not isinstance(recovery_callback, TaskRecoveryCallback):
-        raise ValueError(
-            "worker supervisor factory must configure a pre-authorized TaskRuntime recovery callback."
-        )
-    for registered in supervisor.workers:
-        if registered.worker.runtime is not recovery_callback.runtime:
+
+    # A factory may have registered sessions before returning. Any subsequent
+    # preflight failure must fence and close those sessions before propagating.
+    try:
+        recovery_callback = getattr(supervisor, "recovery_callback", None)
+        if not isinstance(recovery_callback, TaskRecoveryCallback):
             raise ValueError(
-                "worker recovery callback and registered workers must share one TaskRuntime."
+                "worker supervisor factory must configure a pre-authorized TaskRuntime recovery callback."
             )
-    if mode == "gate_first":
-        from automation.gate_first_worker_deployment import validate_gate_first_supervisor
-        supervisor = validate_gate_first_supervisor(supervisor)
-    return supervisor
+        for registered in supervisor.workers:
+            if registered.worker.runtime is not recovery_callback.runtime:
+                raise ValueError(
+                    "worker recovery callback and registered workers must share one TaskRuntime."
+                )
+        if mode == "gate_first":
+            from automation.gate_first_worker_deployment import validate_gate_first_supervisor
+            supervisor = validate_gate_first_supervisor(supervisor)
+        return supervisor
+    except BaseException as validation_error:
+        try:
+            supervisor.close()
+        except BaseException as cleanup_error:
+            add_note = getattr(validation_error, "add_note", None)
+            if callable(add_note):
+                add_note(
+                    "Worker supervisor cleanup also failed during preflight "
+                    f"({type(cleanup_error).__name__})."
+                )
+            else:
+                validation_error.__context__ = cleanup_error
+        raise
 
 
 def main() -> None:
