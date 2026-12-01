@@ -402,6 +402,25 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 worker_session=("worker-a", session.session_token),
             )
 
+    def test_claim_rejects_session_and_worker_string_subclasses_and_bad_unicode(self):
+        class TextSubclass(str):
+            pass
+
+        class TupleSubclass(tuple):
+            pass
+
+        registry = WorkerRegistry(self.store.database_path)
+        session = registry.register("strict-claim-worker")
+        for worker_id, worker_session in (
+            (TextSubclass(session.worker_id), (session.worker_id, session.session_token)),
+            (session.worker_id, TupleSubclass((session.worker_id, session.session_token))),
+            (session.worker_id, (session.worker_id, TextSubclass(session.session_token))),
+            (session.worker_id, (session.worker_id, "bad-" + chr(0xD800))),
+        ):
+            with self.subTest(worker_id=type(worker_id).__name__, session=type(worker_session).__name__):
+                with self.assertRaises(ValueError):
+                    self.store.claim_next(worker_id=worker_id, worker_session=worker_session)
+
     def test_claim_rejects_malformed_or_nul_worker_sessions(self):
         with self.assertRaises(ValueError):
             self.store.claim_next(worker_id="worker-a", worker_session=["worker-a", "token"])
