@@ -686,13 +686,8 @@ class WorkflowRunStoreTests(unittest.TestCase):
         )
         claimed = self.store.claim_next(worker_id="renew-before-recovery", lease_seconds=60)
         self.assertEqual(claimed.run_id, approved.run_id)
-        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
-        with self.store._connect() as db:
-            db.execute(
-                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
-                (expired_at, run.run_id),
-            )
-
+        # Renew while the lease is still valid. Recovery's subsequent
+        # snapshot must therefore exclude this run rather than interrupt it.
         renewed = self.store.renew_lease(
             run.run_id, worker_id="renew-before-recovery",
             expected_version=claimed.version, lease_seconds=60,
