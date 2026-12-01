@@ -7,6 +7,8 @@ should receive the operator controls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
 from pathlib import Path
 from secrets import token_urlsafe
 
@@ -74,8 +76,35 @@ def build_local_worker_runtime(
         return False
 
     database_path = str(root / "yuki_tasks.sqlite3")
+    # The local runtime uses the same database for approval evidence and live
+    # session state. Starting a new operator runtime revokes the previous
+    # process-local approval session; queued tasks must be re-approved.
+    approval_session_id = token_urlsafe(32)
+    approval_session_hash = hashlib.sha256(
+        approval_session_id.encode("utf-8")
+    ).hexdigest()
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(hours=12)).isoformat()
+    with __import__("sqlite3").connect(database_path, timeout=5.0) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash TEXT PRIMARY KEY,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT
+            )
+        """)
+        db.execute(
+            "UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL",
+            (now.isoformat(),),
+        )
+        db.execute(
+            "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+            "VALUES (?, ?, NULL)",
+            (approval_session_hash, expires_at),
+        )
+        db.commit()
     runtime = TaskRuntime(
-        WorkflowRunStore(database_path),
+        WorkflowRunStore(database_path, require_active_approval_sessions=True),
         authorize=authorize,
     )
     coordinator = SpecialistAgentCoordinator(
@@ -122,5 +151,5 @@ def build_local_worker_runtime(
         supervisor=supervisor,
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
-        approval_session_id=token_urlsafe(32),
+        approval_session_id=approval_session_id,
     )
