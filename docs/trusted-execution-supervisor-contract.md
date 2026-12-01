@@ -99,7 +99,9 @@ The current branch adds `execution_release_intents` and
 
 The store tests cover successful binding, duplicate intent rejection,
 approval-session revocation ordering, worker-session replacement, CAS lifecycle
-transitions, evidence requirements, and reconciliation listing. These tests
+transitions, evidence requirements, reconciliation listing, and atomic task
+interruption after verified cleanup. Gate-session tests also cover the
+transport timeout boundary. These tests
 are committed but must pass CI before this foundation is considered verified.
 
 The store additionally exposes
