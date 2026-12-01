@@ -1532,5 +1532,90 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+    def test_release_intent_lifecycle_transitions_are_cas_and_audited(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        intent_id = intent["intent_id"]
+        first = store.transition_execution_release_intent(
+            intent_id, expected_state="authorized", to_state="delivering",
+            evidence={"delivery_attempt": 1},
+        )
+        second = store.transition_execution_release_intent(
+            intent_id, expected_state="delivering", to_state="released",
+            evidence={"delivery_acknowledged": True, "exec_observed": True},
+        )
+        third = store.transition_execution_release_intent(
+            intent_id, expected_state="released", to_state="running",
+            evidence={"monitor_started": True},
+        )
+        self.assertEqual([first["sequence"], second["sequence"], third["sequence"]], [1, 2, 3])
+        with self.assertRaises(WorkflowConflict):
+            store.transition_execution_release_intent(
+                intent_id, expected_state="released", to_state="running",
+                evidence={"monitor_started": True},
+            )
+        record = store.get_execution_release_intent(intent_id)
+        self.assertEqual(record["state"], "running")
+        self.assertEqual([event["to_state"] for event in record["events"]],
+                         ["delivering", "released", "running"])
+        self.assertEqual(record["argv"], args["argv"])
+
+    def test_release_intent_reconciliation_requires_verified_daemon_absence(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "ambiguous_delivery"},
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="reconciliation_required",
+                to_state="terminal", evidence={"daemon_absent": False},
+                cleanup_verified=True,
+            )
+        self.assertEqual(
+            store.list_reconciliation_required_execution_intents()[0]["intent_id"],
+            intent["intent_id"],
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="reconciliation_required",
+                to_state="terminal", evidence={"daemon_absent": True},
+                cleanup_verified=False,
+            )
+        result = store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="reconciliation_required",
+            to_state="terminal",
+            evidence={"daemon_absent": True, "cleanup_method": "exact_container_id"},
+            cleanup_verified=True,
+        )
+        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(store.list_reconciliation_required_execution_intents(), [])
+
+    def test_release_intent_rejects_invalid_state_edges_and_unbounded_evidence(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent = store.create_execution_release_intent(**args)
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="authorized",
+                to_state="released", evidence={},
+            )
+        with self.assertRaises(ValueError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="authorized",
+                to_state="delivering", evidence={"blob": "x" * 9000},
+            )
+        self.assertEqual(
+            store.get_execution_release_intent(intent["intent_id"])["state"],
+            "authorized",
+        )
+
 if __name__ == "__main__":
     unittest.main()
