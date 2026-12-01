@@ -149,9 +149,8 @@ class DockerGateContainerClient:
             operation_error = ExecutionGateDockerLifecycleError(
                 "Docker refused to create the gate container: " + self._diagnostic(result)
             )
-            self._require_removed_after_uncertain_operation(
-                container_name=container_name, operation="create", cause=operation_error,
-            )
+            # A nonzero create response can be a name collision. Do not
+            # inspect or remove the existing container by name.
             raise operation_error
         raw = getattr(result, "stdout", b"")
         try:
