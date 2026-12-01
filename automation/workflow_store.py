@@ -148,10 +148,13 @@ class WorkflowRun:
 class WorkflowRunStore:
     """SQLite lifecycle journal with idempotent creation and compare-and-swap updates."""
 
-    def __init__(self, database_path: str):
+    def __init__(self, database_path: str, *, require_active_approval_sessions: bool = False):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
+        if type(require_active_approval_sessions) is not bool:
+            raise ValueError("require_active_approval_sessions must be a boolean.")
         self.database_path = prepare_private_sqlite_path(database_path)
+        self.require_active_approval_sessions = require_active_approval_sessions
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
@@ -881,9 +884,29 @@ class WorkflowRunStore:
                 )
                 ORDER BY r.created_at, r.run_id LIMIT 100
             """).fetchall()
+            if self.require_active_approval_sessions:
+                tables = {item["name"] for item in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
+                ).fetchall()}
+                if "auth_sessions" not in tables:
+                    raise WorkflowTransitionError(
+                        "active approval-session enforcement requires auth_sessions in the shared database."
+                    )
             row = next((
                 candidate for candidate in rows
                 if (
+                    (
+                        not self.require_active_approval_sessions
+                        or (
+                            candidate["approved_session_hash"] is not None
+                            and db.execute(
+                                "SELECT 1 FROM auth_sessions WHERE token_hash=? "
+                                "AND revoked_at IS NULL AND expires_at>?",
+                                (candidate["approved_session_hash"], now),
+                            ).fetchone() is not None
+                        )
+                    )
+                    and (
                     (
                         not self._requires_approval(json.loads(candidate["definition_json"]))
                         and not self._spec_requires_approval(db, candidate["agent_execution_spec_id"])
