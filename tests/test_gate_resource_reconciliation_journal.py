@@ -88,7 +88,7 @@ def test_journal_bounds_pending_limit(tmp_path, limit):
         journal.pending(limit=limit)
 
 
-def test_reconciler_resolves_unknown_create_outcome_by_generated_name(tmp_path):
+def test_reconciler_preserves_unknown_create_outcome_without_daemon_id(tmp_path):
     from core.gate_resource_reconciliation_journal import GateResourceReconciler
 
     root, journal = _journal(tmp_path)
@@ -100,25 +100,26 @@ def test_reconciler_resolves_unknown_create_outcome_by_generated_name(tmp_path):
     )
     journal.mark_directory_ready(intent.execution_id)
     with sqlite3.connect(journal.database_path) as db:
-        db.execute("UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?", (intent.execution_id,))
+        db.execute(
+            "UPDATE gate_resource_intents SET owner_pid=2147483647, owner_start_time='stale' WHERE execution_id=?",
+            (intent.execution_id,),
+        )
     calls = []
 
     class Docker:
-        def _remove_generated_name(self, *, container_name):
-            calls.append(container_name)
-            return True
-
         def remove_container(self, *, container_id):
-            raise AssertionError("no container ID was recorded")
+            calls.append(container_id)
+            raise AssertionError("no daemon ID was recorded")
 
     reconciler = GateResourceReconciler(
         journal=journal, docker_client=Docker(),
         private_directory_root=str(root),
     )
-    assert reconciler.reconcile_one(intent.execution_id) is True
-    assert calls == [intent.container_name]
-    assert not directory.exists()
-    assert journal.pending() == []
+    assert reconciler.reconcile_one(intent.execution_id) is False
+    assert calls == []
+    assert directory.is_dir()
+    assert journal.get(intent.execution_id).state == "directory_ready"
+    assert len(journal.pending()) == 1
 
 
 def test_reconciler_retains_intent_when_docker_absence_is_unverified(tmp_path):
