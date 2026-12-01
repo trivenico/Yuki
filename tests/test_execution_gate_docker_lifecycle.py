@@ -302,7 +302,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Config": {"Image": IMAGE},
             "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0,
-            "State": {"Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False},
+            "State": {"Running": True, "Status": "running", "Pid": 4321, "ExitCode": 0, "OOMKilled": False},
         }]
         self.responses.extend([
             self.result(),
@@ -321,7 +321,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         import json
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
-            "RestartCount": 0, "State": {"Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False}}]
+            "RestartCount": 0, "State": {"Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False}}]
         self.responses.extend([self.result(code=1, stderr=b"busy"), self.result(stdout=json.dumps(payload).encode()), self.result(), self.result(code=1, stderr=b"Error: No such object: " + CONTAINER_ID.encode())])
         self.assertTrue(self.client.remove_container(container_id=CONTAINER_ID))
         self.assertEqual(len(self.calls), 4)
@@ -367,7 +367,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-            "Running": False, "Status": "exited", "ExitCode": 17, "OOMKilled": False,
+            "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 17, "OOMKilled": False,
         }}]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         state = self.client.inspect_container(container_id=CONTAINER_ID)
@@ -386,7 +386,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             self.result(stdout=json.dumps([{"Id": "f" * 64, "Name": "/" + CONTAINER_NAME,
              "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
              "RestartCount": 0, "State": {
-                "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
             }}]).encode()),
         ])
         for _ in range(2):
@@ -414,7 +414,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-                "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
             },
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
@@ -429,11 +429,33 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
-            "State": {"Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False},
+            "State": {"Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed or mismatched"):
             self.client.inspect_container(container_id=CONTAINER_ID)
+
+    def test_inspect_container_rejects_missing_or_inconsistent_host_pid(self):
+        import json
+        cases = [
+            {"Pid": -1, "Running": True, "Status": "running"},
+            {"Pid": 0, "Running": True, "Status": "running"},
+            {"Pid": 4321, "Running": False, "Status": "exited"},
+            {"Pid": "4321", "Running": True, "Status": "running"},
+        ]
+        for state in cases:
+            with self.subTest(state=state):
+                payload = [{
+                    "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+                    "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
+                    "RestartCount": 0, "State": {
+                        "Running": state["Running"], "Status": state["Status"],
+                        "Pid": state["Pid"], "ExitCode": 0, "OOMKilled": False,
+                    },
+                }]
+                self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+                with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed or mismatched"):
+                    self.client.inspect_container(container_id=CONTAINER_ID)
 
     def test_inspect_container_rejects_restart_policy_and_count_anomalies(self):
         import json
@@ -448,7 +470,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                     "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
                     "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
                     "RestartCount": 0, "State": {
-                        "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                        "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
                     }, **overrides,
                 }]
                 self.responses.append(self.result(stdout=json.dumps(payload).encode()))
