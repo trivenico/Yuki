@@ -805,3 +805,9 @@ runtime has durably created its idempotent task but before the coordinator
 attaches the task ID. The test cancels the plan during that window, then lets
 the dispatcher resume. Cancellation must remain terminal, the detached runtime
 task must be cancelled, and the dispatcher must not attach or resurrect it.
+
+The cancellation recovery tests also cover the opposite crash boundary: the
+runtime cancellation commits successfully, then the coordinator process is
+interrupted before it can finalize the durable subtask state. The row remains
+`cancelling`; a later authorized `cancel_plan()` observes the already-terminal
+runtime task and safely finalizes the row without issuing a second cancellation.
