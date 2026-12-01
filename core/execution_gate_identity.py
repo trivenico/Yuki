@@ -96,8 +96,15 @@ class ExecutionGateIdentityBinder:
         if not isinstance(inspected_container, dict) or inspected_container.get("Id") != container_id:
             raise ExecutionGateIdentityError("Docker inspect identity does not match the gate container")
         state = inspected_container.get("State")
-        if not isinstance(state, dict) or state.get("Running") is not True or state.get("Pid") != host_pid:
-            raise ExecutionGateIdentityError("Docker inspect does not confirm the same running gate PID")
+        restart_count = inspected_container.get("RestartCount")
+        if (
+            not isinstance(state, dict) or state.get("Running") is not True
+            or state.get("Pid") != host_pid
+            or type(restart_count) is not int or restart_count != 0
+        ):
+            raise ExecutionGateIdentityError(
+                "Docker inspect does not confirm the original running gate process"
+            )
         uid, start_time = self.uid_resolver.resolve_identity(host_pid)
         if type(start_time) is not str or not start_time.isdigit():
             raise ExecutionGateIdentityError("host gate start-time identity is invalid")
