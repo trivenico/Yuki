@@ -8,6 +8,7 @@ import signal
 from typing import Callable
 
 from automation.specialist_worker_supervisor import SpecialistWorkerSupervisor
+from automation.task_runtime import TaskRecoveryCallback
 
 _FACTORY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -43,10 +44,16 @@ def build_configured_supervisor(
     supervisor = factory()
     if not isinstance(supervisor, SpecialistWorkerSupervisor):
         raise TypeError("worker factory must return SpecialistWorkerSupervisor.")
-    if not callable(getattr(supervisor, "recovery_callback", None)):
+    recovery_callback = getattr(supervisor, "recovery_callback", None)
+    if not isinstance(recovery_callback, TaskRecoveryCallback):
         raise ValueError(
-            "worker supervisor factory must configure a task recovery callback."
+            "worker supervisor factory must configure a pre-authorized TaskRuntime recovery callback."
         )
+    for registered in supervisor.workers:
+        if registered.worker.runtime is not recovery_callback.runtime:
+            raise ValueError(
+                "worker recovery callback and registered workers must share one TaskRuntime."
+            )
     if mode == "gate_first":
         from automation.gate_first_worker_deployment import validate_gate_first_supervisor
         supervisor = validate_gate_first_supervisor(supervisor)
