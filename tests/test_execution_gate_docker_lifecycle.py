@@ -116,7 +116,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                            "PidsLimit": 32},
             "Mounts": [
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
-                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": True},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
             ],
             "State": {"Running": False, "Status": "created"},
         }]
