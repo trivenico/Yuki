@@ -190,7 +190,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         profile = SandboxExecutionProfile(
             spec_id=spec.spec_id, image="python@sha256:" + "a" * 64,
-            policy=SandboxPolicy(timeout_seconds=30, memory_mb=128, cpu_millis=250),
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
             command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
         )
         builder = LinuxHostRuntimeEvidenceBuilder(
@@ -227,7 +230,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         profile = SandboxExecutionProfile(
             spec_id=spec.spec_id, image="python@sha256:" + "a" * 64,
-            policy=SandboxPolicy(timeout_seconds=30, memory_mb=128, cpu_millis=250),
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
             command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
         )
         key = b"yuki-end-to-end-host-agent-key-material-32-bytes"
@@ -279,7 +285,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         profile = SandboxExecutionProfile(
             spec_id=spec.spec_id, image="python@sha256:" + "a" * 64,
-            policy=SandboxPolicy(timeout_seconds=30, memory_mb=128, cpu_millis=250),
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
             command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
         )
         builder = LinuxHostRuntimeEvidenceBuilder(
@@ -305,7 +314,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         profile = SandboxExecutionProfile(
             spec_id=spec.spec_id, image="python@sha256:" + "a" * 64,
-            policy=SandboxPolicy(timeout_seconds=30, memory_mb=128, cpu_millis=250),
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
             command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
         )
         (self.leaf / "cpu.max").write_text("20000 100000", encoding="ascii")
@@ -338,7 +350,10 @@ class LinuxHostBoundaryObserverTests(unittest.TestCase):
         )
         profile = SandboxExecutionProfile(
             spec_id=spec.spec_id, image="python@sha256:" + "a" * 64,
-            policy=SandboxPolicy(timeout_seconds=30, memory_mb=128, cpu_millis=250),
+            policy=SandboxPolicy(
+                timeout_seconds=30, memory_mb=128, cpu_millis=250,
+                capabilities=frozenset({"read_workspace", "write_workspace"}),
+            ),
             command=("python", "--version"), workspace_resolver=lambda _: str(self.workspace),
         )
         container_name = "yuki-" + "c" * 32
