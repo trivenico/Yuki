@@ -62,6 +62,23 @@ class AuthenticatedSandboxApprovalTests(unittest.TestCase):
         authorize.assert_not_called()
         confirm.assert_not_called()
 
+    def test_noncanonical_principal_actor_id_is_denied_before_authorization(self):
+        principal = AuthenticatedPrincipal(
+            actor_id=" operator-1 ",
+            session_id="session-secret",
+            permissions=frozenset({"sandbox:execute"}),
+        )
+        authorize, confirm = Mock(return_value=True), Mock(return_value=True)
+        adapter = self.make_adapter(
+            resolver=Mock(return_value=principal),
+            authorize=authorize,
+            confirm=confirm,
+        )
+        with self.assertRaises(PermissionError):
+            adapter(self.request)
+        authorize.assert_not_called()
+        confirm.assert_not_called()
+
     def test_untrusted_principal_is_denied(self):
         adapter = self.make_adapter(resolver=Mock(return_value={"actor_id": "forged"}))
         with self.assertRaises(PermissionError):
