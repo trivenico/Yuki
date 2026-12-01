@@ -74,6 +74,12 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "--filter", "label=com.yuki.execution-reservation=" + "e" * 64,
         ])
 
+    def test_reservation_label_lookup_preserves_multiple_matches_for_reconciliation(self):
+        other_id = "f" * 64
+        self.responses.append(self.result(stdout=(CONTAINER_ID + "\n" + other_id + "\n").encode()))
+        found = self.client.find_containers_by_reservation(reservation_id="e" * 64)
+        self.assertEqual(found, [CONTAINER_ID, other_id])
+
     def test_reservation_label_lookup_accepts_zero_matches(self):
         self.responses.append(self.result(stdout=b""))
         self.assertEqual(self.client.find_containers_by_reservation(reservation_id="e" * 64), [])
