@@ -627,3 +627,22 @@ production `YUKI_WORKER_SUPERVISOR_FACTORY` implementation, so this contract
 does not by itself prove a deployed factory is using the intended instance.
 A real packaged-launcher integration test with the deployment's factory
 remains necessary.
+
+
+### Coordinator dispatch/cancellation race fencing
+
+Coordinator subtask dispatch now claims a row with a conditional
+`pending|dispatching -> dispatching` update before creating a runtime task.
+The runtime's stable idempotency key makes concurrent advances converge on one
+task. Attaching the task ID is conditional on the row still being dispatching;
+if cancellation won, the dispatcher compensates by cancelling the newly
+created task. Cancellation of an unassigned row is also conditional on
+`task_id IS NULL`; if a dispatcher attached a task after the cancellation
+snapshot, cancellation reloads and cancels that task instead of orphaning it.
+Status reconciliation uses compare-and-set updates so stale snapshots cannot
+resurrect a cancelled or terminal subtask.
+
+This provides eventual compensation for a dispatch already in flight: a
+`cancel_plan` call may return while an enqueue operation is still blocked, but
+the dispatching call must cancel the task after enqueue returns. Deployments
+should monitor in-flight dispatch operations during shutdown.
