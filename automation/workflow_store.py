@@ -1186,6 +1186,146 @@ class WorkflowRunStore:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
 
+    def create_execution_provisioning_reservation(
+        self, *, task_id: str, expected_version: int, worker_id: str,
+        worker_session: tuple[str, str], execution_spec_id: str,
+        execution_spec_digest: str, image_digest: str, argv: list[str],
+    ) -> dict[str, Any]:
+        """Persist a non-authorizing Docker provisioning reservation before create."""
+        _validated_run_identifier(task_id, "task_id")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(worker_id) is not str or not worker_id.strip() or len(worker_id) > 200 or chr(0) in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if (type(worker_session) is not tuple or len(worker_session) != 2
+            or type(worker_session[0]) is not str or worker_session[0] != worker_id
+            or type(worker_session[1]) is not str or not worker_session[1]
+            or len(worker_session[1]) > 256 or chr(0) in worker_session[1]):
+            raise ValueError("worker_session must bind the exact worker ID and bounded token.")
+        if type(execution_spec_id) is not str or not execution_spec_id or len(execution_spec_id) > 80 or chr(0) in execution_spec_id:
+            raise ValueError("execution_spec_id must be bounded non-empty text.")
+        for value, field in ((execution_spec_digest, "execution_spec_digest"), (image_digest, "image_digest")):
+            if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{field} must be a SHA-256 hex digest.")
+        if type(argv) is not list or not argv or len(argv) > 128 or any(
+            type(arg) is not str or not arg or len(arg) > 4096 or chr(0) in arg for arg in argv
+        ):
+            raise ValueError("argv must contain 1..128 bounded non-empty NUL-free arguments.")
+        argv_json = _bounded_json(argv, 16 * 1024, "execution argv")
+        argv_digest = hashlib.sha256(argv_json.encode("utf-8")).hexdigest()
+        session_hash = hashlib.sha256(worker_session[1].encode("utf-8")).hexdigest()
+        reservation_id = secrets.token_hex(32)
+        container_name = "yuki-gate-" + secrets.token_hex(16)
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (task_id,)).fetchone()
+            if task is None:
+                raise KeyError("workflow run not found.")
+            if task["version"] != expected_version:
+                raise WorkflowConflict("task version changed before provisioning reservation.")
+            if (task["state"] != "running" or task["lease_owner"] != worker_id
+                or not task["lease_expires_at"] or task["lease_expires_at"] <= now
+                or task["lease_session_hash"] != session_hash):
+                raise WorkflowConflict("current session-fenced task lease is required for provisioning.")
+            worker = db.execute(
+                "SELECT metadata_json FROM automation_workers WHERE worker_id=? AND session_hash=? AND status='active'",
+                (worker_id, session_hash),
+            ).fetchone()
+            if worker is None or not _worker_session_is_fresh(db, worker_id, session_hash, now):
+                raise WorkflowConflict("worker registry session is not current or fresh.")
+            try:
+                metadata = json.loads(worker["metadata_json"])
+            except (TypeError, ValueError) as exc:
+                raise WorkflowConflict("worker registry metadata is invalid.") from exc
+            if type(metadata) is not dict:
+                raise WorkflowConflict("worker registry metadata is invalid.")
+            parent_id = metadata.get("parent_worker_id") if metadata.get("role") == "specialist_pool_child" else None
+            parent_hash = metadata.get("parent_session_hash") if parent_id else None
+            if parent_id is not None and (
+                type(parent_id) is not str or not parent_id.strip() or type(parent_hash) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", parent_hash)
+                or not _parent_worker_session_is_fresh(db, parent_id, parent_hash, now)
+            ):
+                raise WorkflowConflict("parent worker session is not current or fresh.")
+            if type(task["owner_id"]) is not str or not task["owner_id"]:
+                raise WorkflowConflict("provisioning requires an account-owned task.")
+            if (task["agent_execution_spec_id"] != execution_spec_id
+                or task["agent_execution_spec_digest"] != execution_spec_digest):
+                raise WorkflowConflict("task execution-spec binding does not match reservation.")
+            spec = db.execute("SELECT spec_json, spec_digest, owner_id FROM agent_execution_specs WHERE spec_id=?",
+                              (execution_spec_id,)).fetchone()
+            if spec is None or spec["owner_id"] != task["owner_id"]:
+                raise WorkflowConflict("execution specification is missing or belongs to another owner.")
+            actual_digest = hashlib.sha256(spec["spec_json"].encode("utf-8")).hexdigest()
+            if actual_digest != spec["spec_digest"] or actual_digest != execution_spec_digest:
+                raise WorkflowConflict("persisted execution specification failed integrity validation.")
+            try:
+                spec_value = json.loads(spec["spec_json"])
+            except (TypeError, ValueError) as exc:
+                raise WorkflowConflict("persisted execution specification is malformed.") from exc
+            if type(spec_value) is not dict:
+                raise WorkflowConflict("persisted execution specification is malformed.")
+            requires_approval = (self._requires_approval(json.loads(task["definition_json"]))
+                                 or self._spec_requires_approval(db, execution_spec_id))
+            approval_hash = task["approved_session_hash"]
+            if requires_approval:
+                if not (task["approved_by"] and task["approved_at"] and approval_hash
+                        and task["approval_digest"] == task["request_digest"]):
+                    raise WorkflowConflict("current request-bound approval is required.")
+                if self.require_active_approval_sessions:
+                    table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'").fetchone()
+                    if table is None:
+                        raise WorkflowConflict("strict approval-session table is unavailable.")
+                    active = db.execute("SELECT 1 FROM auth_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?",
+                                        (approval_hash, now)).fetchone()
+                    if active is None:
+                        raise WorkflowConflict("approving session is revoked, expired, or unavailable.")
+            if db.execute("SELECT 1 FROM execution_release_intents WHERE task_id=?", (task_id,)).fetchone():
+                raise WorkflowConflict("task already has an execution release intent.")
+            if db.execute("SELECT 1 FROM execution_provisioning_reservations WHERE task_id=?", (task_id,)).fetchone():
+                raise WorkflowConflict("task already has a provisioning reservation.")
+            db.execute(
+                "INSERT INTO execution_provisioning_reservations ("
+                "reservation_id, task_id, task_version, worker_id, worker_session_hash, "
+                "parent_worker_id, parent_session_hash, owner_id, request_digest, approval_session_hash, "
+                "execution_spec_id, execution_spec_digest, image_digest, argv_json, argv_digest, "
+                "container_name, state, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'provisioning', ?, ?)",
+                (reservation_id, task_id, expected_version, worker_id, session_hash, parent_id, parent_hash,
+                 task["owner_id"], task["request_digest"], approval_hash if requires_approval else None,
+                 execution_spec_id, execution_spec_digest, image_digest, argv_json, argv_digest,
+                 container_name, now, now),
+            )
+            return {"reservation_id": reservation_id, "task_id": task_id,
+                    "state": "provisioning", "container_name": container_name,
+                    "docker_label": "com.yuki.execution-reservation=" + reservation_id,
+                    "argv_digest": argv_digest, "created_at": now}
+
+    def get_execution_provisioning_reservation(self, reservation_id: str) -> dict[str, Any] | None:
+        """Fetch a provisioning reservation; it never grants execution authority."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token.")
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM execution_provisioning_reservations WHERE reservation_id=?",
+                             (reservation_id,)).fetchone()
+            if row is None:
+                return None
+            value = dict(row)
+            value["argv"] = json.loads(value.pop("argv_json"))
+            return value
+
+    def list_unresolved_execution_provisioning_reservations(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List reservations that require provisioning or recovery work."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT reservation_id, task_id, task_version, container_name, state, created_at, updated_at, failure_code "
+                "FROM execution_provisioning_reservations WHERE state IN ('provisioning', 'reconciliation_required') "
+                "ORDER BY created_at LIMIT ?", (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
     def create_execution_release_intent(
         self, *, task_id: str, expected_version: int, worker_id: str,
         worker_session: tuple[str, str], execution_spec_id: str,
