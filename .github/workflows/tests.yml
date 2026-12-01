@@ -110,7 +110,7 @@ jobs:
           config = image["Config"]
           assert config["User"] == "10001:10001", config["User"]
           assert config["Entrypoint"] == ["/usr/local/bin/yuki-execution-gate"], config["Entrypoint"]
-          assert config["Cmd"] is None, config["Cmd"]
+          assert config.get("Cmd") in (None, []), config.get("Cmd")
           PY
       - name: Verify installed gate command starts and exposes its parser
         run: docker run --rm yuki-execution-gate:ci --help
