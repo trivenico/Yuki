@@ -184,25 +184,25 @@
       segments[2] === "callback" && /^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$/.test(segments[3])
       ? segments[3] : null;
     if (!provider) return false;
-    const callbackUrl = window.location.href;
+    let callbackUrl = window.location.href;
+    // Authorization codes and state are bearer-like, short-lived credentials.
+    // Remove them from the address bar and browser history before any async work.
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
     if (!state.token) {
-      toast("Sign in with the account that started this connection, then retry the callback.");
+      callbackUrl = "";
+      toast("Sign in first, then start the provider connection again.");
       return true;
     }
     try {
       await api("/v1/integrations/oauth/providers/" + encodeURIComponent(provider) + "/callback", {
         method: "POST", body: JSON.stringify({ callback_url: callbackUrl })
       });
-      window.history.replaceState({}, document.title, "/" + window.location.hash);
       toast(provider + " connected successfully.");
       await loadIntegrations();
     } catch (error) {
-      if (!state.token) {
-        toast("Session expired. Sign in with the account that started this connection to retry.");
-      } else {
-        window.history.replaceState({}, document.title, "/" + window.location.hash);
-        toast("OAuth connection failed: " + error.message);
-      }
+      toast("OAuth connection failed: " + error.message);
+    } finally {
+      callbackUrl = "";
     }
     return true;
   };
