@@ -48,7 +48,7 @@ The workflow store now persists a non-authorizing `execution_provisioning_reserv
 
 `create_execution_release_intent(...)` requires a reservation ID. It validates that the reservation is still provisioning and exactly matches the task, worker and parent session identities, owner, request digest, approval session, execution spec, image digest, and argv digest. In the same `BEGIN IMMEDIATE` transaction that inserts the one-shot release intent, it marks the reservation converted and stores the reservation ID on the intent. This closes the split-transaction conversion gap. There is no reservation-free legacy authorization path: every release intent must be converted atomically from its durable pre-create reservation.
 
-Recovery APIs now include `mark_execution_provisioning_reconciliation_required(...)`, `get_execution_provisioning_reservation(...)`, and `list_unresolved_execution_provisioning_reservations(...)`. The gate Docker command builder now requires the exact `com.yuki.execution-reservation` label alongside the existing ownership labels. `DockerGateContainerClient.find_containers_by_reservation(...)` performs an all-state, no-truncation Docker label query and accepts only unique full 64-character daemon IDs; daemon errors, oversized output, malformed IDs, duplicates, and excessive matches fail closed. `inspect_reservation_container(...)` then inspects a supplied exact ID and verifies that the daemon's config carries the exact reservation label. Discovery deliberately returns the full match set: recovery must leave zero/multiple/unknown results unresolved rather than choosing one. `finalize_absent_execution_provisioning_reservation(...)` atomically interrupts the still-running task and closes the reservation only when caller evidence records a completed exact-label lookup and either zero matches or verified cleanup by the exact daemon container ID followed by confirmed absence. These methods persist caller assertions; the store does not query Docker or validate label results itself.
+Recovery APIs now include `mark_execution_provisioning_reconciliation_required(...)`, `get_execution_provisioning_reservation(...)`, and `list_unresolved_execution_provisioning_reservations(...)`. The gate Docker command builder now requires the exact `com.yuki.execution-reservation` label alongside the existing ownership labels. `DockerGateContainerClient.find_containers_by_reservation(...)` performs an all-state, no-truncation Docker label query and accepts only unique full 64-character daemon IDs; daemon errors, oversized output, malformed IDs, duplicates, and excessive matches fail closed. `inspect_reservation_container(...)` then inspects a supplied exact ID and verifies that the daemon's config carries the exact reservation label. Discovery deliberately returns the full match set: recovery must leave zero/multiple/unknown results unresolved rather than choosing one. `finalize_absent_execution_provisioning_reservation(...)` is deliberately fail-closed and always rejects finalization until a durable create-owner fencing protocol is implemented. This prevents a caller-supplied zero-match or exact-ID-cleanup assertion from terminalizing a reservation while an earlier create request may still complete. The store does not query Docker or independently validate daemon evidence.
 
 The recovery primitive enumerates one reservation and queries Docker by the
 exact reservation label. It may remove a container only after a trusted
@@ -154,12 +154,12 @@ are committed but must pass CI before this foundation is considered verified.
 
 The store additionally exposes
 `finalize_reconciled_execution_intent(...)`. Given caller-supplied evidence of
-exact-ID cleanup and daemon absence, it atomically closes a
-`reconciliation_required` intent, appends the terminal intent evidence, marks
-the still-running workflow task `interrupted`, clears its lease, and appends a
-`task.interrupted` event. This prevents an ambiguous execution from being
-silently retried as though it had never run. As elsewhere, the method persists
-the caller's assertion; it does not independently inspect Docker.
+exact-ID cleanup and daemon absence, it can atomically close a
+`reconciliation_required` release intent and interrupt the task. This is a
+separate post-authorization recovery path; the method persists caller
+assertions and does not independently inspect Docker. For pre-authorization
+provisioning, `finalize_absent_execution_provisioning_reservation(...)` is
+currently disabled and always raises until durable create-owner fencing exists.
 
 The store also exposes `get_execution_release_intent(...)`,
 `transition_execution_release_intent(...)`, and
