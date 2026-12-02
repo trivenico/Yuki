@@ -117,6 +117,8 @@ class KnowledgeAuthorizationManager:
             ).fetchone()
             if existing and existing[0] == "owner":
                 raise KnowledgeAuthorizationManagementError("workspace_owner_role_is_immutable")
+            if existing and existing[0] == "admin" and role != "admin" and manager_role != "owner":
+                raise KnowledgeAuthorizationManagementError("only_owner_can_demote_admin")
             self._db.execute(
                 """INSERT INTO knowledge_workspace_memberships
                    (workspace_id,user_id,role,status,created_at,updated_at)
