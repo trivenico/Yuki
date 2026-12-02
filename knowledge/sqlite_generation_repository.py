@@ -93,7 +93,9 @@ class KnowledgeGenerationRepository:
     actor_id/workspace_id/resource_id/action/policy_revision fields.
     verify_source(session_token, workspace_id, source_id, relative_path,
                   source_file_identity, content_sha256) must perform a fresh
-    secure-reader read and return literal True. verify_parsed_chunks(source_bytes,
+    secure-reader read and return literal True. The callback receives an explicit
+    action keyword (knowledge:ingest for activation, knowledge:read for retrieval).
+    verify_parsed_chunks(source_bytes,
     parser_id, parser_version, chunks) must use a trusted, version-pinned parser
     implementation and confirm every supplied chunk/range is its exact output.
     """
@@ -449,7 +451,8 @@ class KnowledgeGenerationRepository:
             raise KnowledgeGenerationError("local_ingest_grant_revoked")
         try:
             verified = self._verify_source(
-                session_token, workspace_id, source_id, path, identity, digest
+                session_token, workspace_id, source_id, path, identity, digest,
+                action="knowledge:ingest",
             )
         except Exception as exc:
             raise KnowledgeGenerationError("fresh_source_verification_unavailable") from exc
@@ -604,6 +607,7 @@ class KnowledgeGenerationRepository:
                         source_verified = self._verify_source(
                             token, workspace, source_id, inputs["relative_path"],
                             inputs["source_file_identity"], generation["content_sha256"],
+                            action="knowledge:read",
                         )
                     except Exception as exc:
                         raise KnowledgeGenerationError("fresh_source_verification_unavailable") from exc
