@@ -1,9 +1,14 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from core.authorization import AuthorizationDecision, Principal
 from core.authorization_gateway import AuthorizationGateway
+
+SECURE_DESCRIPTOR_ACCESS = (
+    hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+)
 
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools, ToolAuthorizationError, ToolInputError, ToolPrincipal,
@@ -28,6 +33,21 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             principal_is_trusted=lambda principal: principal.actor_id == "alice",
         )
 
+    @unittest.skipIf(SECURE_DESCRIPTOR_ACCESS, "POSIX descriptor-relative access is available")
+    def test_workspace_operations_fail_closed_without_secure_descriptors(self):
+        for tool_name, arguments in (
+            ("workspace.list", {"path": "."}),
+            ("workspace.read", {"path": "README.md"}),
+            ("workspace.search", {"query": "Yuki"}),
+        ):
+            with self.subTest(tool=tool_name):
+                with self.assertRaises(ToolInputError):
+                    self.tools.execute(
+                        principal=self.principal,
+                        tool_name=tool_name,
+                        arguments=arguments,
+                    )
+
     def test_registry_is_explicit_and_read_only(self):
         self.assertEqual(
             self.tools.tool_names,
@@ -36,6 +56,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertFalse(any("write" in name or "shell" in name or "exec" in name
                              for name in self.tools.tool_names))
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_list_and_read_workspace_text(self):
         listed = self.tools.execute(principal=self.principal, tool_name="workspace.list",
                                     arguments={"path": "src"})
@@ -46,6 +67,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertTrue(read.data["untrusted_content"])
         self.assertTrue(read.data["read_only"])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_search_returns_bounded_matches(self):
         result = self.tools.execute(principal=self.principal, tool_name="workspace.search",
                                     arguments={"query": "hello"})
@@ -110,6 +132,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                arguments={"path": "outside-link.txt"})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_audit_events_are_bounded_and_recorded(self):
         self.tools.execute(principal=self.principal, tool_name="workspace.read",
                            arguments={"path": "README.md"})
@@ -117,6 +140,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertEqual(self.audit_events[-1]["outcome"], "succeeded")
         self.assertEqual(self.audit_events[-1]["actor_id"], "alice")
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_workspace_reads_reject_in_workspace_symlink(self):
         target = self.root / "src" / "app.py"
         link = self.root / "inside-link.py"
@@ -128,6 +152,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                arguments={"path": "inside-link.py"})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_central_gateway_authorizes_canonical_workspace_resource(self):
         class Policy:
             def __init__(self):
