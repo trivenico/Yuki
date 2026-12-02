@@ -6,7 +6,7 @@ The caller owns connection creation and the platform's private database-file pol
 from __future__ import annotations
 import sqlite3
 
-KNOWLEDGE_SCHEMA_VERSION = 3
+KNOWLEDGE_SCHEMA_VERSION = 4
 
 
 class KnowledgeSchemaError(RuntimeError):
@@ -191,6 +191,25 @@ WHEN EXISTS (
 BEGIN SELECT RAISE(ABORT,'deactivate_source_before_removing_activation'); END;
 """
 
+
+_SCHEMA_V4 = """
+CREATE TABLE knowledge_generation_inputs (
+ generation_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, scope_id TEXT NOT NULL,
+ relative_path TEXT NOT NULL CHECK(length(relative_path) BETWEEN 1 AND 2048),
+ source_file_identity TEXT NOT NULL CHECK(length(source_file_identity) BETWEEN 1 AND 512),
+ source_byte_count INTEGER NOT NULL CHECK(source_byte_count>=0),
+ expected_generation_id TEXT,
+ expected_file_identity TEXT NOT NULL CHECK(length(expected_file_identity) BETWEEN 1 AND 512),
+ manifest_version INTEGER NOT NULL CHECK(manifest_version=1),
+ FOREIGN KEY(source_id,scope_id,generation_id)
+  REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE,
+ FOREIGN KEY(source_id,scope_id,expected_generation_id)
+  REFERENCES knowledge_generations(source_id,scope_id,generation_id)
+);
+CREATE INDEX knowledge_generation_inputs_source
+ ON knowledge_generation_inputs(source_id,scope_id,generation_id);
+"""
+
 def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     """Initialize/verify the versioned schema on a caller-owned connection."""
     if not isinstance(connection, sqlite3.Connection):
@@ -257,14 +276,24 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
         return invalid is None
 
     if version == KNOWLEDGE_SCHEMA_VERSION:
-        if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
-            raise KnowledgeSchemaError("knowledge_schema_v3_definition_mismatch")
+        if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4):
+            raise KnowledgeSchemaError("knowledge_schema_v4_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         if not activation_state_is_consistent():
             raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
         return version
 
+    if version == 3:
+        if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
+            raise KnowledgeSchemaError("knowledge_schema_v3_definition_mismatch")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+        if not activation_state_is_consistent():
+            raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
+        migration = _SCHEMA_V4
+        target = 4
+        error_name = "knowledge_schema_v4_migration_failed"
     if version == 2:
         if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2):
             raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
@@ -272,9 +301,9 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         if not activation_state_is_consistent():
             raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
-        migration = _SCHEMA_V3
-        target = 3
-        error_name = "knowledge_schema_v3_migration_failed"
+        migration = _SCHEMA_V3 + _SCHEMA_V4
+        target = 4
+        error_name = "knowledge_schema_v4_migration_failed"
     elif version == 1:
         if actual_catalog() != catalog(_SCHEMA_V1):
             raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
@@ -282,17 +311,17 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         if not activation_state_is_consistent():
             raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
-        migration = _SCHEMA_V2 + _SCHEMA_V3
-        target = 3
-        error_name = "knowledge_schema_v3_migration_failed"
+        migration = _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4
+        target = 4
+        error_name = "knowledge_schema_v4_migration_failed"
     elif version == 0:
         partial = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
         ).fetchone()
         if partial is not None:
             raise KnowledgeSchemaError("partial_or_unversioned_knowledge_schema")
-        migration = _SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3
-        target = 3
+        migration = _SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4
+        target = 4
         error_name = "knowledge_schema_migration_failed"
     else:
         raise KnowledgeSchemaError("knowledge_schema_version_unsupported")
@@ -308,6 +337,8 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
         raise KnowledgeSchemaError(error_name) from exc
     if connection.execute("PRAGMA foreign_key_check").fetchall():
         raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
-    if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
+    if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4):
         raise KnowledgeSchemaError("knowledge_schema_post_migration_definition_mismatch")
+    if not activation_state_is_consistent():
+        raise KnowledgeSchemaError("knowledge_schema_post_migration_activation_state_inconsistent")
     return target
