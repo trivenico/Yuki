@@ -68,6 +68,22 @@ class FakeResource:
     def audit_events(self, administrator, *, after_event_id=0, limit=500):
         return ()
 
+    def ingest_authorization_audit(self, audit_log, *, after_event_id=0, limit=500):
+        return after_event_id
+
+    def ingest_key_lifecycle(self, key_registry, *, after_event_id=0, limit=500,
+                             administrator=None):
+        return after_event_id
+
+    def claim(self, source, worker_id):
+        return None
+
+    def complete(self, claim, worker_id, event_id):
+        return event_id
+
+    def fail(self, claim, worker_id, error_code="source_ingestion_failed"):
+        return None
+
     def snapshot(self):
         return {"authorization_audit": {"event_id": 17, "lease_active": False}}
 
@@ -145,7 +161,7 @@ class ProductionSecurityRuntimeTests(unittest.TestCase):
 
     def test_requires_all_eight_distinct_database_identities(self):
         with self.assertRaisesRegex(ValueError, "database_urls_required"):
-            self.create(config={"storage_backend": "postgres"})
+            self.create(config={"storage_backend": "postgres", "database_urls": {}})
         incomplete = {
             "storage_backend": "postgres",
             "database_urls": {"authorization_audit": "postgresql://audit/db"},
