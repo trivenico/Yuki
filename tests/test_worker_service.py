@@ -38,6 +38,8 @@ class WorkerServiceTests(unittest.TestCase):
         security = ProductionSecurityRuntime(
             security=Security(events),
             workload_key_registry=Resource("registry", events),
+            authorization_audit_reader=Resource("authorization-reader", events),
+            workload_key_audit_reader=Resource("workload-key-reader", events),
             security_monitor=Resource("monitor", events),
             ingestion_cursors=Resource("cursors", events),
             ingestor=object(),
