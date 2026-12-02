@@ -63,24 +63,30 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
         digest = hashlib.sha256(self.content).hexdigest()
         self.assertTrue(self.verifier(
             "live-session", "workspace-a", "source-a", "docs/a.md",
-            self.identity_text, digest,
+            self.identity_text, digest, action="knowledge:ingest",
         ))
         self.assertEqual(len(self.authorizer.calls), 2)
         self.assertEqual(self.reader_calls, [("workspace-a", "docs/a.md")])
         self.assertTrue(all(call["action"] == "knowledge:ingest" for call in self.authorizer.calls))
+        self.authorizer.calls.clear()
+        self.assertTrue(self.verifier(
+            "live-session", "workspace-a", "source-a", "docs/a.md",
+            self.identity_text, digest, action="knowledge:read",
+        ))
+        self.assertTrue(all(call["action"] == "knowledge:read" for call in self.authorizer.calls))
         self.assertTrue(all(call["policy_revision"] == "policy-7" for call in self.authorizer.calls))
 
     def test_denied_fresh_session_fails_closed(self):
         self.authorizer.deny = True
         self.assertFalse(self.verifier(
             "revoked-session", "workspace-a", "source-a", "docs/a.md",
-            self.identity_text, hashlib.sha256(self.content).hexdigest(),
+            self.identity_text, hashlib.sha256(self.content).hexdigest(), action="knowledge:ingest",
         ))
 
     def test_wrong_digest_fails_closed(self):
         self.assertFalse(self.verifier(
             "live-session", "workspace-a", "source-a", "docs/a.md",
-            self.identity_text, "0" * 64,
+            self.identity_text, "0" * 64, action="knowledge:ingest",
         ))
 
     def test_noncanonical_or_unsupported_identity_is_rejected(self):
