@@ -371,7 +371,16 @@ class AuthorizedReadOnlyTools:
                 truncated = True
                 return
             try:
-                names = sorted(os.listdir(directory_fd), key=lambda item: item.lower())
+                # Never materialize an attacker-controlled directory listing in
+                # full. Keep only a bounded, deterministic prefix.
+                names = []
+                with os.scandir(directory_fd) as entries:
+                    for entry in entries:
+                        names.append(entry.name)
+                        if len(names) > _MAX_SEARCH_FILES:
+                            truncated = True
+                            break
+                names = sorted(names[:_MAX_SEARCH_FILES], key=lambda item: item.lower())
             except OSError:
                 return
             for name in names:
