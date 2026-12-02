@@ -71,7 +71,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
         ).fetchone())
-        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()
 
     def test_failed_v2_to_v4_migration_rolls_back_and_can_retry(self):
@@ -282,7 +282,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
         db.execute("PRAGMA user_version=2")
         self.assertEqual(initialize_knowledge_schema(db), 3)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         self.assertIsNotNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='trigger' "
             "AND name='knowledge_active_activation_cannot_be_removed'"
