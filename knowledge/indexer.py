@@ -44,7 +44,7 @@ class KnowledgeIndexer:
             raise ValueError("Secure workspace file access is unavailable on this platform.")
 
         directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-        file_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
         directory_fd = os.open(root, directory_flags)
         opened_fds = [directory_fd]
         try:
@@ -54,8 +54,8 @@ class KnowledgeIndexer:
             file_fd = os.open(parts[-1], file_flags, dir_fd=directory_fd)
             opened_fds.append(file_fd)
             info = os.fstat(file_fd)
-            if not stat.S_ISREG(info.st_mode):
-                raise ValueError("Knowledge source must be a regular file.")
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Knowledge source must be a regular, single-link file.")
             if info.st_size > cls.MAX_FILE_BYTES:
                 raise ValueError("File exceeds the 500 KB indexing limit.")
             chunks = []
