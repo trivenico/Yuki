@@ -1571,6 +1571,15 @@ class WorkflowRunStoreTests(unittest.TestCase):
                          "provisioning")
         with store._connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM execution_release_intents").fetchone()[0], 0)
+    def test_execution_release_intent_requires_provisioning_reservation(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        with self.assertRaises(TypeError):
+            store.create_execution_release_intent(**args)
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+
     def test_execution_release_intent_atomically_binds_approved_task_and_gate(self):
         store, _registry, _session, claimed, args, _approval_hash = (
             self._prepared_release_fixture()
