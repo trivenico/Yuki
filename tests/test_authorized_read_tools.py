@@ -113,6 +113,17 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertEqual(result.data["scanned_bytes"], 2 * 1024 * 1024)
         self.assertTrue(result.data["truncated"])
 
+    def test_search_bounds_large_directory_enumeration(self):
+        for index in range(510):
+            (self.root / f"bulk-{index:04d}.txt").write_text("no match", encoding="utf-8")
+        result = self.tools.execute(
+            principal=self.principal,
+            tool_name="workspace.search",
+            arguments={"query": "needle-not-present"},
+        )
+        self.assertTrue(result.data["truncated"])
+        self.assertLessEqual(result.data["scanned_files"], 500)
+
     def test_unknown_tool_is_denied(self):
         with self.assertRaises(ToolAuthorizationError):
             self.tools.execute(principal=self.principal, tool_name="workspace.write",
