@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 
@@ -563,18 +564,19 @@ class KnowledgeGenerationRepository:
                 (workspace, *query_terms),
             ).fetchall()
             verified_generations: set[str] = set()
-            authorized_sources: set[str] = set()
+            audit_targets: dict[str, str] = {}
             for row in candidates:
                 source_id = row["source_id"]
-                if source_id not in authorized_sources:
+                if source_id not in audit_targets:
+                    audit_targets[source_id] = "unresolved"
                     actor, revision = self._authorization(
                         token, workspace, source_id, "knowledge:read"
                     )
+                    audit_targets[source_id] = actor
                     if not self._local_authorized(
                         actor, workspace, source_id, "knowledge:read", revision
                     ):
                         raise KnowledgeGenerationError("local_read_grant_denied")
-                    authorized_sources.add(source_id)
                 generation_id = row["generation_id"]
                 if generation_id not in verified_generations:
                     generation, inputs, _chunks = self._load_and_verify_manifest(generation_id)
@@ -632,10 +634,40 @@ class KnowledgeGenerationRepository:
                 if len(results) >= limit:
                     break
             self._db.rollback()
+            # Audit is a separate durable transaction. Never return retrieved
+            # text if the authorization audit cannot be persisted.
+            self._db.execute("BEGIN IMMEDIATE")
+            occurred_at = datetime.now(timezone.utc).isoformat()
+            self._db.executemany(
+                """INSERT INTO knowledge_authorization_audit
+                   (event_id,actor_id,workspace_id,action,target_id,outcome,occurred_at)
+                   VALUES (?,?,?,?,?,'allowed',?)""",
+                [(uuid.uuid4().hex, actor_id, workspace, "knowledge:read", source_id, occurred_at)
+                 for source_id, actor_id in audit_targets.items()],
+            )
+            self._db.commit()
             return results
         except Exception as exc:
             if self._db.in_transaction:
                 self._db.rollback()
+            # Record fail-closed outcomes for every source considered. Use an
+            # explicit unresolved actor marker if live session resolution failed.
+            if "audit_targets" in locals() and audit_targets:
+                try:
+                    self._db.execute("BEGIN IMMEDIATE")
+                    occurred_at = datetime.now(timezone.utc).isoformat()
+                    self._db.executemany(
+                        """INSERT INTO knowledge_authorization_audit
+                           (event_id,actor_id,workspace_id,action,target_id,outcome,occurred_at)
+                           VALUES (?,?,?,?,?,'denied',?)""",
+                        [(uuid.uuid4().hex, actor_id, workspace, "knowledge:read", source_id, occurred_at)
+                         for source_id, actor_id in audit_targets.items()],
+                    )
+                    self._db.commit()
+                except Exception as audit_error:
+                    if self._db.in_transaction:
+                        self._db.rollback()
+                    raise KnowledgeGenerationError("retrieval_audit_failed") from audit_error
             if isinstance(exc, KnowledgeGenerationError):
                 raise
             raise KnowledgeGenerationError("published_search_failed") from exc
