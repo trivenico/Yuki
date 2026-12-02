@@ -370,6 +370,28 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "SELECT count(*) FROM knowledge_workspace_memberships"
         ).fetchone()[0], 0)
 
+    def test_session_revocation_before_commit_rolls_back_management_change(self):
+        self.insert_source()
+        calls = {"count": 0}
+        def resolve(token):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return type("Session", (), {"user_id": "owner-a"})()
+            return None
+        manager = KnowledgeAuthorizationManager(self.db, resolve_session=resolve)
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.bootstrap_workspace_owner(
+                session_token="session-token", workspace_id="workspace-a",
+                scope_id="scope-a",
+            )
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_workspace_memberships"
+        ).fetchone()[0], 0)
+        self.assertEqual(self.db.execute(
+            "SELECT outcome FROM knowledge_authorization_audit ORDER BY occurred_at DESC,event_id DESC LIMIT 1"
+        ).fetchone()[0], "denied")
+
     def test_non_manager_cannot_change_membership_or_grants(self):
         self.insert_source()
         manager = KnowledgeAuthorizationManager(
