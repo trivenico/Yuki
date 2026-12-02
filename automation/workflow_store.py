@@ -1558,6 +1558,12 @@ class WorkflowRunStore:
                     ).fetchone()
                     if active_approval is None:
                         raise WorkflowConflict("approving session is revoked, expired, or unavailable.")
+            existing = db.execute(
+                "SELECT intent_id FROM execution_release_intents WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if existing is not None:
+                raise WorkflowConflict("task already has a one-shot execution release intent.")
             reservation = db.execute(
                 "SELECT * FROM execution_provisioning_reservations WHERE reservation_id=?",
                 (reservation_id,),
@@ -1579,12 +1585,6 @@ class WorkflowRunStore:
                 or reservation["approval_session_hash"] != (approval_session_hash if requires_approval else None)
             ):
                 raise WorkflowConflict("provisioning reservation does not match the authorized execution tuple.")
-            existing = db.execute(
-                "SELECT intent_id FROM execution_release_intents WHERE task_id=?",
-                (task_id,),
-            ).fetchone()
-            if existing is not None:
-                raise WorkflowConflict("task already has a one-shot execution release intent.")
             db.execute("""
                 INSERT INTO execution_release_intents (
                     intent_id, task_id, task_version, worker_id, worker_session_hash,
