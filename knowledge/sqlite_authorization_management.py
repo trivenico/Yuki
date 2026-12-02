@@ -112,13 +112,16 @@ class KnowledgeAuthorizationManager:
                 raise KnowledgeAuthorizationManagementError("only_owner_can_promote_admin")
             now = datetime.now(timezone.utc).isoformat()
             existing = self._db.execute(
-                "SELECT role FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
+                "SELECT role,status FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
                 (workspace, user),
             ).fetchone()
             if existing and existing[0] == "owner":
                 raise KnowledgeAuthorizationManagementError("workspace_owner_role_is_immutable")
-            if existing and existing[0] == "admin" and role != "admin" and manager_role != "owner":
-                raise KnowledgeAuthorizationManagementError("only_owner_can_demote_admin")
+            if existing and existing[0] == "admin" and manager_role != "owner":
+                if role != "admin":
+                    raise KnowledgeAuthorizationManagementError("only_owner_can_demote_admin")
+                if existing[1] == "revoked":
+                    raise KnowledgeAuthorizationManagementError("only_owner_can_restore_admin")
             self._db.execute(
                 """INSERT INTO knowledge_workspace_memberships
                    (workspace_id,user_id,role,status,created_at,updated_at)
