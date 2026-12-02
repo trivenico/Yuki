@@ -1463,47 +1463,43 @@ class WorkflowRunStoreTests(unittest.TestCase):
         }
         return store, registry, session, claimed, args, approval_hash
 
-    def test_provisioning_recovery_requires_label_lookup_and_confirmed_absence(self):
+    def test_provisioning_finalization_rejects_zero_match_without_create_fence(self):
         store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
         reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
         reservation = store.create_execution_provisioning_reservation(**reservation_args)
         store.mark_execution_provisioning_reconciliation_required(
             reservation["reservation_id"], failure_code="docker_create_ambiguous",
         )
-        with self.assertRaises(WorkflowTransitionError):
+        with self.assertRaisesRegex(WorkflowTransitionError, "create-owner fencing"):
             store.finalize_absent_execution_provisioning_reservation(
-                reservation["reservation_id"], evidence={"daemon_absent": True},
+                reservation["reservation_id"],
+                evidence={"label_lookup_completed": True, "match_count": 0, "daemon_absent": True},
             )
-        result = store.finalize_absent_execution_provisioning_reservation(
-            reservation["reservation_id"],
-            evidence={"label_lookup_completed": True, "match_count": 0, "daemon_absent": True},
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "reconciliation_required",
         )
-        self.assertEqual(result["state"], "terminal")
-        self.assertEqual(store.get(claimed.run_id).state, "interrupted")
-        self.assertEqual(store.get(claimed.run_id).error_code, "provisioning_reconciled")
-        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
-                         "terminal")
-        self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
+        self.assertEqual(len(store.list_unresolved_execution_provisioning_reservations()), 1)
 
-    def test_provisioning_recovery_accepts_only_verified_exact_id_cleanup(self):
-        store, _registry, _session, _claimed, args, _approval_hash = self._prepared_release_fixture()
+    def test_provisioning_finalization_rejects_exact_id_cleanup_without_create_fence(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
         reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
         reservation = store.create_execution_provisioning_reservation(**reservation_args)
         store.mark_execution_provisioning_reconciliation_required(
             reservation["reservation_id"], failure_code="daemon_response_lost",
         )
-        invalid = {"label_lookup_completed": True, "match_count": 1, "daemon_absent": True,
-                   "cleanup_method": "container_name", "cleanup_verified": True}
-        with self.assertRaises(WorkflowTransitionError):
+        evidence = {"label_lookup_completed": True, "match_count": 1, "daemon_absent": True,
+                    "cleanup_method": "exact_container_id", "cleanup_verified": True}
+        with self.assertRaisesRegex(WorkflowTransitionError, "create-owner fencing"):
             store.finalize_absent_execution_provisioning_reservation(
-                reservation["reservation_id"], evidence=invalid,
+                reservation["reservation_id"], evidence=evidence,
             )
-        valid = {"label_lookup_completed": True, "match_count": 1, "daemon_absent": True,
-                 "cleanup_method": "exact_container_id", "cleanup_verified": True}
-        result = store.finalize_absent_execution_provisioning_reservation(
-            reservation["reservation_id"], evidence=valid,
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "reconciliation_required",
         )
-        self.assertEqual(result["task_state"], "interrupted")
     def test_provisioning_reservation_precedes_docker_and_converts_atomically(self):
         store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
         reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
