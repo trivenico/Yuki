@@ -610,6 +610,7 @@ class SpecialistTaskWorker:
                 error_code="unknown_specialist",
             )
 
+        sandbox_execution_cancelled = False
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
@@ -691,6 +692,9 @@ class SpecialistTaskWorker:
                 if current.state != "running" or current.lease_owner != self.worker_id:
                     raise RuntimeError("sandbox task lease was lost during execution.")
                 if sandbox_result.cancelled:
+                    # Cancellation is an ownership/approval fence, not a handler
+                    # failure. Leave the running record for the lease recovery path.
+                    sandbox_execution_cancelled = True
                     raise WorkflowConflict("sandbox execution was cancelled after lease loss.")
                 try:
                     output = sandbox_result.stdout.decode("utf-8", errors="strict")
@@ -832,7 +836,7 @@ class SpecialistTaskWorker:
                 worker_session=self._registry_session,
             )
         except Exception:
-            if lease_lost.is_set():
+            if lease_lost.is_set() or sandbox_execution_cancelled:
                 raise
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
