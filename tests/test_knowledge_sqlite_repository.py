@@ -38,6 +38,25 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeSchemaError, "objects_missing"):
             initialize_knowledge_schema(self.db)
 
+    def test_version_one_schema_rejects_replaced_trigger_definition(self):
+        self.db.execute("DROP TRIGGER knowledge_activation_insert_requires_active_generation")
+        self.db.execute("""
+            CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+            BEFORE INSERT ON knowledge_source_activation
+            BEGIN SELECT 1; END
+        """)
+        with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
+            initialize_knowledge_schema(self.db)
+
+    def test_version_one_schema_rejects_replaced_index_definition(self):
+        self.db.execute("DROP INDEX knowledge_chunks_scope_generation")
+        self.db.execute(
+            "CREATE INDEX knowledge_chunks_scope_generation "
+            "ON knowledge_chunks(generation_id)"
+        )
+        with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
+            initialize_knowledge_schema(self.db)
+
     def test_schema_initialization_does_not_commit_caller_transaction(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE caller_data(value TEXT)")
