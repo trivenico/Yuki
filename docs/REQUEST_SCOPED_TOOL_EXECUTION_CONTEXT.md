@@ -43,8 +43,10 @@ even when nested. Existing ordinary one-argument tools retain their original
 handler contract.
 
 The context is not itself an authorization decision. A protected handler must
-resolve the live session and current membership/grant/policy at the operation
-boundary, and must fail closed if authorization or durable audit is unavailable.
+resolve the live session using `context.session_token`, require the resolved
+principal to match `context.actor_id`, and re-check current membership/grant/
+policy at the operation boundary. It must fail closed if authorization or
+durable audit is unavailable.
 The context intentionally does not contain a workspace or source identifier:
 those must come from trusted application selection and policy, never from the
 model's arguments.
