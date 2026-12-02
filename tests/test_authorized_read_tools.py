@@ -5,13 +5,12 @@ from pathlib import Path
 
 from core.authorization import AuthorizationDecision, Principal
 from core.authorization_gateway import AuthorizationGateway
+from automation.authorized_read_tools import (
+    AuthorizedReadOnlyTools, ToolAuthorizationError, ToolInputError, ToolPrincipal,
+)
 
 SECURE_DESCRIPTOR_ACCESS = (
     hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
-)
-
-from automation.authorized_read_tools import (
-    AuthorizedReadOnlyTools, ToolAuthorizationError, ToolInputError, ToolPrincipal,
 )
 
 
