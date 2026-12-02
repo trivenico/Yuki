@@ -408,3 +408,11 @@ The first implementation is deliberately lexical and bounded:
 
 This is not yet integrated with chat or model prompting. Candidate ranking is not a substitute for authorization: the second-stage per-candidate check is mandatory. The session service and SQLite remain separate transaction domains, so revocation can still race after the final live-session check. Future retrieval work must preserve this boundary while adding optional embeddings, relevance evaluation, citation rendering, and prompt-injection-resistant context assembly.
 
+
+
+## 12. POSIX source verification adapter
+
+The adapter in [PR #1372](https://github.com/trivenico/Yuki/pull/1372) connects the generation repository's source-verification callback to the fresh-session authorizer and identity-bearing POSIX reader described in [PR #1369](https://github.com/trivenico/Yuki/pull/1369).
+
+The host must provide a factory that pins the correct workspace root and explicitly asserts trusted mount topology, plus a resolver for the current policy revision. The adapter creates a fresh reader for each verification and performs live \`knowledge:ingest\` authorization at both before-read and after-read boundaries. It then requires exact path, canonical POSIX identity, byte count, and SHA-256 agreement. It does not infer a workspace root or claim to provide Windows support.
+
