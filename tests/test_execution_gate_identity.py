@@ -202,7 +202,7 @@ class LinuxGateProcessIdentityResolverTests(unittest.TestCase):
         inspected = {"Id": container_id, "State": {"Running": True, "Pid": self.pid}, "RestartCount": 0}
         binder(container_id, self.pid, inspected)
         self.assertEqual(
-            binder._identity_binder.uid_resolver.expected_container_ids,
+            binder.uid_resolver.expected_container_ids,
             [container_id],
         )
         self.assertEqual(listener.bound, [(self.pid, 100123, "987654")])
