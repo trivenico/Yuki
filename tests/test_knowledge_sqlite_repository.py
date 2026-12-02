@@ -1,6 +1,8 @@
 import sqlite3
 import unittest
 
+import knowledge.sqlite_repository as schema_module
+
 from knowledge.sqlite_authorization import KnowledgeAuthorizationRepository
 
 from knowledge.sqlite_repository import (
@@ -30,6 +32,23 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             VALUES (?,'source-a','scope-a',?,?,'plain','1','fixed','1',?,0,'now')""",
             (gid,"a"*64,"b"*64,state))
 
+    def test_v1_database_migrates_atomically_to_v2_authorization_schema(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1)
+        db.execute("PRAGMA user_version=1")
+        self.assertEqual(initialize_knowledge_schema(db), 2)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+        names = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertIn("knowledge_workspace_memberships", names)
+        self.assertIn("knowledge_source_grants", names)
+        self.assertEqual(initialize_knowledge_schema(db), 2)
+        db.close()
+
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
         self.assertEqual(initialize_knowledge_schema(self.db), 1)
         self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
@@ -37,7 +56,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_version_one_schema_missing_trigger_is_rejected(self):
         self.db.execute("DROP TRIGGER knowledge_activation_insert_requires_active_generation")
-        with self.assertRaisesRegex(KnowledgeSchemaError, "objects_missing"):
+        with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
             initialize_knowledge_schema(self.db)
 
     def test_version_one_schema_rejects_replaced_trigger_definition(self):
