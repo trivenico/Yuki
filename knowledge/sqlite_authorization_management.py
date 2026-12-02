@@ -17,10 +17,21 @@ class KnowledgeAuthorizationManagementError(PermissionError):
 
 
 class KnowledgeAuthorizationManager:
-    def __init__(self, connection: sqlite3.Connection):
+    def __init__(self, connection: sqlite3.Connection, *, resolve_session):
         if not isinstance(connection, sqlite3.Connection):
             raise TypeError("connection must be a sqlite3.Connection")
+        if not callable(resolve_session):
+            raise TypeError("live resolve_session callback is required")
         self._db = connection
+        self._resolve_session = resolve_session
+
+    def _actor(self, session_token: str) -> str:
+        token = self._value(session_token, "session_token", 512)
+        try:
+            session = self._resolve_session(token)
+            return self._value(getattr(session, "user_id", None), "authenticated user id")
+        except Exception as exc:
+            raise KnowledgeAuthorizationManagementError("live_management_session_required") from exc
 
     @staticmethod
     def _value(value: str, field: str, maximum: int = 200) -> str:
@@ -59,9 +70,9 @@ class KnowledgeAuthorizationManager:
              datetime.now(timezone.utc).isoformat()),
         )
 
-    def bootstrap_workspace_owner(self, *, actor_id: str, workspace_id: str, scope_id: str) -> None:
+    def bootstrap_workspace_owner(self, *, session_token: str, workspace_id: str, scope_id: str) -> None:
         """Create the initial owner membership, only for the scope's recorded owner."""
-        actor = self._value(actor_id, "actor_id")
+        actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         scope = self._value(scope_id, "scope_id")
         with self._transaction(actor=actor, workspace=workspace, action="membership.bootstrap_owner", target=actor):
@@ -84,7 +95,7 @@ class KnowledgeAuthorizationManager:
             )
             self._audit(actor, workspace, "membership.bootstrap_owner", actor)
 
-    def set_membership(self, *, actor_id: str, workspace_id: str,
+    def set_membership(self, *, session_token: str, workspace_id: str,
                        user_id: str, role: str = "member") -> None:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
@@ -110,7 +121,7 @@ class KnowledgeAuthorizationManager:
             )
             self._audit(actor, workspace, "membership.set", user)
 
-    def revoke_membership(self, *, actor_id: str, workspace_id: str, user_id: str) -> None:
+    def revoke_membership(self, *, session_token: str, workspace_id: str, user_id: str) -> None:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
@@ -137,7 +148,7 @@ class KnowledgeAuthorizationManager:
             )
             self._audit(actor, workspace, "membership.revoke", user)
 
-    def set_source_grant(self, *, actor_id: str, workspace_id: str, user_id: str,
+    def set_source_grant(self, *, session_token: str, workspace_id: str, user_id: str,
                          source_id: str, action: str) -> str:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
@@ -179,7 +190,7 @@ class KnowledgeAuthorizationManager:
             self._audit(actor, workspace, "source_grant.set", f"{source}:{user}:{action}")
             return grant_id
 
-    def revoke_source_grant(self, *, actor_id: str, workspace_id: str,
+    def revoke_source_grant(self, *, session_token: str, workspace_id: str,
                             user_id: str, source_id: str, action: str) -> None:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
