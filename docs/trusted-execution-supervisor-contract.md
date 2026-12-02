@@ -56,12 +56,15 @@ verifier validates the complete immutable daemon-owned identity/configuration,
 then removes by the returned full daemon ID and verifies absence. A zero-match
 lookup is **not by itself proof that create cannot still complete**: Docker
 create may be in flight while a concurrent recovery scan observes no object.
-Therefore zero matches may be finalized only after a supervisor-owned
+Therefore neither a zero-match lookup nor exact-ID cleanup followed by a
+zero-match lookup may finalize the reservation until a supervisor-owned
 single-writer/fencing protocol proves that the create attempt has terminated
-(or its owner has been fenced and cannot issue/complete a create), followed by
-a fresh exact-label lookup. The current recovery helper does not establish
-that precondition and must not be run concurrently with provisioning; it is
-manual orchestration scaffolding, not a safe independent recovery loop.
+(or its owner has been fenced and cannot issue/complete another create),
+followed by a fresh exact-label lookup. The current recovery helper does not
+establish that precondition: it leaves zero-match, disappeared-container, and
+post-cleanup cases in reconciliation-required state, and must not be run
+concurrently with provisioning. It is manual cleanup scaffolding, not a safe
+independent recovery loop.
 Multiple matches, malformed inspect data, or an unavailable daemon remain
 unresolved. No recovery path may guess by name or start/release a container.
 A production recovery loop must enumerate all unresolved reservations, apply
