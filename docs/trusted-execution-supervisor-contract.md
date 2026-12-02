@@ -2,11 +2,14 @@
 
 **Status: partially implemented primitives; trusted supervisor not implemented.**
 The repository contains the gate image, Docker lifecycle client, identity
-binder, authorization session, and durable release-intent store APIs. The
-store persists one-shot authorization and CAS-guarded lifecycle evidence, but
-no trusted supervisor composes these pieces, no recovery process independently
-reconciles Docker state, pre-authorization provisioning has an unresolved
-crash-recovery gap, and worker sandbox execution is not protected by the gate.
+binder, authorization session, durable pre-create reservations, exact-label
+provisioning-recovery orchestration, and durable release-intent store APIs.
+No trusted supervisor composes these pieces; no production-owned identity
+verifier or independent recovery loop is wired; and worker sandbox execution
+is not protected by the gate. Reservations now make ambiguous pre-create
+outcomes discoverable by an exact immutable Docker label, but recovery remains
+manual orchestration scaffolding until a trusted supervisor owns verification,
+reconciliation, and cleanup.
 
 ## Security objective
 
@@ -30,16 +33,16 @@ check is not a release authorization boundary.
 
 ## Pre-authorization provisioning crash gap
 
-A further crash boundary must be closed before a supervisor can be considered
-safe: the current release-intent row is created only after Docker has returned
-a container ID and the gate PID has been bound. The Docker client deliberately
-refuses name-only cleanup when `docker create` times out or loses its response,
-because a generated name is not proof of ownership. That is the correct
-fail-closed behavior, but today there is no durable store record to connect
-that ambiguous create to a later recovery process. A process crash after the
-daemon creates the waiting container but before
-`create_execution_release_intent(...)` commits can therefore leave an
-untracked gate container.
+The pre-create crash gap is partially addressed by writing a durable,
+non-authorizing reservation before Docker is invoked. The Docker client
+deliberately refuses name-only cleanup when `docker create` times out or loses
+its response, because a generated name is not proof of ownership. The
+reservation's immutable label makes an ambiguous daemon-side create discoverable
+after a process crash. However, safe automatic reconciliation is not complete:
+there is no production supervisor-owned verifier or independent recovery loop,
+and the recovery function still requires a trusted verifier callback. Until
+that owner exists, ambiguous outcomes must remain unresolved rather than being
+cleaned up by a worker or an ad-hoc predicate.
 
 The workflow store now persists a non-authorizing `execution_provisioning_reservations` record before Docker create. `create_execution_provisioning_reservation(...)` validates the current task version and session-fenced lease, fresh worker and parent sessions, owner-bound immutable execution spec, image/argv digests, and request-bound approval (including strict active-session checks). It generates a random reservation ID and unique container name and returns the exact Docker label `com.yuki.execution-reservation=<reservation_id>`. The reservation is not an authorization and cannot deliver a token.
 
@@ -47,17 +50,18 @@ The workflow store now persists a non-authorizing `execution_provisioning_reserv
 
 Recovery APIs now include `mark_execution_provisioning_reconciliation_required(...)`, `get_execution_provisioning_reservation(...)`, and `list_unresolved_execution_provisioning_reservations(...)`. The gate Docker command builder now requires the exact `com.yuki.execution-reservation` label alongside the existing ownership labels. `DockerGateContainerClient.find_containers_by_reservation(...)` performs an all-state, no-truncation Docker label query and accepts only unique full 64-character daemon IDs; daemon errors, oversized output, malformed IDs, duplicates, and excessive matches fail closed. `inspect_reservation_container(...)` then inspects a supplied exact ID and verifies that the daemon's config carries the exact reservation label. Discovery deliberately returns the full match set: recovery must leave zero/multiple/unknown results unresolved rather than choosing one. `finalize_absent_execution_provisioning_reservation(...)` atomically interrupts the still-running task and closes the reservation only when caller evidence records a completed exact-label lookup and either zero matches or verified cleanup by the exact daemon container ID followed by confirmed absence. These methods persist caller assertions; the store does not query Docker or validate label results itself.
 
-Recovery must enumerate unresolved reservations and query Docker by the exact
-reservation label. It may remove a container only after validating the
-reservation label and all expected daemon-owned identity/configuration, then
-must remove by the returned full daemon ID and verify absence. Zero matches,
-multiple matches, malformed inspect data, or an unavailable daemon must be
-recorded as unresolved incidents; do not guess by name or start/release any
-container. A reservation whose daemon state is confirmed absent can be
-finalized as interrupted without ever issuing authorization. Add fault-injection
-tests for crashes before create, after daemon create but before response, after
-response but before inspect, after inspect but before identity binding, and
-during reservation-to-release-intent conversion.
+The recovery primitive enumerates one reservation and queries Docker by the
+exact reservation label. It may remove a container only after a trusted
+verifier validates the complete immutable daemon-owned identity/configuration,
+then removes by the returned full daemon ID and verifies absence. Zero matches
+can be finalized as confirmed absence; multiple matches, malformed inspect
+data, or an unavailable daemon remain unresolved. No recovery path may guess
+by name or start/release a container. A production recovery loop must enumerate
+all unresolved reservations, apply bounded retries, persist incident evidence,
+and be restart-safe. Fault-injection coverage is still required for crashes
+before create, after daemon create but before response, after response but
+before inspect, after inspect but before identity binding, and during
+reservation-to-release-intent conversion.
 
 ## Authorization linearization and revocation semantics
 
@@ -219,7 +223,8 @@ Unit and concurrency tests must cover:
 - approval revocation committing before release-intent creation;
 - release-intent creation committing before approval revocation;
 - worker-session replacement and parent-session expiry at the release boundary;
-- lease expiry, lease-owner replacement and stale task version;
+- lease expiry, lease-owner replacement, and heartbeat/lifecycle version
+  changes during provisioning;
 - approval digest mutation, revoked/expired session, and missing strict-mode
   session table;
 - immutable spec owner/digest mismatch and argv/image/container mismatch;
