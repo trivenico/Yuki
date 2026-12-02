@@ -6,7 +6,7 @@ The caller owns connection creation and the platform's private database-file pol
 from __future__ import annotations
 import sqlite3
 
-KNOWLEDGE_SCHEMA_VERSION = 1
+KNOWLEDGE_SCHEMA_VERSION = 2
 
 
 class KnowledgeSchemaError(RuntimeError):
@@ -29,7 +29,7 @@ CREATE TABLE knowledge_sources (
  file_identity TEXT NOT NULL CHECK(length(file_identity) BETWEEN 1 AND 512),
  status TEXT NOT NULL CHECK(status IN ('pending','active','stale','deleting','deleted','failed')),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE(scope_id,relative_path), UNIQUE(source_id,scope_id), UNIQUE(source_id,workspace_id),
+ UNIQUE(scope_id,relative_path), UNIQUE(source_id,scope_id),
  FOREIGN KEY(scope_id,owner_id,workspace_id)
   REFERENCES knowledge_scopes(scope_id,owner_id,workspace_id)
 );
@@ -100,6 +100,14 @@ CREATE TABLE knowledge_deletion_tombstones (
 );
 CREATE INDEX knowledge_tombstones_source
  ON knowledge_deletion_tombstones(scope_id,source_id,requested_at);
+"""
+
+
+
+
+_SCHEMA_V2 = """
+CREATE UNIQUE INDEX knowledge_sources_source_workspace
+ ON knowledge_sources(source_id,workspace_id);
 CREATE TABLE knowledge_workspace_memberships (
  workspace_id TEXT NOT NULL CHECK(length(workspace_id) BETWEEN 1 AND 200),
  user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 200),
@@ -125,8 +133,8 @@ CREATE TABLE knowledge_source_grants (
 );
 CREATE INDEX knowledge_source_grants_lookup
  ON knowledge_source_grants(workspace_id,user_id,source_id,action,status);
-"""
 
+"""
 
 def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     """Initialize/verify v1 on a caller-owned connection; no app data APIs."""
@@ -144,14 +152,10 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     if version > KNOWLEDGE_SCHEMA_VERSION:
         raise KnowledgeSchemaError("knowledge_schema_newer_than_runtime")
     if version == KNOWLEDGE_SCHEMA_VERSION:
-        # Names alone are not enough: a database can retain a trigger/index name
-        # while its SQL has been replaced with a weaker definition. Build the
-        # canonical v1 object catalogue with this SQLite runtime and compare the
-        # stored definitions byte-for-byte before trusting the version marker.
         expected_connection = sqlite3.connect(":memory:")
         try:
             expected_connection.execute("PRAGMA foreign_keys=ON")
-            expected_connection.executescript(_SCHEMA_V1)
+            expected_connection.executescript(_SCHEMA_V1 + _SCHEMA_V2)
             expected = expected_connection.execute(
                 "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
                 "AND type IN ('table','index','trigger','view') ORDER BY type,name"
@@ -163,10 +167,21 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             "AND type IN ('table','index','trigger','view') ORDER BY type,name"
         ).fetchall()
         if actual != expected:
-            raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
+            raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return version
+    if version == 1:
+        try:
+            connection.executescript(
+                "BEGIN IMMEDIATE;\\n" + _SCHEMA_V2
+                + f"\\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\\nCOMMIT;"
+            )
+        except sqlite3.Error as exc:
+            if connection.in_transaction:
+                connection.rollback()
+            raise KnowledgeSchemaError("knowledge_schema_v2_migration_failed") from exc
+        return KNOWLEDGE_SCHEMA_VERSION
     partial = connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
     ).fetchone()
