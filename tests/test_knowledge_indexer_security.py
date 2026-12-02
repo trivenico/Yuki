@@ -65,6 +65,25 @@ class KnowledgeIndexerSecurityTests(unittest.TestCase):
             self.indexer.index_file("folder.md", workspace=self.root)
         self.assertEqual(self.memory.items, [])
 
+    def test_rejects_hard_link_to_file_outside_workspace(self):
+        outside = Path(self.tempdir.name) / "outside-secret.md"
+        outside.write_text("outside secret", encoding="utf-8")
+        linked = self.root / "linked-secret.md"
+        try:
+            linked.hardlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable on this runner")
+        with self.assertRaises(ValueError):
+            self.indexer.index_file("linked-secret.md", workspace=self.root)
+        self.assertEqual(self.memory.items, [])
+
+    def test_rejects_fifo_without_blocking(self):
+        fifo = self.root / "pipe.md"
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError):
+            self.indexer.index_file("pipe.md", workspace=self.root)
+        self.assertEqual(self.memory.items, [])
+
     def test_rejects_oversized_file(self):
         (self.root / "large.md").write_bytes(b"x" * (KnowledgeIndexer.MAX_FILE_BYTES + 1))
         with self.assertRaises(ValueError):
