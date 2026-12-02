@@ -587,7 +587,7 @@ class SpecialistAgentCoordinator:
                 if existing is not None:
                     if (
                         existing.name != expected_name
-                        or existing.definition != expected_steps
+                        or existing.steps != expected_steps
                         or existing.dependencies != prerequisite_task_ids
                     ):
                         raise WorkflowConflict(

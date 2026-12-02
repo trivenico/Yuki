@@ -129,5 +129,26 @@ class ExecutionGateTransportTests(unittest.TestCase):
                     listener.deliver(token="token", key=b"x" * 32)
 
 
+    def test_delivery_rejects_non_ascii_and_oversized_tokens_before_accept(self):
+        if not hasattr(socket, "SO_PEERCRED"):
+            self.skipTest("Linux peer credentials unavailable")
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root) / "private"
+            parent.mkdir(mode=0o700)
+            listener = ExecutionGateAuthorizationListener(
+                socket_path=str(parent / "gate.sock"), timeout_seconds=1,
+            )
+            listener.open()
+            self.addCleanup(listener.close)
+            listener.bind_gate_identity(
+                gate_pid=os.getpid(), gate_uid=os.getuid(),
+                gate_start_time=listener._read_process_start_time(os.getpid()),
+            )
+            with self.assertRaisesRegex(ValueError, "only ASCII"):
+                listener.deliver(token="valid-" + chr(233), key=b"x" * 32)
+            with self.assertRaisesRegex(ValueError, "missing or oversized"):
+                listener.deliver(token="a" * 32_769, key=b"x" * 32)
+
+
 if __name__ == "__main__":
     unittest.main()

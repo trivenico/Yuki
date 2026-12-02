@@ -23,7 +23,12 @@ class ExecutionGateSessionError(RuntimeError):
 
 
 class ExecutionGateAuthorizationSession:
-    """Own one listener, identity binding, signed release and exec observation."""
+    """Own the gate handoff after an upstream supervisor authorizes execution.
+
+    This class enforces prepared identity, exact argv, and one-shot transport invariants. It
+    does not decide task policy or approval; the trusted caller must complete
+    those checks before invoking release().
+    """
 
     def __init__(
         self,
@@ -33,12 +38,13 @@ class ExecutionGateAuthorizationSession:
         worker_id: str,
         spec_id: str,
         image: str,
+        expected_command: Sequence[str],
         expected_host_uid: int,
         uid_resolver: Callable[[int], int],
         exec_observer: Callable[..., bool],
         listener_timeout_seconds: float = 30.0,
         exec_observation_timeout_seconds: float = 2.0,
-        key_factory: Callable[[], bytes] = secrets.token_bytes,
+        key_factory: Callable[[int], bytes] = secrets.token_bytes,
         listener_factory: Callable[..., object] = ExecutionGateAuthorizationListener,
     ) -> None:
         if type(private_gate_directory) is not str or not os.path.isabs(private_gate_directory):
@@ -56,12 +62,28 @@ class ExecutionGateAuthorizationSession:
             r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[0-9a-f]{64}", image
         ):
             raise ValueError("image must be pinned by an immutable sha256 digest")
+        if type(expected_command) not in (tuple, list) or not 1 <= len(expected_command) <= 64:
+            raise ValueError("expected_command must be a bounded argv sequence")
+        if any(
+            type(argument) is not str or not argument
+            or len(argument.encode("utf-8")) > 4096 or "\x00" in argument
+            for argument in expected_command
+        ):
+            raise ValueError("expected_command entries must be bounded non-empty UTF-8 strings")
         if type(expected_host_uid) is not int or expected_host_uid <= 0:
             raise ValueError("expected_host_uid must be a non-root UID")
+        # The listener is created by this host service, so SO_PEERCRED at the
+        # container must report this exact host-visible UID. In the supported
+        # rootful/no-userns mode the gate runs with the same UID.
+        if not hasattr(os, "getuid") or expected_host_uid != os.getuid():
+            raise ValueError("expected_host_uid must match the host service UID")
         if not callable(uid_resolver) or not callable(exec_observer):
             raise TypeError("trusted UID resolver and exec observer are required")
-        if type(listener_timeout_seconds) not in (int, float) or isinstance(listener_timeout_seconds, bool) or not 0.1 <= listener_timeout_seconds <= 120:
-            raise ValueError("listener_timeout_seconds must be between 0.1 and 120")
+        # ExecutionGateAuthorizationListener accepts at most 30 seconds;
+        # validate at this boundary so configuration errors fail before the
+        # session allocates key material or creates transport resources.
+        if type(listener_timeout_seconds) not in (int, float) or isinstance(listener_timeout_seconds, bool) or not 0.1 <= listener_timeout_seconds <= 30:
+            raise ValueError("listener_timeout_seconds must be between 0.1 and 30")
         if type(exec_observation_timeout_seconds) not in (int, float) or isinstance(exec_observation_timeout_seconds, bool) or not 0.05 <= exec_observation_timeout_seconds <= 10:
             raise ValueError("exec observation timeout must be between 0.05 and 10")
         key = key_factory(32)
@@ -70,6 +92,7 @@ class ExecutionGateAuthorizationSession:
         self.private_gate_directory = str(resolved)
         self.socket_path = str(resolved / "authorization.sock")
         self.binding_fields = (task_id, worker_id, spec_id, image)
+        self._expected_command = tuple(expected_command)
         self.expected_host_uid = expected_host_uid
         self.exec_observer = exec_observer
         self.exec_observation_timeout_seconds = float(exec_observation_timeout_seconds)
@@ -124,8 +147,6 @@ class ExecutionGateAuthorizationSession:
         container_id: str,
         spec_id: str,
         image: str,
-        command: Sequence[str],
-        evidence: object,
     ) -> None:
         if self._closing or self._closed or self._released or self._key is None:
             raise ExecutionGateSessionError("gate authorization session is unavailable or already consumed")
@@ -140,7 +161,7 @@ class ExecutionGateAuthorizationSession:
             spec_id=spec_id, image=image,
         )
         token = issue_execution_gate_authorization(
-            key=self._key, binding=binding, command=command,
+            key=self._key, binding=binding, command=self._expected_command,
         )
         key = self._key
         self._key = None
@@ -153,7 +174,7 @@ class ExecutionGateAuthorizationSession:
             observed = self.exec_observer(
                 self._gate_pid,
                 expected_uid=self._gate_uid,
-                expected_argv=tuple(command),
+                expected_argv=self._expected_command,
                 timeout_seconds=self.exec_observation_timeout_seconds,
                 expected_start_time=self._gate_start_time,
             )

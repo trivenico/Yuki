@@ -272,7 +272,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         outcome = {}
 
         def child_run_once(child):
-            if child.worker_id.endswith(".0"):
+            if child.worker_id.endswith("-0"):
                 raise ValueError("first child failed")
             secondary_started.set()
             if not release_secondary.wait(timeout=5):
@@ -386,7 +386,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         worker = self.worker({"code-review": lambda value: value})
         worker._registry_session = ("worker-a", "parent-session-token")
         cleaned = []
-        with patch("automation.specialist_worker.Thread", StuckHeartbeatThread):
+        with patch("automation.specialist_worker.Thread", StuckHeartbeatThread), patch.object(
+            SpecialistTaskWorker, "run_once", return_value=None,
+        ):
             with self.assertRaisesRegex(RuntimeError, "child worker registry heartbeat did not stop"):
                 worker.run_concurrently(
                     max_workers=1,
@@ -475,6 +477,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         registered = RegisteredSpecialistWorker(
             worker, self.registry, heartbeat_interval=0.1,
         )
+        # Stop the parent registry heartbeat before TemporaryDirectory cleanup;
+        # on Windows an open SQLite handle prevents removal of the database file.
+        self.addCleanup(registered.close)
 
         def fail_child_heartbeat(*_args, **_kwargs):
             heartbeat_failed.set()
@@ -927,7 +932,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         def renewal_fails(**_kwargs):
             raise WorkflowConflict("simulated lease renewal failure")
         self.runtime.renew_lease = renewal_fails
-        with self.assertRaisesRegex(RuntimeError, "lease cancellation"):
+        with self.assertRaisesRegex(WorkflowConflict, "cancelled after lease loss"):
             worker.run_once()
         self.assertTrue(started.is_set())
         self.assertTrue(cancelled.is_set())
@@ -940,6 +945,80 @@ class SpecialistWorkerTests(unittest.TestCase):
             if event.kind.startswith("task.sandbox.")
         ]
         self.assertEqual(sandbox_kinds, ["task.sandbox.started", "task.sandbox.cancelled"])
+    def test_sandbox_execution_is_cancelled_when_approval_becomes_inactive(self):
+        from types import SimpleNamespace
+        from automation.agent_execution_spec import ExecutionBudget
+        from core.sandbox_executor import SandboxExecutionProfile
+        from core.sandbox_policy import SandboxPolicy
+
+        spec = AgentExecutionSpec(
+            spec_id="approval-revocation-sandbox", role="code-review",
+            instructions="Run isolated work only.",
+            capabilities=("sandbox.execute",), approval_policy="not_requested",
+            budget=ExecutionBudget(max_runtime_seconds=5, max_memory_mb=128),
+        )
+        self.runtime.register_agent_spec(actor_id="alice", spec=spec)
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="approval-revocation-sandbox-task",
+            name="code-review", steps=[{
+                "name": "run", "action": "emit", "argument": "ignored",
+                "requires_approval": False,
+            }], agent_execution_spec_id=spec.spec_id,
+        )
+        profile = SandboxExecutionProfile(
+            spec_id=spec.spec_id, image="python@sha256:" + "d" * 64,
+            policy=SandboxPolicy(timeout_seconds=5, memory_mb=128),
+            command=("/usr/local/bin/yuki-approved-analysis",),
+            workspace_resolver=lambda claimed: str(Path(self.tmp.name) / claimed.task_id),
+        )
+        approval_active = [True]
+        self.runtime.is_execution_approval_active = lambda _task_id: approval_active[0]
+        started = Event()
+        cancelled = Event()
+
+        class RevocationAwareSandbox:
+            def execute_authorized_task(inner_self, **kwargs):
+                callback = kwargs["lifecycle_callback"]
+                container_id = "yuki-" + "f" * 32
+                callback("task.sandbox.started", container_id, None)
+                started.set()
+                approval_active[0] = False
+                deadline = time.monotonic() + 3
+                while not kwargs["cancellation_check"]():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("approval revocation was not observed")
+                    time.sleep(0.01)
+                cancelled.set()
+                outcome = SimpleNamespace(
+                    stdout=b"revoked output must not be committed", stderr=b"",
+                    exit_code=-1, duration_seconds=0.1, timed_out=False,
+                    output_truncated=False, cancelled=True,
+                )
+                callback("task.sandbox.cancelled", container_id, outcome)
+                return outcome
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _value: self.fail("ordinary handler must not run")},
+            handler_capabilities={"code-review": ("sandbox.execute",)},
+            sandbox_executor=RevocationAwareSandbox(), sandbox_profiles={spec.spec_id: profile},
+        )
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
+        # Approval revocation fences the lease. The worker must not turn a
+        # fenced execution into a terminal task transition; recovery owns it.
+        with self.assertRaises(WorkflowConflict):
+            worker.run_once()
+        self.assertTrue(started.is_set())
+        self.assertTrue(cancelled.is_set())
+        persisted = self.store.get(task.task_id)
+        self.assertEqual(persisted.state, "running")
+        self.assertIsNone(persisted.result)
+        events = self.runtime.events(actor_id="alice", task_id=task.task_id)
+        self.assertEqual(
+            [event.kind for event in events if event.kind.startswith("task.sandbox.")],
+            ["task.sandbox.started", "task.sandbox.cancelled"],
+        )
+
     def test_replaced_registered_session_cancels_live_sandbox_and_fences_audit(self):
         from types import SimpleNamespace
         from automation.agent_execution_spec import ExecutionBudget
@@ -1365,6 +1444,49 @@ class SpecialistWorkerTests(unittest.TestCase):
         result = self.worker({"code-review": lambda _: "approved result"}).run_once()
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
+
+    def test_handler_output_is_discarded_when_execution_approval_is_revoked(self):
+        task_id = self.create_task(approval=True)
+        queued = self.store.get(task_id)
+        self.store.approve(
+            task_id, actor_id="reviewer", session_id="secure-session",
+            expected_version=queued.version,
+        )
+        approval_active = [True]
+        self.runtime.is_execution_approval_active = lambda _task_id: approval_active[0]
+        started = Event()
+        release = Event()
+        outcome = {}
+
+        def slow_handler(_argument):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "must not publish after approval revocation"
+
+        worker = self.worker({"code-review": slow_handler})
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
+
+        def execute():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=execute)
+        thread.start()
+        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+        approval_active[0] = False
+        time.sleep(0.08)
+        release.set()
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "worker did not exit after approval revocation")
+        self.assertNotIn("result", outcome)
+        self.assertIsInstance(outcome.get("error"), RuntimeError)
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
 
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()

@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 import tempfile
 import threading
@@ -19,7 +20,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.db_path = db
         self.store = WorkflowRunStore(db)
-        self.grants = {"task:create", "task:read", "task:cancel", "task:dependency", "task:retry", "task:fail", "task:complete"}
+        self.grants = {"task:create", "task:read", "task:list", "task:cancel", "task:dependency", "task:retry", "task:fail", "task:complete"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
@@ -41,6 +42,13 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
+
+    @staticmethod
+    def _dispatch_key(plan, subtask_id):
+        scoped_plan_key = hashlib.sha256(
+            ("yuki-agent-idempotency\0alice\0" + plan.idempotency_key).encode("utf-8")
+        ).hexdigest()
+        return f"agent-plan:{scoped_plan_key}:{subtask_id}"
 
     def test_runtime_agent_registration_requires_authorization_and_valid_manifest(self):
         specialist = SpecialistAgent(
@@ -467,8 +475,14 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(final.subtasks[0].status, "cancelled")
-        self.assertIsNotNone(final.subtasks[0].task_id)
-        task = self.runtime.get(actor_id="alice", task_id=final.subtasks[0].task_id)
+        # A dispatcher that loses the cancellation CAS must not attach a
+        # detached task to the terminal plan row. It must compensate by
+        # cancelling the idempotently discoverable runtime task.
+        self.assertIsNone(final.subtasks[0].task_id)
+        task = self.runtime.get_by_idempotency_key(
+            actor_id="alice", idempotency_key=self._dispatch_key(plan, "collect"),
+        )
+        self.assertIsNotNone(task)
         self.assertEqual(task.state, "cancelled")
 
 
@@ -517,6 +531,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="alice", task_id=claimed.run_id, expected_version=claimed.version,
             worker_id="worker-retry-race", error_code="transient_failure",
         )
+        # Reconcile the durable runtime failure into the coordinator row before
+        # exercising the retry reservation race.
+        self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         entered_retry = threading.Event()
         release_retry = threading.Event()
         original_retry = self.runtime.retry_failed
@@ -540,7 +557,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         thread = threading.Thread(target=retry)
         thread.start()
-        self.assertTrue(entered_retry.wait(timeout=5))
+        self.assertTrue(entered_retry.wait(timeout=5), f"retry thread failed before reservation: {errors!r}")
         cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(cancelled.subtasks[0].status, "cancelled")
         release_retry.set()
@@ -578,7 +595,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(subtask.status, "queued")
         tasks = [
             task for task in self.store.list_runs(limit=100)
-            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+            if task.idempotency_key == self._dispatch_key(plan, "collect")
         ]
         self.assertEqual(len(tasks), 1)
 
@@ -623,7 +640,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertIsNone(final.subtasks[0].task_id)
         tasks = [
             task for task in self.store.list_runs(limit=100)
-            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+            if task.idempotency_key == self._dispatch_key(plan, "collect")
         ]
         self.assertEqual(len(tasks), 1)
         self.assertEqual(tasks[0].state, "cancelled")
@@ -657,7 +674,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertIsNotNone(subtask.task_id)
         matching = [
             run for run in self.store.list_runs(limit=100)
-            if run.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+            if run.idempotency_key == self._dispatch_key(plan, "collect")
         ]
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0].run_id, subtask.task_id)
@@ -670,7 +687,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         existing = self.runtime.enqueue(
             actor_id="alice",
-            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            idempotency_key=self._dispatch_key(plan, "collect"),
             name="agent-research-collect",
             steps=[{
                 "name": "collect", "action": "emit",
@@ -690,7 +707,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(recovered.subtasks[0].status, existing.state)
         matching = [
             task for task in self.store.list_runs(limit=100)
-            if task.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+            if task.idempotency_key == self._dispatch_key(plan, "collect")
         ]
         self.assertEqual(len(matching), 1)
 
@@ -780,7 +797,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         existing = self.runtime.enqueue(
             actor_id="alice",
-            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            idempotency_key=self._dispatch_key(plan, "collect"),
             name="agent-research-collect",
             steps=[{
                 "name": "collect", "action": "emit",
@@ -803,7 +820,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(recovered.subtasks[0].status, "queued")
         matching = [
             run for run in self.store.list_runs(limit=100)
-            if run.idempotency_key == f"agent-plan:{plan.idempotency_key}:collect"
+            if run.idempotency_key == self._dispatch_key(plan, "collect")
         ]
         self.assertEqual(len(matching), 1)
 
@@ -958,7 +975,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             )
         detached = self.runtime.enqueue(
             actor_id="alice",
-            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            idempotency_key=self._dispatch_key(plan, "collect"),
             name="agent-researcher-collect",
             steps=[{
                 "name": "collect", "action": self.agents[0].action,
@@ -997,7 +1014,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             subtasks=[
                 SubtaskSpec("a_collect", "Collect evidence", ("research",), requires_approval=False),
                 SubtaskSpec("b_analyze", "Analyze evidence", ("research",), requires_approval=False),
-                SubtaskSpec("c_write", "Write report", ("writer",), requires_approval=False),
+                SubtaskSpec("c_write", "Write report", ("write",), requires_approval=False),
             ],
         )
         dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)

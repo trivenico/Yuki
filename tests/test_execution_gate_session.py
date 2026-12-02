@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,8 +42,8 @@ class FakeIdentityResolver:
     def __call__(self, pid):
         return self.resolve_identity(pid)[0]
 
-    def resolve_identity(self, pid):
-        return 1000, "123456"
+    def resolve_identity(self, pid, *, expected_container_id=None):
+        return os.getuid(), "123456"
 
 
 class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
@@ -67,7 +68,8 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
             worker_id="worker-1",
             spec_id="profile-1",
             image=IMAGE,
-            expected_host_uid=1000,
+            expected_command=("/usr/bin/python3", "-m", "worker"),
+            expected_host_uid=os.getuid(),
             uid_resolver=FakeIdentityResolver(),
             exec_observer=lambda pid, **kwargs: (
                 self.observations.append((pid, kwargs)) or True
@@ -87,7 +89,7 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
             session.gate_arguments,
             (
                 "--socket", "/run/yuki-gate/authorization.sock",
-                "--host-uid", "1000",
+                "--host-uid", str(os.getuid()),
                 "--task-id", "task-1",
                 "--worker-id", "worker-1",
                 "--spec-id", "profile-1",
@@ -97,16 +99,20 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         )
         session.open()
         session.bind_gate_identity("d" * 64, 4321, self.inspected())
+        with self.assertRaises(TypeError):
+            session.release(
+                "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
+                ("/bin/true",),
+            )
         session.release(
             "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-            ("/usr/bin/python3", "-m", "worker"), object(),
         )
         self.assertEqual(len(self.listener.deliveries), 1)
         token, key = self.listener.deliveries[0]
         self.assertTrue(token)
         self.assertEqual(key, b"k" * 32)
         self.assertEqual(self.observations[0][0], 4321)
-        self.assertEqual(self.observations[0][1]["expected_uid"], 1000)
+        self.assertEqual(self.observations[0][1]["expected_uid"], os.getuid())
         self.assertEqual(
             self.observations[0][1]["expected_argv"],
             ("/usr/bin/python3", "-m", "worker"),
@@ -115,7 +121,6 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaises(ExecutionGateSessionError):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
         session.close()
         self.assertTrue(self.listener.closed)
@@ -146,7 +151,6 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "unavailable or already consumed"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
 
         session.close()
@@ -156,13 +160,29 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         session.close()
         self.assertEqual(len(attempts), 2)
 
+    def test_listener_timeout_matches_transport_maximum(self):
+        session = self.build(listener_timeout_seconds=30)
+        self.assertEqual(session.listener.timeout_seconds, 30.0)
+        session.close()
+        with self.assertRaisesRegex(ValueError, "between 0.1 and 30"):
+            self.build(listener_timeout_seconds=30.1)
+
+    def test_rejects_invalid_prepared_command(self):
+        for command in ("python", (), ("python\x00-c",), ("x" * 4097,)):
+            with self.subTest(command=command):
+                with self.assertRaises(ValueError):
+                    self.build(expected_command=command)
+
+    def test_rejects_host_uid_that_does_not_match_listener_owner(self):
+        with self.assertRaisesRegex(ValueError, "match the host service UID"):
+            self.build(expected_host_uid=os.getuid() + 1)
+
     def test_release_before_identity_binding_fails_closed(self):
         session = self.build()
         session.open()
         with self.assertRaisesRegex(ExecutionGateSessionError, "identity"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
         self.assertEqual(self.listener.deliveries, [])
         session.close()
@@ -174,7 +194,6 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "prepared execution"):
             session.release(
                 "another-task", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
         self.assertEqual(self.listener.deliveries, [])
         session.close()
@@ -186,7 +205,6 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "bound gate identity"):
             session.release(
                 "task-1", "worker-1", "e" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
         self.assertEqual(self.listener.deliveries, [])
         self.assertEqual(self.observations, [])
@@ -199,7 +217,6 @@ class ExecutionGateAuthorizationSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionGateSessionError, "not observed"):
             session.release(
                 "task-1", "worker-1", "d" * 64, "profile-1", IMAGE,
-                ("/bin/true",), object(),
             )
         self.assertEqual(len(self.listener.deliveries), 1)
         session.close()

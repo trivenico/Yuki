@@ -1,4 +1,5 @@
 import hashlib
+import json
 from contextlib import closing
 import sqlite3
 import tempfile
@@ -31,6 +32,61 @@ class WorkflowRunStoreTests(unittest.TestCase):
             idempotency_key=key, workflow_name="release-check",
             definition=self.definition, owner_id="test-owner",
         )
+
+    def test_execution_approval_check_fails_closed_after_session_revocation(self):
+        strict_store = WorkflowRunStore(
+            str(Path(self.tmp.name) / "approval-sessions.sqlite3"),
+            require_active_approval_sessions=True,
+        )
+        with strict_store._connect() as db:
+            db.execute("""
+                CREATE TABLE auth_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT
+                )
+            """)
+        run = strict_store.create(
+            idempotency_key="approval-revocation-during-run",
+            workflow_name="release-check",
+            definition=self.definition,
+            owner_id="test-owner",
+        )
+        session_id = "approval-session-for-running-task"
+        session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        with strict_store._connect() as db:
+            db.execute(
+                "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                "VALUES (?, ?, NULL)",
+                (session_hash, expires_at),
+            )
+        approved = strict_store.approve(
+            run.run_id, actor_id="reviewer-1", session_id=session_id,
+            expected_version=run.version,
+        )
+        self.assertTrue(strict_store.execution_approval_is_active(run.run_id))
+        with strict_store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), session_hash),
+            )
+        self.assertFalse(strict_store.execution_approval_is_active(run.run_id))
+
+    def test_execution_approval_check_rejects_missing_and_stale_approval(self):
+        run = self.create(key="approval-check-missing")
+        self.assertFalse(self.store.execution_approval_is_active(run.run_id))
+        approved = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="approval-check-session",
+            expected_version=run.version,
+        )
+        self.assertTrue(self.store.execution_approval_is_active(approved.run_id))
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET approval_digest=? WHERE run_id=?",
+                ("0" * 64, approved.run_id),
+            )
+        self.assertFalse(self.store.execution_approval_is_active(approved.run_id))
 
     def test_foreign_keys_reject_orphan_events_and_database_has_no_fk_violations(self):
         with self.store._connect() as db:
@@ -136,7 +192,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_concurrent_store_initialization_serializes_legacy_migrations(self):
         database = str(Path(self.tmp.name) / "legacy-workflows.sqlite3")
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("""
                 CREATE TABLE workflow_runs (
                     run_id TEXT PRIMARY KEY,
@@ -184,7 +240,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             workflow_columns = {
                 row[1] for row in db.execute("PRAGMA table_info(workflow_runs)")
             }
@@ -1324,6 +1380,482 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(persisted.state, "queued")
         self.assertEqual(persisted.version, run.version)
 
+
+    def _reserve_release(self, store, args):
+        reservation_args = {
+            key: value for key, value in args.items()
+            if key not in {"container_id", "gate_pid"}
+        }
+        return store.create_execution_provisioning_reservation(**reservation_args)
+
+    def _create_reserved_release_intent(self, store, args):
+        reservation = self._reserve_release(store, args)
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
+        return intent, reservation
+
+    def _prepared_release_fixture(self, *, strict_sessions=False):
+        from automation.agent_execution_spec import AgentExecutionSpec
+        from automation.worker_registry import WorkerRegistry
+
+        database = str(Path(self.tmp.name) / (
+            "strict-release.sqlite3" if strict_sessions else "release.sqlite3"
+        ))
+        store = WorkflowRunStore(
+            database, require_active_approval_sessions=strict_sessions,
+        )
+        if strict_sessions:
+            with store._connect() as db:
+                db.execute("""
+                    CREATE TABLE auth_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        expires_at TEXT NOT NULL,
+                        revoked_at TEXT
+                    )
+                """)
+        spec = AgentExecutionSpec(
+            spec_id="release-intent-spec", role="release-check",
+            instructions="Run only the approved bounded task.",
+        )
+        store.register_agent_execution_spec(spec, owner_id="test-owner")
+        run = store.create(
+            idempotency_key="release-intent-task",
+            workflow_name="release-check",
+            definition=[{
+                "name": "review", "action": "emit", "argument": "safe",
+                "requires_approval": True,
+            }],
+            agent_execution_spec_id=spec.spec_id,
+            owner_id="test-owner",
+        )
+        approval_session = "release-approval-session"
+        approval_hash = hashlib.sha256(approval_session.encode("utf-8")).hexdigest()
+        if strict_sessions:
+            expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+            with store._connect() as db:
+                db.execute(
+                    "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                    "VALUES (?, ?, NULL)", (approval_hash, expires),
+                )
+        run = store.approve(
+            run.run_id, actor_id="reviewer", session_id=approval_session,
+            expected_version=run.version,
+        )
+        registry = WorkerRegistry(database)
+        session = registry.register("release-worker")
+        claimed = store.claim_next(
+            worker_id=session.worker_id,
+            worker_session=(session.worker_id, session.session_token),
+        )
+        self.assertIsNotNone(claimed)
+        args = {
+            "task_id": claimed.run_id,
+            "expected_version": claimed.version,
+            "worker_id": session.worker_id,
+            "worker_session": (session.worker_id, session.session_token),
+            "execution_spec_id": spec.spec_id,
+            "execution_spec_digest": claimed.agent_execution_spec_digest,
+            "image_digest": "a" * 64,
+            "argv": ["/usr/local/bin/yuki-approved-analysis", "--safe-mode"],
+            "container_id": "b" * 64,
+            "gate_pid": 1234,
+        }
+        return store, registry, session, claimed, args, approval_hash
+
+    def test_provisioning_finalization_rejects_zero_match_without_create_fence(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        store.mark_execution_provisioning_reconciliation_required(
+            reservation["reservation_id"], failure_code="docker_create_ambiguous",
+        )
+        with self.assertRaisesRegex(WorkflowTransitionError, "create-owner fencing"):
+            store.finalize_absent_execution_provisioning_reservation(
+                reservation["reservation_id"],
+                evidence={"label_lookup_completed": True, "match_count": 0, "daemon_absent": True},
+            )
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "reconciliation_required",
+        )
+        self.assertEqual(len(store.list_unresolved_execution_provisioning_reservations()), 1)
+
+    def test_provisioning_finalization_rejects_exact_id_cleanup_without_create_fence(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        store.mark_execution_provisioning_reconciliation_required(
+            reservation["reservation_id"], failure_code="daemon_response_lost",
+        )
+        evidence = {"label_lookup_completed": True, "match_count": 1, "daemon_absent": True,
+                    "cleanup_method": "exact_container_id", "cleanup_verified": True}
+        with self.assertRaisesRegex(WorkflowTransitionError, "create-owner fencing"):
+            store.finalize_absent_execution_provisioning_reservation(
+                reservation["reservation_id"], evidence=evidence,
+            )
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "reconciliation_required",
+        )
+    def test_provisioning_reservation_precedes_docker_and_converts_atomically(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        self.assertEqual(reservation["state"], "provisioning")
+        self.assertTrue(reservation["container_name"].startswith("yuki-gate-"))
+        self.assertEqual(reservation["docker_label"],
+                         "com.yuki.execution-reservation=" + reservation["reservation_id"])
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "provisioning")
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations()[0]["reservation_id"],
+                         reservation["reservation_id"])
+        with store._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM execution_release_intents").fetchone()[0], 0)
+        intent = store.create_execution_release_intent(**args, reservation_id=reservation["reservation_id"])
+        self.assertEqual(intent["state"], "authorized")
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "converted")
+        with store._connect() as db:
+            row = db.execute("SELECT provisioning_reservation_id FROM execution_release_intents WHERE task_id=?",
+                             (claimed.run_id,)).fetchone()
+        self.assertEqual(row["provisioning_reservation_id"], reservation["reservation_id"])
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
+
+    def test_provisioning_conversion_survives_lease_heartbeat_version_advance(self):
+        store, _registry, session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+
+        renewed = store.renew_lease(
+            claimed.run_id, worker_id=session.worker_id,
+            expected_version=claimed.version,
+            expected_worker_session=(session.worker_id, session.session_token),
+        )
+        self.assertEqual(renewed.version, claimed.version + 1)
+
+        # Conversion uses the current lease/session and immutable authorization
+        # tuple, not a stale version snapshot captured before Docker create.
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
+        self.assertEqual(intent["state"], "authorized")
+        with store._connect() as db:
+            row = db.execute(
+                "SELECT task_version, provisioning_reservation_id FROM execution_release_intents WHERE task_id=?",
+                (claimed.run_id,),
+            ).fetchone()
+        self.assertEqual(row["task_version"], renewed.version)
+        self.assertEqual(row["provisioning_reservation_id"], reservation["reservation_id"])
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "converted",
+        )
+
+    def test_provisioning_reservation_conversion_rejects_mismatched_argv(self):
+        store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+        changed = dict(args)
+        changed["argv"] = ["/usr/bin/unexpected-command"]
+        with self.assertRaisesRegex(WorkflowConflict, "does not match"):
+            store.create_execution_release_intent(**changed, reservation_id=reservation["reservation_id"])
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+                         "provisioning")
+        with store._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM execution_release_intents").fetchone()[0], 0)
+    def test_execution_release_intent_requires_provisioning_reservation(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        with self.assertRaises(TypeError):
+            store.create_execution_release_intent(**args)
+        self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+
+    def test_execution_release_intent_atomically_binds_approved_task_and_gate(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        reservation = self._reserve_release(store, args)
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
+        self.assertEqual(intent["state"], "authorized")
+        self.assertEqual(intent["task_id"], claimed.run_id)
+        self.assertEqual(intent["container_id"], "b" * 64)
+        self.assertEqual(
+            intent["argv_digest"],
+            hashlib.sha256(
+                b'["/usr/local/bin/yuki-approved-analysis","--safe-mode"]'
+            ).hexdigest(),
+        )
+        with store._connect() as db:
+            row = db.execute(
+                "SELECT state, worker_session_hash, approval_session_hash, "
+                "execution_spec_digest, image_digest, argv_json, container_id, gate_pid "
+                "FROM execution_release_intents WHERE task_id=?",
+                (claimed.run_id,),
+            ).fetchone()
+        self.assertEqual(row["state"], "authorized")
+        self.assertEqual(
+            row["worker_session_hash"],
+            hashlib.sha256(args["worker_session"][1].encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(row["approval_session_hash"], _approval_hash)
+        self.assertEqual(row["execution_spec_digest"], args["execution_spec_digest"])
+        self.assertEqual(row["image_digest"], "a" * 64)
+        self.assertEqual(row["container_id"], "b" * 64)
+        self.assertEqual(row["gate_pid"], 1234)
+        with self.assertRaisesRegex(WorkflowConflict, "already has a one-shot"):
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
+
+    def test_execution_release_intent_fails_when_approval_session_was_revoked(self):
+        store, _registry, _session, _claimed, args, approval_hash = (
+            self._prepared_release_fixture(strict_sessions=True)
+        )
+        reservation = self._reserve_release(store, args)
+        with store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), approval_hash),
+            )
+        with self.assertRaisesRegex(WorkflowConflict, "revoked, expired"):
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
+        with store._connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM execution_release_intents"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_release_intent_committed_before_approval_revocation_wins_ordering(self):
+        store, _registry, _session, claimed, args, approval_hash = (
+            self._prepared_release_fixture(strict_sessions=True)
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        with store._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
+                (datetime.now(timezone.utc).isoformat(), approval_hash),
+            )
+            row = db.execute(
+                "SELECT state, task_id, task_version FROM execution_release_intents "
+                "WHERE intent_id=?", (intent["intent_id"],),
+            ).fetchone()
+        self.assertEqual(row["state"], "authorized")
+        self.assertEqual(row["task_id"], claimed.run_id)
+        self.assertEqual(row["task_version"], claimed.version)
+        self.assertFalse(store.execution_approval_is_active(claimed.run_id))
+
+    def test_execution_release_intent_fences_replaced_worker_session(self):
+        store, registry, session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        reservation = self._reserve_release(store, args)
+        registry.register(session.worker_id)
+        with self.assertRaisesRegex(WorkflowConflict, "not current or fresh"):
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
+        with store._connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM execution_release_intents"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+
+    def test_release_intent_lifecycle_transitions_are_cas_and_audited(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        intent_id = intent["intent_id"]
+        first = store.transition_execution_release_intent(
+            intent_id, expected_state="authorized", to_state="delivering",
+            evidence={"delivery_attempt": 1},
+        )
+        second = store.transition_execution_release_intent(
+            intent_id, expected_state="delivering", to_state="released",
+            evidence={"delivery_acknowledged": True, "exec_observed": True},
+        )
+        third = store.transition_execution_release_intent(
+            intent_id, expected_state="released", to_state="running",
+            evidence={"monitor_started": True},
+        )
+        self.assertEqual([first["sequence"], second["sequence"], third["sequence"]], [1, 2, 3])
+        with self.assertRaises(WorkflowConflict):
+            store.transition_execution_release_intent(
+                intent_id, expected_state="released", to_state="running",
+                evidence={"monitor_started": True},
+            )
+        record = store.get_execution_release_intent(intent_id)
+        self.assertEqual(record["state"], "running")
+        self.assertEqual([event["to_state"] for event in record["events"]],
+                         ["delivering", "released", "running"])
+        self.assertEqual(record["argv"], args["argv"])
+
+    def test_running_release_intent_requires_result_and_verified_cleanup_before_terminal(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="delivering", evidence={"delivery_attempt": 1},
+        )
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="delivering",
+            to_state="released",
+            evidence={"delivery_acknowledged": True, "exec_observed": True},
+        )
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="released",
+            to_state="running", evidence={"monitor_started": True},
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="running",
+                to_state="terminal",
+                evidence={"result_recorded": True, "daemon_absent": False},
+                cleanup_verified=False,
+            )
+        terminal = store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="running",
+            to_state="terminal",
+            evidence={"result_recorded": True, "daemon_absent": True},
+            cleanup_verified=True,
+        )
+        self.assertEqual(terminal["state"], "terminal")
+
+    def test_release_intent_reconciliation_requires_verified_daemon_absence(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "ambiguous_delivery"},
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="reconciliation_required",
+                to_state="terminal", evidence={"daemon_absent": False},
+                cleanup_verified=True,
+            )
+        self.assertEqual(
+            store.list_reconciliation_required_execution_intents()[0]["intent_id"],
+            intent["intent_id"],
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="reconciliation_required",
+                to_state="terminal", evidence={"daemon_absent": True},
+                cleanup_verified=False,
+            )
+        result = store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="reconciliation_required",
+            to_state="terminal",
+            evidence={"daemon_absent": True, "cleanup_method": "exact_container_id"},
+            cleanup_verified=True,
+        )
+        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(store.list_reconciliation_required_execution_intents(), [])
+
+    def test_release_intent_rejects_invalid_state_edges_and_unbounded_evidence(self):
+        store, _registry, _session, _claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        with self.assertRaises(WorkflowTransitionError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="authorized",
+                to_state="released", evidence={},
+            )
+        with self.assertRaises(ValueError):
+            store.transition_execution_release_intent(
+                intent["intent_id"], expected_state="authorized",
+                to_state="delivering", evidence={"blob": "x" * 9000},
+            )
+        self.assertEqual(
+            store.get_execution_release_intent(intent["intent_id"])["state"],
+            "authorized",
+        )
+
+    def test_reconciliation_finalization_interrupts_task_and_closes_intent_atomically(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "ambiguous_delivery"},
+        )
+        result = store.finalize_reconciled_execution_intent(
+            intent["intent_id"],
+            evidence={
+                "daemon_absent": True,
+                "cleanup_verified": True,
+                "cleanup_method": "exact_container_id",
+                "daemon_inspect_absent": True,
+            },
+        )
+        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(result["task_state"], "interrupted")
+        task = store.get(claimed.run_id)
+        self.assertEqual(task.state, "interrupted")
+        self.assertEqual(task.error_code, "execution_reconciled")
+        self.assertIsNone(task.lease_owner)
+        with store._connect() as db:
+            events = db.execute(
+                "SELECT kind, payload_json FROM task_events WHERE task_id=? ORDER BY sequence",
+                (claimed.run_id,),
+            ).fetchall()
+        terminal_events = [row for row in events if row["kind"] == "task.interrupted"]
+        self.assertEqual(len(terminal_events), 1)
+        self.assertEqual(
+            json.loads(terminal_events[0]["payload_json"])["release_intent_id"],
+            intent["intent_id"],
+        )
+        persisted_intent = store.get_execution_release_intent(intent["intent_id"])
+        self.assertEqual(persisted_intent["state"], "terminal")
+        self.assertEqual(
+            persisted_intent["events"][-1]["to_state"], "terminal",
+        )
+
+    def test_reconciliation_finalization_requires_exact_id_cleanup_evidence(self):
+        store, _registry, _session, claimed, args, _approval_hash = (
+            self._prepared_release_fixture()
+        )
+        intent, _reservation = self._create_reserved_release_intent(store, args)
+        store.transition_execution_release_intent(
+            intent["intent_id"], expected_state="authorized",
+            to_state="reconciliation_required",
+            evidence={"failure_code": "daemon_unknown"},
+        )
+        for evidence in (
+            {"daemon_absent": True, "cleanup_verified": True, "cleanup_method": "name"},
+            {"daemon_absent": False, "cleanup_verified": True, "cleanup_method": "exact_container_id"},
+            {"daemon_absent": True, "cleanup_verified": False, "cleanup_method": "exact_container_id"},
+        ):
+            with self.subTest(evidence=evidence):
+                with self.assertRaises(WorkflowTransitionError):
+                    store.finalize_reconciled_execution_intent(
+                        intent["intent_id"], evidence=evidence,
+                    )
+        self.assertEqual(store.get(claimed.run_id).state, "running")
+        self.assertEqual(
+            store.get_execution_release_intent(intent["intent_id"])["state"],
+            "reconciliation_required",
+        )
 
 if __name__ == "__main__":
     unittest.main()

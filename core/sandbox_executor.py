@@ -13,6 +13,7 @@ import signal
 import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -177,20 +178,26 @@ class DockerSandboxExecutor:
         cancellation_check: Callable[[], bool] | None = None,
         lifecycle_callback: Callable[[str, str, SandboxExecutionResult | None], None] | None = None,
     ) -> SandboxExecutionResult:
-        """Run only an operator-pinned command for a currently leased, authorized task."""
+        """Reject legacy direct execution until a trusted gate supervisor is injected.
+
+        The old implementation called :meth:`execute`, which launched the
+        task as the container's initial process via generic `docker run`.
+        That bypasses the gate-first container, durable provisioning
+        reservation, daemon identity verification, and one-shot release-intent
+        protocol. Keeping this API fail-closed prevents callers from mistaking
+        an authorization callback for the full execution authority.
+        """
         from automation.agent_execution_spec import AgentExecutionSpec
 
-        # Durable workflow records expose run_id; accept task_id only for adapters.
         task_id = getattr(task, "run_id", None) or getattr(task, "task_id", None)
         owner_id = getattr(task, "owner_id", None)
-        spec_id = getattr(task, "agent_execution_spec_id", None)
         if (
             not isinstance(owner_id, str) or not owner_id.strip()
             or not isinstance(task_id, str) or not task_id
             or getattr(task, "state", None) != "running"
             or getattr(task, "lease_owner", None) != worker_id
             or not isinstance(execution_spec, AgentExecutionSpec)
-            or spec_id != execution_spec.spec_id
+            or getattr(task, "agent_execution_spec_id", None) != execution_spec.spec_id
             or profile.spec_id != execution_spec.spec_id
         ):
             raise SandboxRuntimeError("task lease or registered execution specification is invalid")
@@ -209,30 +216,10 @@ class DockerSandboxExecutor:
             permitted = False
         if not permitted:
             raise PermissionError("sandbox task execution is not authorized")
-        workspace = profile.workspace_resolver(task)
-        if type(workspace) is not str or not workspace:
-            raise SandboxRuntimeError("trusted workspace resolver returned an invalid path")
-        result = self.execute(
-            policy=profile.policy, image=profile.image,
-            workspace=workspace, command=profile.command,
-            cancellation_check=cancellation_check,
-            lifecycle_callback=lifecycle_callback,
-            container_labels={
-                "yuki.managed_by": "yuki",
-                "yuki.task_id": task_id,
-                "yuki.worker_id": worker_id,
-                "yuki.owner_sha256": hashlib.sha256(owner_id.encode("utf-8")).hexdigest(),
-                "yuki.profile_id": profile.spec_id,
-                "yuki.image_digest": profile.image.rsplit("@", 1)[-1],
-            },
+        raise SandboxRuntimeError(
+            "authorized sandbox execution requires the supervisor-owned "
+            "gate-first provisioning and release authority"
         )
-        if result.timed_out:
-            raise SandboxRuntimeError("sandbox execution exceeded its wall-clock deadline")
-        if result.output_truncated:
-            raise SandboxRuntimeError("sandbox output exceeded its configured limit")
-        if result.exit_code != 0:
-            raise SandboxRuntimeError("sandbox command exited unsuccessfully")
-        return result
 
     def execute(
         self,
@@ -313,6 +300,9 @@ class DockerSandboxExecutor:
         exit_code = -1
         cleanup_ok = True
         failure_audited = False
+        cidfile_dir = tempfile.TemporaryDirectory(prefix="yuki-docker-cid-")
+        cidfile_path = os.path.join(cidfile_dir.name, "container-id")
+        argv[2:2] = ["--cidfile", cidfile_path]
         try:
             process = subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -391,7 +381,10 @@ class DockerSandboxExecutor:
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     pass
-            cleanup_ok = self._cleanup_container(name)
+            try:
+                cleanup_ok = self._cleanup_container(cidfile_path)
+            finally:
+                cidfile_dir.cleanup()
         if not cleanup_ok:
             if lifecycle_callback is not None and not failure_audited:
                 lifecycle_callback("task.sandbox.failed", name, None)
@@ -413,10 +406,19 @@ class DockerSandboxExecutor:
             lifecycle_callback(lifecycle_kind, name, execution_result)
         return execution_result
 
-    def _cleanup_container(self, name: str) -> bool:
+    def _cleanup_container(self, cidfile_path: str) -> bool:
+        try:
+            with open(cidfile_path, "r", encoding="ascii") as cidfile:
+                container_id = cidfile.read(128).strip()
+        except (OSError, UnicodeError):
+            # No daemon-assigned ID means creation may have been rejected or
+            # accepted with a lost response. Never guess by generated name.
+            return False
+        if not re.fullmatch(r"[0-9a-f]{64}", container_id):
+            return False
         try:
             result = subprocess.run(
-                [self.docker_binary, "rm", "-f", name],
+                [self.docker_binary, "rm", "-f", container_id],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, close_fds=True,
                 timeout=self.cleanup_timeout_seconds, check=False,

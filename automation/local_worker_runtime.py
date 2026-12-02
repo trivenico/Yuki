@@ -7,7 +7,10 @@ should receive the operator controls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
 from pathlib import Path
+import sqlite3
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
@@ -74,8 +77,57 @@ def build_local_worker_runtime(
         return False
 
     database_path = str(root / "yuki_tasks.sqlite3")
+    # The local runtime uses the same database for approval evidence and live
+    # session state. Starting a new operator runtime revokes the previous
+    # process-local approval session; queued tasks must be re-approved.
+    approval_session_id = token_urlsafe(32)
+    approval_session_hash = hashlib.sha256(
+        approval_session_id.encode("utf-8")
+    ).hexdigest()
+    store = WorkflowRunStore(
+        database_path, require_active_approval_sessions=True,
+    )
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(hours=12)).isoformat()
+    with sqlite3.connect(database_path, timeout=5.0, isolation_level=None) as db:
+        # Serialize session rotation and revoke only the prior local-operator
+        # session. auth_sessions may also contain unrelated application sessions.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash TEXT PRIMARY KEY,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS local_operator_session_state (
+                singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                token_hash TEXT NOT NULL
+            )
+        """)
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute(
+            "SELECT token_hash FROM local_operator_session_state WHERE singleton_id=1"
+        ).fetchone()
+        if previous is not None:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? "
+                "WHERE token_hash=? AND revoked_at IS NULL",
+                (now.isoformat(), previous[0]),
+            )
+        db.execute(
+            "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+            "VALUES (?, ?, NULL)",
+            (approval_session_hash, expires_at),
+        )
+        db.execute(
+            "INSERT INTO local_operator_session_state(singleton_id, token_hash) "
+            "VALUES (1, ?) ON CONFLICT(singleton_id) DO UPDATE SET token_hash=excluded.token_hash",
+            (approval_session_hash,),
+        )
+        db.commit()
     runtime = TaskRuntime(
-        WorkflowRunStore(database_path),
+        store,
         authorize=authorize,
     )
     coordinator = SpecialistAgentCoordinator(
@@ -122,5 +174,5 @@ def build_local_worker_runtime(
         supervisor=supervisor,
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
-        approval_session_id=token_urlsafe(32),
+        approval_session_id=approval_session_id,
     )

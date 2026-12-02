@@ -360,7 +360,7 @@ class SpecialistTaskWorker:
                     result = worker.run_once()
                     if result is None:
                         permits.release()
-                        return
+                        break
                     with results_lock:
                         results.append(result)
             except BaseException as primary_error:
@@ -440,6 +440,12 @@ class SpecialistTaskWorker:
                     for attempt in range(3):
                         if self._registry_session_guard is not None:
                             self._registry_session_guard()
+                        if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
+                            # Approval revocation must fence non-sandbox handlers too.
+                            # Returning here silently kills the heartbeat while leaving
+                            # the worker free to publish a late handler result.
+                            lease_lost.set()
+                            return
                         current = self.runtime.store.get(claimed.run_id)
                         if (
                             current is None or current.state != "running"
@@ -604,6 +610,7 @@ class SpecialistTaskWorker:
                 error_code="unknown_specialist",
             )
 
+        sandbox_execution_cancelled = False
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
@@ -618,6 +625,8 @@ class SpecialistTaskWorker:
                     try:
                         if self._registry_session_guard is not None:
                             self._registry_session_guard()
+                        if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
+                            return True
                         current = self.runtime.store.get(claimed.run_id)
                         if (
                             current is None or current.state != "running"
@@ -666,6 +675,8 @@ class SpecialistTaskWorker:
                             last_conflict = exc
                     raise RuntimeError("could not append sandbox lifecycle event after version races.") from last_conflict
 
+                if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
+                    raise RuntimeError("task approval is inactive before sandbox launch.")
                 sandbox_result = self.sandbox_executor.execute_authorized_task(
                     task=claimed, execution_spec=execution_spec, profile=profile,
                     actor_id=self.service_actor_id, worker_id=self.worker_id,
@@ -681,7 +692,10 @@ class SpecialistTaskWorker:
                 if current.state != "running" or current.lease_owner != self.worker_id:
                     raise RuntimeError("sandbox task lease was lost during execution.")
                 if sandbox_result.cancelled:
-                    raise RuntimeError("sandbox execution stopped after lease cancellation.")
+                    # Cancellation is an ownership/approval fence, not a handler
+                    # failure. Leave the running record for the lease recovery path.
+                    sandbox_execution_cancelled = True
+                    raise WorkflowConflict("sandbox execution was cancelled after lease loss.")
                 try:
                     output = sandbox_result.stdout.decode("utf-8", errors="strict")
                 except UnicodeError as exc:
@@ -822,7 +836,7 @@ class SpecialistTaskWorker:
                 worker_session=self._registry_session,
             )
         except Exception:
-            if lease_lost.is_set():
+            if lease_lost.is_set() or sandbox_execution_cancelled:
                 raise
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.

@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +100,91 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ))
             self.assertNotEqual(first.approval_session_id, second.approval_session_id)
             self.assertGreaterEqual(len(first.approval_session_id), 32)
+            self.assertTrue(first.runtime.store.require_active_approval_sessions)
+            first_hash = hashlib.sha256(
+                first.approval_session_id.encode("utf-8")
+            ).hexdigest()
+            second_hash = hashlib.sha256(
+                second.approval_session_id.encode("utf-8")
+            ).hexdigest()
+            with first.runtime.store._connect() as db:
+                first_session = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (first_hash,),
+                ).fetchone()
+                second_session = db.execute(
+                    "SELECT revoked_at, expires_at FROM auth_sessions WHERE token_hash=?",
+                    (second_hash,),
+                ).fetchone()
+            self.assertIsNotNone(first_session["revoked_at"])
+            self.assertIsNone(second_session["revoked_at"])
+            self.assertTrue(second_session["expires_at"])
+
+    def test_local_runtime_rotation_preserves_unrelated_auth_sessions(self):
+        import sqlite3
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as directory:
+            first = build_local_worker_runtime(directory, FakeProvider())
+            database = Path(directory) / "yuki_tasks.sqlite3"
+            unrelated_hash = "a" * 64
+            now = datetime.now(timezone.utc)
+            with sqlite3.connect(database) as db:
+                db.execute(
+                    "INSERT INTO auth_sessions(token_hash, expires_at, revoked_at) "
+                    "VALUES (?, ?, NULL)",
+                    (unrelated_hash, (now + timedelta(hours=1)).isoformat()),
+                )
+            second = build_local_worker_runtime(directory, FakeProvider())
+            with first.runtime.store._connect() as db:
+                unrelated = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (unrelated_hash,),
+                ).fetchone()
+                first_session_hash = hashlib.sha256(
+                    first.approval_session_id.encode("utf-8")
+                ).hexdigest()
+                first_session = db.execute(
+                    "SELECT revoked_at FROM auth_sessions WHERE token_hash=?",
+                    (first_session_hash,),
+                ).fetchone()
+            self.assertIsNone(unrelated["revoked_at"])
+            self.assertIsNotNone(first_session["revoked_at"])
+            self.assertNotEqual(first.approval_session_id, second.approval_session_id)
+
+    def test_restarting_local_runtime_invalidates_existing_task_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = build_local_worker_runtime(directory, FakeProvider())
+            plan = first.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="local-approval-session-rotation",
+                subtasks=[SubtaskSpec(
+                    "research", "Research an approved task", ("research",),
+                    requires_approval=True,
+                )],
+            )
+            plan = first.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task_id = plan.subtasks[0].task_id
+            task = first.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+            )
+            approved = first.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+                session_id=first.approval_session_id,
+                expected_version=task.version,
+            )
+            self.assertTrue(first.runtime.store.execution_approval_is_active(task_id))
+            second = build_local_worker_runtime(directory, FakeProvider())
+            self.assertFalse(second.runtime.store.execution_approval_is_active(task_id))
+            self.assertIsNone(second.supervisor.worker.run_once())
+            self.assertEqual(
+                second.runtime.get(
+                    actor_id=LOCAL_OPERATOR_ACTOR, task_id=task_id,
+                ).state,
+                "queued",
+            )
 
     def test_local_operator_can_cancel_a_plan_through_authorized_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

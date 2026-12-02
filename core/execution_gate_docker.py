@@ -18,7 +18,7 @@ from core.sandbox_runtime import build_docker_argv
 
 GATE_ENTRYPOINT = "/usr/local/bin/yuki-execution-gate"
 GATE_SOCKET_DIRECTORY = "/run/yuki-gate"
-_CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
+_CONTAINER_NAME = re.compile(r"^yuki-(?:gate-)?[0-9a-f]{32}$")
 
 
 def _validate_private_directory_chain(path: Path, *, expected_uid: int) -> Path:
@@ -109,9 +109,22 @@ def build_gate_container_create_argv(
         raise ValueError("gate arguments must be bounded NUL-free strings")
     if any(arg == "--entrypoint" for arg in gate_arguments):
         raise ValueError("gate arguments cannot override the fixed entrypoint")
+    # build_docker_argv runs the container as the host service UID/GID. The
+    # gate's SO_PEERCRED check must expect that same host-visible UID or the
+    # handoff will either be unusable or rely on an unsafe UID assumption.
+    host_uid_positions = [
+        index for index, arg in enumerate(gate_arguments) if arg == "--host-uid"
+    ]
+    if (
+        len(host_uid_positions) != 1
+        or host_uid_positions[0] + 1 >= len(gate_arguments)
+        or gate_arguments[host_uid_positions[0] + 1] != str(os.getuid())
+    ):
+        raise ValueError("--host-uid must exactly match the host service UID")
     required_labels = {
         "yuki.managed_by", "yuki.task_id", "yuki.worker_id",
         "yuki.owner_sha256", "yuki.profile_id", "yuki.image_digest",
+        "com.yuki.execution-reservation",
     }
     if (
         type(container_labels) is not dict or set(container_labels) != required_labels
@@ -123,6 +136,7 @@ def build_gate_container_create_argv(
         or container_labels.get("yuki.managed_by") != "yuki"
         or not re.fullmatch(r"[0-9a-f]{64}", container_labels.get("yuki.owner_sha256", ""))
         or not re.fullmatch(r"[0-9a-f]{64}", container_labels.get("yuki.image_digest", ""))
+        or not re.fullmatch(r"[0-9a-f]{64}", container_labels.get("com.yuki.execution-reservation", ""))
         or container_labels.get("yuki.image_digest") != image.rsplit("@", 1)[-1]
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", container_labels.get("yuki.profile_id", ""))
     ):
@@ -133,14 +147,17 @@ def build_gate_container_create_argv(
     )
     argv[1] = "create"
     # The gate itself must be PID 1 so its exec replaces the gate process.
-    argv = [item for item in argv if item != "--init"]
+    # Unlike the generic task runner, the gate receives authorization over its
+    # private Unix socket and has no stdin protocol; do not keep an interactive
+    # stdin pipe open in the privileged control-plane container.
+    argv = [item for item in argv if item not in {"--init", "--interactive"}]
     image_index = argv.index(image)
     argv[image_index:image_index] = [
         "--name", container_name,
         "--security-opt", f"apparmor={apparmor_profile}",
         "--entrypoint", GATE_ENTRYPOINT,
         "--mount",
-        f"type=bind,src={resolved_directory},dst={GATE_SOCKET_DIRECTORY},rw",
+        f"type=bind,src={resolved_directory},dst={GATE_SOCKET_DIRECTORY},readonly",
     ]
     for key in sorted(container_labels):
         value = container_labels[key]

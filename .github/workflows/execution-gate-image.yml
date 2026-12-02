@@ -9,6 +9,7 @@ on:
       - "pyproject.toml"
       - "requirements.txt"
       - "tests/test_execution_gate_image_contract.py"
+      - "tests/test_execution_gate_docker_socket_integration.py"
       - ".github/workflows/execution-gate-image.yml"
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - "pyproject.toml"
       - "requirements.txt"
       - "tests/test_execution_gate_image_contract.py"
+      - "tests/test_execution_gate_docker_socket_integration.py"
       - ".github/workflows/execution-gate-image.yml"
   workflow_dispatch:
 
@@ -39,13 +41,17 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Build gate image
-        run: docker build --pull --file docker/Dockerfile --tag yuki-execution-gate:ci .
+        run: docker build --pull --file docker/Dockerfile.execution-gate --tag yuki-execution-gate:ci .
 
       - name: Verify immutable image entrypoint metadata
         shell: bash
         run: |
           actual="$(docker image inspect --format '{{json .Config.Entrypoint}}' yuki-execution-gate:ci)"
           test "$actual" = '["/usr/local/bin/yuki-execution-gate"]'
+          user="$(docker image inspect --format '{{.Config.User}}' yuki-execution-gate:ci)"
+          test "$user" = "10001:10001"
+          command="$(docker image inspect --format '{{json .Config.Cmd}}' yuki-execution-gate:ci)"
+          test "$command" = "null" -o "$command" = "[]"
 
       - name: Verify installed executable, runtime imports and non-root identity
         run: |
@@ -62,6 +68,9 @@ jobs:
           grep -q -- "--host-uid" gate-help.txt
           grep -q -- "--task-id" gate-help.txt
           grep -q -- "--image" gate-help.txt
+
+      - name: Verify private socket access and host peer credentials with real Docker
+        run: python tests/test_execution_gate_docker_socket_integration.py
 
       - name: Verify startup fails closed when the host socket is absent
         shell: bash

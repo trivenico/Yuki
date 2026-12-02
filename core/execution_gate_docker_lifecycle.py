@@ -15,7 +15,7 @@ from typing import Callable, Sequence
 
 
 _CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-_CONTAINER_NAME = re.compile(r"^yuki-[0-9a-f]{32}$")
+_CONTAINER_NAME = re.compile(r"^yuki-(?:gate-)?[0-9a-f]{32}$")
 
 
 class ExecutionGateDockerLifecycleError(RuntimeError):
@@ -112,11 +112,11 @@ class DockerGateContainerClient:
                 # for operator reconciliation instead of risking removal of
                 # a pre-existing or foreign container after a name collision.
                 raise ExecutionGateDockerLifecycleError(
-                    "Docker create outcome is uncertain and no daemon ID was recorded"
+                    f"Docker create outcome is uncertain and no daemon ID was recorded; generated name {container_name!r} requires daemon-label reconciliation before cleanup"
                 ) from cause
         except BaseException as cleanup_error:
             raise ExecutionGateDockerLifecycleError(
-                f"Docker {operation} outcome is uncertain and cleanup could not be verified"
+                f"Docker {operation} outcome is uncertain and cleanup could not be verified; " + (f"generated name {container_name!r} requires daemon-label reconciliation" if container_name is not None and container_id is None else "exact container ID reconciliation failed")
             ) from cleanup_error
         if not removed:
             raise ExecutionGateDockerLifecycleError(
@@ -201,6 +201,7 @@ class DockerGateContainerClient:
             or type(expected_workspace) is not str or not os.path.isabs(expected_workspace)
             or type(expected_workspace_writable) is not bool
             or type(expected_gate_directory) is not str or not os.path.isabs(expected_gate_directory)
+            or expected_workspace == expected_gate_directory
         ):
             raise ValueError("complete expected gate-container identity is required")
         try:
@@ -217,22 +218,26 @@ class DockerGateContainerClient:
             config, state = item.get("Config"), item.get("State")
             labels = config.get("Labels") if type(config) is dict else None
             host_config = item.get("HostConfig")
+            restart_policy = host_config.get("RestartPolicy") if type(host_config) is dict else None
+            restart_count = item.get("RestartCount")
             mounts = item.get("Mounts")
             expected_mounts = {
-                (expected_workspace, "/workspace"): expected_workspace_writable,
-                (expected_gate_directory, "/run/yuki-gate"): True,
+                (expected_workspace, "/workspace"): ("bind", expected_workspace_writable),
+                (expected_gate_directory, "/run/yuki-gate"): ("bind", False),
             }
             actual_mounts = {}
             if type(mounts) is list:
-                for mount in mounts:
+                for index, mount in enumerate(mounts):
                     if type(mount) is not dict:
+                        actual_mounts[("invalid-mount", str(index))] = None
                         continue
                     key = (mount.get("Source"), mount.get("Destination"))
                     if key in actual_mounts:
                         actual_mounts[key] = None
                     else:
                         actual_mounts[key] = (
-                            mount.get("Type") == "bind" and mount.get("RW") is expected_mounts.get(key)
+                            (mount.get("Type"), mount.get("RW"))
+                            if type(mount.get("RW")) is bool else None
                         )
             if (
                 item.get("Id") != container.container_id
@@ -241,9 +246,22 @@ class DockerGateContainerClient:
                 or config.get("Entrypoint") != [expected_entrypoint]
                 or config.get("Cmd") != list(expected_cmd)
                 or config.get("User") != expected_user
+                or config.get("WorkingDir") != "/workspace"
+                or config.get("OpenStdin") is not False
+                or config.get("Tty") is not False
+                or config.get("AttachStdin") is not False
                 or type(labels) is not dict or labels != expected_labels
                 or actual_mounts != expected_mounts
                 or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
+                # Match the create contract exactly: a bounded private tmpfs
+                # is the only writable container-local scratch space, PID 1
+                # must remain the image-owned gate (no init wrapper), and
+                # Docker auto-removal is part of the one-shot lifecycle.
+                or host_config.get("Tmpfs") != {
+                    "/tmp": f"rw,noexec,nosuid,nodev,size={min(expected_memory_mb, 256)}m"
+                }
+                or host_config.get("Init") not in (None, False)
+                or host_config.get("AutoRemove") is not True
                 or host_config.get("Privileged") is not False
                 or host_config.get("CapDrop") != ["ALL"]
                 or host_config.get("CapAdd") not in (None, [])
@@ -257,8 +275,18 @@ class DockerGateContainerClient:
                 or host_config.get("MemorySwap") != expected_memory_mb * 1024 * 1024
                 or host_config.get("NanoCpus") != expected_cpu_millis * 1_000_000
                 or host_config.get("PidsLimit") != expected_max_processes
+                # A gate container must never inherit a daemon restart policy:
+                # restarting PID 1 after the one-shot handoff would create a
+                # second gate lifecycle outside the original supervisor session.
+                or type(restart_policy) is not dict
+                or type(restart_policy.get("Name")) is not str
+                or restart_policy.get("Name") not in {"", "no"}
+                or type(restart_policy.get("MaximumRetryCount")) is not int
+                or restart_policy.get("MaximumRetryCount") != 0
+                or type(restart_count) is not int or restart_count != 0
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
+                or type(state.get("Pid")) is not int or state.get("Pid") != 0
             ):
                 raise ValueError("daemon identity, gate command, user, isolation config, labels, or created state mismatch")
         except BaseException as verification_error:
@@ -297,6 +325,65 @@ class DockerGateContainerClient:
             )
             raise operation_error
 
+    def find_containers_by_reservation(self, *, reservation_id: str) -> list[str]:
+        """Find daemon IDs using the exact immutable provisioning label."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token")
+        label = "com.yuki.execution-reservation=" + reservation_id
+        result = self._run([
+            self.docker_binary, "ps", "--all", "--quiet", "--no-trunc",
+            "--filter", "label=" + label,
+        ])
+        if getattr(result, "returncode", None) != 0:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker reservation-label lookup failed; daemon state is unknown: " + self._diagnostic(result)
+            )
+        raw = getattr(result, "stdout", b"")
+        try:
+            if isinstance(raw, bytes):
+                if len(raw) > 16_384:
+                    raise ValueError("label lookup output exceeds limit")
+                output = raw.decode("ascii", errors="strict")
+            elif isinstance(raw, str):
+                if len(raw) > 16_384:
+                    raise ValueError("label lookup output exceeds limit")
+                raw.encode("ascii", errors="strict")
+                output = raw
+            else:
+                raise ValueError("invalid label lookup output")
+            lines = output.splitlines()
+            if len(lines) > 128:
+                raise ValueError("too many containers share one reservation label")
+            ids = []
+            for line in lines:
+                value = line.strip()
+                if not _CONTAINER_ID.fullmatch(value):
+                    raise ValueError("Docker returned a malformed or abbreviated container ID")
+                if value in ids:
+                    raise ValueError("Docker returned a duplicate container ID")
+                ids.append(value)
+            return ids
+        except (UnicodeError, ValueError) as exc:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker returned malformed reservation-label lookup results"
+            ) from exc
+
+    def inspect_reservation_container(
+        self, *, container_id: str, reservation_id: str,
+    ) -> dict[str, object]:
+        """Inspect an exact daemon ID and verify its reservation ownership label."""
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token")
+        item = self.inspect_container(container_id=container_id)
+        daemon = item.get("daemon_inspect")
+        config = daemon.get("Config") if type(daemon) is dict else None
+        labels = config.get("Labels") if type(config) is dict else None
+        if type(labels) is not dict or labels.get("com.yuki.execution-reservation") != reservation_id:
+            raise ExecutionGateDockerLifecycleError(
+                "daemon container does not carry the exact expected provisioning reservation label"
+            )
+        return item
+
     def inspect_container(self, *, container_id: str) -> dict[str, object]:
         """Return daemon-authoritative state for one exact container identity."""
         if not _CONTAINER_ID.fullmatch(container_id):
@@ -331,6 +418,7 @@ class DockerGateContainerClient:
             status = state.get("Status")
             exit_code = state.get("ExitCode")
             oom_killed = state.get("OOMKilled")
+            host_pid = state.get("Pid")
             if (
                 type(name) is not str or not name.startswith("/") or len(name) > 256
                 or type(image) is not str or not image
@@ -340,6 +428,9 @@ class DockerGateContainerClient:
                 or status not in {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
                 or type(exit_code) is not int or not 0 <= exit_code <= 255
                 or type(oom_killed) is not bool
+                or type(host_pid) is not int or host_pid < 0
+                or (running and host_pid <= 0)
+                or (not running and host_pid != 0)
                 or (running and status in {"exited", "dead", "removing"})
                 or (not running and status in {"running", "paused", "restarting"})
                 or (oom_killed and exit_code == 0)
@@ -350,6 +441,11 @@ class DockerGateContainerClient:
                 "restart_policy": restart_name, "restart_count": restart_count,
                 "running": running, "status": status,
                 "exit_code": exit_code, "oom_killed": oom_killed,
+                # Preserve the daemon's validated inspect document for the
+                # supervisor's one-shot gate PID/UID identity binder. Callers
+                # must still validate State.Pid and process identity; this is
+                # evidence, not an attestation.
+                "daemon_inspect": item,
             }
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
             raise ExecutionGateDockerLifecycleError(
@@ -564,6 +660,22 @@ def _bounded_subprocess_run(
         except ProcessLookupError:
             pass
         process.wait(timeout=1.0)
+        raise
+    except BaseException as operation_error:
+        # KeyboardInterrupt, cancellation and unexpected wait failures must
+        # not leave a Docker CLI process running after the caller has abandoned
+        # the operation. Killing the client does not prove daemon cancellation;
+        # the reservation therefore remains subject to reconciliation.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired as cleanup_error:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker CLI process could not be reaped after interruption"
+            ) from operation_error
         raise
     finally:
         for thread in threads:

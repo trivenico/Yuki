@@ -156,7 +156,13 @@ def consume_execution_gate_authorization(
 ) -> ExecutionGateAuthorization:
     """Authenticate, bind, freshness-check and consume an envelope exactly once."""
     secret = _key_bytes(key)
-    if type(token) is not str or not 1 <= len(token.encode("ascii", errors="ignore")) <= _MAX_TOKEN_BYTES:
+    if type(token) is not str:
+        raise ExecutionGateAuthorizationError("authorization token is missing or invalid")
+    try:
+        token_bytes = token.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ExecutionGateAuthorizationError("authorization token must contain only ASCII characters") from exc
+    if not 1 <= len(token_bytes) <= _MAX_TOKEN_BYTES:
         raise ExecutionGateAuthorizationError("authorization token is missing or oversized")
     if not isinstance(expected, (ExecutionGateBinding, ExecutionGateExpectedIdentity)) or not isinstance(replay_guard, ExecutionGateReplayGuard):
         raise TypeError("expected binding and replay guard are required")

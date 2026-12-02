@@ -1,6 +1,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,11 +50,12 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "yuki.worker_id": "worker-1", "yuki.owner_sha256": "d" * 64,
             "yuki.profile_id": "python-review",
             "yuki.image_digest": "sha256:" + "c" * 64,
+            "com.yuki.execution-reservation": "e" * 64,
         }
         self.argv = build_gate_container_create_argv(
             docker_binary=str(self.docker), policy=SandboxPolicy().validate(),
             image=IMAGE, workspace=str(self.workspace),
-            gate_arguments=["--host-uid", "1000", "--task-id", "task-1",
+            gate_arguments=["--host-uid", str(os.getuid()), "--task-id", "task-1",
                             "--worker-id", "worker-1", "--spec-id", "python-review",
                             "--image", IMAGE],
             private_gate_directory=str(self.gate_dir), container_name=CONTAINER_NAME,
@@ -63,6 +65,78 @@ class DockerGateContainerClientTests(unittest.TestCase):
     @staticmethod
     def result(code=0, stdout=b"", stderr=b""):
         return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
+
+    def test_reservation_label_lookup_returns_only_full_unique_daemon_ids(self):
+        self.responses.append(self.result(stdout=(CONTAINER_ID + "\n").encode()))
+        found = self.client.find_containers_by_reservation(reservation_id="e" * 64)
+        self.assertEqual(found, [CONTAINER_ID])
+        self.assertEqual(self.calls[0][0], [
+            str(self.docker.resolve()), "ps", "--all", "--quiet", "--no-trunc",
+            "--filter", "label=com.yuki.execution-reservation=" + "e" * 64,
+        ])
+
+    def test_reservation_label_lookup_preserves_multiple_matches_for_reconciliation(self):
+        other_id = "f" * 64
+        self.responses.append(self.result(stdout=(CONTAINER_ID + "\n" + other_id + "\n").encode()))
+        found = self.client.find_containers_by_reservation(reservation_id="e" * 64)
+        self.assertEqual(found, [CONTAINER_ID, other_id])
+
+    def test_reservation_label_lookup_accepts_zero_matches(self):
+        self.responses.append(self.result(stdout=b""))
+        self.assertEqual(self.client.find_containers_by_reservation(reservation_id="e" * 64), [])
+
+    def test_reservation_label_lookup_rejects_abbreviated_duplicate_and_malformed_ids(self):
+        outputs = (b"short\n", (CONTAINER_ID + "\n" + CONTAINER_ID + "\n").encode(),
+                   (CONTAINER_ID + "\nnot-an-id\n").encode())
+        for output in outputs:
+            self.responses.append(self.result(stdout=output))
+            with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed reservation-label"):
+                self.client.find_containers_by_reservation(reservation_id="e" * 64)
+
+    def test_reservation_label_lookup_fails_closed_when_daemon_unavailable(self):
+        self.responses.append(self.result(code=1, stderr=b"Cannot connect to the Docker daemon"))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "daemon state is unknown"):
+            self.client.find_containers_by_reservation(reservation_id="e" * 64)
+
+    def test_inspect_reservation_container_requires_exact_daemon_label(self):
+        import json
+        payload = [{
+            "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+            "Config": {"Image": IMAGE, "Labels": {
+                "com.yuki.execution-reservation": "e" * 64,
+            }},
+            "State": {"Running": False, "Status": "created", "Pid": 0,
+                      "ExitCode": 0, "OOMKilled": False},
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "RestartCount": 0,
+        }]
+        self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+        inspected = self.client.inspect_reservation_container(
+            container_id=CONTAINER_ID, reservation_id="e" * 64,
+        )
+        self.assertEqual(inspected["container_id"], CONTAINER_ID)
+
+    def test_inspect_reservation_container_rejects_wrong_label(self):
+        import json
+        payload = [{
+            "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+            "Config": {"Image": IMAGE, "Labels": {
+                "com.yuki.execution-reservation": "f" * 64,
+            }},
+            "State": {"Running": False, "Status": "created", "Pid": 0,
+                      "ExitCode": 0, "OOMKilled": False},
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "RestartCount": 0,
+        }]
+        self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "exact expected provisioning"):
+            self.client.inspect_reservation_container(
+                container_id=CONTAINER_ID, reservation_id="e" * 64,
+            )
+
+    def test_gate_create_does_not_keep_interactive_stdin_open(self):
+        self.assertNotIn("--interactive", self.argv)
+        self.assertNotIn("-i", self.argv)
 
     def test_create_returns_full_daemon_id_then_start_uses_that_id(self):
         self.responses.extend([
@@ -107,18 +181,22 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE, "Labels": self.labels,
                        "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
-                       "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
-            "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+                       "Cmd": ["--host-uid", "1000"], "User": "1000:1000",
+                       "WorkingDir": "/workspace", "OpenStdin": False,
+                       "Tty": False, "AttachStdin": False},
+            "HostConfig": {"Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=256m"},
+                           "AutoRemove": True, "Init": False, "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
                            "CapAdd": None, "Devices": None, "DeviceRequests": None,
                            "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
                            "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
                            "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
-                           "PidsLimit": 32},
+                           "PidsLimit": 32, "RestartPolicy": {"Name": "", "MaximumRetryCount": 0}},
+            "RestartCount": 0,
             "Mounts": [
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
-                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": True},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
             ],
-            "State": {"Running": False, "Status": "created"},
+            "State": {"Running": False, "Status": "created", "Pid": 0},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         container = CreatedGateContainer(CONTAINER_NAME, CONTAINER_ID)
@@ -139,14 +217,17 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Image": IMAGE, "Labels": self.labels,
             "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
             "Cmd": ["--host-uid", "1000"], "User": "1000:1000",
+            "WorkingDir": "/workspace", "OpenStdin": False,
+            "Tty": False, "AttachStdin": False,
         }
         good_host = {
-            "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+            "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=256m"},
+            "AutoRemove": True, "Init": False, "ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
             "CapAdd": [], "Devices": [], "DeviceRequests": [],
             "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
             "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
             "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
-            "PidsLimit": 32,
+            "PidsLimit": 32, "RestartPolicy": {"Name": "", "MaximumRetryCount": 0},
         }
         cases = (
             {"Name": "/yuki-" + "e" * 32},
@@ -155,6 +236,14 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"Config": {**good_config, "Entrypoint": ["/bin/sh"]}},
             {"Config": {**good_config, "Cmd": ["--unexpected"]}},
             {"Config": {**good_config, "User": "0:0"}},
+            {"Config": {**good_config, "WorkingDir": "/"}},
+            {"Config": {**good_config, "OpenStdin": True}},
+            {"Config": {**good_config, "Tty": True}},
+            {"Config": {**good_config, "AttachStdin": True}},
+            {"HostConfig": {**good_host, "Tmpfs": {}}},
+            {"HostConfig": {**good_host, "Tmpfs": {"/tmp": "rw,exec"}}},
+            {"HostConfig": {**good_host, "AutoRemove": False}},
+            {"HostConfig": {**good_host, "Init": True}},
             {"HostConfig": {**good_host, "ReadonlyRootfs": False}},
             {"HostConfig": {**good_host, "Privileged": True}},
             {"HostConfig": {**good_host, "CapDrop": []}},
@@ -179,7 +268,28 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"Mounts": [
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
             ]},
-            {"State": {"Running": True, "Status": "running"}},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+                {"Type": "bind", "Source": "/unexpected-host", "Destination": "/etc/hosts", "RW": False},
+            ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+            ]},
+            {"Mounts": [
+                {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": 0},
+                {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
+            ]},
+            {"State": {"Running": True, "Status": "running", "Pid": 1234}},
+            {"State": {"Running": False, "Status": "created", "Pid": 1234}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 3}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "no", "MaximumRetryCount": 1}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": ""}}},
+            {"HostConfig": {**good_host, "RestartPolicy": None}},
+            {"RestartCount": 1},
         )
         for overrides in cases:
             with self.subTest(overrides=overrides):
@@ -188,10 +298,16 @@ class DockerGateContainerClientTests(unittest.TestCase):
                     "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
                     "Config": {"Image": IMAGE, "Labels": self.labels,
                                "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
-                               "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
-                    "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
-                                   "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
-                    "State": {"Running": False, "Status": "created"},
+                               "Cmd": ["--host-uid", "1000"], "User": "1000:1000",
+                               "WorkingDir": "/workspace", "OpenStdin": False,
+                               "Tty": False, "AttachStdin": False},
+                    "HostConfig": {"Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=256m"},
+                                   "AutoRemove": True, "Init": False,
+                                   "ReadonlyRootfs": True, "CapDrop": ["ALL"],
+                                   "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none",
+                                   "RestartPolicy": {"Name": "", "MaximumRetryCount": 0}},
+                    "RestartCount": 0,
+                    "State": {"Running": False, "Status": "created", "Pid": 0},
                     **overrides,
                 }]
                 self.responses.extend([
@@ -249,8 +365,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
 
     def test_create_timeout_preserves_ambiguous_container_for_operator_reconciliation(self):
         self.responses.append(subprocess.TimeoutExpired(cmd="docker create", timeout=10))
-        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified"):
+        with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "create outcome is uncertain.*cleanup could not be verified") as raised:
             self.client.create(argv=self.argv, container_name=CONTAINER_NAME)
+        self.assertIn(CONTAINER_NAME, str(raised.exception))
+        self.assertIn("daemon-label reconciliation", str(raised.exception))
         self.assertEqual(len(self.calls), 1)
 
     def test_start_timeout_reconciles_container_by_unique_name(self):
@@ -286,7 +404,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Config": {"Image": IMAGE},
             "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0,
-            "State": {"Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False},
+            "State": {"Running": True, "Status": "running", "Pid": 4321, "ExitCode": 0, "OOMKilled": False},
         }]
         self.responses.extend([
             self.result(),
@@ -305,7 +423,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         import json
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
-            "RestartCount": 0, "State": {"Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False}}]
+            "RestartCount": 0, "State": {"Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False}}]
         self.responses.extend([self.result(code=1, stderr=b"busy"), self.result(stdout=json.dumps(payload).encode()), self.result(), self.result(code=1, stderr=b"Error: No such object: " + CONTAINER_ID.encode())])
         self.assertTrue(self.client.remove_container(container_id=CONTAINER_ID))
         self.assertEqual(len(self.calls), 4)
@@ -336,12 +454,14 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-            "Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False,
+            "Running": True, "Status": "running", "Pid": 4321, "ExitCode": 0, "OOMKilled": False,
         }}]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         state = self.client.inspect_container(container_id=CONTAINER_ID)
         self.assertTrue(state["running"])
         self.assertEqual(state["status"], "running")
+        self.assertEqual(state["daemon_inspect"]["State"]["Pid"], 4321)
+        self.assertEqual(state["daemon_inspect"]["Id"], CONTAINER_ID)
         self.assertEqual(self.calls[0][0][-3:], ["--type", "container", CONTAINER_ID])
 
     def test_inspect_container_returns_authoritative_exit_state(self):
@@ -349,7 +469,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{"Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-            "Running": False, "Status": "exited", "ExitCode": 17, "OOMKilled": False,
+            "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 17, "OOMKilled": False,
         }}]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         state = self.client.inspect_container(container_id=CONTAINER_ID)
@@ -368,7 +488,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             self.result(stdout=json.dumps([{"Id": "f" * 64, "Name": "/" + CONTAINER_NAME,
              "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
              "RestartCount": 0, "State": {
-                "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
             }}]).encode()),
         ])
         for _ in range(2):
@@ -396,7 +516,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
             "RestartCount": 0, "State": {
-                "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
             },
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
@@ -411,11 +531,33 @@ class DockerGateContainerClientTests(unittest.TestCase):
         payload = [{
             "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
             "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
-            "State": {"Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False},
+            "State": {"Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False},
         }]
         self.responses.append(self.result(stdout=json.dumps(payload).encode()))
         with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed or mismatched"):
             self.client.inspect_container(container_id=CONTAINER_ID)
+
+    def test_inspect_container_rejects_missing_or_inconsistent_host_pid(self):
+        import json
+        cases = [
+            {"Pid": -1, "Running": True, "Status": "running"},
+            {"Pid": 0, "Running": True, "Status": "running"},
+            {"Pid": 4321, "Running": False, "Status": "exited"},
+            {"Pid": "4321", "Running": True, "Status": "running"},
+        ]
+        for state in cases:
+            with self.subTest(state=state):
+                payload = [{
+                    "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
+                    "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
+                    "RestartCount": 0, "State": {
+                        "Running": state["Running"], "Status": state["Status"],
+                        "Pid": state["Pid"], "ExitCode": 0, "OOMKilled": False,
+                    },
+                }]
+                self.responses.append(self.result(stdout=json.dumps(payload).encode()))
+                with self.assertRaisesRegex(ExecutionGateDockerLifecycleError, "malformed or mismatched"):
+                    self.client.inspect_container(container_id=CONTAINER_ID)
 
     def test_inspect_container_rejects_restart_policy_and_count_anomalies(self):
         import json
@@ -430,7 +572,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
                     "Id": CONTAINER_ID, "Name": "/" + CONTAINER_NAME,
                     "Config": {"Image": IMAGE}, "HostConfig": {"RestartPolicy": {"Name": "no"}},
                     "RestartCount": 0, "State": {
-                        "Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False,
+                        "Running": False, "Status": "exited", "Pid": 0, "ExitCode": 0, "OOMKilled": False,
                     }, **overrides,
                 }]
                 self.responses.append(self.result(stdout=json.dumps(payload).encode()))
@@ -585,6 +727,62 @@ class DockerGateContainerClientTests(unittest.TestCase):
         pid = int(pid_file.read_text(encoding="utf-8").strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    @unittest.skipUnless(os.name == "posix", "Docker gate lifecycle requires POSIX process groups")
+    def test_bounded_docker_runner_reaps_process_group_after_wait_interruption(self):
+        pid_file = Path(self.temp.name) / "docker-cli.pid"
+        self.docker.write_text(
+            "#!/bin/sh\n"
+            "echo $$ > " + str(pid_file) + "\n"
+            "trap '' TERM\n"
+            "while :; do sleep 1; done\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
+        original_popen = subprocess.Popen
+        spawned = []
+
+        def interrupt_first_wait(*args, **kwargs):
+            process = original_popen(*args, **kwargs)
+            # Ensure the child has started and recorded its PID before injecting
+            # the interrupted wait; otherwise the assertion can race process startup.
+            deadline = time.monotonic() + 2.0
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if not pid_file.exists():
+                process.kill()
+                process.wait(timeout=1.0)
+                raise AssertionError("Docker CLI fixture did not start")
+            original_wait = process.wait
+            calls = [0]
+
+            def wait(*, timeout=None):
+                calls[0] += 1
+                if calls[0] == 1:
+                    raise KeyboardInterrupt()
+                return original_wait(timeout=timeout)
+
+            process.wait = wait
+            spawned.append(process)
+            return process
+
+        subprocess.Popen = interrupt_first_wait
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                _bounded_subprocess_run(
+                    [str(self.docker)], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    close_fds=True, timeout=2.0, check=False, env=os.environ.copy(),
+                )
+        finally:
+            subprocess.Popen = original_popen
+
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].returncode)
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
 
     def test_follow_logs_terminates_real_process_group_on_deadline(self):
         self.docker.write_text(
