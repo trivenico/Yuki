@@ -562,6 +562,33 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "WHERE action='membership.revoke' ORDER BY rowid DESC LIMIT 1"
         ).fetchone(), ("denied",))
 
+    def test_owner_can_restore_revoked_admin_membership(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
+        manager.bootstrap_workspace_owner(
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="admin-a", role="admin",
+        )
+        manager.revoke_membership(
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="admin-a"
+        )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="admin-a", role="admin",
+        )
+        self.assertEqual(self.db.execute(
+            "SELECT role,status FROM knowledge_workspace_memberships "
+            "WHERE workspace_id='workspace-a' AND user_id='admin-a'"
+        ).fetchone(), ("admin", "active"))
+
     def test_admin_cannot_restore_revoked_admin_membership(self):
         self.insert_source()
         manager = KnowledgeAuthorizationManager(
