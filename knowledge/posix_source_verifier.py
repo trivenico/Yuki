@@ -64,7 +64,11 @@ class PosixKnowledgeSourceVerifier:
         relative_path: str,
         source_file_identity: str,
         content_sha256: str,
+        *,
+        action: str,
     ) -> bool:
+        if action not in {"knowledge:ingest", "knowledge:read"}:
+            raise KnowledgeGenerationError("unsupported_source_verification_action")
         expected_identity = self._identity(source_file_identity)
         if (not isinstance(content_sha256, str) or len(content_sha256) != 64
                 or any(ch not in "0123456789abcdef" for ch in content_sha256)):
@@ -82,13 +86,13 @@ class PosixKnowledgeSourceVerifier:
                 session_token=session_token,
                 workspace_id=workspace_id,
                 resource_id=source_id,
-                action="knowledge:ingest",
+                action=action,
                 policy_revision=revision,
             )
             return (
                 getattr(context, "workspace_id", None) == workspace_id
                 and getattr(context, "resource_id", None) == source_id
-                and getattr(context, "action", None) == "knowledge:ingest"
+                and getattr(context, "action", None) == action
                 and getattr(context, "policy_revision", None) == revision
             )
 
