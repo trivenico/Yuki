@@ -403,6 +403,8 @@ class KnowledgeGenerationRepository:
             if isinstance(exc, KnowledgeGenerationError):
                 raise
             raise KnowledgeGenerationError("generation_preflight_failed") from exc
+        if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+            raise KnowledgeGenerationError("local_ingest_grant_revoked")
         try:
             verified = self._verify_source(
                 session_token, workspace_id, source_id, path, identity, digest
