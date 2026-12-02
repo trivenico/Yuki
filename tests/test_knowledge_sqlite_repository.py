@@ -35,7 +35,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             VALUES (?,'source-a','scope-a',?,?,'plain','1','fixed','1',?,0,'now')""",
             (gid,"a"*64,"b"*64,state))
 
-    def test_v1_database_migrates_atomically_to_v2_authorization_schema(self):
+    def test_v1_database_migrates_atomically_to_v3_schema(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
@@ -52,7 +52,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
 
-    def test_failed_v1_to_v2_migration_rolls_back_and_can_retry(self):
+    def test_failed_v1_to_v3_migration_rolls_back_and_can_retry(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
@@ -71,7 +71,29 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
         ).fetchone())
-        self.assertEqual(initialize_knowledge_schema(db), 2)
+        self.assertEqual(initialize_knowledge_schema(db), 3)
+        db.close()
+
+    def test_failed_v2_to_v3_migration_rolls_back_and_can_retry(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
+        db.execute("PRAGMA user_version=2")
+
+        def deny_v3_trigger(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_CREATE_TRIGGER and arg1 == "knowledge_source_active_requires_activation_insert":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny_v3_trigger)
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v3_migration_failed"):
+            initialize_knowledge_schema(db)
+        db.set_authorizer(None)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertIsNone(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='knowledge_source_active_requires_activation_insert'"
+        ).fetchone())
+        self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
 
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
