@@ -137,7 +137,7 @@ CREATE INDEX knowledge_source_grants_lookup
 """
 
 def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
-    """Initialize/verify v1 on a caller-owned connection; no app data APIs."""
+    """Initialize/verify the versioned schema on a caller-owned connection."""
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("connection must be a sqlite3.Connection")
     # sqlite3.Connection.executescript() commits any pending transaction before
