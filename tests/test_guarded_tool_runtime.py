@@ -133,5 +133,35 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         )
 
 
+    def test_context_required_tool_rejects_model_selected_identity_even_with_context(self):
+        invoked = []
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+            def invoke_with_context(self, argument, context):
+                invoked.append(argument)
+                return "should not run"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, Policy(),
+            context_required_tools={"knowledge.search"},
+        )
+        context = ToolExecutionContext(
+            actor_id="trusted-actor", session_token="trusted-session", request_id="trusted-request"
+        )
+        for arguments in (
+            '{"query":"x","session_token":"forged"}',
+            '{"query":"x","workspace_id":"other"}',
+            '{"query":"x","nested":{"source_id":"other"}}',
+            '{"query":"x","request_id":"forged"}',
+        ):
+            with self.subTest(arguments=arguments):
+                result = runtime.invoke(
+                    "knowledge.search", arguments, execution_context=context
+                )
+                self.assertIn("cannot select identity or workspace scope", result)
+        self.assertEqual(invoked, [])
+
+
 if __name__ == "__main__":
     unittest.main()
