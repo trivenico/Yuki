@@ -162,3 +162,44 @@ Answer generation must distinguish supported claims from inference and cite each
 7. Only then consider optional embeddings or additional parsers.
 
 This document defines a target contract. It does not claim that the repository currently implements these controls.
+
+
+## 11. Current Yuki integration assessment (2026-12-02)
+
+The following is a source-level assessment of the current `main` branch. It records reusable components and explicit gaps; it is not an assertion that the target contract has been implemented.
+
+### Existing components to reuse
+
+- `core/auth.py` provides `BuiltInAuthService`, authenticated user records, opaque bearer sessions stored as SHA-256 token digests, session expiry/revocation, and role-derived permissions. `resolve_session()` checks revocation, expiry, and disabled-user state on each resolution.
+- `automation/workflow_approval.py` provides a trusted-principal pattern (`actor_id`, `session_id`, permissions) and fail-closed permission checks. Its optional authorizer can add resource-specific policy.
+- `automation/authorized_read_tools.py` provides a narrow read-only tool registry, trusted-principal callback, permission check, bounded inputs, audit preflight, and untrusted-content labeling.
+- `automation/specialist_read_tool_adapter.py` resolves the principal outside task JSON, executes only a declared read-tool allow-list, and bounds evidence passed to the text-only provider.
+- `core/permissions.py` is a human approval callback gate. `core/action_approvals.py` is an in-memory one-time approval store for skill arguments. Neither is a workspace authorization or revocation service.
+
+### Gaps that block Knowledge Core integration
+
+1. **No shared workspace grant service is exposed by these interfaces.** The read tool receives a `ToolPrincipal(actor_id, permissions)`; it does not receive a session-bound principal with a current workspace/resource decision. Its permission set is supplied by the caller's trusted integration and is not itself a workspace-specific grant.
+2. **Read authorization is not revalidated at the data boundary.** `AuthorizedReadOnlyTools.execute()` validates the principal and permission before dispatch, but the handler receives only arguments. There is no opaque capability bound to a workspace, normalized relative path, action, policy revision, expiry, or file identity, and no revalidation hook before content is returned.
+3. **Filesystem access is pathname-based.** `_safe_path()` resolves a path and later handlers call `Path.is_file()`, `stat()`, `read_text()`, `iterdir()`, or `rglob()`. These are separate pathname operations, not reads pinned to a verified file handle. The current tool result has no stable file identity or SHA-256 digest tied to the bytes read.
+4. **Authentication roles do not currently grant workspace read.** The built-in role map contains workflow read/approve and user-management permissions, not a workspace membership/ACL model. Do not add a blanket `workspace:read` role permission as a substitute for per-workspace authorization.
+5. **The specialist adapter is an execution bridge, not an authorization authority.** Its trusted principal resolver is a good injection point, but task allow-lists and untrusted evidence labeling do not establish source ownership or current workspace access.
+6. **The current KnowledgeIndexer remains unsafe to connect.** It resolves and reads paths by name and writes chunks to general `VectorMemory`/conversational memory rather than a source-scoped repository. Keep it outside the production Knowledge Core path.
+
+### Required integration sequence
+
+1. Define a central workspace authorization service that resolves current membership and policy from trusted authenticated session context. It must issue opaque, short-lived, one-source/action capabilities; caller-supplied actor, workspace, scope, or permission fields are not authoritative.
+2. Extend the shared workspace reader to accept only those capabilities and return bounded bytes plus handle-derived file identity and SHA-256 from the same open handle. Revalidate the capability and identity at the reader boundary. Do not use the current path-based read implementation as a fallback.
+3. Add a principal/session adapter from `BuiltInAuthService` to the workspace authorization service. Session revocation, expiry, and disabled-user state must be observed on every new authorization decision; resource membership and policy revision must also be checked.
+4. Inject that authorization service and secure reader into a dedicated Knowledge Core service. Reauthorize before candidate-generation activation, for every retrieval candidate, and when opening a citation.
+5. Keep the existing specialist read tools available for their current bounded inspection use only; do not silently widen their semantics or treat their output as a durable knowledge-ingestion grant.
+
+### Acceptance tests for this integration boundary
+
+- Revoking a session or disabling its user prevents a new grant and prevents retrieval/citation access.
+- Removing workspace membership or changing its policy revision invalidates outstanding grants.
+- A grant for one workspace/path/action cannot be replayed for another workspace, path, action, or principal.
+- Expired, reused where one-shot semantics apply, malformed, or forged capabilities fail closed.
+- A file replacement or reparse/symlink race cannot cause bytes from a different file identity to be returned under the original grant.
+- The recorded digest is computed from the exact bounded bytes returned by the pinned handle.
+- A specialist task cannot choose its principal, workspace, scope, or capability through JSON input.
+- No KnowledgeIndexer-to-VectorMemory production path is enabled before all preceding gates pass.
