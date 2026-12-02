@@ -313,13 +313,18 @@ class AgentExecutionLoopTests(unittest.TestCase):
             context_required_tools={"knowledge.search"},
         )
         protocol = StructuredToolProtocol(runtime)
-        model = lambda **kwargs: {
-            "text": "",
-            "tool_calls": {"tool_calls": [{
-                "id": "knowledge-call", "name": "knowledge.search",
-                "arguments": {"query": "hello"},
-            }]},
-        }
+        model_calls = []
+        def model(**kwargs):
+            model_calls.append(True)
+            if len(model_calls) == 1:
+                return {
+                    "text": "",
+                    "tool_calls": {"tool_calls": [{
+                        "id": "knowledge-call", "name": "knowledge.search",
+                        "arguments": {"query": "hello"},
+                    }]},
+                }
+            return {"text": "Found it", "tool_calls": {"tool_calls": []}}
         context = ToolExecutionContext(
             actor_id="actor-2", session_token="live-session-token", request_id="chat-request-2"
         )
@@ -331,7 +336,8 @@ class AgentExecutionLoopTests(unittest.TestCase):
             }}],
             execution_context=context,
         )
-        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Found it")
         self.assertEqual(observed, [({"query": "hello"}, "actor-2", "live-session-token")])
 
 
