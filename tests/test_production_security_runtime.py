@@ -160,7 +160,7 @@ class ProductionSecurityRuntimeTests(unittest.TestCase):
             self.create(config={"storage_backend": "sqlite"})
 
     def test_requires_all_eight_distinct_database_identities(self):
-        with self.assertRaisesRegex(ValueError, "database_urls_required"):
+        with self.assertRaisesRegex(ValueError, "database_identity_required"):
             self.create(config={"storage_backend": "postgres", "database_urls": {}})
         incomplete = {
             "storage_backend": "postgres",
