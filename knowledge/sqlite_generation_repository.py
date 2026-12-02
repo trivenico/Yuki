@@ -112,6 +112,7 @@ class KnowledgeGenerationRepository:
         if not callable(authorize) or not callable(verify_source):
             raise TypeError("fresh authorization and source verification callbacks are required")
         self._db = connection
+        self._db.row_factory = sqlite3.Row
         self._authorize = authorize
         self._verify_source = verify_source
         self._db.execute("PRAGMA foreign_keys=ON")
@@ -131,7 +132,16 @@ class KnowledgeGenerationRepository:
         token = self._text(session_token, "session_token", 512)
         workspace = self._text(workspace_id, "workspace_id")
         source = self._text(source_id, "source_id")
-        context = self._authorize(token, workspace, source, action, None)
+        policy_row = self._db.execute(
+            """SELECT sc.policy_version FROM knowledge_sources s
+               JOIN knowledge_scopes sc ON sc.scope_id=s.scope_id
+               WHERE s.source_id=? AND s.workspace_id=?""",
+            (source, workspace),
+        ).fetchone()
+        if policy_row is None:
+            raise KnowledgeGenerationError("source_or_scope_not_found")
+        requested_revision = self._text(policy_row["policy_version"], "policy_revision")
+        context = self._authorize(token, workspace, source, action, requested_revision)
         if context is None:
             raise KnowledgeGenerationError("fresh_authorization_denied")
         actor = self._text(getattr(context, "actor_id", None), "authenticated_actor")
@@ -140,6 +150,8 @@ class KnowledgeGenerationRepository:
                 or getattr(context, "action", None) != action):
             raise KnowledgeGenerationError("authorization_context_mismatch")
         revision = self._text(getattr(context, "policy_revision", None), "policy_revision")
+        if revision != requested_revision:
+            raise KnowledgeGenerationError("authorization_policy_revision_mismatch")
         return actor, revision
 
     def _local_authorized(self, actor: str, workspace: str, source: str,
@@ -399,6 +411,10 @@ class KnowledgeGenerationRepository:
             raise KnowledgeGenerationError("fresh_source_verification_unavailable") from exc
         if verified is not True:
             raise KnowledgeGenerationError("source_identity_or_digest_changed")
+        # Re-resolve the live session after filesystem verification and before the DB transaction.
+        actor, revision = self._authorization(
+            session_token, workspace_id, source_id, "knowledge:ingest"
+        )
         timestamp = self._text(activated_at, "activated_at", 64)
         try:
             self._db.execute("BEGIN IMMEDIATE")
