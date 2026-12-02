@@ -83,6 +83,14 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
             self.identity_text, hashlib.sha256(self.content).hexdigest(), action="knowledge:ingest",
         ))
 
+    def test_unsupported_verification_action_is_rejected(self):
+        with self.assertRaisesRegex(Exception, "unsupported_source_verification_action"):
+            self.verifier(
+                "live-session", "workspace-a", "source-a", "docs/a.md",
+                self.identity_text, hashlib.sha256(self.content).hexdigest(),
+                action="knowledge:admin",
+            )
+
     def test_wrong_digest_fails_closed(self):
         self.assertFalse(self.verifier(
             "live-session", "workspace-a", "source-a", "docs/a.md",
