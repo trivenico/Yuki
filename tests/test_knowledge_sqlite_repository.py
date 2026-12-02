@@ -135,6 +135,52 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO knowledge_terms VALUES (?,?,?,?,?,?)",
                 ("another-scope","source-a","g1","c1","evidence",1))
 
+    def test_generation_promotion_is_atomic(self):
+        self.insert_source()
+        self.insert_generation("g1", "active")
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a", "scope-a", "g1", "t1"))
+        self.insert_generation("g2", "staging")
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
+        self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+        self.db.execute("UPDATE knowledge_generations SET state='active', activated_at='t2' WHERE generation_id='g2'")
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a", "scope-a", "g2", "t2"))
+        self.db.commit()
+
+        active = self.db.execute(
+            "SELECT generation_id FROM knowledge_source_activation WHERE source_id='source-a'"
+        ).fetchone()
+        self.assertEqual(active, ("g2",))
+        states = dict(self.db.execute(
+            "SELECT generation_id,state FROM knowledge_generations WHERE source_id='source-a'"
+        ).fetchall())
+        self.assertEqual(states, {"g1": "superseded", "g2": "active"})
+
+    def test_failed_generation_promotion_rolls_back_to_old_generation(self):
+        self.insert_source()
+        self.insert_generation("g1", "active")
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a", "scope-a", "g1", "t1"))
+        self.insert_generation("g2", "staging")
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
+        self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+        self.db.execute("UPDATE knowledge_generations SET state='active', activated_at='t2' WHERE generation_id='g2'")
+        self.db.rollback()
+
+        active = self.db.execute(
+            "SELECT generation_id FROM knowledge_source_activation WHERE source_id='source-a'"
+        ).fetchone()
+        self.assertEqual(active, ("g1",))
+        states = dict(self.db.execute(
+            "SELECT generation_id,state FROM knowledge_generations WHERE source_id='source-a'"
+        ).fetchall())
+        self.assertEqual(states, {"g1": "active", "g2": "staging"})
+
     def test_foreign_key_check_is_clean(self):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
