@@ -52,7 +52,7 @@ def _detect_cgroup_memory_limit_bytes(paths=None) -> int | None:
 
 
 def detect_total_memory_bytes() -> int | None:
-    """Return physical RAM when the platform exposes it; never guess a value."""
+    """Return the conservative physical-RAM/container-memory ceiling."""
     if os.name == "nt":
         class _MemoryStatus(ctypes.Structure):
             _fields_ = [
@@ -107,17 +107,17 @@ def build_resource_profile(total_memory_bytes: int | None = None) -> ResourcePro
     if total <= _GIB:
         return ResourceProfile(
             "micro", total, False, 0, 512, 1, False,
-            f"{source} physical memory; deterministic local mode only.",
+            f"{source} memory ceiling; deterministic local mode only.",
         )
     if total <= 4 * _GIB:
         return ResourceProfile(
             "lite", total, True, 768 * 1024 ** 2, 1024, 1, False,
-            f"{source} physical memory; use only a separately verified tiny quantized model.",
+            f"{source} memory ceiling; use only a separately verified tiny quantized model.",
         )
     if total <= 16 * _GIB:
         return ResourceProfile(
             "standard", total, True, 4 * _GIB, 4096, 2, False,
-            f"{source} physical memory; model fit must still be benchmarked.",
+            f"{source} memory ceiling; model fit must still be benchmarked.",
         )
     return ResourceProfile(
         "workstation", total, True, 12 * _GIB, 8192, 4, True,
