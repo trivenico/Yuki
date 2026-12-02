@@ -77,14 +77,17 @@ class KnowledgeRetrievalRepository:
         token = self._text(session_token, "session_token", 512)
         workspace = self._text(workspace_id, "workspace_id")
         source = self._text(source_id, "source_id")
-        policy = self._db.execute(
-            """SELECT sc.policy_version
+        try:
+            policy = self._db.execute(
+                """SELECT sc.policy_version
                FROM knowledge_sources s
                JOIN knowledge_scopes sc ON sc.scope_id=s.scope_id
                WHERE s.source_id=? AND s.workspace_id=? AND s.status='active'
                  AND sc.status='active'""",
-            (source, workspace),
-        ).fetchone()
+                (source, workspace),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
         if policy is None:
             return None
         revision = self._text(policy["policy_version"], "policy_revision")
@@ -97,7 +100,7 @@ class KnowledgeRetrievalRepository:
         if context is None:
             return None
         actor = getattr(context, "actor_id", None)
-        if (not isinstance(actor, str) or not actor.strip()
+        if (not isinstance(actor, str) or not actor.strip() or len(actor) > 200 or "\\x00" in actor
                 or getattr(context, "workspace_id", None) != workspace
                 or getattr(context, "resource_id", None) != source
                 or getattr(context, "action", None) != "knowledge:read"
@@ -128,6 +131,8 @@ class KnowledgeRetrievalRepository:
     ) -> list[KnowledgeSearchResult]:
         if self._db.in_transaction:
             raise KnowledgeRetrievalError("repository_operation_requires_idle_connection")
+        token = self._text(session_token, "session_token", 512)
+        workspace = self._text(workspace_id, "workspace_id")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= self.MAX_LIMIT:
             raise KnowledgeRetrievalError("invalid_result_limit")
         terms = _query_terms(query)
@@ -152,7 +157,7 @@ class KnowledgeRetrievalRepository:
                     GROUP BY c.chunk_id,c.source_id,c.scope_id,c.generation_id,c.ordinal
                     ORDER BY score DESC,c.source_id,c.ordinal
                     LIMIT ?""",
-                (workspace_id, *terms, self.MAX_CANDIDATES),
+                (workspace, *terms, self.MAX_CANDIDATES),
             ).fetchall()
         except sqlite3.Error as exc:
             raise KnowledgeRetrievalError("candidate_ranking_failed") from exc
@@ -160,7 +165,7 @@ class KnowledgeRetrievalRepository:
         results: list[KnowledgeSearchResult] = []
         for candidate in candidates:
             authorized = self._authorize_candidate(
-                session_token, workspace_id, candidate["source_id"]
+                token, workspace, candidate["source_id"]
             )
             if authorized is None:
                 continue
@@ -168,7 +173,7 @@ class KnowledgeRetrievalRepository:
             try:
                 self._db.execute("BEGIN")
                 if not self._locally_authorized(
-                    actor, workspace_id, candidate["source_id"], revision
+                    actor, workspace, candidate["source_id"], revision
                 ):
                     self._db.rollback()
                     continue
@@ -188,7 +193,7 @@ class KnowledgeRetrievalRepository:
                          AND c.generation_id=? AND s.workspace_id=? AND s.status='active'
                          AND sc.status='active' AND sc.policy_version=?""",
                     (candidate["chunk_id"], candidate["source_id"], candidate["scope_id"],
-                     candidate["generation_id"], workspace_id, revision),
+                     candidate["generation_id"], workspace, revision),
                 ).fetchone()
                 if row is None:
                     self._db.rollback()
