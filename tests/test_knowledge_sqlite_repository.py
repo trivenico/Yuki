@@ -75,7 +75,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.close()
 
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
-        self.assertEqual(initialize_knowledge_schema(self.db), 1)
+        self.assertEqual(initialize_knowledge_schema(self.db), KNOWLEDGE_SCHEMA_VERSION)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], KNOWLEDGE_SCHEMA_VERSION)
         self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
 
 
