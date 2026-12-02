@@ -57,7 +57,7 @@ class OfflineProvider:
         normalized = prompt.strip()
         lowered = normalized.casefold()
         if lowered in {"hi", "hello", "hey", "hello yuki", "hi yuki"}:
-            response = "Hello! I'm here and ready to help with simple local tasks."
+            response = "Hello! I'm Yuki in deterministic offline mode, ready to help with simple local tasks."
         elif "help" in lowered:
             response = (
                 "I can keep this conversation locally, help structure notes and plans, "
