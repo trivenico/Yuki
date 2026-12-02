@@ -115,6 +115,35 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     if version > KNOWLEDGE_SCHEMA_VERSION:
         raise KnowledgeSchemaError("knowledge_schema_newer_than_runtime")
     if version == KNOWLEDGE_SCHEMA_VERSION:
+        expected = {
+            ("table", name) for name in (
+                "knowledge_scopes", "knowledge_sources", "knowledge_generations",
+                "knowledge_source_activation", "knowledge_chunks", "knowledge_terms",
+                "knowledge_deletion_tombstones",
+            )
+        }
+        expected.update({
+            ("index", name) for name in (
+                "knowledge_one_active_generation_per_source",
+                "knowledge_chunks_scope_generation", "knowledge_terms_lookup",
+                "knowledge_tombstones_source",
+            )
+        })
+        expected.update({
+            ("trigger", name) for name in (
+                "knowledge_activation_insert_requires_active_generation",
+                "knowledge_activation_update_requires_active_generation",
+                "knowledge_active_generation_cannot_be_demoted_while_published",
+            )
+        })
+        actual = set(connection.execute(
+            "SELECT type,name FROM sqlite_master WHERE name LIKE 'knowledge_%' "
+            "AND type IN ('table','index','trigger')"
+        ).fetchall())
+        if not expected.issubset(actual):
+            raise KnowledgeSchemaError("knowledge_schema_v1_objects_missing")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return version
     partial = connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
