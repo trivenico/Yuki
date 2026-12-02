@@ -1004,15 +1004,14 @@ class SpecialistWorkerTests(unittest.TestCase):
             sandbox_executor=RevocationAwareSandbox(), sandbox_profiles={spec.spec_id: profile},
         )
         worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
-        result = worker.run_once()
+        # Approval revocation fences the lease. The worker must not turn a
+        # fenced execution into a terminal task transition; recovery owns it.
+        with self.assertRaises(WorkflowConflict):
+            worker.run_once()
         self.assertTrue(started.is_set())
         self.assertTrue(cancelled.is_set())
-        self.assertEqual(result.task_id, task.task_id)
-        self.assertEqual(result.state, "failed")
-        self.assertEqual(result.error_code, "specialist_handler_failed")
-        self.assertIsNone(result.result)
         persisted = self.store.get(task.task_id)
-        self.assertEqual(persisted.state, "failed")
+        self.assertEqual(persisted.state, "running")
         self.assertIsNone(persisted.result)
         events = self.runtime.events(actor_id="alice", task_id=task.task_id)
         self.assertEqual(
