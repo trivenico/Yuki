@@ -440,6 +440,7 @@ class WorkflowRunStore:
         error_code: str | None = None,
         lease_owner: str | None = None,
         lease_seconds: int = 60,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
         if to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
