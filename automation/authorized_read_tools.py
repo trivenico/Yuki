@@ -314,8 +314,8 @@ class AuthorizedReadOnlyTools:
             )
             opened.append(file_fd)
             metadata = os.fstat(file_fd)
-            if not stat.S_ISREG(metadata.st_mode):
-                raise ToolInputError("path must identify a regular file.")
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                raise ToolInputError("path must identify a regular, single-link file.")
             if metadata.st_size > limit:
                 raise ToolInputError("file exceeds the read size limit.")
             chunks = []
