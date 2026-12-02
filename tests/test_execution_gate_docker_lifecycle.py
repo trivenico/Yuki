@@ -268,6 +268,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
             {"HostConfig": {**good_host, "RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}},
             {"HostConfig": {**good_host, "RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 3}}},
             {"HostConfig": {**good_host, "RestartPolicy": {"Name": "no", "MaximumRetryCount": 1}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": ""}}},
+            {"HostConfig": {**good_host, "RestartPolicy": None}},
             {"RestartCount": 1},
         )
         for overrides in cases:
