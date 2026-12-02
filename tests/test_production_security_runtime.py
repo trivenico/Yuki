@@ -76,6 +76,17 @@ class FakeResource:
     def ingest_key_lifecycle(self, registry, administrator=None, *, after_event_id=0, limit=500):
         return after_event_id
 
+    # The runtime factory validates the durable cursor protocol at construction.
+    # These lifecycle tests do not execute cursor claims or ingestion pages.
+    def claim(self, source, worker_id):
+        return None
+
+    def complete(self, claim, worker_id, event_id):
+        return event_id
+
+    def fail(self, claim, worker_id, error_code="source_ingestion_failed"):
+        return None
+
     def snapshot(self):
         return {"authorization_audit": {"event_id": 17, "lease_active": False}}
 
