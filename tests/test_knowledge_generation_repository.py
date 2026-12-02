@@ -32,6 +32,11 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             ("grant-a", "source-a", "scope-a", "workspace-a", "user-a",
              "knowledge:ingest", "active", "now", "now"),
         )
+        self.db.execute(
+            "INSERT INTO knowledge_source_grants VALUES (?,?,?,?,?,?,?,?,?)",
+            ("grant-read", "source-a", "scope-a", "workspace-a", "user-a",
+             "knowledge:read", "active", "now", "now"),
+        )
         self.db.commit()
         self.authorizations = []
         self.verifications = []
@@ -116,6 +121,50 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             self.identity,
         )
         self.assertTrue(self.verifications)
+
+    def test_search_returns_only_activated_generation(self):
+        candidate = self.stage()
+        self.assertEqual(self.repo.search_published(
+            session_token="live-session", workspace_id="workspace-a", query="alpha beta"), [])
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        results = self.repo.search_published(
+            session_token="live-session", workspace_id="workspace-a", query="alpha beta")
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
+        self.assertEqual(results[0]["generation_id"], candidate.generation_id)
+        self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+
+    def test_search_denies_revoked_read_grant_before_returning_text(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        self.db.execute("UPDATE knowledge_source_grants SET status='revoked' WHERE action='knowledge:read'")
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "local_read_grant_denied"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha")
+
+    def test_search_denies_revoked_membership_before_returning_text(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        self.db.execute("UPDATE knowledge_workspace_memberships SET status='revoked'")
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "local_read_grant_denied"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha")
+
+    def test_search_is_bounded_and_rejects_invalid_limits(self):
+        with self.assertRaisesRegex(KnowledgeGenerationError, "invalid_search_limit"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha", limit=21)
 
     def test_repository_refuses_ambient_transaction_without_rolling_it_back(self):
         self.db.execute("BEGIN")
