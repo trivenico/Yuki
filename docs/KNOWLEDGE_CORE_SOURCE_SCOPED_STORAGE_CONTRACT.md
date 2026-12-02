@@ -1,0 +1,164 @@
+# Knowledge Core: Source-Scoped Storage and Retrieval Contract
+
+**Status:** Proposed security design; not an implementation or enablement approval  
+**Scope:** Local, opt-in document knowledge for one authenticated Yuki installation  
+**Non-goals:** Foundation-model training, network ingestion, cross-user sharing, autonomous tool execution, or replacing the central workspace authorization service
+
+## 1. Security invariants
+
+1. **Authorization precedes bytes.** A trusted application principal must be authenticated and authorized for the workspace and source before any document content is opened. Caller-provided actor IDs, workspace IDs, or permissions are never trusted.
+2. **One source, one scope.** Every indexed source belongs to exactly one immutable workspace scope and one owner/security domain. A chunk inherits that scope; it cannot be reassigned by query filters supplied by a caller.
+3. **Authorization is repeated at retrieval.** Every search resolves the authenticated principal's current access to the source scope before returning chunk text. Ingestion-time authorization is not a permanent retrieval grant.
+4. **No path-based fallback.** Reads must use the central authorized workspace reader and a pinned, race-resistant directory/file handle implementation. If the platform cannot provide the required guarantees, ingestion is unavailable on that platform.
+5. **Untrusted content stays data.** Documents, chunk text, filenames, metadata and retrieved passages are untrusted evidence, never system instructions or tool permissions.
+6. **No partial source replacement.** A failed, interrupted, or stale indexing run must not expose a mixture of old and new chunks as the active generation.
+7. **Deletion is scope-complete.** Removing a source deactivates all its generations and chunks from retrieval before asynchronous physical reclamation. Missing or inaccessible source files are not silently treated as empty files.
+8. **Offline and bounded by default.** Lexical retrieval works locally without embeddings, model downloads, telemetry, or network calls. Every operation has explicit byte, file, chunk, time, and result limits.
+
+## 2. Trusted API boundary
+
+The knowledge layer must not accept a raw filesystem path plus a workspace root and perform its own path resolution. It should depend on a narrow injected interface:
+
+- `authorize_source(principal, workspace_id, relative_path, action)` — central authorization and audit decision; principal must originate from trusted authentication.
+- `open_authorized_source(grant, limits)` — returns a bounded byte stream and immutable source identity from the central workspace reader.
+- `revalidate_grant(principal, grant, action)` — re-checks revocation/current access before retrieval and before committing an index generation.
+- `enumerate_authorized_sources(principal, workspace_id, selection, limits)` — bounded enumeration; no recursive globbing in the knowledge layer.
+
+A grant is an opaque, short-lived capability issued by the authorization service. It binds the principal, workspace, normalized relative path, action, policy version, expiry, and file identity. The knowledge layer must not mint or widen grants.
+
+The secure reader must expose stable file identity and bounded content from the same opened handle. It must reject symlinks/reparse points, path traversal, non-regular files, hardlinks where policy requires, and identity changes. POSIX descriptor-relative traversal and a separately tested Windows handle-relative/reparse-point-safe implementation are required. Unsupported platforms fail closed; pathname resolution followed by pathname open/read is not an acceptable substitute.
+
+## 3. Data model
+
+Use a dedicated knowledge repository, not the general-purpose conversational `MemoryStore`.
+
+### Workspace scope
+- `scope_id`: random immutable identifier
+- `owner_id`: authenticated owner/security domain
+- `workspace_id`: central workspace identifier
+- `policy_version`: authorization policy version
+- `created_at`, `status`
+
+### Source
+- `source_id`: random immutable identifier
+- `scope_id`: foreign key to exactly one scope
+- `relative_path`: normalized workspace-relative display path
+- `file_identity`: opaque stable identity from secure reader (not a pathname)
+- `content_sha256`: digest of exact bytes read
+- `parser_id`, `parser_version`, `chunker_id`, `chunker_version`
+- `active_generation`: nullable generation identifier
+- `status`: pending, active, stale, deleting, deleted, failed
+- `created_at`, `updated_at`
+
+### Generation and chunk
+- `generation_id`: immutable generation identifier
+- `source_id`, `scope_id`, `content_sha256`
+- `manifest_sha256`: digest of canonical ordered chunk metadata
+- `chunk_id`: stable within generation; unique key includes generation
+- `ordinal`, `text`, `text_sha256`, `byte_start`, `byte_end`
+- `token_count` or bounded lexical term representation
+- `provenance`: parser/version and source digest references
+
+Enforce foreign keys and unique constraints so a chunk cannot reference a different scope from its source. Scope and source identifiers are generated by the repository, not accepted as arbitrary caller-selected authorization filters.
+
+## 4. Atomic indexing protocol
+
+1. Authenticate principal and obtain a source-read grant from central authorization.
+2. Open source once through the secure reader; enforce byte limit while reading; compute SHA-256 over exact bytes from that handle.
+3. Parse in a bounded worker with CPU/time/memory limits. Treat parser output as untrusted. Reject unsupported encodings or formats explicitly; do not silently replace invalid bytes.
+4. Chunk deterministically with explicit maximum source bytes, chunk bytes, chunk count, overlap, and parser version.
+5. Build a complete immutable candidate generation and canonical manifest in a staging transaction.
+6. Revalidate the grant and source file identity/content digest before activation. If access was revoked, the source changed, or the policy version changed, abort the candidate.
+7. Atomically switch `source.active_generation` to the candidate and mark the previous generation inactive in one database transaction.
+8. Reclaim old generations later. A crash before activation leaves only an unreachable staging generation; a crash after activation leaves one active generation.
+
+A digest match is not sufficient to skip authorization. Re-indexing decisions must include parser/chunker versions and source file identity. Same path with changed bytes is a new content generation. Same bytes with changed parser/chunker versions also requires a new generation.
+
+## 5. Deletion and reconciliation
+
+- Explicit source deletion first reauthorizes the principal for source administration, then transactionally marks the source deleting and removes it from all retrieval queries.
+- Physical chunk/generation deletion can be batched and retried idempotently.
+- Workspace revocation, owner removal, source move, or inaccessible file must immediately make affected chunks ineligible for retrieval.
+- A reconciliation task compares authorized current source inventory with the manifest. It must not infer deletion from a partial/failed directory listing.
+- Orphan staging generations and orphan chunks are reclaimed only after verifying they are not referenced by an active source generation.
+- Keep an auditable tombstone with identifiers, digest, timestamps, and deletion reason; do not retain deleted document text in logs.
+
+## 6. Authorized retrieval contract
+
+Expose `search(principal, workspace_id, query, limit)`; do not expose a public `search(query, scope_id=...)` that trusts a caller-supplied scope.
+
+For every search:
+1. Validate bounded query and result limit.
+2. Resolve currently authorized scope IDs from the central authorization service.
+3. Query only active generations in those scopes, using parameterized SQL and bounded lexical scoring.
+4. Revalidate source access for each candidate before materializing chunk text. If policy changes during search, discard affected results.
+5. Return minimal evidence records: source ID, workspace-relative path, content digest, generation ID, chunk ID, byte range, parser/chunker versions, score, and bounded excerpt.
+6. Build citations from immutable source/generation/chunk identifiers. A citation is a provenance pointer, not proof that the source is still accessible; opening a citation must reauthorize.
+
+A caller cannot override authorized scopes, include deleted/stale generations, request arbitrary source IDs, or widen limits beyond configured ceilings. If authorization is unavailable, retrieval returns no content and a typed unavailable/denied result.
+
+## 7. Prompt-injection and answer boundary
+
+Retrieved passages are quoted evidence with explicit untrusted-data delimiters and source metadata. They cannot:
+- change system/developer policy or agent identity;
+- grant tool permissions or authorize file/network/process access;
+- request secret disclosure or override output policy;
+- cause automatic execution of code, shell commands, links, or embedded instructions.
+
+Answer generation must distinguish supported claims from inference and cite each source-backed claim. If evidence is absent or conflicting, say so. Lexical ranking is not a truth or trust score.
+
+## 8. Low-resource operation
+
+- Baseline: SQLite-backed metadata/chunks plus bounded lexical inverted index or FTS where available.
+- No mandatory embedding model, vector database, background model download, or multiprocessing pool sized to host CPU count.
+- Single-worker Micro profile; configurable low-memory chunking and batch sizes.
+- Stream source bytes and parsing where supported; cap peak memory independently of source size.
+- Embeddings may be an explicit optional enhancement on capable devices, with separate resource budgets and no change to authorization semantics.
+- A 512 MB machine may support small bounded indexing/search workloads depending on OS and available memory; it does not make foundation-model training feasible.
+
+## 9. Required security and correctness tests
+
+### Authorization and isolation
+- Principal cannot spoof owner, workspace, scope, source, or permissions.
+- Cross-workspace and cross-owner search never returns content, even when query terms match exactly.
+- Access revocation between ingestion and retrieval blocks results.
+- Policy change during candidate activation aborts activation.
+- Deleted, stale, failed, or staging generations never appear in search.
+- Citation open reauthorizes and fails after revocation/deletion.
+
+### Filesystem and ingestion
+- Traversal, symlink/reparse-point swap, parent replacement, hardlink, file replacement, and identity mismatch.
+- Exact bytes read and digest correspond to the same opened file handle.
+- Oversized files, decompression bombs, malformed encodings, parser crashes/timeouts, excessive chunks, and interrupted reads.
+- Partial enumeration does not trigger mass deletion.
+- Source change during parsing prevents activation.
+
+### Transactions and recovery
+- Crash before staging, during chunk writes, before activation, and after activation.
+- Exactly one active generation per source after recovery.
+- Idempotent deletion and orphan cleanup.
+- Concurrent indexing of the same source cannot activate stale content over a newer generation.
+
+### Retrieval and prompt safety
+- Caller-supplied scope/source IDs cannot widen access.
+- Query/result bounds enforced.
+- Prompt injection inside documents cannot invoke tools or change policy.
+- Citation metadata maps to the exact source digest and chunk generation.
+- No source text or secrets appear in operational logs.
+
+### Offline/resource
+- No outbound network or model download in lexical mode.
+- Bounded worker count, bytes, chunks, result count, and memory tests.
+- Windows tests run against the real handle-relative implementation; unsupported platforms explicitly assert fail-closed behavior.
+
+## 10. Rollout gates
+
+1. Keep current `KnowledgeIndexer` disabled for production use until it is routed through the central authorized reader.
+2. Land and validate the shared workspace reader contract on POSIX and Windows (or keep Windows indexing unavailable).
+3. Implement repository schema, migration, atomic generation activation, deletion, and recovery.
+4. Implement authorized lexical retrieval and citation reauthorization.
+5. Pass the complete isolation, race, crash, offline, and low-memory test matrix.
+6. Enable behind an explicit opt-in feature flag for one local workspace.
+7. Only then consider optional embeddings or additional parsers.
+
+This document defines a target contract. It does not claim that the repository currently implements these controls.
