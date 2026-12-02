@@ -133,6 +133,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
                 container_id=CONTAINER_ID, reservation_id="e" * 64,
             )
 
+    def test_gate_create_does_not_keep_interactive_stdin_open(self):
+        self.assertNotIn("--interactive", self.argv)
+        self.assertNotIn("-i", self.argv)
+
     def test_create_returns_full_daemon_id_then_start_uses_that_id(self):
         self.responses.extend([
             self.result(stdout=(CONTAINER_ID + "\n").encode()),
