@@ -374,3 +374,21 @@ This schema is not a runtime feature. Do not wire it into the current `Knowledge
 5. Adversarial isolation, race, crash, prompt-injection, offline, and low-resource tests.
 
 The document specifies a safe implementation target; it does not claim any of these runtime capabilities currently exist.
+
+
+## 10. Generation-input persistence (schema v4 implementation refinement)
+
+The generation repository stores the exact ingestion envelope in \`knowledge_generation_inputs\`, keyed by generation ID and cascading with the generation. It contains:
+- normalized workspace-relative path;
+- canonical, versioned secure-reader file identity;
+- source byte count;
+- expected predecessor activation generation ID (nullable for the first publication);
+- expected predecessor source identity;
+- manifest format version.
+
+The predecessor ID is a concurrency snapshot, not a foreign-key ownership relationship. A superseded predecessor may be reclaimed while a stale staging candidate remains; that candidate must then fail its activation comparison and be aborted. The candidate's own source identity and manifest remain available for integrity verification.
+
+For POSIX, the initial encoder is \`posix-stat-v1\` and includes device, inode, single-link count, size, mtime_ns, and ctime_ns. The encoded identity's size must equal the exact source byte count. Do not interpret this encoding on Windows or another platform.
+
+The first repository implementation is tracked in [PR #1370](https://github.com/trivenico/Yuki/pull/1370), stacked on [PR #1368](https://github.com/trivenico/Yuki/pull/1368). It is not runtime-enabled. The repository verifies chunk digests and recomputes the derived lexical term index as well as the canonical manifest before activation. It re-resolves the session before and after source verification and rechecks local membership/grant state inside the SQLite transaction. Since the auth service and SQLite store are separate transaction domains, this narrows but cannot eliminate a session-revocation race after the final live-session check.
+
