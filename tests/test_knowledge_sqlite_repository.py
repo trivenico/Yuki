@@ -287,11 +287,20 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                    ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                     "identity-a","active","now","now"))
+        # Simulate a legacy v2 database with an invalid active generation.
+        # The v1 guard correctly prevents creating this state through normal DML.
+        db.execute("DROP TRIGGER knowledge_generation_insert_cannot_be_active")
         db.execute("""INSERT INTO knowledge_generations
             (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
              parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
             VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
             ("a"*64,"b"*64))
+        db.execute("""
+            CREATE TRIGGER knowledge_generation_insert_cannot_be_active
+            BEFORE INSERT ON knowledge_generations
+            WHEN NEW.state='active'
+            BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END
+        """)
         db.execute("PRAGMA user_version=2")
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)
