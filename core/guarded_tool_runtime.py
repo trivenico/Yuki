@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from core.tool_execution_context import ToolExecutionContext
+
 
 class GuardedToolRuntime:
     def __init__(
@@ -13,6 +15,7 @@ class GuardedToolRuntime:
         audit: Callable[[str, str], None] | None = None,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
+        context_required_tools: set[str] | frozenset[str] = frozenset(),
     ):
         if not isinstance(tools, dict):
             raise TypeError("tools must be a dictionary")
@@ -31,7 +34,17 @@ class GuardedToolRuntime:
             raise TypeError("policy must provide authorize_tool(name)")
         if audit is not None and not callable(audit):
             raise TypeError("audit must be callable when provided")
+        if not isinstance(context_required_tools, (set, frozenset)):
+            raise TypeError("context_required_tools must be a set or frozenset")
+        if any(not isinstance(name, str) for name in context_required_tools):
+            raise TypeError("context-required tool names must be strings")
+        if not context_required_tools.issubset(tools):
+            raise ValueError("context_required_tools must name registered tools")
+        for name in context_required_tools:
+            if not callable(getattr(tools[name], "invoke_with_context", None)):
+                raise TypeError("context-required tools must implement invoke_with_context")
         self._tools = dict(tools)
+        self._context_required_tools = frozenset(context_required_tools)
         self._policy = policy
         self._audit = audit
         self._max_argument_chars = max_argument_chars
@@ -45,7 +58,13 @@ class GuardedToolRuntime:
                 # Telemetry failure must not bypass or broaden authorization.
                 pass
 
-    def invoke(self, name: str, argument: str = "") -> str:
+    def invoke(
+        self, name: str, argument: str = "",
+        *, execution_context: ToolExecutionContext | None = None,
+    ) -> str:
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            self._record("invalid", "invalid_execution_context")
+            return "Tool execution context is invalid."
         if not isinstance(name, str) or not name or len(name) > 128:
             self._record("invalid", "invalid_name")
             return "Invalid tool name."
@@ -55,6 +74,9 @@ class GuardedToolRuntime:
         if name not in self._tools:
             self._record(name, "not_found")
             return "Unknown tool."
+        if name in self._context_required_tools and execution_context is None:
+            self._record(name, "context_required")
+            return "Tool blocked because authenticated execution context is required."
         try:
             authorized = self._policy.authorize_tool(name)
         except Exception:
@@ -63,7 +85,11 @@ class GuardedToolRuntime:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy."
         try:
-            result = str(self._tools[name](argument))
+            handler = self._tools[name]
+            if name in self._context_required_tools:
+                result = str(handler.invoke_with_context(argument, execution_context))
+            else:
+                result = str(handler(argument))
         except Exception:
             self._record(name, "failed")
             return "The tool failed. Check the input and try again."
