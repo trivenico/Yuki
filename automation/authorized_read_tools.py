@@ -402,7 +402,7 @@ class AuthorizedReadOnlyTools:
                     continue
                 if not stat.S_ISREG(metadata.st_mode):
                     continue
-                if scanned_files >= _MAX_SEARCH_FILES or scanned_bytes + metadata.st_size > _MAX_SEARCH_BYTES:
+                if scanned_files >= _MAX_SEARCH_FILES:
                     truncated = True
                     return
                 relative_path = (relative_directory / name).as_posix()
@@ -411,6 +411,13 @@ class AuthorizedReadOnlyTools:
                     raw = raw_bytes.decode("utf-8")
                 except (OSError, UnicodeDecodeError, ValueError, ToolInputError):
                     continue
+                # The directory-entry size is only a pre-open observation. A
+                # concurrent writer can grow the inode before the descriptor
+                # read, so enforce the aggregate budget against bytes actually
+                # returned by the bounded secure read.
+                if scanned_bytes + len(raw_bytes) > _MAX_SEARCH_BYTES:
+                    truncated = True
+                    return
                 scanned_files += 1
                 scanned_bytes += len(raw_bytes)
                 for line_number, line in enumerate(raw.splitlines(), 1):
