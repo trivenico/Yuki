@@ -359,11 +359,11 @@ class AuthorizedReadOnlyTools:
         base, base_fd = self._open_directory_secure(base_arg)
         needle = query if case_sensitive else query.casefold()
         matches: list[dict[str, Any]] = []
-        scanned_files = scanned_bytes = scanned_directories = 0
+        scanned_files = scanned_bytes = scanned_directories = scanned_entries = 0
         truncated = False
 
         def visit(directory_fd: int, relative_directory: Path) -> None:
-            nonlocal scanned_files, scanned_bytes, scanned_directories, truncated
+            nonlocal scanned_files, scanned_bytes, scanned_directories, scanned_entries, truncated
             if truncated:
                 return
             scanned_directories += 1
@@ -377,11 +377,12 @@ class AuthorizedReadOnlyTools:
                 names = []
                 with os.scandir(directory_fd) as entries:
                     for entry in entries:
-                        names.append(entry.name)
-                        if len(names) > _MAX_SEARCH_FILES:
+                        if scanned_entries >= _MAX_SEARCH_FILES:
                             directory_overflow = True
                             break
-                names = sorted(names[:_MAX_SEARCH_FILES], key=lambda item: item.lower())
+                        names.append(entry.name)
+                        scanned_entries += 1
+                names = sorted(names, key=lambda item: item.lower())
             except OSError:
                 return
             for name in names:
