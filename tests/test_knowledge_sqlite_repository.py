@@ -400,12 +400,35 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                BEFORE INSERT ON knowledge_authorization_audit
                BEGIN SELECT RAISE(ABORT,'audit unavailable'); END"""
         )
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.bootstrap_workspace_owner(
                 actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
             )
         self.assertEqual(self.db.execute(
             "SELECT count(*) FROM knowledge_workspace_memberships"
+        ).fetchone()[0], 0)
+
+    def test_denied_management_attempt_is_audited_after_rollback(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        manager.bootstrap_workspace_owner(
+            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.set_source_grant(
+                actor_id="user-a", workspace_id="workspace-a", user_id="user-a",
+                source_id="source-a", action="knowledge:read",
+            )
+        event = self.db.execute(
+            "SELECT action,outcome FROM knowledge_authorization_audit "
+            "ORDER BY occurred_at DESC,event_id DESC LIMIT 1"
+        ).fetchone()
+        self.assertEqual(event, ("source_grant.set", "denied"))
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_source_grants"
         ).fetchone()[0], 0)
 
     def test_workspace_owner_membership_cannot_be_revoked(self):
