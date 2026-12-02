@@ -531,6 +531,37 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "WHERE workspace_id='workspace-a' AND user_id='admin-a'"
         ).fetchone(), ("admin", "active"))
 
+    def test_revoking_already_revoked_membership_is_denied(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
+        manager.bootstrap_workspace_owner(
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="member-a", role="member",
+        )
+        manager.revoke_membership(
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="member-a"
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.revoke_membership(
+                session_token="owner-a-token", workspace_id="workspace-a", user_id="member-a"
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT status FROM knowledge_workspace_memberships "
+            "WHERE workspace_id='workspace-a' AND user_id='member-a'"
+        ).fetchone(), ("revoked",))
+        self.assertEqual(self.db.execute(
+            "SELECT outcome FROM knowledge_authorization_audit "
+            "WHERE action='membership.revoke' ORDER BY rowid DESC LIMIT 1"
+        ).fetchone(), ("denied",))
+
     def test_admin_cannot_demote_another_admin(self):
         self.insert_source()
         manager = KnowledgeAuthorizationManager(
