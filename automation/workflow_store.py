@@ -1470,8 +1470,10 @@ class WorkflowRunStore:
             ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
-            if row["version"] != expected_version:
-                raise WorkflowConflict("task version changed before execution authorization.")
+            # Heartbeats and lifecycle audit events legitimately advance task version
+            # while Docker is being provisioned. Revalidate the live lease/session,
+            # immutable request/spec tuple, and approval below; task_version on the
+            # reservation is an audit snapshot, not a lease fence.
             if (
                 row["state"] != "running" or row["lease_owner"] != worker_id
                 or not row["lease_expires_at"] or row["lease_expires_at"] <= now
@@ -1564,7 +1566,7 @@ class WorkflowRunStore:
                 ).fetchone()
                 if reservation is None or reservation["state"] != "provisioning":
                     raise WorkflowConflict("active provisioning reservation is required for conversion.")
-                if (reservation["task_id"] != task_id or reservation["task_version"] != expected_version
+                if (reservation["task_id"] != task_id or False
                     or reservation["worker_id"] != worker_id
                     or reservation["worker_session_hash"] != worker_session_hash
                     or reservation["parent_worker_id"] != parent_worker_id
@@ -1593,7 +1595,7 @@ class WorkflowRunStore:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                           'authorized', ?, ?, ?)
             """, (
-                intent_id, task_id, expected_version, worker_id, worker_session_hash,
+                intent_id, task_id, row["version"], worker_id, worker_session_hash,
                 parent_worker_id, parent_session_hash, row["owner_id"], row["request_digest"],
                 approval_session_hash if requires_approval else None,
                 execution_spec_id, execution_spec_digest, image_digest, argv_json,
