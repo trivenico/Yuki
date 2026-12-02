@@ -248,7 +248,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "WHERE workspace_id='workspace-a' AND user_id='user-a'"
         )
         self.assertFalse(repository.is_authorized(
-            "user-a", "workspace-a", "source-a", "knowledge:read"
+            "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
         ))
         self.db.execute(
             "UPDATE knowledge_workspace_memberships SET status='active' "
