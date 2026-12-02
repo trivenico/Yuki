@@ -1,6 +1,10 @@
 """Tests for fresh-session workspace authorization."""
 from dataclasses import dataclass
+import tempfile
 import unittest
+from pathlib import Path
+
+from core.auth import BuiltInAuthService
 
 from core.workspace_session_authorizer import (
     FreshWorkspaceAuthorizer,
@@ -85,6 +89,37 @@ class FreshWorkspaceAuthorizerTests(unittest.TestCase):
         )
         with self.assertRaises(WorkspaceAuthorizationError):
             self.authorize()
+
+    def test_integrates_with_live_builtin_auth_session_revocation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite3"),
+                password_iterations=100_000,
+            )
+            service.create_account("knowledge-user", "correct horse battery staple")
+            issued = service.authenticate("knowledge-user", "correct horse battery staple")
+            authorizer = FreshWorkspaceAuthorizer(
+                resolve_session=service.resolve_session,
+                membership_check=lambda actor, workspace, resource, action, revision: (
+                    actor == issued.user.user_id and workspace == "workspace-1"
+                    and resource == "source-1" and action == "knowledge:read"
+                    and revision == "policy-7"
+                ),
+                audit=self.events.append,
+            )
+            args = dict(
+                session_token=issued.token,
+                workspace_id="workspace-1",
+                resource_id="source-1",
+                action="knowledge:read",
+                policy_revision="policy-7",
+            )
+            self.assertEqual(authorizer.authorize(**args).actor_id, issued.user.user_id)
+            self.assertTrue(service.revoke_session(issued.token))
+            with self.assertRaises(WorkspaceAuthorizationError):
+                authorizer.authorize(**args)
+            self.assertEqual(self.events[-1]["outcome"], "denied")
+            self.assertNotIn(issued.token, repr(self.events))
 
     def test_audit_failure_prevents_authorization(self):
         self.authorizer = FreshWorkspaceAuthorizer(
