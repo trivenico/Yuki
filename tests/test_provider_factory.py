@@ -6,9 +6,30 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.offline import OfflineProvider
 
 
 class ProviderFactoryTests(unittest.TestCase):
+    def test_explicit_offline_provider_is_deterministic_and_model_free(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        self.assertIsInstance(provider, OfflineProvider)
+        self.assertTrue(provider.is_available())
+        self.assertIn("deterministic offline mode", provider.generate("what can you do?"))
+        response = provider.generate_chat(
+            messages=[{"role": "user", "content": "hello"}],
+            tools=[], tool_choice="none",
+        )
+        self.assertIn("Hello", response["text"])
+        self.assertEqual(response["tool_calls"], {"tool_calls": []})
+
+    def test_offline_provider_rejects_tool_execution(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        with self.assertRaisesRegex(ValueError, "does not execute"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run this"}],
+                tools=[{"name": "shell"}],
+            )
+
     def test_default_factory_uses_real_openai_provider(self):
         self.assertIsInstance(create_provider({}), OpenAICompatibleProvider)
 
