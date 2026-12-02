@@ -134,14 +134,13 @@ class KnowledgeAuthorizationManager:
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.revoke", target=user):
-            self._require_manager(actor, workspace)
             manager_role = self._require_manager(actor, workspace)
             row = self._db.execute(
                 "SELECT role,status FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
                 (workspace, user),
             ).fetchone()
-            if row is None:
-                raise KnowledgeAuthorizationManagementError("membership_not_found")
+            if row is None or row[1] != "active":
+                raise KnowledgeAuthorizationManagementError("active_membership_not_found")
             if row[0] == "owner":
                 raise KnowledgeAuthorizationManagementError("workspace_owner_cannot_be_revoked")
             if row[0] == "admin" and manager_role != "owner":
