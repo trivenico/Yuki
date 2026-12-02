@@ -36,7 +36,6 @@ class PostgresWorkloadKeyRegistryRoleIsolationTests(unittest.TestCase):
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS yuki_schema_migrations (version TEXT PRIMARY KEY)"
             )
-            conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
             conn.execute(
                 "REVOKE ALL ON workload_keys, workload_key_audit, yuki_schema_migrations FROM PUBLIC"
             )
