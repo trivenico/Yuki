@@ -172,6 +172,24 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return version
     if version == 1:
+        expected_connection = sqlite3.connect(":memory:")
+        try:
+            expected_connection.execute("PRAGMA foreign_keys=ON")
+            expected_connection.executescript(_SCHEMA_V1)
+            expected_v1 = expected_connection.execute(
+                "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
+                "AND type IN ('table','index','trigger','view') ORDER BY type,name"
+            ).fetchall()
+        finally:
+            expected_connection.close()
+        actual_v1 = connection.execute(
+            "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
+            "AND type IN ('table','index','trigger','view') ORDER BY type,name"
+        ).fetchall()
+        if actual_v1 != expected_v1:
+            raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         try:
             connection.executescript(
                 "BEGIN IMMEDIATE;\n" + _SCHEMA_V2
@@ -181,6 +199,8 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             if connection.in_transaction:
                 connection.rollback()
             raise KnowledgeSchemaError("knowledge_schema_v2_migration_failed") from exc
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return KNOWLEDGE_SCHEMA_VERSION
     partial = connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
