@@ -1,6 +1,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -743,6 +744,15 @@ class DockerGateContainerClientTests(unittest.TestCase):
 
         def interrupt_first_wait(*args, **kwargs):
             process = original_popen(*args, **kwargs)
+            # Ensure the child has started and recorded its PID before injecting
+            # the interrupted wait; otherwise the assertion can race process startup.
+            deadline = time.monotonic() + 2.0
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if not pid_file.exists():
+                process.kill()
+                process.wait(timeout=1.0)
+                raise AssertionError("Docker CLI fixture did not start")
             original_wait = process.wait
             calls = [0]
 
