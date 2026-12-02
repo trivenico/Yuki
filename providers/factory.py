@@ -9,9 +9,10 @@ from providers.mock import MockProvider
 from providers.ollama import OllamaProvider
 from providers.offline import OfflineProvider
 from providers.openai_compatible import OpenAICompatibleProvider
+from core.resource_profile import build_resource_profile
 
 
-def create_provider(config=None, *, environ=None):
+def create_provider(config=None, *, environ=None, resource_profile_builder=build_resource_profile):
     """Build the configured real provider without implicit fallback.
 
     OpenAI is the default. Hybrid routing keeps general tasks local and only
@@ -28,6 +29,14 @@ def create_provider(config=None, *, environ=None):
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
+    if selected in {"ollama", "hybrid"}:
+        profile = resource_profile_builder()
+        if not profile.model_loading_allowed:
+            raise ValueError(
+                f"Local model provider '{selected}' is disabled by the "
+                f"'{profile.name}' resource profile; select the offline provider "
+                "or use a machine with more available physical memory."
+            )
     if selected == "offline":
         return OfflineProvider()
     if selected == "mock":
