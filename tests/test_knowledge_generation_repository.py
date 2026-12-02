@@ -46,7 +46,8 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             )
         def verify(token, workspace, source, path, identity, digest):
             self.verifications.append((token, workspace, source, path, identity, digest))
-            return token == "live-session" and digest == hashlib.sha256(self.source_bytes).hexdigest()
+            return (token == "live-session" and identity == self.identity
+                    and digest == hashlib.sha256(self.source_bytes).hexdigest())
         self.source_bytes = b"alpha beta gamma"
         self.identity = canonical_posix_file_identity(SimpleNamespace(
             device=1, inode=2, link_count=1, size=len(self.source_bytes),
@@ -181,6 +182,50 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(
             self.db.execute("SELECT status FROM knowledge_sources").fetchone()[0], "active",
         )
+
+
+    def test_file_identity_change_prevents_activation(self):
+        candidate = self.stage()
+        self.identity = canonical_posix_file_identity(SimpleNamespace(
+            device=1, inode=99, link_count=1, size=len(self.source_bytes),
+            mtime_ns=5, ctime_ns=6,
+        ))
+        with self.assertRaisesRegex(KnowledgeGenerationError, "source_identity_or_digest_changed"):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a",
+                source_id="source-a", generation_id=candidate.generation_id,
+                activated_at="2026-12-02T12:01:00Z",
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_source_activation"
+        ).fetchone()[0], 0)
+
+    def test_stale_candidate_cannot_replace_a_newer_activation(self):
+        first = self.stage()
+        second = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=first.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        with self.assertRaisesRegex(KnowledgeGenerationError, "source_identity_or_policy_predecessor_changed"):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+                generation_id=second.generation_id, activated_at="2026-12-02T12:02:00Z",
+            )
+        self.assertEqual(
+            self.db.execute("SELECT generation_id FROM knowledge_source_activation").fetchone()[0],
+            first.generation_id,
+        )
+
+    def test_term_index_tampering_is_detected(self):
+        candidate = self.stage()
+        self.db.execute(
+            "UPDATE knowledge_terms SET frequency=frequency+1 WHERE generation_id=?",
+            (candidate.generation_id,),
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "staged_term_index_integrity_mismatch"):
+            self.repo.verify_staged_generation(candidate.generation_id)
 
     def test_manifest_tampering_is_detected(self):
         candidate = self.stage()
