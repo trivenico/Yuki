@@ -124,15 +124,7 @@ def recover_provisioning_reservation(
     if remaining != []:
         return unresolved("post_cleanup_label_lookup_unverified", container_id=container_id)
 
-    result = store.finalize_absent_execution_provisioning_reservation(
-        reservation_id,
-        evidence={"label_lookup_completed": True, "match_count": 1,
-                  "daemon_absent": True, "cleanup_method": "exact_container_id",
-                  "cleanup_verified": True, "container_id": container_id,
-                  "lookup_method": "exact_reservation_label",
-                  "post_cleanup_match_count": 0},
-        actor=actor,
-    )
-    return {"reservation_id": reservation_id, "state": "terminal",
-            "task_state": result["task_state"], "reason": "exact_id_removed",
-            "container_id": container_id}
+    # Exact-ID cleanup and a zero post-cleanup scan establish that this
+    # observed object is gone. They do not fence a concurrent create owner
+    # from producing another object with the same reservation label.
+    return unresolved("cleanup_complete_create_not_fenced", container_id=container_id)
