@@ -1566,7 +1566,7 @@ class WorkflowRunStore:
                 ).fetchone()
                 if reservation is None or reservation["state"] != "provisioning":
                     raise WorkflowConflict("active provisioning reservation is required for conversion.")
-                if (reservation["task_id"] != task_id or False
+                if (reservation["task_id"] != task_id
                     or reservation["worker_id"] != worker_id
                     or reservation["worker_session_hash"] != worker_session_hash
                     or reservation["parent_worker_id"] != parent_worker_id
