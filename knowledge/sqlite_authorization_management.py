@@ -97,7 +97,7 @@ class KnowledgeAuthorizationManager:
 
     def set_membership(self, *, session_token: str, workspace_id: str,
                        user_id: str, role: str = "member") -> None:
-        actor = self._value(actor_id, "actor_id")
+        actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
         if role not in {"admin", "member"}:
@@ -122,7 +122,7 @@ class KnowledgeAuthorizationManager:
             self._audit(actor, workspace, "membership.set", user)
 
     def revoke_membership(self, *, session_token: str, workspace_id: str, user_id: str) -> None:
-        actor = self._value(actor_id, "actor_id")
+        actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
         with self._transaction(actor=actor, workspace=workspace, action="membership.revoke", target=user):
@@ -150,7 +150,7 @@ class KnowledgeAuthorizationManager:
 
     def set_source_grant(self, *, session_token: str, workspace_id: str, user_id: str,
                          source_id: str, action: str) -> str:
-        actor = self._value(actor_id, "actor_id")
+        actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
         source = self._value(source_id, "source_id")
@@ -192,7 +192,7 @@ class KnowledgeAuthorizationManager:
 
     def revoke_source_grant(self, *, session_token: str, workspace_id: str,
                             user_id: str, source_id: str, action: str) -> None:
-        actor = self._value(actor_id, "actor_id")
+        actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
         source = self._value(source_id, "source_id")
