@@ -167,7 +167,7 @@ class DockerSandboxExecutorTests(unittest.TestCase):
             self.assertIn(f"{key}={value}", argv)
             self.assertIn("--label", argv)
 
-    def test_authorized_execution_uses_durable_run_id_for_container_labels(self):
+    def test_authorized_execution_fails_closed_without_gate_supervisor(self):
         spec = AgentExecutionSpec(
             spec_id="python-review", role="reviewer", instructions="Review safely",
             capabilities=("sandbox.execute",),
@@ -186,25 +186,14 @@ class DockerSandboxExecutorTests(unittest.TestCase):
             command=("python", "--version"),
             workspace_resolver=lambda current: str(self.workspace),
         )
-        expected = SandboxExecutionResult(
-            exit_code=0, stdout=b"ok", stderr=b"", duration_seconds=0.01,
-            timed_out=False, output_truncated=False,
-            container_id="yuki-" + "d" * 32,
-        )
-        with patch.object(self.executor, "execute", return_value=expected) as execute:
-            result = self.executor.execute_authorized_task(
-                task=task, execution_spec=spec, profile=profile,
-                actor_id="worker-service", worker_id="worker-789",
-                authorize=lambda actor, action, resource: True,
-            )
-        self.assertEqual(result, expected)
-        labels = execute.call_args.kwargs["container_labels"]
-        self.assertEqual(labels["yuki.task_id"], "durable-run-123")
-        self.assertEqual(labels["yuki.worker_id"], "worker-789")
-        self.assertEqual(
-            labels["yuki.owner_sha256"],
-            __import__("hashlib").sha256(b"account-456").hexdigest(),
-        )
+        with patch.object(self.executor, "execute") as execute:
+            with self.assertRaisesRegex(SandboxRuntimeError, "supervisor-owned gate-first"):
+                self.executor.execute_authorized_task(
+                    task=task, execution_spec=spec, profile=profile,
+                    actor_id="worker-service", worker_id="worker-789",
+                    authorize=lambda actor, action, resource: True,
+                )
+        execute.assert_not_called()
 
     @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
@@ -302,7 +291,7 @@ class DockerSandboxExecutorTests(unittest.TestCase):
                     command=["python", "--version"],
                 )
 
-    def test_authorized_task_requires_spec_capability_and_current_lease(self):
+    def test_authorized_task_fails_closed_until_gate_supervisor_is_injected(self):
         from automation.agent_execution_spec import AgentExecutionSpec, ExecutionBudget
 
         spec = AgentExecutionSpec(
@@ -322,21 +311,17 @@ class DockerSandboxExecutorTests(unittest.TestCase):
             task_id="task-123", owner_id="alice", state="running", lease_owner="worker-1",
             agent_execution_spec_id=spec.spec_id,
         )
-        expected = SandboxExecutionResult(0, b"ok", b"", 0.1, False, False, "yuki-test")
-        with patch.object(self.executor, "execute", return_value=expected) as execute:
-            result = self.executor.execute_authorized_task(
-                task=task, execution_spec=spec, profile=profile,
-                actor_id="worker-service", worker_id="worker-1",
-                authorize=lambda actor, action, task_id: (
-                    actor == "worker-service" and action == "task:sandbox:execute"
-                    and task_id == "task-123"
-                ),
-            )
-        self.assertIs(result, expected)
-        execute.assert_called_once_with(
-            policy=policy, image=IMAGE, workspace=str(self.workspace),
-            command=profile.command,
-        )
+        with patch.object(self.executor, "execute") as execute:
+            with self.assertRaisesRegex(SandboxRuntimeError, "supervisor-owned gate-first"):
+                self.executor.execute_authorized_task(
+                    task=task, execution_spec=spec, profile=profile,
+                    actor_id="worker-service", worker_id="worker-1",
+                    authorize=lambda actor, action, task_id: (
+                        actor == "worker-service" and action == "task:sandbox:execute"
+                        and task_id == "task-123"
+                    ),
+                )
+        execute.assert_not_called()
 
     def test_authorized_task_rejects_unauthorized_actor_before_workspace_resolution(self):
         from automation.agent_execution_spec import AgentExecutionSpec, ExecutionBudget
