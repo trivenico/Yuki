@@ -32,7 +32,6 @@ class ResourceProfileTests(unittest.TestCase):
         self.assertEqual(workstation.max_concurrent_tasks, 4)
 
     def test_unknown_memory_fails_closed_for_model_loading(self):
-        profile = build_resource_profile(None)
         with patch("core.resource_profile.detect_total_memory_bytes", return_value=None):
             profile = build_resource_profile()
         self.assertEqual(profile.name, "unknown")
