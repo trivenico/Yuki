@@ -41,7 +41,22 @@ References:
 7. Read at most the configured byte limit plus one byte from the already-validated handle. Do not close and reopen by pathname between validation and read. Hash the exact byte sequence returned by that handle.
 8. Treat unsupported filesystems, network redirectors, removable media, cloud placeholders, unusual reparse providers, and API errors as unsupported until explicitly validated. No fallback to ordinary pathname operations.
 
-The exact `OBJ_DONT_REPARSE` contract and its availability must be checked against the supported Windows SDK headers and tested OS matrix. If a documented, stable, user-mode contract cannot be established, the implementation must not ship this backend.
+#### Current API-contract finding (must be treated as a blocker)
+
+The public documentation does **not currently establish the complete security contract needed by this reader**:
+
+- The general `OBJECT_ATTRIBUTES` documentation describes `OBJ_DONT_REPARSE` as refusing reparse traversal, and the Windows SDK headers define the flag. However, the user-mode `NtCreateFile` documentation describes the accepted `Attributes` values more narrowly and does not explicitly confirm this flag in combination with a filesystem `RootDirectory` handle.
+- Microsoft Q&A reports that this combination was observed working on a specific Windows 11 build. That is useful implementation evidence, not a cross-version, cross-filesystem or filter-driver guarantee.
+- The documented `FILE_DIRECTORY_FILE` compatibility list does not include `FILE_OPEN_REPARSE_POINT`. Do not use that undocumented combination as a directory-open strategy.
+- Win32 `CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)` can open/inspect a final reparse object, but does not by itself document rejection of every intermediate reparse during path resolution.
+
+Relevant references:
+- [NtCreateFile user-mode API contract](https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile)
+- [OBJECT_ATTRIBUTES and OBJ_DONT_REPARSE](https://learn.microsoft.com/windows/win32/api/ntdef/ns-ntdef-_object_attributes)
+- [Microsoft Q&A: user-mode NtCreateFile and OBJ_DONT_REPARSE](https://learn.microsoft.com/en-us/answers/questions/6056645/does-user-mode-ntcreatefile-support-obj-dont-repar)
+- [Microsoft Q&A: FILE_DIRECTORY_FILE compatibility](https://learn.microsoft.com/en-us/questions/6042972/is-file-directory-file-compatible-with-file-open-r)
+
+Therefore, treat `NtCreateFile + RootDirectory + OBJ_DONT_REPARSE` as a **candidate requiring an explicit supportability review**, not an already-approved production security primitive. A successful test on one Windows build is insufficient. Obtain a supportable contract for the supported OS/filesystem matrix, or keep Windows workspace access disabled. If no documented, stable user-mode contract can be established, do not ship this backend.
 
 ## 3. Root pinning and traversal protocol
 
