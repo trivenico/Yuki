@@ -23,7 +23,8 @@ class PosixSecureSourceReaderTests(unittest.TestCase):
         def allow(path, identity, phase):
             self.calls.append((path, identity, phase))
             return True
-        return PosixSecureSourceReader(self.root, authorize=authorize or allow, max_bytes=max_bytes)
+        return PosixSecureSourceReader(self.root, authorize=authorize or allow,
+                                      trusted_mount_topology=True, max_bytes=max_bytes)
 
     def test_returns_exact_bytes_identity_and_digest(self):
         with self.reader() as reader:
@@ -98,7 +99,13 @@ class PosixSecureSourceReaderTests(unittest.TestCase):
         root_file = Path(self.temp.name) / "not-a-directory"
         root_file.write_text("not a directory")
         with self.assertRaises(SecureSourceReadError):
-            PosixSecureSourceReader(root_file, authorize=lambda *_: True)
+            PosixSecureSourceReader(root_file, authorize=lambda *_: True,
+                                    trusted_mount_topology=True)
+
+    def test_requires_explicit_trusted_mount_topology(self):
+        with self.assertRaises(SecureSourceReadError):
+            PosixSecureSourceReader(self.root, authorize=lambda *_: True,
+                                    trusted_mount_topology=False)
 
     def test_closed_reader_rejects_future_reads(self):
         reader = self.reader()
