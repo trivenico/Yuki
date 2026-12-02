@@ -29,7 +29,7 @@ class KnowledgeAuthorizationManager:
         return value
 
     @contextmanager
-    def _transaction(self):
+    def _transaction(self, *, actor: str, workspace: str, action: str, target: str):
         if self._db.in_transaction:
             raise KnowledgeAuthorizationManagementError("caller_transaction_not_allowed")
         self._db.execute("BEGIN IMMEDIATE")
@@ -38,6 +38,16 @@ class KnowledgeAuthorizationManager:
             self._db.commit()
         except Exception:
             self._db.rollback()
+            # Persist denial separately so rollback cannot erase the security event.
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._audit(actor, workspace, action, target, outcome="denied")
+                self._db.commit()
+            except Exception as audit_error:
+                self._db.rollback()
+                raise KnowledgeAuthorizationManagementError(
+                    "management_denial_audit_failed"
+                ) from audit_error
             raise
 
     def _audit(self, actor: str, workspace: str, action: str, target: str, outcome: str = "allowed"):
@@ -54,7 +64,7 @@ class KnowledgeAuthorizationManager:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
         scope = self._value(scope_id, "scope_id")
-        with self._transaction():
+        with self._transaction(actor=actor, workspace=workspace, action="membership.bootstrap_owner", target=actor):
             row = self._db.execute(
                 "SELECT owner_id FROM knowledge_scopes WHERE scope_id=? AND workspace_id=? AND status='active'",
                 (scope, workspace),
@@ -81,7 +91,7 @@ class KnowledgeAuthorizationManager:
         user = self._value(user_id, "user_id")
         if role not in {"admin", "member"}:
             raise ValueError("new membership role must be admin or member")
-        with self._transaction():
+        with self._transaction(actor=actor, workspace=workspace, action="membership.set", target=user):
             self._require_manager(actor, workspace)
             now = datetime.now(timezone.utc).isoformat()
             existing = self._db.execute(
@@ -104,7 +114,7 @@ class KnowledgeAuthorizationManager:
         actor = self._value(actor_id, "actor_id")
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
-        with self._transaction():
+        with self._transaction(actor=actor, workspace=workspace, action="membership.revoke", target=user):
             self._require_manager(actor, workspace)
             row = self._db.execute(
                 "SELECT role,status FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
@@ -135,7 +145,7 @@ class KnowledgeAuthorizationManager:
         source = self._value(source_id, "source_id")
         if action not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
             raise ValueError("unsupported knowledge action")
-        with self._transaction():
+        with self._transaction(actor=actor, workspace=workspace, action="source_grant.set", target=f"{source}:{user}:{action}"):
             self._require_manager(actor, workspace)
             member = self._db.execute(
                 "SELECT 1 FROM knowledge_workspace_memberships "
@@ -177,7 +187,7 @@ class KnowledgeAuthorizationManager:
         source = self._value(source_id, "source_id")
         if action not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
             raise ValueError("unsupported knowledge action")
-        with self._transaction():
+        with self._transaction(actor=actor, workspace=workspace, action="source_grant.revoke", target=f"{source}:{user}:{action}"):
             self._require_manager(actor, workspace)
             now = datetime.now(timezone.utc).isoformat()
             cursor = self._db.execute(
