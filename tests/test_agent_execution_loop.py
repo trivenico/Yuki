@@ -341,5 +341,19 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(observed, [({"query": "hello"}, "actor-2", "live-session-token")])
 
 
+    def test_invalid_execution_context_is_rejected_before_model_invocation(self):
+        invoked = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: invoked.append(True) or {
+                "text": "unexpected", "tool_calls": {"tool_calls": []}
+            },
+            self.protocol,
+        )
+        with self.assertRaises(TypeError):
+            loop.run("Do it", tools=self.tools, execution_context=object())
+        self.assertEqual(invoked, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
