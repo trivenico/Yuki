@@ -29,7 +29,7 @@ CREATE TABLE knowledge_sources (
  file_identity TEXT NOT NULL CHECK(length(file_identity) BETWEEN 1 AND 512),
  status TEXT NOT NULL CHECK(status IN ('pending','active','stale','deleting','deleted','failed')),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE(scope_id,relative_path), UNIQUE(source_id,scope_id),
+ UNIQUE(scope_id,relative_path), UNIQUE(source_id,scope_id), UNIQUE(source_id,workspace_id),
  FOREIGN KEY(scope_id,owner_id,workspace_id)
   REFERENCES knowledge_scopes(scope_id,owner_id,workspace_id)
 );
@@ -119,6 +119,7 @@ CREATE TABLE knowledge_source_grants (
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(source_id,user_id,action),
  FOREIGN KEY(source_id,scope_id) REFERENCES knowledge_sources(source_id,scope_id) ON DELETE CASCADE,
+ FOREIGN KEY(source_id,workspace_id) REFERENCES knowledge_sources(source_id,workspace_id) ON DELETE CASCADE,
  FOREIGN KEY(workspace_id,user_id)
   REFERENCES knowledge_workspace_memberships(workspace_id,user_id) ON DELETE CASCADE
 );
