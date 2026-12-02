@@ -40,9 +40,10 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.db.commit()
         self.authorizations = []
         self.verifications = []
+        self.session_revoked = False
         def authorize(token, workspace, source, action, revision):
             self.authorizations.append((token, workspace, source, action, revision))
-            if token != "live-session":
+            if token != "live-session" or self.session_revoked:
                 return None
             return SimpleNamespace(
                 actor_id="user-a", workspace_id=workspace, resource_id=source,
@@ -145,6 +146,22 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         )
         self.source_bytes = b"changed after publication"
         with self.assertRaisesRegex(KnowledgeGenerationError, "published_source_changed"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha")
+
+    def test_search_rechecks_live_session_after_secure_source_read(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        original_verify = self.repo._verify_source
+        def revoke_during_read(*args):
+            verified = original_verify(*args)
+            self.session_revoked = True
+            return verified
+        self.repo._verify_source = revoke_during_read
+        with self.assertRaisesRegex(KnowledgeGenerationError, "fresh_authorization_denied"):
             self.repo.search_published(
                 session_token="live-session", workspace_id="workspace-a", query="alpha")
 
