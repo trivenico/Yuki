@@ -54,6 +54,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
     def request(self, task="Review the source tree.", calls=None):
         return json.dumps({"task": task, "tool_calls": calls or []})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_reads_allowlisted_workspace_file_and_passes_untrusted_evidence(self):
         output = self.handler(self.request(calls=[
             {"name": "workspace.read", "arguments": {"path": "README.md"}},
@@ -75,11 +76,14 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("greet", self.provider.prompts[0])
 
     @unittest.skipIf(SECURE_DESCRIPTOR_ACCESS, "unsupported-platform behavior is covered by descriptor-relative tests")
-    def test_search_fails_closed_when_secure_descriptors_are_unavailable(self):
-        with self.assertRaises(ToolInputError):
-            self.handler(self.request(calls=[
-                {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
-            ]))
+    def test_workspace_tools_fail_closed_when_secure_descriptors_are_unavailable(self):
+        for call in (
+            {"name": "workspace.read", "arguments": {"path": "README.md"}},
+            {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
+        ):
+            with self.subTest(tool=call["name"]):
+                with self.assertRaises(ToolInputError):
+                    self.handler(self.request(calls=[call]))
         self.assertEqual(self.provider.prompts, [])
 
     def test_model_is_never_allowed_to_invent_or_execute_calls(self):
