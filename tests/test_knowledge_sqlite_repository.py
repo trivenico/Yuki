@@ -577,6 +577,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             session_token="owner-a-token", workspace_id="workspace-a",
             user_id="admin-a", role="admin",
         )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="admin-b", role="admin",
+        )
         manager.revoke_membership(
             session_token="owner-a-token", workspace_id="workspace-a", user_id="admin-a"
         )
