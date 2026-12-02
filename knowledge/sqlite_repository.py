@@ -54,18 +54,36 @@ CREATE TABLE knowledge_source_activation (
  FOREIGN KEY(source_id,scope_id,generation_id)
   REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE
 );
-CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+CREATE TRIGGER knowledge_activation_insert_requires_staging_generation
 BEFORE INSERT ON knowledge_source_activation
 WHEN NOT EXISTS (SELECT 1 FROM knowledge_generations
  WHERE source_id=NEW.source_id AND scope_id=NEW.scope_id
- AND generation_id=NEW.generation_id AND state='active')
-BEGIN SELECT RAISE(ABORT,'activation_requires_active_generation'); END;
-CREATE TRIGGER knowledge_activation_update_requires_active_generation
-BEFORE UPDATE ON knowledge_source_activation
-WHEN NOT EXISTS (SELECT 1 FROM knowledge_generations
+ AND generation_id=NEW.generation_id AND state='staging')
+BEGIN SELECT RAISE(ABORT,'activation_requires_staging_generation'); END;
+CREATE TRIGGER knowledge_activation_insert_publishes_generation
+AFTER INSERT ON knowledge_source_activation
+BEGIN
+ UPDATE knowledge_generations
+ SET state='active', activated_at=NEW.activated_at
  WHERE source_id=NEW.source_id AND scope_id=NEW.scope_id
- AND generation_id=NEW.generation_id AND state='active')
-BEGIN SELECT RAISE(ABORT,'activation_requires_active_generation'); END;
+   AND generation_id=NEW.generation_id AND state='staging';
+END;
+CREATE TRIGGER knowledge_activation_update_forbidden
+BEFORE UPDATE ON knowledge_source_activation
+BEGIN SELECT RAISE(ABORT,'activation_pointer_is_immutable'); END;
+CREATE TRIGGER knowledge_generation_insert_cannot_be_active
+BEFORE INSERT ON knowledge_generations
+WHEN NEW.state='active'
+BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END;
+CREATE TRIGGER knowledge_generation_activation_requires_pointer
+BEFORE UPDATE OF state ON knowledge_generations
+WHEN NEW.state='active'
+ AND NOT EXISTS (
+   SELECT 1 FROM knowledge_source_activation
+   WHERE source_id=NEW.source_id AND scope_id=NEW.scope_id
+     AND generation_id=NEW.generation_id
+ )
+BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END;
 CREATE TRIGGER knowledge_active_generation_cannot_be_demoted_while_published
 BEFORE UPDATE OF state ON knowledge_generations
 WHEN OLD.state='active' AND NEW.state<>'active'
