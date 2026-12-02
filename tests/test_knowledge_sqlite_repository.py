@@ -32,6 +32,12 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(self.db), 1)
         self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
 
+
+    def test_version_one_schema_missing_trigger_is_rejected(self):
+        self.db.execute("DROP TRIGGER knowledge_activation_insert_requires_active_generation")
+        with self.assertRaisesRegex(KnowledgeSchemaError, "objects_missing"):
+            initialize_knowledge_schema(self.db)
+
     def test_partial_unversioned_schema_is_rejected(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE knowledge_partial(id TEXT)")
