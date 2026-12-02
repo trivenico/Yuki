@@ -52,8 +52,16 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             device=1, inode=2, link_count=1, size=len(self.source_bytes),
             mtime_ns=3, ctime_ns=4,
         ))
+        def verify_parsed(source_bytes, parser_id, parser_version, chunks):
+            if (parser_id, parser_version) != ("plain", "1"):
+                return False
+            return all(
+                chunk["text"].encode("utf-8") == source_bytes[chunk["byte_start"]:chunk["byte_end"]]
+                for chunk in chunks
+            )
         self.repo = KnowledgeGenerationRepository(
             self.db, authorize=authorize, verify_source=verify,
+            verify_parsed_chunks=verify_parsed,
         )
 
     def tearDown(self):
@@ -120,6 +128,18 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             "caller-owned",
         )
         self.db.rollback()
+
+    def test_chunks_must_be_verified_as_output_of_trusted_parser(self):
+        with self.assertRaisesRegex(KnowledgeGenerationError, "parsed_chunks_not_bound_to_source"):
+            self.repo.stage_generation(
+                session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+                relative_path="docs/a.md", source_file_identity=self.identity,
+                source_bytes=self.source_bytes, parser_id="plain", parser_version="1",
+                chunker_id="fixed", chunker_version="1",
+                chunks=[{"text":"attacker supplied text", "byte_start":0, "byte_end":len(self.source_bytes)}],
+                created_at="2026-12-02T12:00:00Z",
+            )
+        self.assertEqual(self.db.execute("SELECT count(*) FROM knowledge_generations").fetchone()[0], 0)
 
     def test_expired_session_cannot_stage(self):
         with self.assertRaises(KnowledgeGenerationError):
