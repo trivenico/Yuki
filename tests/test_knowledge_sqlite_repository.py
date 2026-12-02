@@ -1,0 +1,96 @@
+import sqlite3
+import unittest
+
+from knowledge.sqlite_repository import (
+    KNOWLEDGE_SCHEMA_VERSION, KnowledgeSchemaError, initialize_knowledge_schema,
+)
+
+
+class KnowledgeSQLiteSchemaTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.assertEqual(initialize_knowledge_schema(self.db), KNOWLEDGE_SCHEMA_VERSION)
+
+    def tearDown(self):
+        self.db.close()
+
+    def insert_source(self):
+        self.db.execute("INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+                        ("scope-a","owner-a","workspace-a","policy-1","active","now","now"))
+        self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+                        ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
+                         "identity-a","pending","now","now"))
+
+    def insert_generation(self, gid, state="staging"):
+        self.db.execute("""INSERT INTO knowledge_generations
+            (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
+             parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
+            VALUES (?,'source-a','scope-a',?,?,'plain','1','fixed','1',?,0,'now')""",
+            (gid,"a"*64,"b"*64,state))
+
+    def test_schema_is_idempotent_and_foreign_keys_enabled(self):
+        self.assertEqual(initialize_knowledge_schema(self.db), 1)
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+
+    def test_partial_unversioned_schema_is_rejected(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE knowledge_partial(id TEXT)")
+        with self.assertRaises(KnowledgeSchemaError):
+            initialize_knowledge_schema(db)
+        db.close()
+
+    def test_newer_schema_is_rejected(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA user_version=999")
+        with self.assertRaises(KnowledgeSchemaError):
+            initialize_knowledge_schema(db)
+        db.close()
+
+    def test_composite_scope_foreign_key_rejects_spoofed_owner(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+                ("bad","missing","attacker","workspace","a.md","id","pending","now","now"))
+
+    def test_only_one_active_generation_per_source(self):
+        self.insert_source()
+        self.insert_generation("g1","active")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.insert_generation("g2","active")
+
+    def test_activation_requires_active_generation_and_exact_scope(self):
+        self.insert_source()
+        self.insert_generation("g1")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                            ("source-a","scope-a","g1","now"))
+        self.db.execute("UPDATE knowledge_generations SET state='active' WHERE generation_id='g1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                            ("source-a","wrong-scope","g1","now"))
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a","scope-a","g1","now"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+
+    def test_chunks_cannot_cross_source_or_scope(self):
+        self.insert_source()
+        self.insert_generation("g1")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_chunks VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("c1","source-a","other-scope","g1",0,"private","c"*64,0,7,"now"))
+
+    def test_chunk_ordinals_are_unique_per_generation(self):
+        self.insert_source()
+        self.insert_generation("g1")
+        values=("c1","source-a","scope-a","g1",0,"first","c"*64,0,5,"now")
+        self.db.execute("INSERT INTO knowledge_chunks VALUES (?,?,?,?,?,?,?,?,?,?)", values)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_chunks VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("c2","source-a","scope-a","g1",0,"duplicate","d"*64,6,15,"now"))
+
+    def test_foreign_key_check_is_clean(self):
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
