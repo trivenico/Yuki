@@ -229,21 +229,35 @@ A generation must never transition from `superseded`, `aborted`, or `deleting` b
 
 ## 4. Atomic candidate staging and activation
 
-The repository receives a verified ingestion envelope from the trusted indexing service. The envelope includes the opaque source grant handle, principal context, workspace scope, normalized relative path, secure-reader file identity, exact source digest, parser/chunker versions, bounded chunks, and canonical manifest digest. The repository must not accept a caller-created scope ID as authorization.
+The repository receives a verified ingestion envelope from the trusted indexing service. The envelope includes the opaque source grant handle, principal context, workspace scope, normalized relative path, secure-reader file identity, exact source digest, parser/chunker versions, bounded chunks, and canonical manifest digest. POSIX identity must use canonical UTF-8 JSON with a versioned discriminator and fixed integer fields: kind=posix-stat-v1, device, inode, link_count, size, mtime_ns, and ctime_ns. Reject booleans, negative values, unknown keys, noncanonical serialization, and identities over the source column's 512-character limit. Other platform backends must use a distinct versioned identity format; never coerce Windows file IDs into POSIX fields. The repository must not accept a caller-created scope ID as authorization.
 
 Recommended transaction sequence:
 
 1. The service authenticates the principal and obtains central authorization for the exact source/action.
 2. The central reader opens and reads the source through the supported handle-relative backend. It returns exact bytes, stable identity, and digest within limits.
 3. Parsing and deterministic chunking happen outside the write transaction under CPU, wall-clock, memory, source-byte, and chunk-count ceilings.
-4. The repository begins `BEGIN IMMEDIATE`, verifies that the scope is active and the source's current identity matches the envelope, creates a `staging` generation, and inserts all chunks and bounded term rows.
-5. It verifies chunk count, ordinal continuity, per-chunk digest, byte-range bounds, and canonical manifest digest before committing staging data.
+4. The repository snapshots the current activation generation and current source identity as the candidate's expected predecessor, verifies the scope is active, creates a `staging` generation, and inserts all chunks and bounded term rows. The candidate's canonical manifest must bind the observed file identity, exact content digest, normalized relative path, parser/chunker IDs and versions, expected predecessor generation, and ordered chunk metadata/digests. A changed file identity is allowed for a new candidate; it must not be mistaken for the predecessor identity.
+5. It verifies chunk count, ordinal continuity, per-chunk digest, byte-range bounds, bounded aggregate sizes, and canonical manifest digest before committing staging data. The manifest encoding must be deterministic (UTF-8, canonical JSON, fixed key order/number encoding, no NaN/Infinity) and versioned.
 6. The service revalidates authorization and reopens/rechecks the same source identity and digest through the secure reader. If either differs, the candidate is marked aborted and is never activated.
-7. In a second `BEGIN IMMEDIATE` transaction, the service revalidates the short-lived grant immediately before promotion. It verifies the candidate is still staging, all staged rows match the manifest, and the source/scope are still eligible.
-8. In that one transaction, first move the source out of `active`, delete the old `knowledge_source_activation` row, set the old active generation to `superseded`, then insert the new activation row while the candidate is still `staging`. Its `AFTER INSERT` trigger changes the candidate to `active`. Finally set source status to `active` and commit. All intermediate states remain invisible outside the transaction.
+7. In a second `BEGIN IMMEDIATE` transaction, the service revalidates the short-lived grant immediately before promotion. It verifies the candidate is still staging, all staged rows and the manifest match, and the source/scope are still eligible. It compares the current activation generation and source identity with the exact predecessor snapshot captured when staging began; if either changed, this candidate loses the race and must be aborted rather than overwriting newer work.
+8. In that one transaction, first move the source out of `active`, delete the old `knowledge_source_activation` row, set the old active generation to `superseded`, then insert the new activation row while the candidate is still `staging`. Its `AFTER INSERT` trigger changes the candidate to `active`. Update `knowledge_sources.file_identity` to the candidate's canonical identity and set source status to `active`, then commit. All intermediate states remain invisible outside the transaction.
 9. Only after commit may retrieval observe the new generation. Reclamation of old generations is asynchronous and idempotent.
 
 The exact reauthorization and file revalidation operations must be supplied by the central authorization/reader services. A database transaction cannot make filesystem bytes immutable, cannot revoke an already-issued capability, and cannot replace the secure-reader race guarantees.
+
+### Canonical source identity and manifest
+
+The source identity is not a pathname and must not be treated as one. For POSIX, encode the secure reader's device, inode, link_count, size, mtime_ns, and ctime_ns in the canonical versioned representation above. The secure reader rejects hard links and verifies that identity is unchanged during its bounded read. The ingestion service must retain this identity with the candidate until activation and compare it with a second fresh secure read. The source row stores the identity of the currently published source version; it is updated only in the same transaction that publishes the new generation.
+
+The canonical generation manifest is a deterministic object containing:
+- manifest format version;
+- source ID, scope ID, normalized relative path, and secure-reader identity;
+- exact source SHA-256 and byte count;
+- parser and chunker identifiers/versions;
+- expected predecessor activation generation (or explicit null for first publication);
+- ordered chunk ordinal, byte range, text SHA-256, and byte count for every chunk.
+
+Hash the canonical UTF-8 serialization with SHA-256. The repository recomputes this digest from staged rows and the trusted ingestion envelope at both staging completion and activation. Do not trust a caller-supplied manifest digest without recomputation. Chunk text must be hashed from the exact UTF-8 bytes persisted; byte ranges must refer to the original source byte stream, not Python character offsets.
 
 ### Concurrent indexing
 
