@@ -7,6 +7,8 @@ current local grants and the active-generation pointer before its text is read.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import Counter
+import hashlib
 import re
 import sqlite3
 from typing import Any, Callable
@@ -25,6 +27,12 @@ class KnowledgeSearchResult:
     ordinal: int
     text: str
     score: int
+
+
+def _term_frequencies(value: str) -> list[tuple[str, int]]:
+    return sorted(Counter(
+        token.lower() for token in re.findall(r"[A-Za-z0-9_]{2,64}", value)
+    ).items())
 
 
 def _query_terms(value: str) -> list[str]:
@@ -177,7 +185,7 @@ class KnowledgeRetrievalRepository:
                     self._db.rollback()
                     continue
                 row = self._db.execute(
-                    """SELECT c.text,s.scope_id,c.source_id,c.generation_id,c.chunk_id,c.ordinal
+                    """SELECT c.text,c.text_sha256,s.scope_id,c.source_id,c.generation_id,c.chunk_id,c.ordinal
                        FROM knowledge_chunks c
                        JOIN knowledge_source_activation a
                          ON a.source_id=c.source_id AND a.scope_id=c.scope_id
@@ -197,6 +205,19 @@ class KnowledgeRetrievalRepository:
                 if row is None:
                     self._db.rollback()
                     continue
+                text_digest = hashlib.sha256(row["text"].encode("utf-8")).hexdigest()
+                if text_digest != row["text_sha256"]:
+                    raise KnowledgeRetrievalError("published_chunk_integrity_mismatch")
+                stored_terms = self._db.execute(
+                    "SELECT term,frequency FROM knowledge_terms WHERE chunk_id=? ORDER BY term",
+                    (row["chunk_id"],),
+                ).fetchall()
+                expected_terms = _term_frequencies(row["text"])
+                if [(term["term"], term["frequency"]) for term in stored_terms] != expected_terms:
+                    raise KnowledgeRetrievalError("published_term_index_integrity_mismatch")
+                verified_score = sum(dict(expected_terms).get(term, 0) for term in terms)
+                if verified_score != int(candidate["score"]):
+                    raise KnowledgeRetrievalError("published_candidate_score_mismatch")
                 results.append(KnowledgeSearchResult(
                     source_id=row["source_id"], scope_id=row["scope_id"],
                     generation_id=row["generation_id"], chunk_id=row["chunk_id"],
