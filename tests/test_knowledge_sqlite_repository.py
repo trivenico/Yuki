@@ -38,6 +38,19 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeSchemaError, "objects_missing"):
             initialize_knowledge_schema(self.db)
 
+    def test_schema_initialization_does_not_commit_caller_transaction(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE caller_data(value TEXT)")
+        db.execute("INSERT INTO caller_data VALUES ('uncommitted')")
+        self.assertTrue(db.in_transaction)
+        with self.assertRaisesRegex(KnowledgeSchemaError, "idle_connection"):
+            initialize_knowledge_schema(db)
+        self.assertTrue(db.in_transaction)
+        db.rollback()
+        self.assertEqual(db.execute("SELECT * FROM caller_data").fetchall(), [])
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+        db.close()
+
     def test_partial_unversioned_schema_is_rejected(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE knowledge_partial(id TEXT)")
