@@ -353,8 +353,6 @@ class ConversationAPITests(unittest.TestCase):
                 "name": "knowledge.search", "description": "Search authorized documents",
                 "parameters": {"type": "object", "properties": {
                     "query": {"type": "string"},
-                    "workspace_id": {"type": "string"},
-                    "session_token": {"type": "string"},
                 }},
             },
         }]
@@ -378,6 +376,8 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn(self.issued.token, repr(context))
         self.assertNotIn(self.issued.token, repr(model_inputs))
         self.assertNotIn(self.issued.token, str(model_inputs))
+        self.assertNotIn("session_token", str(model_inputs[0]["tools"]))
+        self.assertNotIn("workspace_id", str(model_inputs[0]["tools"]))
 
 if __name__ == "__main__":
     unittest.main()
