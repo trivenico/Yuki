@@ -68,6 +68,14 @@ class FakeResource:
     def audit_events(self, administrator, *, after_event_id=0, limit=500):
         return ()
 
+    # The runtime factory wires the durable ingestor. These methods satisfy
+    # its source protocol; these factory tests do not execute ingestion pages.
+    def ingest_authorization_audit(self, audit_log, *, after_event_id=0, limit=500):
+        return after_event_id
+
+    def ingest_key_lifecycle(self, registry, administrator=None, *, after_event_id=0, limit=500):
+        return after_event_id
+
     def snapshot(self):
         return {"authorization_audit": {"event_id": 17, "lease_active": False}}
 
