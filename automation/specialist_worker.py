@@ -441,7 +441,11 @@ class SpecialistTaskWorker:
                         if self._registry_session_guard is not None:
                             self._registry_session_guard()
                         if self.runtime.is_execution_approval_active(claimed.run_id) is not True:
-                            return True
+                            # Approval revocation must fence non-sandbox handlers too.
+                            # Returning here silently kills the heartbeat while leaving
+                            # the worker free to publish a late handler result.
+                            lease_lost.set()
+                            return
                         current = self.runtime.store.get(claimed.run_id)
                         if (
                             current is None or current.state != "running"
