@@ -134,6 +134,15 @@ CREATE TABLE knowledge_source_grants (
 CREATE INDEX knowledge_source_grants_lookup
  ON knowledge_source_grants(workspace_id,user_id,source_id,action,status);
 
+CREATE TABLE knowledge_authorization_audit (
+ event_id TEXT PRIMARY KEY,
+ actor_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+ action TEXT NOT NULL, target_id TEXT NOT NULL,
+ outcome TEXT NOT NULL CHECK(outcome IN ('allowed','denied')),
+ occurred_at TEXT NOT NULL
+);
+CREATE INDEX knowledge_authorization_audit_workspace_time
+ ON knowledge_authorization_audit(workspace_id,occurred_at,event_id);
 """
 
 def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
