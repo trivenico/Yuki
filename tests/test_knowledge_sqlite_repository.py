@@ -281,7 +281,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
         db.execute("PRAGMA user_version=2")
-        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(initialize_knowledge_schema(db), 4)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         self.assertIsNotNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='trigger' "
