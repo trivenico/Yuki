@@ -70,18 +70,11 @@ def recover_provisioning_reservation(
     if matches is None:
         return unresolved("label_lookup_unavailable")
     if len(matches) == 0:
-        if reservation["state"] == "provisioning":
-            store.mark_execution_provisioning_reconciliation_required(
-                reservation_id, failure_code="container_not_found", actor=actor,
-            )
-        result = store.finalize_absent_execution_provisioning_reservation(
-            reservation_id,
-            evidence={"label_lookup_completed": True, "match_count": 0,
-                      "daemon_absent": True, "lookup_method": "exact_reservation_label"},
-            actor=actor,
-        )
-        return {"reservation_id": reservation_id, "state": "terminal",
-                "task_state": result["task_state"], "reason": "confirmed_absent"}
+        # An empty label query cannot fence a Docker create that is still in
+        # flight (or whose response was lost). Without durable proof that the
+        # sole create owner has terminated and cannot issue another create,
+        # absence is only a point-in-time observation, never terminal evidence.
+        return unresolved("zero_matches_create_not_fenced")
     if len(matches) != 1:
         return unresolved("multiple_label_matches")
 
@@ -110,18 +103,9 @@ def recover_provisioning_reservation(
         # exact-label lookup is required before recording absence.
         fresh = lookup()
         if fresh == []:
-            if reservation["state"] == "provisioning":
-                store.mark_execution_provisioning_reconciliation_required(
-                    reservation_id, failure_code="container_disappeared", actor=actor,
-                )
-            result = store.finalize_absent_execution_provisioning_reservation(
-                reservation_id,
-                evidence={"label_lookup_completed": True, "match_count": 0,
-                          "daemon_absent": True, "lookup_method": "exact_reservation_label"},
-                actor=actor,
-            )
-            return {"reservation_id": reservation_id, "state": "terminal",
-                    "task_state": result["task_state"], "reason": "confirmed_absent"}
+            # The object disappeared between list and inspect, but this still
+            # does not prove that no concurrent/in-flight create can complete.
+            return unresolved("container_disappeared_create_not_fenced", container_id=container_id)
         return unresolved("container_disappearance_unconfirmed", container_id=container_id)
     except (ExecutionGateDockerLifecycleError, Exception):
         return unresolved("container_identity_unverified", container_id=container_id)
