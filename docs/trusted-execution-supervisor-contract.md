@@ -201,7 +201,12 @@ session, Docker container identity, monitoring loop, cancellation path and
 cleanup attempt. Ownership transfers must be explicit and durable; no worker
 or second supervisor may infer ownership from a generated container name.
 
-- Create and inspect the waiting container before release.
+- Create and inspect the waiting container before release. The gate
+  container has no interactive stdin, TTY or stdin attachment; its only
+  authorization channel is the private Unix socket. Verify the exact
+  `/workspace` working directory, bounded `noexec,nosuid,nodev` `/tmp` tmpfs,
+  disabled Docker init wrapper, one-shot auto-removal setting, and all other
+  daemon-reported isolation/resource fields before starting it.
 - Bind the daemon-assigned full container ID and validated daemon inspect PID
   to the gate identity binder.
 - Verify host PID, UID, process start time and recognized Docker cgroup
