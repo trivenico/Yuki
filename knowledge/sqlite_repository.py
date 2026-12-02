@@ -292,7 +292,7 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
         migration = _SCHEMA_V4
         target = 4
         error_name = "knowledge_schema_v4_migration_failed"
-    if version == 2:
+    elif version == 2:
         if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2):
             raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
