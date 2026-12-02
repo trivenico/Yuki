@@ -1336,15 +1336,20 @@ class WorkflowRunStore:
         self, reservation_id: str, *, evidence: dict[str, Any],
         actor: str = "trusted-execution-supervisor",
     ) -> dict[str, Any]:
-        """Interrupt the task only after label lookup proves absence or exact-ID cleanup is verified.
+        """Fail closed until a durable create-owner fencing protocol exists.
 
-        Evidence is supplied by the recovery caller and is persisted, not independently
-        verified by this SQLite store.
+        A point-in-time zero-match query or exact-ID cleanup cannot prove that an
+        earlier Docker create request is no longer in flight. The SQLite store
+        currently has no authoritative create-owner fence, so it must not
+        terminalize this reservation based on caller-supplied daemon evidence.
         """
         if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
             raise ValueError("reservation_id must be a 64-character lowercase hex token.")
         if type(actor) is not str or not actor.strip() or len(actor) > 100 or chr(0) in actor:
             raise ValueError("actor must be non-empty bounded text.")
+        raise WorkflowTransitionError(
+            "provisioning cannot be finalized until durable create-owner fencing is implemented."
+        )
         if type(evidence) is not dict or evidence.get("daemon_absent") is not True:
             raise WorkflowTransitionError("confirmed daemon absence is required.")
         label_lookup = evidence.get("label_lookup_completed") is True
