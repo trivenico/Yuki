@@ -112,6 +112,28 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()
 
+    def test_failed_v3_to_v4_migration_rolls_back_and_can_retry(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2 + schema_module._SCHEMA_V3)
+        db.execute("PRAGMA user_version=3")
+
+        def deny_v4_table(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_CREATE_TABLE and arg1 == "knowledge_generation_inputs":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny_v4_table)
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
+            initialize_knowledge_schema(db)
+        db.set_authorizer(None)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertIsNone(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='knowledge_generation_inputs'"
+        ).fetchone())
+        self.assertEqual(initialize_knowledge_schema(db), 4)
+        db.close()
+
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
         self.assertEqual(initialize_knowledge_schema(self.db), KNOWLEDGE_SCHEMA_VERSION)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], KNOWLEDGE_SCHEMA_VERSION)
