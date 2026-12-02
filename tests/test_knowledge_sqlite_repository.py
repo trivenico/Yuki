@@ -186,22 +186,35 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_only_one_active_generation_per_source(self):
         self.insert_source()
-        self.insert_generation("g1","active")
+        self.insert_generation("g1")
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a","scope-a","g1","t1"))
+        self.assertEqual(self.db.execute(
+            "SELECT state FROM knowledge_generations WHERE generation_id='g1'"
+        ).fetchone(), ("active",))
+        self.insert_generation("g2")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.insert_generation("g2","active")
+            self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                            ("source-a","scope-a","g2","t2"))
+        self.assertEqual(self.db.execute(
+            "SELECT state FROM knowledge_generations WHERE generation_id='g2'"
+        ).fetchone(), ("staging",))
 
-    def test_activation_requires_active_generation_and_exact_scope(self):
+    def test_activation_publishes_only_staging_generation_and_exact_scope(self):
         self.insert_source()
         self.insert_generation("g1")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
-                            ("source-a","scope-a","g1","now"))
-        self.db.execute("UPDATE knowledge_generations SET state='active' WHERE generation_id='g1'")
+            self.db.execute("UPDATE knowledge_generations SET state='active' WHERE generation_id='g1'")
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                             ("source-a","wrong-scope","g1","now"))
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a","scope-a","g1","now"))
+        self.assertEqual(self.db.execute(
+            "SELECT state,activated_at FROM knowledge_generations WHERE generation_id='g1'"
+        ).fetchone(), ("active","now"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE knowledge_source_activation SET generation_id='g1' WHERE source_id='source-a'")
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
 
@@ -213,7 +226,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                 ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                  "identity-a","active","now","now"))
         self.insert_source()
-        self.insert_generation("g1","active")
+        self.insert_generation("g1")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a","scope-a","g1","now"))
         self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
@@ -263,17 +276,19 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_generation_promotion_is_atomic(self):
         self.insert_source()
-        self.insert_generation("g1", "active")
+        self.insert_generation("g1")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a", "scope-a", "g1", "t1"))
+        self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
         self.insert_generation("g2", "staging")
 
         self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
         self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
         self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
-        self.db.execute("UPDATE knowledge_generations SET state='active', activated_at='t2' WHERE generation_id='g2'")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a", "scope-a", "g2", "t2"))
+        self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
         self.db.commit()
 
         active = self.db.execute(
@@ -287,15 +302,16 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_failed_generation_promotion_rolls_back_to_old_generation(self):
         self.insert_source()
-        self.insert_generation("g1", "active")
+        self.insert_generation("g1")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a", "scope-a", "g1", "t1"))
+        self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
         self.insert_generation("g2", "staging")
 
         self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
         self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
         self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
-        self.db.execute("UPDATE knowledge_generations SET state='active', activated_at='t2' WHERE generation_id='g2'")
         self.db.rollback()
 
         active = self.db.execute(
