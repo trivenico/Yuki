@@ -23,8 +23,14 @@ def postgres_database_identity(database_url: str) -> str:
     # platform-dependent local-socket default that is not a stable endpoint.
     if candidate.lower().startswith(("postgres://", "postgresql://")):
         try:
-            if not urlsplit(candidate).hostname:
+            parsed = urlsplit(candidate)
+            if not parsed.hostname:
                 raise ValueError("postgres_database_endpoint_host_required")
+            # Accessing .port validates numeric syntax; PostgreSQL TCP ports
+            # must also be in the assigned 1..65535 range.
+            parsed_port = parsed.port
+            if parsed_port is not None and not 1 <= parsed_port <= 65535:
+                raise ValueError("postgres_database_port_invalid")
         except ValueError as exc:
             raise ValueError("postgres_database_url_invalid") from exc
     try:
