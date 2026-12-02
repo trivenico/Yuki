@@ -1,0 +1,501 @@
+"""Transactional staging and publication for Knowledge Core generations.
+
+This repository is deliberately not wired to chat, tools, or KnowledgeIndexer.
+The host must provide a fresh-session authorizer and a secure-reader verifier.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from typing import Any, Callable, Iterable
+
+
+class KnowledgeGenerationError(RuntimeError):
+    """A generation could not be staged, verified, activated, or reclaimed."""
+
+
+@dataclass(frozen=True)
+class StagedGeneration:
+    generation_id: str
+    source_id: str
+    scope_id: str
+    content_sha256: str
+    manifest_sha256: str
+    chunk_count: int
+
+
+def canonical_posix_file_identity(identity: Any) -> str:
+    """Encode the secure reader's POSIX identity in a stable versioned format."""
+    fields = ("device", "inode", "link_count", "size", "mtime_ns", "ctime_ns")
+    values = {}
+    for field in fields:
+        value = getattr(identity, field, None)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise KnowledgeGenerationError("invalid_posix_file_identity")
+        values[field] = value
+    if values["link_count"] != 1:
+        raise KnowledgeGenerationError("source_must_have_single_link")
+    return json.dumps(
+        {"kind": "posix-stat-v1", **values},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    )
+
+
+def _identity_text(value: str) -> str:
+    if not isinstance(value, str) or not 2 <= len(value) <= 512:
+        raise KnowledgeGenerationError("invalid_source_file_identity")
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise KnowledgeGenerationError("invalid_source_file_identity") from exc
+    expected = {"kind", "device", "inode", "link_count", "size", "mtime_ns", "ctime_ns"}
+    if not isinstance(parsed, dict) or set(parsed) != expected or parsed.get("kind") != "posix-stat-v1":
+        raise KnowledgeGenerationError("unsupported_source_file_identity")
+    for key in expected - {"kind"}:
+        number = parsed[key]
+        if isinstance(number, bool) or not isinstance(number, int) or number < 0:
+            raise KnowledgeGenerationError("invalid_source_file_identity")
+    if parsed["link_count"] != 1:
+        raise KnowledgeGenerationError("source_must_have_single_link")
+    canonical = json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if canonical != value:
+        raise KnowledgeGenerationError("noncanonical_source_file_identity")
+    return canonical
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_json(value: dict[str, Any]) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _terms(text: str) -> list[tuple[str, int]]:
+    counts = Counter(token.lower() for token in re.findall(r"[A-Za-z0-9_]{2,64}", text))
+    return sorted(counts.items())
+
+
+class KnowledgeGenerationRepository:
+    """Caller-owned SQLite connection plus host-supplied trust boundaries.
+
+    authorize(session_token, workspace_id, source_id, action, policy_revision)
+    must resolve the live session on every call and return a context with
+    actor_id/workspace_id/resource_id/action/policy_revision fields.
+    verify_source(session_token, workspace_id, source_id, relative_path,
+                  source_file_identity, content_sha256) must perform a fresh
+    secure-reader read and return literal True.
+    """
+
+    MAX_SOURCE_BYTES = 16 * 1024 * 1024
+    MAX_CHUNKS = 512
+    MAX_TOTAL_CHUNK_BYTES = 2 * 1024 * 1024
+    MAX_TERMS_PER_CHUNK = 512
+
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        authorize: Callable[..., Any],
+        verify_source: Callable[..., bool],
+    ):
+        if not isinstance(connection, sqlite3.Connection):
+            raise TypeError("connection must be a sqlite3.Connection")
+        if not callable(authorize) or not callable(verify_source):
+            raise TypeError("fresh authorization and source verification callbacks are required")
+        self._db = connection
+        self._authorize = authorize
+        self._verify_source = verify_source
+        self._db.execute("PRAGMA foreign_keys=ON")
+        if self._db.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            raise KnowledgeGenerationError("sqlite_foreign_keys_unavailable")
+        if self._db.execute("PRAGMA user_version").fetchone()[0] != 4:
+            raise KnowledgeGenerationError("knowledge_schema_v4_required")
+
+    @staticmethod
+    def _text(value: str, name: str, maximum: int = 200) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum or "\x00" in value:
+            raise KnowledgeGenerationError(f"invalid_{name}")
+        return value
+
+    def _authorization(self, session_token: str, workspace_id: str,
+                        source_id: str, action: str) -> tuple[str, str]:
+        token = self._text(session_token, "session_token", 512)
+        workspace = self._text(workspace_id, "workspace_id")
+        source = self._text(source_id, "source_id")
+        context = self._authorize(token, workspace, source, action, None)
+        if context is None:
+            raise KnowledgeGenerationError("fresh_authorization_denied")
+        actor = self._text(getattr(context, "actor_id", None), "authenticated_actor")
+        if (getattr(context, "workspace_id", None) != workspace
+                or getattr(context, "resource_id", None) != source
+                or getattr(context, "action", None) != action):
+            raise KnowledgeGenerationError("authorization_context_mismatch")
+        revision = self._text(getattr(context, "policy_revision", None), "policy_revision")
+        return actor, revision
+
+    def _local_authorized(self, actor: str, workspace: str, source: str,
+                          action: str, revision: str) -> bool:
+        try:
+            row = self._db.execute(
+                """
+                SELECT 1 FROM knowledge_workspace_memberships AS m
+                JOIN knowledge_source_grants AS g
+                  ON g.workspace_id=m.workspace_id AND g.user_id=m.user_id
+                JOIN knowledge_sources AS s
+                  ON s.source_id=g.source_id AND s.workspace_id=g.workspace_id
+                JOIN knowledge_scopes AS sc
+                  ON sc.scope_id=s.scope_id AND sc.workspace_id=s.workspace_id
+                WHERE m.user_id=? AND m.workspace_id=? AND m.status='active'
+                  AND g.source_id=? AND g.action=? AND g.status='active'
+                  AND s.status IN ('pending','active','stale')
+                  AND sc.status='active' AND sc.policy_version=?
+                LIMIT 1
+                """, (actor, workspace, source, action, revision),
+            ).fetchone()
+            return row is not None
+        except sqlite3.Error:
+            return False
+
+    def _manifest(self, *, source_id: str, scope_id: str, relative_path: str,
+                  source_identity: str, source_bytes: int, content_sha256: str,
+                  parser_id: str, parser_version: str, chunker_id: str,
+                  chunker_version: str, expected_generation_id: str | None,
+                  expected_file_identity: str, chunks: list[dict[str, Any]]) -> bytes:
+        return _canonical_json({
+            "format": "yuki-knowledge-generation-v1",
+            "source_id": source_id, "scope_id": scope_id,
+            "relative_path": relative_path,
+            "source_file_identity": source_identity,
+            "source_byte_count": source_bytes,
+            "content_sha256": content_sha256,
+            "parser_id": parser_id, "parser_version": parser_version,
+            "chunker_id": chunker_id, "chunker_version": chunker_version,
+            "expected_generation_id": expected_generation_id,
+            "expected_file_identity": expected_file_identity,
+            "chunks": chunks,
+        })
+
+    def _load_and_verify_manifest(self, generation_id: str) -> tuple[sqlite3.Row, sqlite3.Row, list[dict[str, Any]]]:
+        self._db.row_factory = sqlite3.Row
+        generation = self._db.execute(
+            "SELECT * FROM knowledge_generations WHERE generation_id=?", (generation_id,)
+        ).fetchone()
+        inputs = self._db.execute(
+            "SELECT * FROM knowledge_generation_inputs WHERE generation_id=?", (generation_id,)
+        ).fetchone()
+        if generation is None or inputs is None:
+            raise KnowledgeGenerationError("generation_input_missing")
+        rows = self._db.execute(
+            "SELECT ordinal,text,text_sha256,byte_start,byte_end FROM knowledge_chunks "
+            "WHERE generation_id=? ORDER BY ordinal", (generation_id,),
+        ).fetchall()
+        chunks: list[dict[str, Any]] = []
+        for expected_ordinal, row in enumerate(rows):
+            encoded = row["text"].encode("utf-8")
+            if row["ordinal"] != expected_ordinal or _sha256(encoded) != row["text_sha256"]:
+                raise KnowledgeGenerationError("staged_chunk_integrity_mismatch")
+            if row["byte_start"] < 0 or row["byte_end"] <= row["byte_start"] or row["byte_end"] > inputs["source_byte_count"]:
+                raise KnowledgeGenerationError("staged_chunk_range_invalid")
+            chunks.append({
+                "ordinal": row["ordinal"], "byte_start": row["byte_start"],
+                "byte_end": row["byte_end"], "text_sha256": row["text_sha256"],
+                "text_byte_count": len(encoded),
+            })
+        if len(chunks) != generation["chunk_count"]:
+            raise KnowledgeGenerationError("staged_chunk_count_mismatch")
+        manifest = self._manifest(
+            source_id=generation["source_id"], scope_id=generation["scope_id"],
+            relative_path=inputs["relative_path"],
+            source_identity=inputs["source_file_identity"],
+            source_bytes=inputs["source_byte_count"],
+            content_sha256=generation["content_sha256"],
+            parser_id=generation["parser_id"], parser_version=generation["parser_version"],
+            chunker_id=generation["chunker_id"], chunker_version=generation["chunker_version"],
+            expected_generation_id=inputs["expected_generation_id"],
+            expected_file_identity=inputs["expected_file_identity"], chunks=chunks,
+        )
+        if _sha256(manifest) != generation["manifest_sha256"]:
+            raise KnowledgeGenerationError("staged_manifest_digest_mismatch")
+        return generation, inputs, chunks
+
+    def stage_generation(
+        self, *, session_token: str, workspace_id: str, source_id: str,
+        relative_path: str, source_file_identity: str, source_bytes: bytes,
+        parser_id: str, parser_version: str, chunker_id: str, chunker_version: str,
+        chunks: Iterable[dict[str, Any]], created_at: str,
+    ) -> StagedGeneration:
+        actor, revision = self._authorization(
+            session_token, workspace_id, source_id, "knowledge:ingest"
+        )
+        if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+            raise KnowledgeGenerationError("local_ingest_grant_denied")
+        path = self._text(relative_path, "relative_path", 2048)
+        if path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+            raise KnowledgeGenerationError("invalid_relative_path")
+        identity = _identity_text(source_file_identity)
+        if not isinstance(source_bytes, bytes) or len(source_bytes) > self.MAX_SOURCE_BYTES:
+            raise KnowledgeGenerationError("source_byte_limit_exceeded")
+        parser = self._text(parser_id, "parser_id", 100)
+        parser_ver = self._text(parser_version, "parser_version", 100)
+        chunker = self._text(chunker_id, "chunker_id", 100)
+        chunker_ver = self._text(chunker_version, "chunker_version", 100)
+        timestamp = self._text(created_at, "created_at", 64)
+        prepared: list[dict[str, Any]] = []
+        total_bytes = 0
+        for ordinal, item in enumerate(chunks):
+            if ordinal >= self.MAX_CHUNKS or not isinstance(item, dict):
+                raise KnowledgeGenerationError("chunk_count_limit_exceeded")
+            text = item.get("text")
+            start, end = item.get("byte_start"), item.get("byte_end")
+            if not isinstance(text, str) or not text or len(text) > 12000:
+                raise KnowledgeGenerationError("invalid_chunk_text")
+            if isinstance(start, bool) or not isinstance(start, int) or isinstance(end, bool) or not isinstance(end, int):
+                raise KnowledgeGenerationError("invalid_chunk_range")
+            if start < 0 or end <= start or end > len(source_bytes):
+                raise KnowledgeGenerationError("invalid_chunk_range")
+            encoded = text.encode("utf-8")
+            total_bytes += len(encoded)
+            if total_bytes > self.MAX_TOTAL_CHUNK_BYTES:
+                raise KnowledgeGenerationError("chunk_storage_limit_exceeded")
+            prepared.append({
+                "ordinal": ordinal, "text": text, "text_sha256": _sha256(encoded),
+                "byte_start": start, "byte_end": end,
+                "text_byte_count": len(encoded),
+            })
+        if not prepared:
+            raise KnowledgeGenerationError("empty_generation_not_allowed")
+        content_digest = _sha256(source_bytes)
+        generation_id = str(uuid.uuid4())
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            source = self._db.execute(
+                """SELECT s.scope_id,s.relative_path,s.file_identity,s.status,s.workspace_id,
+                          sc.status AS scope_status,sc.policy_version
+                   FROM knowledge_sources s JOIN knowledge_scopes sc ON sc.scope_id=s.scope_id
+                   WHERE s.source_id=? AND s.workspace_id=?""",
+                (source_id, workspace_id),
+            ).fetchone()
+            if source is None or source["scope_status"] != "active" or source["status"] not in ("pending", "active", "stale"):
+                raise KnowledgeGenerationError("source_or_scope_not_eligible")
+            if source["relative_path"] != path or source["policy_version"] != revision:
+                raise KnowledgeGenerationError("source_or_policy_changed")
+            if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+                raise KnowledgeGenerationError("local_ingest_grant_revoked")
+            pointer = self._db.execute(
+                "SELECT generation_id FROM knowledge_source_activation WHERE source_id=? AND scope_id=?",
+                (source_id, source["scope_id"]),
+            ).fetchone()
+            expected_generation = pointer[0] if pointer else None
+            chunks_manifest = [{k: v for k, v in chunk.items() if k != "text"} for chunk in prepared]
+            manifest = self._manifest(
+                source_id=source_id, scope_id=source["scope_id"], relative_path=path,
+                source_identity=identity, source_bytes=len(source_bytes),
+                content_sha256=content_digest, parser_id=parser, parser_version=parser_ver,
+                chunker_id=chunker, chunker_version=chunker_ver,
+                expected_generation_id=expected_generation,
+                expected_file_identity=source["file_identity"], chunks=chunks_manifest,
+            )
+            manifest_digest = _sha256(manifest)
+            self._db.execute(
+                """INSERT INTO knowledge_generations
+                   (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
+                    parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,'staging',?,?)""",
+                (generation_id, source_id, source["scope_id"], content_digest, manifest_digest,
+                 parser, parser_ver, chunker, chunker_ver, len(prepared), timestamp),
+            )
+            self._db.execute(
+                """INSERT INTO knowledge_generation_inputs
+                   (generation_id,source_id,scope_id,relative_path,source_file_identity,
+                    source_byte_count,expected_generation_id,expected_file_identity,manifest_version)
+                   VALUES (?,?,?,?,?,?,?,?,1)""",
+                (generation_id, source_id, source["scope_id"], path, identity, len(source_bytes),
+                 expected_generation, source["file_identity"]),
+            )
+            for chunk in prepared:
+                chunk_id = str(uuid.uuid4())
+                self._db.execute(
+                    """INSERT INTO knowledge_chunks
+                       (chunk_id,source_id,scope_id,generation_id,ordinal,text,text_sha256,
+                        byte_start,byte_end,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (chunk_id, source_id, source["scope_id"], generation_id, chunk["ordinal"],
+                     chunk["text"], chunk["text_sha256"], chunk["byte_start"], chunk["byte_end"], timestamp),
+                )
+                terms = _terms(chunk["text"])
+                if len(terms) > self.MAX_TERMS_PER_CHUNK:
+                    raise KnowledgeGenerationError("term_count_limit_exceeded")
+                self._db.executemany(
+                    """INSERT INTO knowledge_terms
+                       (scope_id,source_id,generation_id,chunk_id,term,frequency)
+                       VALUES (?,?,?,?,?,?)""",
+                    [(source["scope_id"], source_id, generation_id, chunk_id, term, frequency)
+                     for term, frequency in terms],
+                )
+            self._load_and_verify_manifest(generation_id)
+            self._db.commit()
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_staging_failed") from exc
+        return StagedGeneration(generation_id, source_id, source["scope_id"],
+                                content_digest, manifest_digest, len(prepared))
+
+    def verify_staged_generation(self, generation_id: str) -> StagedGeneration:
+        try:
+            self._db.execute("BEGIN")
+            generation, _inputs, chunks = self._load_and_verify_manifest(generation_id)
+            if generation["state"] != "staging":
+                raise KnowledgeGenerationError("generation_not_staging")
+            self._db.rollback()
+            return StagedGeneration(generation["generation_id"], generation["source_id"],
+                                    generation["scope_id"], generation["content_sha256"],
+                                    generation["manifest_sha256"], len(chunks))
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_verification_failed") from exc
+
+    def activate_generation(
+        self, *, session_token: str, workspace_id: str, source_id: str,
+        generation_id: str, activated_at: str,
+    ) -> None:
+        actor, revision = self._authorization(
+            session_token, workspace_id, source_id, "knowledge:ingest"
+        )
+        # Verify staged metadata and capture the exact identity before external re-read.
+        self._db.execute("BEGIN")
+        try:
+            generation, inputs, _chunks = self._load_and_verify_manifest(generation_id)
+            if generation["state"] != "staging" or generation["source_id"] != source_id:
+                raise KnowledgeGenerationError("generation_not_staging_for_source")
+            path, identity, digest = (
+                inputs["relative_path"], inputs["source_file_identity"], generation["content_sha256"]
+            )
+            self._db.rollback()
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_preflight_failed") from exc
+        try:
+            verified = self._verify_source(
+                session_token, workspace_id, source_id, path, identity, digest
+            )
+        except Exception as exc:
+            raise KnowledgeGenerationError("fresh_source_verification_unavailable") from exc
+        if verified is not True:
+            raise KnowledgeGenerationError("source_identity_or_digest_changed")
+        timestamp = self._text(activated_at, "activated_at", 64)
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+                raise KnowledgeGenerationError("local_ingest_grant_revoked")
+            generation, inputs, _chunks = self._load_and_verify_manifest(generation_id)
+            if generation["state"] != "staging" or generation["source_id"] != source_id:
+                raise KnowledgeGenerationError("generation_not_staging_for_source")
+            source = self._db.execute(
+                """SELECT s.scope_id,s.file_identity,s.status,s.workspace_id,
+                          sc.status AS scope_status,sc.policy_version
+                   FROM knowledge_sources s JOIN knowledge_scopes sc ON sc.scope_id=s.scope_id
+                   WHERE s.source_id=? AND s.workspace_id=?""", (source_id, workspace_id)
+            ).fetchone()
+            if source is None or source["scope_status"] != "active" or source["status"] not in ("pending", "active", "stale"):
+                raise KnowledgeGenerationError("source_or_scope_not_eligible")
+            if source["policy_version"] != revision or source["file_identity"] != inputs["expected_file_identity"]:
+                raise KnowledgeGenerationError("source_identity_or_policy_predecessor_changed")
+            pointer = self._db.execute(
+                "SELECT generation_id FROM knowledge_source_activation WHERE source_id=? AND scope_id=?",
+                (source_id, source["scope_id"]),
+            ).fetchone()
+            current_generation = pointer[0] if pointer else None
+            if current_generation != inputs["expected_generation_id"]:
+                raise KnowledgeGenerationError("generation_predecessor_changed")
+            if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+                raise KnowledgeGenerationError("local_ingest_grant_revoked")
+            if source["status"] == "active":
+                self._db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id=?", (source_id,))
+            if current_generation is not None:
+                self._db.execute("DELETE FROM knowledge_source_activation WHERE source_id=?", (source_id,))
+                self._db.execute(
+                    "UPDATE knowledge_generations SET state='superseded' WHERE generation_id=? AND state='active'",
+                    (current_generation,),
+                )
+            self._db.execute(
+                "INSERT INTO knowledge_source_activation(source_id,scope_id,generation_id,activated_at) VALUES (?,?,?,?)",
+                (source_id, source["scope_id"], generation_id, timestamp),
+            )
+            self._db.execute(
+                "UPDATE knowledge_sources SET file_identity=?,status='active',updated_at=? WHERE source_id=?",
+                (inputs["source_file_identity"], timestamp, source_id),
+            )
+            self._db.commit()
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_activation_failed") from exc
+
+    def abort_generation(self, *, session_token: str, workspace_id: str,
+                         source_id: str, generation_id: str) -> None:
+        actor, revision = self._authorization(
+            session_token, workspace_id, source_id, "knowledge:ingest"
+        )
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
+                raise KnowledgeGenerationError("local_ingest_grant_denied")
+            cursor = self._db.execute(
+                """UPDATE knowledge_generations SET state='aborted'
+                   WHERE generation_id=? AND source_id=? AND state='staging'""",
+                (generation_id, source_id),
+            )
+            if cursor.rowcount != 1:
+                raise KnowledgeGenerationError("generation_not_abortable")
+            self._db.commit()
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_abort_failed") from exc
+
+    def reclaim_generation(self, generation_id: str) -> bool:
+        """Delete only unpublished terminal generations; caller must be a trusted worker."""
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT state FROM knowledge_generations WHERE generation_id=?", (generation_id,)
+            ).fetchone()
+            if row is None:
+                self._db.commit()
+                return False
+            if row[0] not in ("superseded", "aborted", "deleting"):
+                raise KnowledgeGenerationError("generation_not_reclaimable")
+            if self._db.execute(
+                "SELECT 1 FROM knowledge_source_activation WHERE generation_id=?", (generation_id,)
+            ).fetchone():
+                raise KnowledgeGenerationError("published_generation_cannot_be_reclaimed")
+            self._db.execute("DELETE FROM knowledge_generations WHERE generation_id=?", (generation_id,))
+            self._db.commit()
+            return True
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("generation_reclamation_failed") from exc
