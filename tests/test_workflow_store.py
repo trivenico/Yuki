@@ -1381,6 +1381,20 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(persisted.version, run.version)
 
 
+    def _reserve_release(self, store, args):
+        reservation_args = {
+            key: value for key, value in args.items()
+            if key not in {"container_id", "gate_pid"}
+        }
+        return store.create_execution_provisioning_reservation(**reservation_args)
+
+    def _create_reserved_release_intent(self, store, args):
+        reservation = self._reserve_release(store, args)
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
+        return intent, reservation
+
     def _prepared_release_fixture(self, *, strict_sessions=False):
         from automation.agent_execution_spec import AgentExecutionSpec
         from automation.worker_registry import WorkerRegistry
@@ -1561,7 +1575,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        reservation = self._reserve_release(store, args)
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
         self.assertEqual(intent["state"], "authorized")
         self.assertEqual(intent["task_id"], claimed.run_id)
         self.assertEqual(intent["container_id"], "b" * 64)
@@ -1589,19 +1606,24 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(row["container_id"], "b" * 64)
         self.assertEqual(row["gate_pid"], 1234)
         with self.assertRaisesRegex(WorkflowConflict, "already has a one-shot"):
-            store.create_execution_release_intent(**args)
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
 
     def test_execution_release_intent_fails_when_approval_session_was_revoked(self):
         store, _registry, _session, _claimed, args, approval_hash = (
             self._prepared_release_fixture(strict_sessions=True)
         )
+        reservation = self._reserve_release(store, args)
         with store._connect() as db:
             db.execute(
                 "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
                 (datetime.now(timezone.utc).isoformat(), approval_hash),
             )
         with self.assertRaisesRegex(WorkflowConflict, "revoked, expired"):
-            store.create_execution_release_intent(**args)
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
         with store._connect() as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM execution_release_intents"
@@ -1612,7 +1634,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, claimed, args, approval_hash = (
             self._prepared_release_fixture(strict_sessions=True)
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         with store._connect() as db:
             db.execute(
                 "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=?",
@@ -1631,9 +1653,12 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, registry, session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
+        reservation = self._reserve_release(store, args)
         registry.register(session.worker_id)
         with self.assertRaisesRegex(WorkflowConflict, "not current or fresh"):
-            store.create_execution_release_intent(**args)
+            store.create_execution_release_intent(
+                **args, reservation_id=reservation["reservation_id"],
+            )
         with store._connect() as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM execution_release_intents"
