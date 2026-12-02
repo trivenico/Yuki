@@ -4,6 +4,9 @@ import unittest
 import knowledge.sqlite_repository as schema_module
 
 from knowledge.sqlite_authorization import KnowledgeAuthorizationRepository
+from knowledge.sqlite_authorization_management import (
+    KnowledgeAuthorizationManager, KnowledgeAuthorizationManagementError,
+)
 
 from knowledge.sqlite_repository import (
     KNOWLEDGE_SCHEMA_VERSION, KnowledgeSchemaError, initialize_knowledge_schema,
@@ -324,6 +327,97 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertFalse(repository.is_authorized(
             "", "workspace-a", "source-a", "knowledge:read", "policy-1"
         ))
+
+    def test_authenticated_owner_can_manage_membership_and_source_grants(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        manager.bootstrap_workspace_owner(
+            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a", role="member"
+        )
+        grant_id = manager.set_source_grant(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a",
+            source_id="source-a", action="knowledge:read",
+        )
+        self.assertTrue(grant_id)
+        self.assertTrue(KnowledgeAuthorizationRepository(self.db).is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
+        ))
+        events = self.db.execute(
+            "SELECT action,outcome FROM knowledge_authorization_audit ORDER BY occurred_at,event_id"
+        ).fetchall()
+        self.assertEqual(len(events), 3)
+        self.assertTrue(all(outcome == "allowed" for _, outcome in events))
+
+    def test_non_manager_cannot_change_membership_or_grants(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        manager.bootstrap_workspace_owner(
+            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.set_source_grant(
+                actor_id="user-a", workspace_id="workspace-a", user_id="user-a",
+                source_id="source-a", action="knowledge:read",
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_source_grants"
+        ).fetchone()[0], 0)
+
+    def test_revoking_membership_revokes_all_source_grants(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        manager.bootstrap_workspace_owner(
+            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+        )
+        manager.set_source_grant(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a",
+            source_id="source-a", action="knowledge:read",
+        )
+        manager.revoke_membership(
+            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+        )
+        self.assertFalse(KnowledgeAuthorizationRepository(self.db).is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
+        ))
+        self.assertEqual(self.db.execute(
+            "SELECT status FROM knowledge_source_grants"
+        ).fetchone()[0], "revoked")
+
+    def test_audit_failure_rolls_back_membership_mutation(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        self.db.execute(
+            """CREATE TRIGGER deny_authorization_audit
+               BEFORE INSERT ON knowledge_authorization_audit
+               BEGIN SELECT RAISE(ABORT,'audit unavailable'); END"""
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            manager.bootstrap_workspace_owner(
+                actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_workspace_memberships"
+        ).fetchone()[0], 0)
+
+    def test_workspace_owner_membership_cannot_be_revoked(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(self.db)
+        manager.bootstrap_workspace_owner(
+            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.revoke_membership(
+                actor_id="owner-a", workspace_id="workspace-a", user_id="owner-a"
+            )
 
     def test_foreign_key_check_is_clean(self):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
