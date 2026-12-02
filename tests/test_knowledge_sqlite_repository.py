@@ -340,10 +340,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         manager.set_membership(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a", role="member"
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a", role="member"
         )
         grant_id = manager.set_source_grant(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a",
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a",
             source_id="source-a", action="knowledge:read",
         )
         self.assertTrue(grant_id)
@@ -358,12 +358,17 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_non_manager_cannot_change_membership_or_grants(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         manager.bootstrap_workspace_owner(
-            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         manager.set_membership(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a"
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.set_source_grant(
@@ -376,19 +381,24 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_revoking_membership_revokes_all_source_grants(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         manager.bootstrap_workspace_owner(
-            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         manager.set_membership(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a"
         )
         manager.set_source_grant(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a",
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a",
             source_id="source-a", action="knowledge:read",
         )
         manager.revoke_membership(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a"
         )
         self.assertFalse(KnowledgeAuthorizationRepository(self.db).is_authorized(
             "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
@@ -399,7 +409,12 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_audit_failure_rolls_back_membership_mutation(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         self.db.execute(
             """CREATE TRIGGER deny_authorization_audit
                BEFORE INSERT ON knowledge_authorization_audit
@@ -407,7 +422,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.bootstrap_workspace_owner(
-                actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+                session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
             )
         self.assertEqual(self.db.execute(
             "SELECT count(*) FROM knowledge_workspace_memberships"
@@ -415,16 +430,21 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_denied_management_attempt_is_audited_after_rollback(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         manager.bootstrap_workspace_owner(
-            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         manager.set_membership(
-            actor_id="owner-a", workspace_id="workspace-a", user_id="user-a"
+            session_token="owner-a-token", workspace_id="workspace-a", user_id="user-a"
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.set_source_grant(
-                actor_id="user-a", workspace_id="workspace-a", user_id="user-a",
+                session_token="user-a-token", workspace_id="workspace-a", user_id="user-a",
                 source_id="source-a", action="knowledge:read",
             )
         event = self.db.execute(
@@ -438,13 +458,18 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_workspace_owner_membership_cannot_be_revoked(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         manager.bootstrap_workspace_owner(
-            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.revoke_membership(
-                actor_id="owner-a", workspace_id="workspace-a", user_id="owner-a"
+                session_token="owner-a-token", workspace_id="workspace-a", user_id="owner-a"
             )
 
     def test_foreign_key_check_is_clean(self):
