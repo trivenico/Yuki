@@ -142,3 +142,52 @@ Implementation PR #1168 hardens only AuthorizedReadOnlyTools.workspace.read on P
 ## Validation and limitations
 
 Source inspection only. PR #1168 regression tests were added but not executed. No concurrent filesystem race harness, Windows reparse-point test, mount namespace test, cross-agent isolation integration test, or secret-scanning test was run. These findings describe the reviewed source paths, not every deployment composition or OS-specific behavior.
+
+
+## Consolidated findings from the overlapping Audit 097 review
+
+This section incorporates the distinct findings from the overlapping Audit 097 document on PR #1171. It is intentionally additive: the existing broader review above remains the canonical inventory of workspace read, approved-edit, file-listing, indexing, sandbox-mount, FileSkill, and legacy-runner boundaries.
+
+### P1 — Knowledge memory needs durable source ownership and deletion reconciliation
+
+The inspected indexer persists derived lesson memories without a durable source manifest that reliably maps an authenticated principal, workspace, canonical source identity, source content digest, index version, and generated memory/chunk IDs.
+
+Required direction:
+- Persist a transactional source-to-derived-record manifest with explicit tenant/owner/workspace namespace.
+- Make reindexing update the manifest and derived records atomically, or use a durable reconciliation/outbox protocol when storage boundaries differ.
+- Make source deletion and access revocation discover and remove or tombstone every derived chunk, embedding, and graph edge associated with that source.
+- Make retries idempotent and preserve audit evidence of source updates/deletions.
+- Treat vector indexes and graph projections as derived data; rebuild or reconcile them from the authoritative manifest.
+
+### P2 — Knowledge graph export destination is caller-controlled
+
+The reviewed graph export path accepts a destination directory and writes generated files by pathname. It needs a trusted application-owned export boundary rather than relying on caller-supplied paths.
+
+Required direction:
+- Authorize an explicit export capability against the requesting principal and workspace.
+- Constrain destinations beneath a protected export root selected by trusted composition.
+- Use no-follow/exclusive temporary creation, verify destination identity, and atomically publish outputs.
+- Record export provenance, generated-file ownership, and cleanup/revocation metadata.
+- Add symlink-swap and concurrent destination replacement tests.
+
+### P1 — Container mount controls do not independently establish host isolation
+
+Docker mount flags constrain the container's declared view but do not prove isolation from a compromised privileged daemon or host. The trusted execution boundary must include the worker host/daemon threat model.
+
+Required direction:
+- Use rootless workers with tightly scoped mounts and no ambient host credentials for the baseline isolation tier.
+- Use disposable VMs or an equivalent stronger boundary for high-risk or mutually untrusted workloads.
+- Bind task inputs to immutable snapshots and separate outputs from inputs.
+- Keep cleanup/reconciliation and daemon identity verification under the trusted supervisor, not agent-controlled callbacks.
+
+### P2 — SQLite path hardening is not a general workspace boundary
+
+The inspected SQLite helper's final-file checks and POSIX permissions are defense in depth. They do not provide general-purpose workspace path mediation or isolate processes sharing one OS identity. Windows DACL, parent-directory, sidecar, and handle-pinning behavior must be assessed separately as covered by the Windows private-storage workstream.
+
+## Consolidation corrections and implementation status
+
+- PR #1168 changes `automation/authorized_read_tools.py` and its tests. Its submitted descriptor-relative read hardening applies to `AuthorizedReadOnlyTools.workspace.read` on POSIX.
+- PR #1168 does **not** change `knowledge/indexer.py`. The KnowledgeIndexer pathname TOCTOU remains an independent, unresolved implementation issue; do not mark it remediated by #1168.
+- The overlapping PR #1171's statement that #1168 contains the KnowledgeIndexer fix is inaccurate and must not be carried forward.
+- The graph-export, durable provenance/deletion, and rootless-worker/VM findings above are incorporated from #1171.
+- The source reviews remain inspection-based. No new adversarial race harness, source-deletion reconciliation test, graph-export destination race test, mount-namespace test, or rootless/VM isolation test is claimed here.
