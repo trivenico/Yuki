@@ -49,8 +49,8 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
                 actor_id="user-a", workspace_id=workspace, resource_id=source,
                 action=action, policy_revision=revision,
             )
-        def verify(token, workspace, source, path, identity, digest):
-            self.verifications.append((token, workspace, source, path, identity, digest))
+        def verify(token, workspace, source, path, identity, digest, *, action):
+            self.verifications.append((token, workspace, source, path, identity, digest, action))
             return (token == "live-session" and identity == self.identity
                     and digest == hashlib.sha256(self.source_bytes).hexdigest())
         self.source_bytes = b"alpha beta gamma"
@@ -122,6 +122,7 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             self.identity,
         )
         self.assertTrue(self.verifications)
+        self.assertEqual(self.verifications[-1][-1], "knowledge:ingest")
 
     def test_search_returns_only_activated_generation(self):
         candidate = self.stage()
@@ -137,6 +138,7 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(self.verifications[-1][-1], "knowledge:read")
         self.assertEqual(self.db.execute(
             "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
         ).fetchone()[0], "allowed")
