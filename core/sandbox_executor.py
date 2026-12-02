@@ -178,20 +178,26 @@ class DockerSandboxExecutor:
         cancellation_check: Callable[[], bool] | None = None,
         lifecycle_callback: Callable[[str, str, SandboxExecutionResult | None], None] | None = None,
     ) -> SandboxExecutionResult:
-        """Run only an operator-pinned command for a currently leased, authorized task."""
+        """Reject legacy direct execution until a trusted gate supervisor is injected.
+
+        The old implementation called :meth:`execute`, which launched the
+        task as the container's initial process via generic `docker run`.
+        That bypasses the gate-first container, durable provisioning
+        reservation, daemon identity verification, and one-shot release-intent
+        protocol. Keeping this API fail-closed prevents callers from mistaking
+        an authorization callback for the full execution authority.
+        """
         from automation.agent_execution_spec import AgentExecutionSpec
 
-        # Durable workflow records expose run_id; accept task_id only for adapters.
         task_id = getattr(task, "run_id", None) or getattr(task, "task_id", None)
         owner_id = getattr(task, "owner_id", None)
-        spec_id = getattr(task, "agent_execution_spec_id", None)
         if (
             not isinstance(owner_id, str) or not owner_id.strip()
             or not isinstance(task_id, str) or not task_id
             or getattr(task, "state", None) != "running"
             or getattr(task, "lease_owner", None) != worker_id
             or not isinstance(execution_spec, AgentExecutionSpec)
-            or spec_id != execution_spec.spec_id
+            or getattr(task, "agent_execution_spec_id", None) != execution_spec.spec_id
             or profile.spec_id != execution_spec.spec_id
         ):
             raise SandboxRuntimeError("task lease or registered execution specification is invalid")
@@ -210,39 +216,10 @@ class DockerSandboxExecutor:
             permitted = False
         if not permitted:
             raise PermissionError("sandbox task execution is not authorized")
-        # This legacy executor launches the task with generic `docker run`.
-        # It does not create a gate-first container, bind a supervisor-owned
-        # gate identity, or atomically convert a durable provisioning
-        # reservation into a one-shot release intent. It must never be used
-        # as the authorized production execution path.
         raise SandboxRuntimeError(
             "authorized sandbox execution requires the supervisor-owned "
             "gate-first provisioning and release authority"
         )
-        workspace = profile.workspace_resolver(task)
-        if type(workspace) is not str or not workspace:
-            raise SandboxRuntimeError("trusted workspace resolver returned an invalid path")
-        result = self.execute(
-            policy=profile.policy, image=profile.image,
-            workspace=workspace, command=profile.command,
-            cancellation_check=cancellation_check,
-            lifecycle_callback=lifecycle_callback,
-            container_labels={
-                "yuki.managed_by": "yuki",
-                "yuki.task_id": task_id,
-                "yuki.worker_id": worker_id,
-                "yuki.owner_sha256": hashlib.sha256(owner_id.encode("utf-8")).hexdigest(),
-                "yuki.profile_id": profile.spec_id,
-                "yuki.image_digest": profile.image.rsplit("@", 1)[-1],
-            },
-        )
-        if result.timed_out:
-            raise SandboxRuntimeError("sandbox execution exceeded its wall-clock deadline")
-        if result.output_truncated:
-            raise SandboxRuntimeError("sandbox output exceeded its configured limit")
-        if result.exit_code != 0:
-            raise SandboxRuntimeError("sandbox command exited unsuccessfully")
-        return result
 
     def execute(
         self,
