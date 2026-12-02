@@ -283,6 +283,56 @@ class ConversationAPITests(unittest.TestCase):
 
 
 
+
+    def test_session_revoked_after_http_authentication_is_visible_to_tool_handler(self):
+        observations = []
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+        auth = self.auth
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+            def invoke_with_context(self, argument, context):
+                auth.revoke_session(context.session_token)
+                observations.append(auth.resolve_session(context.session_token))
+                return "session no longer active"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        calls = []
+        def model(**kwargs):
+            calls.append(True)
+            if len(calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [{
+                    "id": "revoke-session", "name": "knowledge.search",
+                    "arguments": {"query": "private"},
+                }]}}
+            return {"text": "The session was revoked before the protected read.",
+                    "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(model, protocol)
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Search now", "request_id": "revoke-between-auth-and-tool",
+             "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(observations, [None])
+        self.assertIn("revoked", result["answer"])
+
     def test_authenticated_stream_passes_live_context_to_protected_tool(self):
         observed = []
         class AllowKnowledge:
