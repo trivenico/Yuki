@@ -137,6 +137,9 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0]["text"], self.source_bytes.decode("utf-8"))
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
+        self.assertEqual(self.db.execute(
+            "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+        ).fetchone()[0], "allowed")
 
     def test_search_refuses_source_that_changed_after_publication(self):
         candidate = self.stage()
@@ -176,6 +179,9 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeGenerationError, "local_read_grant_denied"):
             self.repo.search_published(
                 session_token="live-session", workspace_id="workspace-a", query="alpha")
+        self.assertEqual(self.db.execute(
+            "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+        ).fetchone()[0], "denied")
 
     def test_search_denies_revoked_membership_before_returning_text(self):
         candidate = self.stage()
@@ -186,6 +192,18 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.db.execute("UPDATE knowledge_workspace_memberships SET status='revoked'")
         self.db.commit()
         with self.assertRaisesRegex(KnowledgeGenerationError, "local_read_grant_denied"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha")
+
+    def test_search_fails_closed_when_retrieval_audit_cannot_be_written(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        self.db.execute("DROP TABLE knowledge_authorization_audit")
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "retrieval_audit_failed"):
             self.repo.search_published(
                 session_token="live-session", workspace_id="workspace-a", query="alpha")
 
