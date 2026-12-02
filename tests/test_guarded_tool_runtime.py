@@ -92,7 +92,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
 
         class ProtectedHandler:
             def __call__(self, argument):
-                self.fail("legacy handler path must not be used")
+                raise AssertionError("legacy handler path must not be used")
 
             def invoke_with_context(self, argument, context):
                 observed.append((argument, context.actor_id, context.session_token, context.request_id))
