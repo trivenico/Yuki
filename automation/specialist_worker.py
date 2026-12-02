@@ -691,7 +691,7 @@ class SpecialistTaskWorker:
                 if current.state != "running" or current.lease_owner != self.worker_id:
                     raise RuntimeError("sandbox task lease was lost during execution.")
                 if sandbox_result.cancelled:
-                    raise RuntimeError("sandbox execution stopped after lease cancellation.")
+                    raise WorkflowConflict("sandbox execution was cancelled after lease loss.")
                 try:
                     output = sandbox_result.stdout.decode("utf-8", errors="strict")
                 except UnicodeError as exc:
