@@ -137,6 +137,33 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertEqual(self.audit_events[-1]["outcome"], "succeeded")
         self.assertEqual(self.audit_events[-1]["actor_id"], "alice")
 
+    def test_read_rejects_symlink_swap_after_path_validation(self):
+        outside = Path(self.tmp.name) / "outside-race.txt"
+        outside.write_text("outside secret", encoding="utf-8")
+        target = self.root / "src" / "app.py"
+        original = target.read_text(encoding="utf-8")
+        safe_path = self.tools._safe_path
+
+        def swap_after_validation(value, **kwargs):
+            resolved = safe_path(value, **kwargs)
+            if value == "src/app.py":
+                resolved.unlink()
+                try:
+                    resolved.symlink_to(outside)
+                except (OSError, NotImplementedError):
+                    self.skipTest("symlinks are unavailable")
+            return resolved
+
+        self.tools._safe_path = swap_after_validation
+        try:
+            with self.assertRaises(ToolInputError):
+                self.tools.execute(principal=self.principal, tool_name="workspace.read",
+                                   arguments={"path": "src/app.py"})
+        finally:
+            target.unlink(missing_ok=True)
+            target.write_text(original, encoding="utf-8")
+            self.tools._safe_path = safe_path
+
     def test_workspace_read_rejects_hard_link_to_outside_file(self):
         outside = Path(self.tmp.name) / "outside-secret.txt"
         outside.write_text("outside secret", encoding="utf-8")
