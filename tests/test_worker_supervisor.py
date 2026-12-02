@@ -20,11 +20,22 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel"}
+        class AllowPolicy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "supervisor-test", "v1", "allowed")
+
+        self.gateway = AuthorizationGateway(AllowPolicy(), audit=lambda *_: None)
+        self.principal_for_actor = lambda actor: Principal(
+            actor, "workload", tenant_id="tenant-a", agent_id="supervisor-test",
+        )
+        self.principal_for_worker = lambda worker: Principal(
+            worker, "workload", tenant_id="tenant-a", agent_id="specialist-worker",
+        )
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, _task: (
-                actor == "alice" and action in grants
-            ) or (actor == "worker-service" and action in grants | {"task:recover"}),
+            authorization_gateway=self.gateway,
+            principal_for_actor=self.principal_for_actor,
+            policy_revision="v1",
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
@@ -36,6 +47,9 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.worker = SpecialistTaskWorker(
             self.runtime, worker_id="worker-1", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
+            authorization_gateway=self.gateway,
+            principal_for_worker=self.principal_for_worker,
+            policy_revision="v1",
         )
 
     def create_task(self, key):
@@ -85,6 +99,9 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.runtime, worker_id="parallel-worker",
             service_actor_id="worker-service",
             handlers={"report-agent": concurrent_handler},
+            authorization_gateway=self.gateway,
+            principal_for_worker=self.principal_for_worker,
+            policy_revision="v1",
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
@@ -142,7 +159,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             ),
             policy_revision="v1",
         )
-        with self.assertRaisesRegex(ValueError, "same TaskRuntime authorization gateway"):
+        with self.assertRaisesRegex(ValueError, "share the TaskRuntime authorization gateway"):
             WorkerSupervisor(strict_runtime, mismatched_worker)
 
     def test_strict_scheduled_recovery_requires_workload_authorization(self):
