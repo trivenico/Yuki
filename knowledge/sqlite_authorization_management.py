@@ -40,12 +40,16 @@ class KnowledgeAuthorizationManager:
         return value
 
     @contextmanager
-    def _transaction(self, *, actor: str, workspace: str, action: str, target: str):
+    def _transaction(self, *, actor: str, session_token: str, workspace: str, action: str, target: str):
         if self._db.in_transaction:
             raise KnowledgeAuthorizationManagementError("caller_transaction_not_allowed")
         self._db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            # Re-resolve immediately before commit to narrow the revocation
+            # window between initial authentication and durable mutation.
+            if self._actor(session_token) != actor:
+                raise KnowledgeAuthorizationManagementError("management_session_changed")
             self._db.commit()
         except Exception:
             self._db.rollback()
@@ -75,7 +79,7 @@ class KnowledgeAuthorizationManager:
         actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         scope = self._value(scope_id, "scope_id")
-        with self._transaction(actor=actor, workspace=workspace, action="membership.bootstrap_owner", target=actor):
+        with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.bootstrap_owner", target=actor):
             row = self._db.execute(
                 "SELECT owner_id FROM knowledge_scopes WHERE scope_id=? AND workspace_id=? AND status='active'",
                 (scope, workspace),
@@ -102,7 +106,7 @@ class KnowledgeAuthorizationManager:
         user = self._value(user_id, "user_id")
         if role not in {"admin", "member"}:
             raise ValueError("new membership role must be admin or member")
-        with self._transaction(actor=actor, workspace=workspace, action="membership.set", target=user):
+        with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.set", target=user):
             self._require_manager(actor, workspace)
             now = datetime.now(timezone.utc).isoformat()
             existing = self._db.execute(
@@ -125,7 +129,7 @@ class KnowledgeAuthorizationManager:
         actor = self._actor(session_token)
         workspace = self._value(workspace_id, "workspace_id")
         user = self._value(user_id, "user_id")
-        with self._transaction(actor=actor, workspace=workspace, action="membership.revoke", target=user):
+        with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.revoke", target=user):
             self._require_manager(actor, workspace)
             row = self._db.execute(
                 "SELECT role,status FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
@@ -156,7 +160,7 @@ class KnowledgeAuthorizationManager:
         source = self._value(source_id, "source_id")
         if action not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
             raise ValueError("unsupported knowledge action")
-        with self._transaction(actor=actor, workspace=workspace, action="source_grant.set", target=f"{source}:{user}:{action}"):
+        with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="source_grant.set", target=f"{source}:{user}:{action}"):
             self._require_manager(actor, workspace)
             member = self._db.execute(
                 "SELECT 1 FROM knowledge_workspace_memberships "
@@ -198,7 +202,7 @@ class KnowledgeAuthorizationManager:
         source = self._value(source_id, "source_id")
         if action not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
             raise ValueError("unsupported knowledge action")
-        with self._transaction(actor=actor, workspace=workspace, action="source_grant.revoke", target=f"{source}:{user}:{action}"):
+        with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="source_grant.revoke", target=f"{source}:{user}:{action}"):
             self._require_manager(actor, workspace)
             now = datetime.now(timezone.utc).isoformat()
             cursor = self._db.execute(
