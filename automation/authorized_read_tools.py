@@ -408,18 +408,23 @@ class AuthorizedReadOnlyTools:
                 relative_path = (relative_directory / name).as_posix()
                 try:
                     _opened_path, raw_bytes = self._read_bytes_secure(relative_path)
-                    raw = raw_bytes.decode("utf-8")
-                except (OSError, UnicodeDecodeError, ValueError, ToolInputError):
+                except (OSError, ValueError, ToolInputError):
                     continue
                 # The directory-entry size is only a pre-open observation. A
                 # concurrent writer can grow the inode before the descriptor
                 # read, so enforce the aggregate budget against bytes actually
-                # returned by the bounded secure read.
+                # returned by the bounded secure read. Count undecodable files
+                # too, otherwise a workspace full of binary files can bypass
+                # both scan limits.
                 if scanned_bytes + len(raw_bytes) > _MAX_SEARCH_BYTES:
                     truncated = True
                     return
                 scanned_files += 1
                 scanned_bytes += len(raw_bytes)
+                try:
+                    raw = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
                 for line_number, line in enumerate(raw.splitlines(), 1):
                     haystack = line if case_sensitive else line.casefold()
                     if needle in haystack:
