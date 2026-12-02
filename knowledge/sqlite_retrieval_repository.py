@@ -6,7 +6,6 @@ current local grants and the active-generation pointer before its text is read.
 """
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 import re
 import sqlite3
@@ -100,7 +99,7 @@ class KnowledgeRetrievalRepository:
         if context is None:
             return None
         actor = getattr(context, "actor_id", None)
-        if (not isinstance(actor, str) or not actor.strip() or len(actor) > 200 or "\\x00" in actor
+        if (not isinstance(actor, str) or not actor.strip() or len(actor) > 200 or "\x00" in actor
                 or getattr(context, "workspace_id", None) != workspace
                 or getattr(context, "resource_id", None) != source
                 or getattr(context, "action", None) != "knowledge:read"
