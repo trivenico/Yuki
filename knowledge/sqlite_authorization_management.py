@@ -1,8 +1,8 @@
 """Authenticated management operations for Knowledge Core grants.
 
-The host must pass actor_id only after resolving a live authenticated session.
-This service never accepts credentials or model-supplied principals. Every
-mutation and its audit event commit in one BEGIN IMMEDIATE transaction.
+The transport supplies a live session token; actor identity is derived from
+its authoritative session resolver. Model-supplied principals are never trusted.
+Every mutation and its audit event commit in one BEGIN IMMEDIATE transaction.
 """
 from __future__ import annotations
 
@@ -107,7 +107,9 @@ class KnowledgeAuthorizationManager:
         if role not in {"admin", "member"}:
             raise ValueError("new membership role must be admin or member")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.set", target=user):
-            self._require_manager(actor, workspace)
+            manager_role = self._require_manager(actor, workspace)
+            if role == "admin" and manager_role != "owner":
+                raise KnowledgeAuthorizationManagementError("only_owner_can_promote_admin")
             now = datetime.now(timezone.utc).isoformat()
             existing = self._db.execute(
                 "SELECT role FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
@@ -131,6 +133,7 @@ class KnowledgeAuthorizationManager:
         user = self._value(user_id, "user_id")
         with self._transaction(actor=actor, session_token=session_token, workspace=workspace, action="membership.revoke", target=user):
             self._require_manager(actor, workspace)
+            manager_role = self._require_manager(actor, workspace)
             row = self._db.execute(
                 "SELECT role,status FROM knowledge_workspace_memberships WHERE workspace_id=? AND user_id=?",
                 (workspace, user),
@@ -139,6 +142,8 @@ class KnowledgeAuthorizationManager:
                 raise KnowledgeAuthorizationManagementError("membership_not_found")
             if row[0] == "owner":
                 raise KnowledgeAuthorizationManagementError("workspace_owner_cannot_be_revoked")
+            if row[0] == "admin" and manager_role != "owner":
+                raise KnowledgeAuthorizationManagementError("only_owner_can_revoke_admin")
             now = datetime.now(timezone.utc).isoformat()
             self._db.execute(
                 "UPDATE knowledge_workspace_memberships SET status='revoked',updated_at=? "
@@ -214,12 +219,13 @@ class KnowledgeAuthorizationManager:
                 raise KnowledgeAuthorizationManagementError("active_source_grant_not_found")
             self._audit(actor, workspace, "source_grant.revoke", f"{source}:{user}:{action}")
 
-    def _require_manager(self, actor: str, workspace: str) -> None:
+    def _require_manager(self, actor: str, workspace: str) -> str:
         row = self._db.execute(
-            """SELECT 1 FROM knowledge_workspace_memberships
+            """SELECT role FROM knowledge_workspace_memberships
                WHERE workspace_id=? AND user_id=? AND status='active'
                  AND role IN ('owner','admin')""",
             (workspace, actor),
         ).fetchone()
         if row is None:
             raise KnowledgeAuthorizationManagementError("workspace_management_denied")
+        return row[0]
