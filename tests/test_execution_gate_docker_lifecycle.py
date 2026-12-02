@@ -727,6 +727,50 @@ class DockerGateContainerClientTests(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
+    @unittest.skipUnless(os.name == "posix", "Docker gate lifecycle requires POSIX process groups")
+    def test_bounded_docker_runner_reaps_process_group_after_wait_interruption(self):
+        pid_file = Path(self.temp.name) / "docker-cli.pid"
+        self.docker.write_text(
+            "#!/bin/sh\\necho $ > " + str(pid_file) + "\\n"
+            "trap '' TERM\\nwhile :; do sleep 1; done\\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
+        original_popen = subprocess.Popen
+        spawned = []
+
+        def interrupt_first_wait(*args, **kwargs):
+            process = original_popen(*args, **kwargs)
+            original_wait = process.wait
+            calls = [0]
+
+            def wait(*, timeout=None):
+                calls[0] += 1
+                if calls[0] == 1:
+                    raise KeyboardInterrupt()
+                return original_wait(timeout=timeout)
+
+            process.wait = wait
+            spawned.append(process)
+            return process
+
+        subprocess.Popen = interrupt_first_wait
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                _bounded_subprocess_run(
+                    [str(self.docker)], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    close_fds=True, timeout=2.0, check=False, env=os.environ.copy(),
+                )
+        finally:
+            subprocess.Popen = original_popen
+
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].returncode)
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
     def test_follow_logs_terminates_real_process_group_on_deadline(self):
         self.docker.write_text(
             "#!/bin/sh\nwhile :; do printf x; sleep 0.02; done\n",
