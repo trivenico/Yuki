@@ -27,8 +27,14 @@ class PostgresSecurityMonitorRoleIsolationTests(unittest.TestCase):
         cls.role = "yuki_security_monitor_" + uuid.uuid4().hex[:12]
         cls.password = uuid.uuid4().hex
         with psycopg.connect(cls.admin_url) as conn:
-            migration = root / "migrations/security/0005_security_monitor.sql"
-            conn.execute(migration.read_text(encoding="utf-8"), prepare=False)
+            # Make every cross-domain relation used by the denial proof exist
+            # even when this test file is run alone. Migrations are idempotent.
+            for version in range(1, 7):
+                migration = root / f"migrations/security/{version:04d}_"
+                matches = sorted(migration.parent.glob(migration.name + "*.sql"))
+                if len(matches) != 1:
+                    raise RuntimeError(f"security_migration_not_unique:{version:04d}")
+                conn.execute(matches[0].read_text(encoding="utf-8"), prepare=False)
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS yuki_schema_migrations (version TEXT PRIMARY KEY)"
             )
