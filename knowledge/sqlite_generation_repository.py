@@ -207,7 +207,7 @@ class KnowledgeGenerationRepository:
         if generation is None or inputs is None:
             raise KnowledgeGenerationError("generation_input_missing")
         rows = self._db.execute(
-            "SELECT ordinal,text,text_sha256,byte_start,byte_end FROM knowledge_chunks "
+            "SELECT chunk_id,ordinal,text,text_sha256,byte_start,byte_end FROM knowledge_chunks "
             "WHERE generation_id=? ORDER BY ordinal", (generation_id,),
         ).fetchall()
         chunks: list[dict[str, Any]] = []
@@ -217,6 +217,15 @@ class KnowledgeGenerationRepository:
                 raise KnowledgeGenerationError("staged_chunk_integrity_mismatch")
             if row["byte_start"] < 0 or row["byte_end"] <= row["byte_start"] or row["byte_end"] > inputs["source_byte_count"]:
                 raise KnowledgeGenerationError("staged_chunk_range_invalid")
+            expected_terms = _terms(row["text"])
+            stored_terms = self._db.execute(
+                "SELECT term,frequency FROM knowledge_terms WHERE chunk_id=? ORDER BY term",
+                (row["chunk_id"],),
+            ).fetchall()
+            if len(expected_terms) > self.MAX_TERMS_PER_CHUNK or [
+                (term["term"], term["frequency"]) for term in stored_terms
+            ] != expected_terms:
+                raise KnowledgeGenerationError("staged_term_index_integrity_mismatch")
             chunks.append({
                 "ordinal": row["ordinal"], "byte_start": row["byte_start"],
                 "byte_end": row["byte_end"], "text_sha256": row["text_sha256"],
@@ -251,11 +260,15 @@ class KnowledgeGenerationRepository:
         if not self._local_authorized(actor, workspace_id, source_id, "knowledge:ingest", revision):
             raise KnowledgeGenerationError("local_ingest_grant_denied")
         path = self._text(relative_path, "relative_path", 2048)
-        if path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+        parts = path.split("/")
+        if (path.startswith("/") or "\\" in path
+                or any(part in ("", ".", "..", ".git", ".ssh", ".aws", ".config") for part in parts)):
             raise KnowledgeGenerationError("invalid_relative_path")
         identity = _identity_text(source_file_identity)
         if not isinstance(source_bytes, bytes) or len(source_bytes) > self.MAX_SOURCE_BYTES:
             raise KnowledgeGenerationError("source_byte_limit_exceeded")
+        if json.loads(identity)["size"] != len(source_bytes):
+            raise KnowledgeGenerationError("source_identity_size_mismatch")
         parser = self._text(parser_id, "parser_id", 100)
         parser_ver = self._text(parser_version, "parser_version", 100)
         chunker = self._text(chunker_id, "chunker_id", 100)
@@ -426,14 +439,16 @@ class KnowledgeGenerationRepository:
             if generation["state"] != "staging" or generation["source_id"] != source_id:
                 raise KnowledgeGenerationError("generation_not_staging_for_source")
             source = self._db.execute(
-                """SELECT s.scope_id,s.file_identity,s.status,s.workspace_id,
+                """SELECT s.scope_id,s.file_identity,s.status,s.workspace_id,s.relative_path,
                           sc.status AS scope_status,sc.policy_version
                    FROM knowledge_sources s JOIN knowledge_scopes sc ON sc.scope_id=s.scope_id
                    WHERE s.source_id=? AND s.workspace_id=?""", (source_id, workspace_id)
             ).fetchone()
             if source is None or source["scope_status"] != "active" or source["status"] not in ("pending", "active", "stale"):
                 raise KnowledgeGenerationError("source_or_scope_not_eligible")
-            if source["policy_version"] != revision or source["file_identity"] != inputs["expected_file_identity"]:
+            if (source["policy_version"] != revision
+                    or source["relative_path"] != inputs["relative_path"]
+                    or source["file_identity"] != inputs["expected_file_identity"]):
                 raise KnowledgeGenerationError("source_identity_or_policy_predecessor_changed")
             pointer = self._db.execute(
                 "SELECT generation_id FROM knowledge_source_activation WHERE source_id=? AND scope_id=?",
