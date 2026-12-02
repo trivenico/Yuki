@@ -65,7 +65,9 @@ class ProductionWorkerRuntimeTests(unittest.TestCase):
                 database_url="postgresql://db",
                 security_runtime=self.make_security_runtime(),
                 policy_revision="revision-1",
-                workload_credential_verifier=object(),
+                workload_credential_verifier=type(
+                    "Verifier", (), {"verify": lambda self, *args, **kwargs: True}
+                )(),
                 workload_audience="yuki-worker",
                 workload_credential_provider=lambda action, task, worker: "token",
                 worker_id=" ", service_actor_id="service-1",
