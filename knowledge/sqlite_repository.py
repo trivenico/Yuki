@@ -119,33 +119,26 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     if version > KNOWLEDGE_SCHEMA_VERSION:
         raise KnowledgeSchemaError("knowledge_schema_newer_than_runtime")
     if version == KNOWLEDGE_SCHEMA_VERSION:
-        expected = {
-            ("table", name) for name in (
-                "knowledge_scopes", "knowledge_sources", "knowledge_generations",
-                "knowledge_source_activation", "knowledge_chunks", "knowledge_terms",
-                "knowledge_deletion_tombstones",
-            )
-        }
-        expected.update({
-            ("index", name) for name in (
-                "knowledge_one_active_generation_per_source",
-                "knowledge_chunks_scope_generation", "knowledge_terms_lookup",
-                "knowledge_tombstones_source",
-            )
-        })
-        expected.update({
-            ("trigger", name) for name in (
-                "knowledge_activation_insert_requires_active_generation",
-                "knowledge_activation_update_requires_active_generation",
-                "knowledge_active_generation_cannot_be_demoted_while_published",
-            )
-        })
-        actual = set(connection.execute(
-            "SELECT type,name FROM sqlite_master WHERE name LIKE 'knowledge_%' "
-            "AND type IN ('table','index','trigger')"
-        ).fetchall())
-        if not expected.issubset(actual):
-            raise KnowledgeSchemaError("knowledge_schema_v1_objects_missing")
+        # Names alone are not enough: a database can retain a trigger/index name
+        # while its SQL has been replaced with a weaker definition. Build the
+        # canonical v1 object catalogue with this SQLite runtime and compare the
+        # stored definitions byte-for-byte before trusting the version marker.
+        expected_connection = sqlite3.connect(":memory:")
+        try:
+            expected_connection.execute("PRAGMA foreign_keys=ON")
+            expected_connection.executescript(_SCHEMA_V1)
+            expected = expected_connection.execute(
+                "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
+                "AND type IN ('table','index','trigger') ORDER BY type,name"
+            ).fetchall()
+        finally:
+            expected_connection.close()
+        actual = connection.execute(
+            "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
+            "AND type IN ('table','index','trigger') ORDER BY type,name"
+        ).fetchall()
+        if actual != expected:
+            raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return version
