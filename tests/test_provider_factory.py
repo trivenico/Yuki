@@ -8,7 +8,7 @@ from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
 from providers.offline import OfflineProvider
-from core.resource_profile import build_resource_profile
+from core.resource_profile import ResourceProfile, build_resource_profile
 
 
 class ProviderFactoryTests(unittest.TestCase):
@@ -53,7 +53,11 @@ class ProviderFactoryTests(unittest.TestCase):
         self.assertIsInstance(provider, OfflineProvider)
 
     def test_unknown_memory_profile_blocks_local_model_provider(self):
-        unknown = partial(build_resource_profile, None)
+        unknown_profile = ResourceProfile(
+            "unknown", None, False, 0, 512, 1, False, "test fixture"
+        )
+        def unknown():
+            return unknown_profile
         with self.assertRaisesRegex(ValueError, "resource profile"):
             create_provider(
                 {"provider": "ollama", "ollama_model": "local-model"},
