@@ -99,3 +99,43 @@ Run on real Windows CI with temporary directories and, where required, helper su
 Windows sensitive local storage remains **not production-ready** until the implementation is merged, the Windows-specific security suite passes on the exact release commit, and an independent reviewer validates the DACL policy and SQLite sharing/race argument. A green generic Windows unit-test job alone does not satisfy this gate.
 
 Linux/POSIX behavior is a separate gate and should not be weakened while Windows support is added.
+
+
+## Consolidated threat model, path resolution, and rollout requirements
+
+This section incorporates the distinct threat-model and rollout material from the overlapping Windows private-storage design in PR #1354. It supplements the 12-store inventory and connection-lifetime requirements above; it does not claim a runtime mitigation is implemented.
+
+### Threat model and explicit exclusions
+
+The intended protection is against other local Windows principals that should not be able to read, replace, rename, or delete Yuki's sensitive local database and lock files. It is defense in depth for a per-user desktop installation.
+
+This design does not protect against:
+- malicious code already executing as the same Windows user;
+- a local administrator, kernel compromise, or a compromised host;
+- offline access to an unencrypted disk or backups;
+- an intentionally shared deployment whose operators have granted broader access.
+
+Those exclusions must remain explicit in product/security documentation. DACL hardening is not encryption at rest and does not replace application-level tenant/owner authorization.
+
+### Portable path resolution and YUKI_HOME policy
+
+- Installed Windows builds should default to a dedicated Yuki directory beneath the resolved per-user LocalAppData root.
+- Resolve the profile and LocalAppData roots from trusted OS APIs, not environment-variable string concatenation alone.
+- Treat `YUKI_HOME` as an explicit override, not as proof of trust. Validate the entire parent chain, owner, DACL, reparse-point status, and replacement rights before using it.
+- Do not silently fall back from an unsafe override to a permissive path. Return a stable security error and require an explicit operator/user correction.
+- Do not automatically rewrite ACLs on arbitrary existing directories. Provision a new app-owned directory with an explicit protected DACL, or require an existing override to already satisfy policy.
+- Keep path normalization, volume/file identity, and directory-handle validation coupled; string-prefix containment and a final-component check are insufficient.
+
+### Staged rollout and acceptance
+
+1. Implement and review the isolated Win32 security-descriptor/SID helper, with explicit ACE policy and fail-closed behavior.
+2. Integrate protected-directory provisioning and full parent-chain verification into portable path resolution.
+3. Implement the pinned SQLite connection lifetime and validate the exact bundled SQLite VFS share behavior.
+4. Verify WAL, SHM, rollback journal, and temporary-file ACLs and replacement resistance.
+5. Move the OAuth key-provider lock into the verified private root and validate cross-process locking, crash release, and replacement resistance.
+6. Run the full sensitive-store, OAuth, desktop, and cross-platform suite on real non-elevated Windows runners as well as Linux/macOS.
+7. Obtain independent security review of the DACL policy, parent-chain strategy, SQLite sharing argument, and threat-model exclusions before enabling the hardened support claim.
+
+### Open-source reference provenance
+
+PR #1354 records an Apache-2.0 reference candidate from `headroomlabs-ai/headroom`, specifically `headroom/_fileperms_windows.py`, for low-level ctypes/Win32 API declaration patterns. It is not a drop-in implementation: its owner-only DACL policy does not match Yuki's intended current-user + SYSTEM + trusted Administrators policy, and its path helpers do not establish the complete pinned parent-directory/database lifecycle. Any adaptation must retain the Apache-2.0 license and applicable NOTICE attribution, be narrowly scoped to reviewed API plumbing, and be accompanied by Yuki-specific adversarial Windows tests. No code has been copied or integrated by this documentation consolidation.
