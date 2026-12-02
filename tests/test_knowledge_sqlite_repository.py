@@ -299,7 +299,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "UPDATE knowledge_source_grants SET status='revoked' WHERE grant_id='grant-a'"
         )
         self.assertFalse(repository.is_authorized(
-            "user-a", "workspace-a", "source-a", "knowledge:read"
+            "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
         ))
 
     def test_source_grant_cannot_cross_workspace(self):
