@@ -356,6 +356,20 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(len(events), 3)
         self.assertTrue(all(outcome == "allowed" for _, outcome in events))
 
+    def test_management_requires_live_session_resolution(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(
+            self.db, resolve_session=lambda _token: None
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.bootstrap_workspace_owner(
+                session_token="revoked-session", workspace_id="workspace-a",
+                scope_id="scope-a",
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM knowledge_workspace_memberships"
+        ).fetchone()[0], 0)
+
     def test_non_manager_cannot_change_membership_or_grants(self):
         self.insert_source()
         manager = KnowledgeAuthorizationManager(
