@@ -1514,6 +1514,35 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(row["provisioning_reservation_id"], reservation["reservation_id"])
         self.assertEqual(store.list_unresolved_execution_provisioning_reservations(), [])
 
+    def test_provisioning_conversion_survives_lease_heartbeat_version_advance(self):
+        store, _registry, session, claimed, args, _approval_hash = self._prepared_release_fixture()
+        reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
+        reservation = store.create_execution_provisioning_reservation(**reservation_args)
+
+        renewed = store.renew_lease(
+            claimed.run_id, worker_id=session.worker_id,
+            expected_version=claimed.version, expected_worker_session=session.as_tuple(),
+        )
+        self.assertEqual(renewed.version, claimed.version + 1)
+
+        # Conversion uses the current lease/session and immutable authorization
+        # tuple, not a stale version snapshot captured before Docker create.
+        intent = store.create_execution_release_intent(
+            **args, reservation_id=reservation["reservation_id"],
+        )
+        self.assertEqual(intent["state"], "authorized")
+        with store._connect() as db:
+            row = db.execute(
+                "SELECT task_version, provisioning_reservation_id FROM execution_release_intents WHERE task_id=?",
+                (claimed.run_id,),
+            ).fetchone()
+        self.assertEqual(row["task_version"], renewed.version)
+        self.assertEqual(row["provisioning_reservation_id"], reservation["reservation_id"])
+        self.assertEqual(
+            store.get_execution_provisioning_reservation(reservation["reservation_id"])["state"],
+            "converted",
+        )
+
     def test_provisioning_reservation_conversion_rejects_mismatched_argv(self):
         store, _registry, _session, claimed, args, _approval_hash = self._prepared_release_fixture()
         reservation_args = {key: value for key, value in args.items() if key not in {"container_id", "gate_pid"}}
