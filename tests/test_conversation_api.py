@@ -282,6 +282,85 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+
+    def test_authenticated_stream_passes_live_context_to_protected_tool(self):
+        observed = []
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context))
+                return "authorized excerpt"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        stream_turn = []
+        def stream_model(**kwargs):
+            stream_turn.append(True)
+            if len(stream_turn) == 1:
+                yield {"type": "response", "response": {
+                    "text": "", "tool_calls": {"tool_calls": [{
+                        "id": "stream-knowledge", "name": "knowledge.search",
+                        "arguments": {"query": "streamed document"},
+                    }]},
+                }}
+            else:
+                yield {"type": "text_delta", "text": "Streamed grounded answer"}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            protocol, stream_model=stream_model,
+        )
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {
+                    "query": {"type": "string"},
+                }},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Search my document", "request_id": "stream-context-request",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertEqual(sent[0]["status"], 200)
+        self.assertIn("Streamed grounded answer", stream)
+        self.assertEqual(len(observed), 1)
+        arguments, context = observed[0]
+        self.assertEqual(arguments, {"query": "streamed document"})
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, "stream-context-request")
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
