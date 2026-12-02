@@ -38,11 +38,6 @@ class SecureSourceRead:
 AuthorizationCheck = Callable[[str, PosixFileIdentity, str], bool]
 
 
-def _identity(metadata: os.stat_result) -> PosixFileIdentity:
-    return PosixFileIdentity(metadata.st_dev, metadata.st_ino, metadata.st_nlink,
-                             metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
-
-
 class PosixSecureSourceReader:
     """Read one source beneath a pinned root and authorize its opened identity.
 
@@ -64,12 +59,19 @@ class PosixSecureSourceReader:
             raise TypeError("authorize callback is required")
         # The configured root is trusted. Descendant components are not.
         root = os.path.realpath(os.fspath(workspace_root))
+        root_fd = None
         try:
-            self._root_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
-            if not stat.S_ISDIR(os.fstat(self._root_fd).st_mode):
+            root_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
+            if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
                 raise OSError("configured root is not a directory")
         except OSError as exc:
+            if root_fd is not None:
+                try:
+                    os.close(root_fd)
+                except OSError:
+                    pass
             raise SecureSourceReadError("workspace root could not be pinned") from exc
+        self._root_fd = root_fd
         self._authorize = authorize
         self._max_bytes = max_bytes
         self._closed = False
