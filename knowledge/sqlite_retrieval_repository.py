@@ -224,6 +224,10 @@ class KnowledgeRetrievalRepository:
                     ordinal=row["ordinal"], text=row["text"], score=int(candidate["score"]),
                 ))
                 self._db.commit()
+            except KnowledgeRetrievalError:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
             except sqlite3.Error as exc:
                 if self._db.in_transaction:
                     self._db.rollback()
