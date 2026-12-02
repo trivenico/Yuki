@@ -49,16 +49,12 @@ CREATE TABLE knowledge_sources (
     status TEXT NOT NULL CHECK (
         status IN ('pending', 'active', 'stale', 'deleting', 'deleted', 'failed')
     ),
-    active_generation_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (scope_id, relative_path),
     UNIQUE (source_id, scope_id),
     FOREIGN KEY (scope_id, owner_id, workspace_id)
-        REFERENCES knowledge_scopes(scope_id, owner_id, workspace_id),
-    FOREIGN KEY (source_id, active_generation_id)
-        REFERENCES knowledge_generations(source_id, generation_id)
-        DEFERRABLE INITIALLY DEFERRED
+        REFERENCES knowledge_scopes(scope_id, owner_id, workspace_id)
 );
 
 CREATE TABLE knowledge_generations (
@@ -89,6 +85,47 @@ CREATE TABLE knowledge_generations (
 
 CREATE UNIQUE INDEX knowledge_one_active_generation_per_source
     ON knowledge_generations(source_id) WHERE state = 'active';
+
+-- A separate pointer avoids a cyclic source/generation foreign-key dependency.
+CREATE TABLE knowledge_source_activation (
+    source_id TEXT PRIMARY KEY,
+    scope_id TEXT NOT NULL,
+    generation_id TEXT NOT NULL,
+    activated_at TEXT NOT NULL,
+    FOREIGN KEY (source_id, scope_id)
+        REFERENCES knowledge_sources(source_id, scope_id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id, scope_id, generation_id)
+        REFERENCES knowledge_generations(source_id, scope_id, generation_id)
+        ON DELETE CASCADE
+);
+
+CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+BEFORE INSERT ON knowledge_source_activation
+WHEN NOT EXISTS (
+    SELECT 1 FROM knowledge_generations
+    WHERE source_id = NEW.source_id AND scope_id = NEW.scope_id
+      AND generation_id = NEW.generation_id AND state = 'active'
+)
+BEGIN SELECT RAISE(ABORT, 'activation_requires_active_generation'); END;
+
+CREATE TRIGGER knowledge_activation_update_requires_active_generation
+BEFORE UPDATE ON knowledge_source_activation
+WHEN NOT EXISTS (
+    SELECT 1 FROM knowledge_generations
+    WHERE source_id = NEW.source_id AND scope_id = NEW.scope_id
+      AND generation_id = NEW.generation_id AND state = 'active'
+)
+BEGIN SELECT RAISE(ABORT, 'activation_requires_active_generation'); END;
+
+CREATE TRIGGER knowledge_active_generation_cannot_be_demoted_while_published
+BEFORE UPDATE OF state ON knowledge_generations
+WHEN OLD.state = 'active' AND NEW.state <> 'active'
+ AND EXISTS (
+    SELECT 1 FROM knowledge_source_activation
+    WHERE source_id = OLD.source_id AND scope_id = OLD.scope_id
+      AND generation_id = OLD.generation_id
+)
+BEGIN SELECT RAISE(ABORT, 'remove_activation_before_demoting_generation'); END;
 
 CREATE TABLE knowledge_chunks (
     chunk_id TEXT PRIMARY KEY,
@@ -146,9 +183,10 @@ CREATE INDEX knowledge_tombstones_source
 
 ### Schema notes and required implementation details
 
-- The source-to-generation foreign key is intentionally deferred because the source row exists before its first generation. The repository must verify SQLite's deferred foreign-key behavior on the minimum supported SQLite version and create tables in a migration order that SQLite accepts. If the chosen migration engine cannot support this circular relationship, replace the pointer with a separate `knowledge_source_activation` table; do not remove referential integrity.
-- The partial unique index enforces at most one generation in the `active` state. The repository must additionally enforce exactly one active generation whenever a source is in `active` state.
-- `knowledge_sources.active_generation_id` is the authoritative retrieval pointer. Queries must join through this pointer and verify generation state = active; never query chunks by scope alone.
+- The source-to-generation pointer is stored in a separate `knowledge_source_activation` table. This avoids a cyclic source/generation foreign-key dependency while retaining composite foreign keys to the exact source, scope, and generation.
+- The partial unique index enforces at most one generation in the `active` state. The activation table's primary key enforces at most one published generation per source. The repository must additionally enforce that an active source has exactly one activation row and a non-active source has none.
+- `knowledge_source_activation` is the authoritative retrieval pointer. Queries must join through this table and verify generation state = active; never query chunks by scope alone.
+- Activation insert/update triggers reject pointers to non-active generations. A published active generation cannot be demoted until its activation row is removed.
 - The composite foreign keys make scope/source/generation mismatches fail at write time. All connections must enable foreign keys; SQLite defaults do not guarantee this.
 - The schema deliberately stores no authorization grant as a durable permission. Grants are short-lived runtime capabilities and must not be replayable from database rows.
 - Tombstones contain no document text. Retention and purge policy must be explicit; tombstones are not a reason to retain deleted chunks.
@@ -183,7 +221,7 @@ Recommended transaction sequence:
 5. It verifies chunk count, ordinal continuity, per-chunk digest, byte-range bounds, and canonical manifest digest before committing staging data.
 6. The service revalidates authorization and reopens/rechecks the same source identity and digest through the secure reader. If either differs, the candidate is marked aborted and is never activated.
 7. In a second `BEGIN IMMEDIATE` transaction, the service revalidates the short-lived grant immediately before promotion. It verifies the candidate is still staging, all staged rows match the manifest, and the source/scope are still eligible.
-8. In that one transaction, set the old active generation to `superseded`, set the candidate to `active`, update `knowledge_sources.active_generation_id`, and set source status to `active`. Commit all changes together.
+8. In that one transaction, delete the old `knowledge_source_activation` row, set the old active generation to `superseded`, set the candidate to `active`, insert the new activation row, and set source status to `active`. Commit all changes together. The activation triggers enforce the required ordering.
 9. Only after commit may retrieval observe the new generation. Reclamation of old generations is asynchronous and idempotent.
 
 The exact reauthorization and file revalidation operations must be supplied by the central authorization/reader services. A database transaction cannot make filesystem bytes immutable, cannot revoke an already-issued capability, and cannot replace the secure-reader race guarantees.
@@ -212,7 +250,10 @@ FROM knowledge_chunks AS c
 JOIN knowledge_sources AS s
   ON s.source_id = c.source_id
  AND s.scope_id = c.scope_id
- AND s.active_generation_id = c.generation_id
+JOIN knowledge_source_activation AS a
+  ON a.source_id = c.source_id
+ AND a.scope_id = c.scope_id
+ AND a.generation_id = c.generation_id
 JOIN knowledge_generations AS g
   ON g.source_id = c.source_id
  AND g.generation_id = c.generation_id
@@ -240,7 +281,7 @@ In one `BEGIN IMMEDIATE` transaction:
 5. Insert a tombstone with IDs, digest, reason, and request timestamp.
 6. Commit.
 
-All retrieval queries must require active scope, active source, the exact active-generation pointer, and active generation state. Thus logical deletion takes effect before physical chunk removal.
+All retrieval queries must require active scope, active source, the exact activation-table pointer, and active generation state. Thus logical deletion takes effect before physical chunk removal.
 
 ### Physical reclamation
 
