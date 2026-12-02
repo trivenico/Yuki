@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
+from pathlib import Path
 from dataclasses import asdict, dataclass
 
 _GIB = 1024 ** 3
@@ -26,6 +28,27 @@ class ResourceProfile:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def _detect_cgroup_memory_limit_bytes(paths=None) -> int | None:
+    """Return a finite Linux cgroup memory limit when one is exposed."""
+    candidates = paths or (
+        Path("/sys/fs/cgroup/memory.max"),
+        Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    )
+    limits = []
+    for path in candidates:
+        try:
+            raw = path.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            continue
+        if not raw.isdigit():
+            continue
+        value = int(raw)
+        # cgroup v1 commonly reports a huge sentinel when no limit is set.
+        if 0 < value < (1 << 60):
+            limits.append(value)
+    return min(limits) if limits else None
 
 
 def detect_total_memory_bytes() -> int | None:
@@ -53,13 +76,19 @@ def detect_total_memory_bytes() -> int | None:
             return None
         return None
 
+    physical_total = None
     try:
         page_size = int(os.sysconf("SC_PAGE_SIZE"))
         page_count = int(os.sysconf("SC_PHYS_PAGES"))
-        total = page_size * page_count
-        return total if page_size > 0 and page_count > 0 else None
+        candidate = page_size * page_count
+        if page_size > 0 and page_count > 0:
+            physical_total = candidate
     except (AttributeError, OSError, TypeError, ValueError):
-        return None
+        pass
+
+    cgroup_limit = _detect_cgroup_memory_limit_bytes() if sys.platform.startswith("linux") else None
+    known_limits = [value for value in (physical_total, cgroup_limit) if value is not None]
+    return min(known_limits) if known_limits else None
 
 
 def build_resource_profile(total_memory_bytes: int | None = None) -> ResourceProfile:
