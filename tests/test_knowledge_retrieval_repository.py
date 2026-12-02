@@ -159,6 +159,31 @@ class KnowledgeRetrievalRepositoryTests(unittest.TestCase):
         self.assertEqual(len(self.authorize_calls), 2)
         self.assertTrue(all(call[3] == "knowledge:read" for call in self.authorize_calls))
 
+    def test_tampered_published_chunk_is_rejected(self):
+        self.stage()
+        self.db.execute(
+            "UPDATE knowledge_chunks SET text='forged content' WHERE ordinal=0"
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeRetrievalError, "published_chunk_integrity_mismatch"):
+            self.repo.search(
+                session_token="live-session", workspace_id="workspace-a", query="alpha"
+            )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_tampered_published_term_index_is_rejected(self):
+        self.stage()
+        self.db.execute(
+            "UPDATE knowledge_terms SET frequency=frequency+1 "
+            "WHERE term='alpha'"
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeRetrievalError, "published_term_index_integrity_mismatch"):
+            self.repo.search(
+                session_token="live-session", workspace_id="workspace-a", query="alpha"
+            )
+        self.assertFalse(self.db.in_transaction)
+
     def test_rejects_ambient_transaction_and_unbounded_queries(self):
         self.db.execute("BEGIN")
         with self.assertRaisesRegex(KnowledgeRetrievalError, "requires_idle_connection"):
