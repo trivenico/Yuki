@@ -6,7 +6,7 @@ The caller owns connection creation and the platform's private database-file pol
 from __future__ import annotations
 import sqlite3
 
-KNOWLEDGE_SCHEMA_VERSION = 2
+KNOWLEDGE_SCHEMA_VERSION = 3
 
 
 class KnowledgeSchemaError(RuntimeError):
@@ -143,6 +143,34 @@ CREATE TABLE knowledge_authorization_audit (
 );
 CREATE INDEX knowledge_authorization_audit_workspace_time
  ON knowledge_authorization_audit(workspace_id,occurred_at,event_id);
+"""
+
+
+_SCHEMA_V3 = """
+CREATE TRIGGER knowledge_source_active_requires_activation_insert
+BEFORE INSERT ON knowledge_sources
+WHEN NEW.status='active'
+BEGIN SELECT RAISE(ABORT,'active_source_requires_activation'); END;
+
+CREATE TRIGGER knowledge_source_active_requires_activation_update
+BEFORE UPDATE OF status ON knowledge_sources
+WHEN NEW.status='active'
+ AND NOT EXISTS (
+    SELECT 1 FROM knowledge_source_activation AS a
+    JOIN knowledge_generations AS g
+      ON g.source_id=a.source_id AND g.scope_id=a.scope_id
+     AND g.generation_id=a.generation_id AND g.state='active'
+    WHERE a.source_id=NEW.source_id AND a.scope_id=NEW.scope_id
+ )
+BEGIN SELECT RAISE(ABORT,'active_source_requires_activation'); END;
+
+CREATE TRIGGER knowledge_active_activation_cannot_be_removed
+BEFORE DELETE ON knowledge_source_activation
+WHEN EXISTS (
+    SELECT 1 FROM knowledge_sources
+    WHERE source_id=OLD.source_id AND scope_id=OLD.scope_id AND status='active'
+)
+BEGIN SELECT RAISE(ABORT,'deactivate_source_before_removing_activation'); END;
 """
 
 def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
