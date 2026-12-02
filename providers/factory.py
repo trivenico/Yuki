@@ -1,7 +1,9 @@
 """Construct the configured provider without implicit cloud fallback."""
 from __future__ import annotations
 
+import ipaddress
 import os
+from urllib.parse import urlsplit
 
 from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
@@ -12,6 +14,25 @@ from providers.openai_compatible import OpenAICompatibleProvider
 from core.resource_profile import build_resource_profile
 
 
+def _ollama_endpoint_is_loopback(value: str) -> bool:
+    """Treat only explicit loopback Ollama endpoints as host-local inference."""
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        if not host or parsed.username or parsed.password:
+            return True
+        normalized = host.rstrip(".").lower()
+        if normalized == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(normalized).is_loopback
+        except ValueError:
+            return False
+    except (TypeError, ValueError):
+        # Invalid endpoints are rejected by OllamaProvider; fail closed here too.
+        return True
+
+
 def create_provider(config=None, *, environ=None, resource_profile_builder=build_resource_profile):
     """Build the configured real provider without implicit fallback.
 
@@ -19,6 +40,10 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
     routes explicitly allow-listed task names to cloud. API keys are read from
     the process environment, never from YAML or committed files. The mock
     adapter remains available only to tests that call this factory explicitly.
+
+    The resource gate applies to host-local Ollama and hybrid providers. An
+    explicitly configured non-loopback Ollama endpoint performs inference on
+    another machine, so this host's RAM profile must not incorrectly block it.
     """
     cfg = dict(config or {})
     env = os.environ if environ is None else environ
@@ -29,13 +54,17 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
-    if selected in {"ollama", "hybrid"}:
+    ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
+    requires_host_model = selected == "hybrid" or (
+        selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url)
+    )
+    if requires_host_model:
         profile = resource_profile_builder()
         if not profile.model_loading_allowed:
             raise ValueError(
                 f"Local model provider '{selected}' is disabled by the "
                 f"'{profile.name}' resource profile; select the offline provider "
-                "or use a machine with more available physical memory."
+                "or configure an explicitly remote inference endpoint."
             )
     if selected == "offline":
         return OfflineProvider()
@@ -59,7 +88,7 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
     if selected not in {"ollama", "hybrid"}:
         raise ValueError("provider must be one of: offline, openai, ollama, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
-        base_url=str(cfg.get("ollama_base_url", "http://127.0.0.1:11434")),
+        base_url=ollama_base_url,
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
         timeout=timeout,
     )
