@@ -349,6 +349,12 @@ class AuthorizedReadOnlyTools:
                 "read_only": True, "untrusted_content": True}
 
     def _search_text(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        if (
+            self._root_fd is None
+            or not hasattr(os, "O_NOFOLLOW")
+            or os.open not in os.supports_dir_fd
+        ):
+            raise ToolInputError("secure descriptor-relative search access is unavailable.")
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip() or len(query) > _MAX_QUERY_CHARS or "\x00" in query:
             raise ToolInputError("query must be bounded non-empty text.")
