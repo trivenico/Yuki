@@ -203,3 +203,16 @@ The following is a source-level assessment of the current `main` branch. It reco
 - The recorded digest is computed from the exact bounded bytes returned by the pinned handle.
 - A specialist task cannot choose its principal, workspace, scope, or capability through JSON input.
 - No KnowledgeIndexer-to-VectorMemory production path is enabled before all preceding gates pass.
+
+
+### Dependency and branch-status clarification
+
+The secure-reader work exists in open, stacked pull requests, not in the current `main` branch:
+
+- PR #1191 adds optional central `AuthorizationGateway` enforcement and POSIX descriptor-relative workspace list/read/search. It is stacked on #1190, which is stacked on #1189; all three must be reviewed in dependency order. Its legacy permission-only mode remains available for migration, so deployments are not guaranteed to have central authorization configured.
+- PR #1363 builds on #1191 with bounded recursive enumeration, aggregate actual-bytes-read limits, hard-link rejection, and fail-closed unsupported-platform behavior. It remains open and draft.
+- The current #1363 reader still returns path and bytes/content, not a stable file identity or digest. It authorizes a path resource before opening, but the authorization request is not a capability bound to the identity of the file subsequently opened. The gateway's own contract explicitly says an authorization decision is not a bearer token.
+- The POSIX descriptor-relative reader is therefore a useful foundation for a later shared reader API, but it is not yet the Knowledge Core reader contract. Windows remains fail-closed; the Windows-native handle-relative API contract remains unresolved in PR #1366.
+- PR #1365 is documentation-only and does not itself depend on merging #1191/#1363. Knowledge Core must not be enabled merely because those PRs merge.
+
+The next implementation must preserve this dependency ordering and add a separately testable identity-bearing read result. It must also resolve the authenticated-session freshness boundary: re-running a policy check with a previously constructed `Principal` is not equivalent to resolving the current session and workspace membership again. Session revocation, account disablement, membership revocation, and policy revision changes must be observed by the resource-owning authorization service at the point where it issues or revalidates a source capability.
