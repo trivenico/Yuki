@@ -121,6 +121,10 @@ class KnowledgeGenerationRepository:
         if self._db.execute("PRAGMA user_version").fetchone()[0] != 4:
             raise KnowledgeGenerationError("knowledge_schema_v4_required")
 
+    def _require_idle_connection(self) -> None:
+        if self._db.in_transaction:
+            raise KnowledgeGenerationError("repository_operation_requires_idle_connection")
+
     @staticmethod
     def _text(value: str, name: str, maximum: int = 200) -> str:
         if not isinstance(value, str) or not value.strip() or len(value) > maximum or "\x00" in value:
@@ -254,6 +258,7 @@ class KnowledgeGenerationRepository:
         parser_id: str, parser_version: str, chunker_id: str, chunker_version: str,
         chunks: Iterable[dict[str, Any]], created_at: str,
     ) -> StagedGeneration:
+        self._require_idle_connection()
         actor, revision = self._authorization(
             session_token, workspace_id, source_id, "knowledge:ingest"
         )
@@ -377,6 +382,7 @@ class KnowledgeGenerationRepository:
                                 content_digest, manifest_digest, len(prepared))
 
     def verify_staged_generation(self, generation_id: str) -> StagedGeneration:
+        self._require_idle_connection()
         try:
             self._db.execute("BEGIN")
             generation, _inputs, chunks = self._load_and_verify_manifest(generation_id)
@@ -397,6 +403,7 @@ class KnowledgeGenerationRepository:
         self, *, session_token: str, workspace_id: str, source_id: str,
         generation_id: str, activated_at: str,
     ) -> None:
+        self._require_idle_connection()
         actor, revision = self._authorization(
             session_token, workspace_id, source_id, "knowledge:ingest"
         )
@@ -485,6 +492,7 @@ class KnowledgeGenerationRepository:
 
     def abort_generation(self, *, session_token: str, workspace_id: str,
                          source_id: str, generation_id: str) -> None:
+        self._require_idle_connection()
         actor, revision = self._authorization(
             session_token, workspace_id, source_id, "knowledge:ingest"
         )
@@ -509,6 +517,7 @@ class KnowledgeGenerationRepository:
 
     def reclaim_generation(self, generation_id: str) -> bool:
         """Delete only unpublished terminal generations; caller must be a trusted worker."""
+        self._require_idle_connection()
         try:
             self._db.execute("BEGIN IMMEDIATE")
             row = self._db.execute(
