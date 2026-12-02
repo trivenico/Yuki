@@ -1521,7 +1521,8 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
         renewed = store.renew_lease(
             claimed.run_id, worker_id=session.worker_id,
-            expected_version=claimed.version, expected_worker_session=session.as_tuple(),
+            expected_version=claimed.version,
+            expected_worker_session=(session.worker_id, session.session_token),
         )
         self.assertEqual(renewed.version, claimed.version + 1)
 
