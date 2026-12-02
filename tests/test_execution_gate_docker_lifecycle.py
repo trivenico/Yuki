@@ -55,7 +55,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         self.argv = build_gate_container_create_argv(
             docker_binary=str(self.docker), policy=SandboxPolicy().validate(),
             image=IMAGE, workspace=str(self.workspace),
-            gate_arguments=["--host-uid", "1000", "--task-id", "task-1",
+            gate_arguments=["--host-uid", str(os.getuid()), "--task-id", "task-1",
                             "--worker-id", "worker-1", "--spec-id", "python-review",
                             "--image", IMAGE],
             private_gate_directory=str(self.gate_dir), container_name=CONTAINER_NAME,
