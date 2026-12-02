@@ -51,7 +51,9 @@ on:
       - "tests/test_postgres_audit_reader_role_isolation.py"
       - "tests/test_postgres_security_ingestion_role_isolation.py"
       - "tests/test_postgres_security_work_lease_role_isolation.py"
-      - "tests/test_postgres_security_alert_outbox_role_isolation.py"
+      - "tests/test_postgres_security_alert_outbox_role_isolation.py tests/test_postgres_security_monitor_role_isolation.py tests/test_postgres_workload_key_registry_role_isolation.py"
+      - "tests/test_postgres_security_monitor_role_isolation.py"
+      - "tests/test_postgres_workload_key_registry_role_isolation.py"
       - "tests/test_postgres_delegation_role_isolation.py"
       - "tests/test_authorization_audit.py"
       - "tests/test_authorization_audit_factory.py"
@@ -131,6 +133,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_postgres_security_ingestion_role_isolation.py' -v
           python -m unittest discover -s tests -p 'test_postgres_security_work_lease_role_isolation.py' -v
           python -m unittest discover -s tests -p 'test_postgres_security_alert_outbox_role_isolation.py' -v
+          python -m unittest discover -s tests -p 'test_postgres_security_monitor_role_isolation.py' -v
+          python -m unittest discover -s tests -p 'test_postgres_workload_key_registry_role_isolation.py' -v
           python -m unittest discover -s tests -p 'test_postgres_alert_operator_reader_role_isolation.py' -v
           python -m unittest discover -s tests -p 'test_postgres_conversation_store_role_isolation.py' -v
           python -m unittest discover -s tests -p 'test_postgres_delegation_role_isolation.py' -v
