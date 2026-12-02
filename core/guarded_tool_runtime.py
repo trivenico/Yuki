@@ -1,9 +1,29 @@
 """Guarded dispatch for explicitly registered CLI tools."""
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from core.tool_execution_context import ToolExecutionContext
+
+
+_IDENTITY_ARGUMENT_KEYS = frozenset({
+    "actor_id", "user_id", "principal_id", "session_token", "access_token",
+    "bearer_token", "token", "workspace_id", "workspace", "source_id",
+    "source_ids", "scope_id", "tenant_id", "request_id", "delegation_id",
+})
+
+
+def _contains_identity_override(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            (isinstance(key, str) and key.lower() in _IDENTITY_ARGUMENT_KEYS)
+            or _contains_identity_override(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_identity_override(item) for item in value)
+    return False
 
 
 class GuardedToolRuntime:
@@ -74,9 +94,18 @@ class GuardedToolRuntime:
         if name not in self._tools:
             self._record(name, "not_found")
             return "Unknown tool."
-        if name in self._context_required_tools and execution_context is None:
-            self._record(name, "context_required")
-            return "Tool blocked because authenticated execution context is required."
+        if name in self._context_required_tools:
+            if execution_context is None:
+                self._record(name, "context_required")
+                return "Tool blocked because authenticated execution context is required."
+            try:
+                parsed_argument = json.loads(argument)
+            except (TypeError, ValueError):
+                self._record(name, "invalid_context_tool_arguments")
+                return "Protected tool arguments must be a JSON object."
+            if not isinstance(parsed_argument, dict) or _contains_identity_override(parsed_argument):
+                self._record(name, "untrusted_identity_argument")
+                return "Protected tool arguments cannot select identity or workspace scope."
         try:
             authorized = self._policy.authorize_tool(name)
         except Exception:
