@@ -932,7 +932,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         def renewal_fails(**_kwargs):
             raise WorkflowConflict("simulated lease renewal failure")
         self.runtime.renew_lease = renewal_fails
-        with self.assertRaisesRegex(RuntimeError, "lease cancellation"):
+        with self.assertRaisesRegex(WorkflowConflict, "cancelled after lease loss"):
             worker.run_once()
         self.assertTrue(started.is_set())
         self.assertTrue(cancelled.is_set())
