@@ -1004,12 +1004,15 @@ class SpecialistWorkerTests(unittest.TestCase):
             sandbox_executor=RevocationAwareSandbox(), sandbox_profiles={spec.spec_id: profile},
         )
         worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
-        with self.assertRaisesRegex(RuntimeError, "lease cancellation"):
-            worker.run_once()
+        result = worker.run_once()
         self.assertTrue(started.is_set())
         self.assertTrue(cancelled.is_set())
+        self.assertEqual(result.task_id, task.task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        self.assertIsNone(result.result)
         persisted = self.store.get(task.task_id)
-        self.assertEqual(persisted.state, "running")
+        self.assertEqual(persisted.state, "failed")
         self.assertIsNone(persisted.result)
         events = self.runtime.events(actor_id="alice", task_id=task.task_id)
         self.assertEqual(
