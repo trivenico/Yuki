@@ -392,3 +392,19 @@ For POSIX, the initial encoder is \`posix-stat-v1\` and includes device, inode, 
 
 The first repository implementation is tracked in [PR #1370](https://github.com/trivenico/Yuki/pull/1370), stacked on [PR #1368](https://github.com/trivenico/Yuki/pull/1368). It is not runtime-enabled. The repository verifies chunk digests and recomputes the derived lexical term index as well as the canonical manifest before activation. The initial term tokenizer is explicitly versioned as `ascii-token-regex` version `1` inside the manifest; any normalization/tokenization change must bump that version or the manifest format. It re-resolves the session before and after source verification and rechecks local membership/grant state inside the SQLite transaction. Since the auth service and SQLite store are separate transaction domains, this narrows but cannot eliminate a session-revocation race after the final live-session check.
 
+
+
+## 11. Published-generation lexical retrieval
+
+The initial retrieval repository is tracked in [PR #1371](https://github.com/trivenico/Yuki/pull/1371), stacked on the staging/publication work in [PR #1370](https://github.com/trivenico/Yuki/pull/1370).
+
+The first implementation is deliberately lexical and bounded:
+- Query text is capped at 2 KiB and 16 unique normalized terms.
+- Candidate ranking is capped at 200 chunk IDs and returns no chunk text.
+- Only chunks joined to the source's current activation pointer, an active generation, active source, and active scope can enter the candidate set.
+- Every candidate chunk independently resolves the live session for \`knowledge:read\`.
+- Before text is fetched, the repository rechecks active workspace membership, the exact source read grant, policy revision, active source/scope, and the exact activation pointer in a short SQLite read transaction.
+- Result count is capped at 20 and each result carries source, scope, generation, chunk identity, ordinal, and lexical score.
+
+This is not yet integrated with chat or model prompting. Candidate ranking is not a substitute for authorization: the second-stage per-candidate check is mandatory. The session service and SQLite remain separate transaction domains, so revocation can still race after the final live-session check. Future retrieval work must preserve this boundary while adding optional embeddings, relevance evaluation, citation rendering, and prompt-injection-resistant context assembly.
+
