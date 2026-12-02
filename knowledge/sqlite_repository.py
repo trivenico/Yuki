@@ -223,11 +223,46 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             "AND type IN ('table','index','trigger','view') ORDER BY type,name"
         ).fetchall()
 
+    def activation_state_is_consistent():
+        invalid = connection.execute("""
+            SELECT 1
+            FROM knowledge_sources AS s
+            WHERE s.status='active'
+              AND NOT EXISTS (
+                SELECT 1 FROM knowledge_source_activation AS a
+                JOIN knowledge_generations AS g
+                  ON g.source_id=a.source_id AND g.scope_id=a.scope_id
+                 AND g.generation_id=a.generation_id AND g.state='active'
+                WHERE a.source_id=s.source_id AND a.scope_id=s.scope_id
+              )
+            UNION ALL
+            SELECT 1
+            FROM knowledge_generations AS g
+            WHERE g.state='active'
+              AND NOT EXISTS (
+                SELECT 1 FROM knowledge_source_activation AS a
+                WHERE a.source_id=g.source_id AND a.scope_id=g.scope_id
+                  AND a.generation_id=g.generation_id
+              )
+            UNION ALL
+            SELECT 1
+            FROM knowledge_source_activation AS a
+            WHERE NOT EXISTS (
+                SELECT 1 FROM knowledge_generations AS g
+                WHERE g.source_id=a.source_id AND g.scope_id=a.scope_id
+                  AND g.generation_id=a.generation_id AND g.state='active'
+            )
+            LIMIT 1
+        """).fetchone()
+        return invalid is None
+
     if version == KNOWLEDGE_SCHEMA_VERSION:
         if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
             raise KnowledgeSchemaError("knowledge_schema_v3_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+        if not activation_state_is_consistent():
+            raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
         return version
 
     if version == 2:
@@ -235,6 +270,8 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+        if not activation_state_is_consistent():
+            raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
         migration = _SCHEMA_V3
         target = 3
         error_name = "knowledge_schema_v3_migration_failed"
@@ -243,6 +280,8 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+        if not activation_state_is_consistent():
+            raise KnowledgeSchemaError("knowledge_schema_activation_state_inconsistent")
         migration = _SCHEMA_V2 + _SCHEMA_V3
         target = 3
         error_name = "knowledge_schema_v3_migration_failed"
