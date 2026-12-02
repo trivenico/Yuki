@@ -1,7 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from core.resource_profile import build_resource_profile, detect_total_memory_bytes
+from core.resource_profile import (
+    _detect_cgroup_memory_limit_bytes,
+    build_resource_profile,
+    detect_total_memory_bytes,
+)
 
 
 _GIB = 1024 ** 3
@@ -48,6 +54,27 @@ class ResourceProfileTests(unittest.TestCase):
         self.assertEqual(payload["name"], "micro")
         self.assertIn("total_memory_bytes", payload)
         self.assertIn("detection", payload)
+
+    def test_cgroup_memory_limit_is_detected_and_minimum_is_used(self):
+        with tempfile.TemporaryDirectory() as directory:
+            v2 = Path(directory) / "memory.max"
+            v1 = Path(directory) / "memory.limit_in_bytes"
+            v2.write_text(str(768 * 1024 ** 2), encoding="ascii")
+            v1.write_text(str(512 * 1024 ** 2), encoding="ascii")
+            self.assertEqual(
+                _detect_cgroup_memory_limit_bytes((v2, v1)),
+                512 * 1024 ** 2,
+            )
+
+    def test_unlimited_or_malformed_cgroup_limits_are_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            unlimited = Path(directory) / "memory.max"
+            sentinel = Path(directory) / "memory.limit_in_bytes"
+            unlimited.write_text("max", encoding="ascii")
+            sentinel.write_text(str(1 << 62), encoding="ascii")
+            self.assertIsNone(
+                _detect_cgroup_memory_limit_bytes((unlimited, sentinel))
+            )
 
     def test_memory_detection_returns_positive_value_or_none(self):
         value = detect_total_memory_bytes()
