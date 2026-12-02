@@ -23,5 +23,5 @@ class ToolExecutionContext:
             (self.request_id, "request_id", 160),
         ):
             if (not isinstance(value, str) or not value.strip()
-                    or len(value) > maximum or "\\x00" in value):
+                    or len(value) > maximum or "\x00" in value):
                 raise ValueError(f"{name} must be bounded non-empty text")
