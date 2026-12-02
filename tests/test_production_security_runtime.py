@@ -76,7 +76,7 @@ class FakeResource:
     def ingest_authorization_audit(self, audit_log, *, after_event_id=0, limit=500):
         return after_event_id
 
-    def ingest_key_lifecycle(self, registry, operator, *, after_event_id=0, limit=500):
+    def ingest_key_lifecycle(self, registry, administrator=None, *, after_event_id=0, limit=500):
         return after_event_id
 
     def claim(self, source, worker_id):
