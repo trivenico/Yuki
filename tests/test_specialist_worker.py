@@ -1446,6 +1446,49 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
 
+    def test_handler_output_is_discarded_when_execution_approval_is_revoked(self):
+        task_id = self.create_task(approval=True)
+        queued = self.store.get(task_id)
+        self.store.approve(
+            task_id, actor_id="reviewer", session_id="secure-session",
+            expected_version=queued.version,
+        )
+        approval_active = [True]
+        self.runtime.is_execution_approval_active = lambda _task_id: approval_active[0]
+        started = Event()
+        release = Event()
+        outcome = {}
+
+        def slow_handler(_argument):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler timed out")
+            return "must not publish after approval revocation"
+
+        worker = self.worker({"code-review": slow_handler})
+        worker._TASK_LEASE_HEARTBEAT_INTERVAL_SECONDS = 0.01
+
+        def execute():
+            try:
+                outcome["result"] = worker.run_once()
+            except Exception as exc:
+                outcome["error"] = exc
+
+        thread = Thread(target=execute)
+        thread.start()
+        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+        approval_active[0] = False
+        time.sleep(0.08)
+        release.set()
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive(), "worker did not exit after approval revocation")
+        self.assertNotIn("result", outcome)
+        self.assertIsInstance(outcome.get("error"), RuntimeError)
+        current = self.store.get(task_id)
+        self.assertEqual(current.state, "running")
+        self.assertIsNone(current.result)
+
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
         started = Event()
