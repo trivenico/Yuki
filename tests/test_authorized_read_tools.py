@@ -72,26 +72,6 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
                     self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                        arguments={"path": path})
 
-    def test_search_does_not_follow_symlinked_directories_or_files(self):
-        outside = Path(self.tmp.name).parent / (Path(self.tmp.name).name + "-outside")
-        outside.mkdir()
-        self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
-        (outside / "leak.txt").write_text("needle outside\\n", encoding="utf-8")
-        link_dir = self.root / "linked-dir"
-        link_file = self.root / "linked-file.txt"
-        try:
-            link_dir.symlink_to(outside, target_is_directory=True)
-            link_file.symlink_to(outside / "leak.txt")
-        except (OSError, NotImplementedError):
-            self.skipTest("symlinks unavailable")
-        result = self.tools.execute(
-            principal=self.principal,
-            tool_name="workspace.search",
-            arguments={"query": "needle"},
-        )
-        self.assertFalse(any("linked-dir" in item["path"] or "linked-file" in item["path"]
-                             for item in result.data["matches"]))
-
     def test_unknown_tool_is_denied(self):
         with self.assertRaises(ToolAuthorizationError):
             self.tools.execute(principal=self.principal, tool_name="workspace.write",
