@@ -183,8 +183,8 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
         )
         original_verify = self.repo._verify_source
-        def revoke_during_read(*args):
-            verified = original_verify(*args)
+        def revoke_during_read(*args, **kwargs):
+            verified = original_verify(*args, **kwargs)
             self.session_revoked = True
             return verified
         self.repo._verify_source = revoke_during_read
