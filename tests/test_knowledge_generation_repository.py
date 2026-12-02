@@ -262,6 +262,21 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             (candidate.generation_id,),
         ).fetchone())
 
+    def test_source_identity_size_must_match_exact_source_bytes(self):
+        mismatched = canonical_posix_file_identity(SimpleNamespace(
+            device=1, inode=2, link_count=1, size=len(self.source_bytes) + 1,
+            mtime_ns=3, ctime_ns=4,
+        ))
+        with self.assertRaisesRegex(KnowledgeGenerationError, "source_identity_size_mismatch"):
+            self.repo.stage_generation(
+                session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+                relative_path="docs/a.md", source_file_identity=mismatched,
+                source_bytes=self.source_bytes, parser_id="plain", parser_version="1",
+                chunker_id="fixed", chunker_version="1",
+                chunks=[{"text":"alpha", "byte_start":0, "byte_end":5}],
+                created_at="now",
+            )
+
     def test_bounds_reject_empty_or_out_of_range_chunks(self):
         with self.assertRaises(KnowledgeGenerationError):
             self.repo.stage_generation(
