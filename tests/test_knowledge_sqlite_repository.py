@@ -45,6 +45,25 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             initialize_knowledge_schema(db)
         db.close()
 
+    def test_failed_migration_rolls_back_all_schema_objects(self):
+        db = sqlite3.connect(":memory:")
+
+        def deny_index(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "knowledge_chunks_scope_generation":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny_index)
+        with self.assertRaises(KnowledgeSchemaError):
+            initialize_knowledge_schema(db)
+        db.set_authorizer(None)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+        self.assertEqual(db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%'"
+        ).fetchall(), [])
+        self.assertEqual(initialize_knowledge_schema(db), KNOWLEDGE_SCHEMA_VERSION)
+        db.close()
+
     def test_newer_schema_is_rejected(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA user_version=999")
