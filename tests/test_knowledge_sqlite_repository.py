@@ -492,6 +492,44 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "SELECT count(*) FROM knowledge_source_grants"
         ).fetchone()[0], 0)
 
+    def test_admin_cannot_promote_or_revoke_another_admin(self):
+        self.insert_source()
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
+        manager.bootstrap_workspace_owner(
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
+        )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="admin-a", role="admin",
+        )
+        manager.set_membership(
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="member-a", role="member",
+        )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.set_membership(
+                session_token="admin-a-token", workspace_id="workspace-a",
+                user_id="member-a", role="admin",
+            )
+        with self.assertRaises(KnowledgeAuthorizationManagementError):
+            manager.revoke_membership(
+                session_token="admin-a-token", workspace_id="workspace-a",
+                user_id="admin-a",
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT role,status FROM knowledge_workspace_memberships "
+            "WHERE workspace_id='workspace-a' AND user_id='member-a'"
+        ).fetchone(), ("member", "active"))
+        self.assertEqual(self.db.execute(
+            "SELECT role,status FROM knowledge_workspace_memberships "
+            "WHERE workspace_id='workspace-a' AND user_id='admin-a'"
+        ).fetchone(), ("admin", "active"))
+
     def test_workspace_owner_membership_cannot_be_revoked(self):
         self.insert_source()
         manager = KnowledgeAuthorizationManager(
