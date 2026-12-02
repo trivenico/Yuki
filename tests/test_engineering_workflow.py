@@ -1,4 +1,5 @@
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,8 +8,6 @@ from automation.approved_workspace_changes import ApprovedTestRunner, ApprovedWo
 from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools, ToolPrincipal, ToolAuthorizationError, ToolInputError,
 )
-
-import os
 
 SECURE_DESCRIPTOR_ACCESS = hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
 from automation.engineering_workflow import EngineeringWorkflow
@@ -110,7 +109,9 @@ class EngineeringWorkflowTests(unittest.TestCase):
     def test_inspection_fails_closed_when_secure_descriptors_are_unavailable(self):
         with self.assertRaises(ToolInputError):
             self.read_tools.execute(
-                "workspace.read", {"path": "README.md"}, principal=self.principal
+                principal=self.principal,
+                tool_name="workspace.read",
+                arguments={"path": "README.md"},
             )
 
     def test_unknown_inspection_tool_stops_before_edit(self):
