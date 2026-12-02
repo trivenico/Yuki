@@ -49,7 +49,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         }
         self.assertIn("knowledge_workspace_memberships", names)
         self.assertIn("knowledge_source_grants", names)
-        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()
 
     def test_failed_v1_to_v4_migration_rolls_back_and_can_retry(self):
@@ -86,7 +86,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             return sqlite3.SQLITE_OK
 
         db.set_authorizer(deny_v3_trigger)
-        with self.assertRaisesRegex(KnowledgeSchemaError, "v3_migration_failed"):
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
         db.set_authorizer(None)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
