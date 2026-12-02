@@ -20,6 +20,8 @@ Yuki should detect available memory, CPU capabilities, storage, and optional acc
 
 These are planning tiers, not guaranteed model-fit promises. Model size on disk is not peak resident memory. Runtime libraries, KV cache/context, tokenizer, OS, fragmentation, and concurrent processes all consume memory. The installer must benchmark peak RSS and fail gracefully.
 
+The current resource detector uses physical RAM as a conservative first signal (it does not yet measure cgroup/container limits or current available memory). The provider factory now refuses to construct local Ollama or hybrid providers when the detected profile disallows model loading; the explicit offline provider remains available. This guard is not an OS-enforced memory limit and does not yet govern every desktop/API/worker entry point.
+
 ### Micro profile acceptance
 
 - Core CLI starts without a model download, cloud credential, GUI, voice stack, or container runtime.
