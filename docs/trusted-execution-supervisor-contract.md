@@ -44,7 +44,7 @@ and the recovery function still requires a trusted verifier callback. Until
 that owner exists, ambiguous outcomes must remain unresolved rather than being
 cleaned up by a worker or an ad-hoc predicate.
 
-The workflow store now persists a non-authorizing `execution_provisioning_reservations` record before Docker create. `create_execution_provisioning_reservation(...)` validates the current task version and session-fenced lease, fresh worker and parent sessions, owner-bound immutable execution spec, image/argv digests, and request-bound approval (including strict active-session checks). It generates a random reservation ID and unique container name and returns the exact Docker label `com.yuki.execution-reservation=<reservation_id>`. The reservation is not an authorization and cannot deliver a token.
+The workflow store now persists a non-authorizing `execution_provisioning_reservations` record before Docker create. `create_execution_provisioning_reservation(...)` validates the caller's current task version and session-fenced lease at reservation time, plus fresh worker and parent sessions, owner-bound immutable execution spec, image/argv digests, and request-bound approval (including strict active-session checks). It generates a random reservation ID and unique container name and returns the exact Docker label `com.yuki.execution-reservation=<reservation_id>`. The reservation is not an authorization and cannot deliver a token.
 
 `create_execution_release_intent(...)` requires a reservation ID. It validates that the reservation is still provisioning and exactly matches the task, worker and parent session identities, owner, request digest, approval session, execution spec, image digest, and argv digest. In the same `BEGIN IMMEDIATE` transaction that inserts the one-shot release intent, it marks the reservation converted and stores the reservation ID on the intent. This closes the split-transaction conversion gap. There is no reservation-free legacy authorization path: every release intent must be converted atomically from its durable pre-create reservation.
 
@@ -89,7 +89,7 @@ The state machine is:
    and identity evidence have been checked; no authorization is issued.
 2. `authorized`: one SQLite `BEGIN IMMEDIATE` transaction revalidates lease,
    worker session, parent session, approval digest, active approving session,
-   task version/state and immutable spec binding, then inserts the unique
+   live task state/lease and immutable spec binding (the reservation version is an audit snapshot, not a release-time CAS), then inserts the unique
    one-shot release intent and commits.
 3. `delivering`: the supervisor attempts the one-shot socket delivery for that
    exact intent. No new intent or retry token may be minted for an ambiguous
@@ -121,8 +121,10 @@ The current branch adds `execution_release_intents` and
 `WorkflowRunStore.create_execution_release_intent(...)`. The operation:
 
 - uses `BEGIN IMMEDIATE` on the workflow/worker registry database;
-- requires the exact running task version, unexpired lease owner, and current
-  worker-session hash;
+- requires a running task, unexpired lease owner, and current worker-session
+  hash; task versions may advance during provisioning due to heartbeats or
+  lifecycle events, so the reservation's version is an audit snapshot rather
+  than a release-time equality fence;
 - validates a fresh parent session for specialist pool child workers;
 - requires an account-owned task and exact persisted execution-spec ID/digest
   with matching owner and verified stored digest;
@@ -180,7 +182,7 @@ while holding the database lock.
 The operation must reject:
 
 - missing task, non-running state, expired lease, wrong lease owner, or stale
-  task version;
+  worker-session hash; task version equality is not required at release time.
 - missing/mismatched worker session, stale worker heartbeat, or stale parent
   session for a child worker;
 - missing approval, mismatched approval/request digest, revoked/expired
