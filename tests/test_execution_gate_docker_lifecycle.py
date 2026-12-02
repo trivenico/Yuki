@@ -216,7 +216,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
             "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
             "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
             "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
-            "PidsLimit": 32,
+            "PidsLimit": 32, "RestartPolicy": {"Name": "", "MaximumRetryCount": 0},
         }
         cases = (
             {"Name": "/yuki-" + "e" * 32},
