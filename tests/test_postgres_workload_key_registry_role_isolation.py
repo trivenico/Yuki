@@ -29,6 +29,10 @@ class PostgresWorkloadKeyRegistryRoleIsolationTests(unittest.TestCase):
         with psycopg.connect(cls.admin_url) as conn:
             migration = root / "migrations/security/0004_workload_key_registry.sql"
             conn.execute(migration.read_text(encoding="utf-8"), prepare=False)
+            # The negative cross-domain privilege assertion below must target
+            # a real relation; otherwise UndefinedTable is a false-positive.
+            monitor_migration = root / "migrations/security/0005_security_monitor.sql"
+            conn.execute(monitor_migration.read_text(encoding="utf-8"), prepare=False)
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS yuki_schema_migrations (version TEXT PRIMARY KEY)"
             )
