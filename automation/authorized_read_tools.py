@@ -370,6 +370,7 @@ class AuthorizedReadOnlyTools:
             if scanned_directories > _MAX_SEARCH_FILES:
                 truncated = True
                 return
+            directory_overflow = False
             try:
                 # Never materialize an attacker-controlled directory listing in
                 # full. Keep only a bounded, deterministic prefix.
@@ -378,7 +379,7 @@ class AuthorizedReadOnlyTools:
                     for entry in entries:
                         names.append(entry.name)
                         if len(names) > _MAX_SEARCH_FILES:
-                            truncated = True
+                            directory_overflow = True
                             break
                 names = sorted(names[:_MAX_SEARCH_FILES], key=lambda item: item.lower())
             except OSError:
@@ -441,6 +442,8 @@ class AuthorizedReadOnlyTools:
                         if len(matches) >= _MAX_SEARCH_RESULTS:
                             truncated = True
                             return
+            if directory_overflow:
+                truncated = True
 
         try:
             relative_base = Path(".") if base == self._root else Path(self._relative(self._root, base))
