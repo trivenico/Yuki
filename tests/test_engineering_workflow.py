@@ -1,11 +1,19 @@
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from automation.approved_workspace_changes import ApprovedTestRunner, ApprovedWorkspaceChanges, FileChange
-from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal, ToolAuthorizationError
+from automation.authorized_read_tools import (
+    AuthorizedReadOnlyTools, ToolPrincipal, ToolAuthorizationError, ToolInputError,
+)
 from automation.engineering_workflow import EngineeringWorkflow
+
+
+_HAS_SECURE_DESCRIPTOR_RELATIVE_ACCESS = (
+    hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+)
 
 
 class FakeProvider:
@@ -64,6 +72,7 @@ class EngineeringWorkflowTests(unittest.TestCase):
             audit=self.events.append,
         )
 
+    @unittest.skipUnless(_HAS_SECURE_DESCRIPTOR_RELATIVE_ACCESS, "secure descriptor-relative inspection is POSIX-only")
     def test_inspect_approve_apply_and_run_allowlisted_tests(self):
         change = FileChange(
             "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
@@ -84,6 +93,7 @@ class EngineeringWorkflowTests(unittest.TestCase):
         stages = [event.get("stage") for event in self.events if "stage" in event]
         self.assertEqual(stages, ["started", "inspection_completed", "changes_applied", "succeeded"])
 
+    @unittest.skipUnless(_HAS_SECURE_DESCRIPTOR_RELATIVE_ACCESS, "secure descriptor-relative inspection is POSIX-only")
     def test_inspection_permission_failure_stops_before_edit(self):
         read_only = ToolPrincipal("engineering-worker", frozenset({"workspace:read"}))
         change = FileChange(
@@ -93,6 +103,20 @@ class EngineeringWorkflowTests(unittest.TestCase):
         with self.assertRaises(ToolAuthorizationError):
             self.workflow.run(
                 principal=read_only, task="Inspect and edit.",
+                inspection_calls=[{"name": "workspace.read", "arguments": {"path": "README.md"}}],
+                proposed_changes=[change], test_module="test_sample",
+            )
+        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
+
+    @unittest.skipIf(_HAS_SECURE_DESCRIPTOR_RELATIVE_ACCESS, "unsupported-platform behavior is covered on platforms without dir_fd/O_NOFOLLOW")
+    def test_unsupported_platform_fails_closed_before_any_edit(self):
+        change = FileChange(
+            "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
+            "must remain unchanged\n",
+        )
+        with self.assertRaises(ToolInputError):
+            self.workflow.run(
+                principal=self.principal, task="Inspect and edit.",
                 inspection_calls=[{"name": "workspace.read", "arguments": {"path": "README.md"}}],
                 proposed_changes=[change], test_module="test_sample",
             )
