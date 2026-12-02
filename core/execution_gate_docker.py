@@ -147,7 +147,10 @@ def build_gate_container_create_argv(
     )
     argv[1] = "create"
     # The gate itself must be PID 1 so its exec replaces the gate process.
-    argv = [item for item in argv if item != "--init"]
+    # Unlike the generic task runner, the gate receives authorization over its
+    # private Unix socket and has no stdin protocol; do not keep an interactive
+    # stdin pipe open in the privileged control-plane container.
+    argv = [item for item in argv if item not in {"--init", "--interactive"}]
     image_index = argv.index(image)
     argv[image_index:image_index] = [
         "--name", container_name,
