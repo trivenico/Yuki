@@ -174,8 +174,8 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     if version == 1:
         try:
             connection.executescript(
-                "BEGIN IMMEDIATE;\\n" + _SCHEMA_V2
-                + f"\\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\\nCOMMIT;"
+                "BEGIN IMMEDIATE;\n" + _SCHEMA_V2
+                + f"\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\nCOMMIT;"
             )
         except sqlite3.Error as exc:
             if connection.in_transaction:
