@@ -92,7 +92,9 @@ class KnowledgeGenerationRepository:
     actor_id/workspace_id/resource_id/action/policy_revision fields.
     verify_source(session_token, workspace_id, source_id, relative_path,
                   source_file_identity, content_sha256) must perform a fresh
-    secure-reader read and return literal True.
+    secure-reader read and return literal True. verify_parsed_chunks(source_bytes,
+    parser_id, parser_version, chunks) must use a trusted, version-pinned parser
+    implementation and confirm every supplied chunk/range is its exact output.
     """
 
     MAX_SOURCE_BYTES = 16 * 1024 * 1024
@@ -108,15 +110,18 @@ class KnowledgeGenerationRepository:
         *,
         authorize: Callable[..., Any],
         verify_source: Callable[..., bool],
+        verify_parsed_chunks: Callable[..., bool],
     ):
         if not isinstance(connection, sqlite3.Connection):
             raise TypeError("connection must be a sqlite3.Connection")
-        if not callable(authorize) or not callable(verify_source):
-            raise TypeError("fresh authorization and source verification callbacks are required")
+        if (not callable(authorize) or not callable(verify_source)
+                or not callable(verify_parsed_chunks)):
+            raise TypeError("fresh authorization, source verification, and trusted parser callbacks are required")
         self._db = connection
         self._db.row_factory = sqlite3.Row
         self._authorize = authorize
         self._verify_source = verify_source
+        self._verify_parsed_chunks = verify_parsed_chunks
         self._db.execute("PRAGMA foreign_keys=ON")
         if self._db.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
             raise KnowledgeGenerationError("sqlite_foreign_keys_unavailable")
@@ -307,6 +312,18 @@ class KnowledgeGenerationRepository:
             })
         if not prepared:
             raise KnowledgeGenerationError("empty_generation_not_allowed")
+        # Parser identifiers supplied by a caller are metadata, not proof that
+        # the chunks came from this source. Require a trusted host registry to
+        # validate the exact parser/version output before persisting anything.
+        try:
+            parser_verified = self._verify_parsed_chunks(
+                source_bytes, parser, parser_ver,
+                tuple({key: value for key, value in chunk.items()} for chunk in prepared),
+            )
+        except Exception as exc:
+            raise KnowledgeGenerationError("trusted_parser_verification_unavailable") from exc
+        if parser_verified is not True:
+            raise KnowledgeGenerationError("parsed_chunks_not_bound_to_source")
         content_digest = _sha256(source_bytes)
         generation_id = str(uuid.uuid4())
         try:
