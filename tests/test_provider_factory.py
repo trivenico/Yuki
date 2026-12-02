@@ -1,4 +1,5 @@
 import unittest
+from functools import partial
 
 from providers.factory import create_provider
 from providers.gemini_cli import GeminiCLIProvider
@@ -32,7 +33,7 @@ class ProviderFactoryTests(unittest.TestCase):
             )
 
     def test_micro_profile_blocks_local_model_providers_before_construction(self):
-        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        micro = partial(build_resource_profile, 512 * 1024 ** 2)
         with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
             create_provider(
                 {"provider": "ollama", "ollama_model": "local-model"},
@@ -52,7 +53,7 @@ class ProviderFactoryTests(unittest.TestCase):
         self.assertIsInstance(provider, OfflineProvider)
 
     def test_unknown_memory_profile_blocks_local_model_provider(self):
-        unknown = lambda: build_resource_profile(None)
+        unknown = partial(build_resource_profile, None)
         with self.assertRaisesRegex(ValueError, "resource profile"):
             create_provider(
                 {"provider": "ollama", "ollama_model": "local-model"},
