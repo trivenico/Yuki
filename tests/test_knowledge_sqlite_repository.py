@@ -27,6 +27,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                         ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                          "identity-a","pending","now","now"))
+        # The authorization manager owns its BEGIN IMMEDIATE transaction.
+        # Commit fixture setup so tests exercise manager behavior, not a caller
+        # transaction left open by sqlite3's implicit DML transaction.
+        self.db.commit()
 
     def insert_generation(self, gid, state="staging"):
         self.db.execute("""INSERT INTO knowledge_generations
