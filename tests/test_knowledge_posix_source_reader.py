@@ -94,6 +94,12 @@ class PosixSecureSourceReaderTests(unittest.TestCase):
             with self.assertRaises(SecureSourceReadError):
                 reader.read("missing.md")
 
+    def test_rejects_non_directory_workspace_root(self):
+        root_file = Path(self.temp.name) / "not-a-directory"
+        root_file.write_text("not a directory")
+        with self.assertRaises(SecureSourceReadError):
+            PosixSecureSourceReader(root_file, authorize=lambda *_: True)
+
     def test_closed_reader_rejects_future_reads(self):
         reader = self.reader()
         reader.close()
