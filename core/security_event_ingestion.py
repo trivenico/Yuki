@@ -1,7 +1,6 @@
 """Durable, replay-safe cursors for security event source ingestion."""
 from __future__ import annotations
 import math, sqlite3, time, uuid
-from datetime import datetime, timezone
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 class SecurityEventIngestionCursors:
