@@ -46,7 +46,7 @@ class ProviderFactoryTests(unittest.TestCase):
             )
 
     def test_offline_provider_remains_available_in_micro_profile(self):
-        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        micro = partial(build_resource_profile, 512 * 1024 ** 2)
         provider = create_provider(
             {"provider": "offline"}, environ={}, resource_profile_builder=micro,
         )
