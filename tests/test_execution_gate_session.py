@@ -42,7 +42,7 @@ class FakeIdentityResolver:
     def __call__(self, pid):
         return self.resolve_identity(pid)[0]
 
-    def resolve_identity(self, pid):
+    def resolve_identity(self, pid, *, expected_container_id=None):
         return os.getuid(), "123456"
 
 
