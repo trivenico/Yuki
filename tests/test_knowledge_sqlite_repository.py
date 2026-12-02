@@ -1,6 +1,8 @@
 import sqlite3
 import unittest
 
+from knowledge.sqlite_authorization import KnowledgeAuthorizationRepository
+
 from knowledge.sqlite_repository import (
     KNOWLEDGE_SCHEMA_VERSION, KnowledgeSchemaError, initialize_knowledge_schema,
 )
@@ -206,6 +208,78 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "SELECT generation_id,state FROM knowledge_generations WHERE source_id='source-a'"
         ).fetchall())
         self.assertEqual(states, {"g1": "active", "g2": "staging"})
+
+    def _insert_authorization_fixtures(self):
+        self.insert_source()
+        self.db.execute(
+            "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+            ("workspace-a", "user-a", "member", "active", "now", "now"),
+        )
+        self.db.execute(
+            "INSERT INTO knowledge_source_grants VALUES (?,?,?,?,?,?,?,?,?)",
+            ("grant-a", "source-a", "scope-a", "workspace-a", "user-a",
+             "knowledge:read", "active", "now", "now"),
+        )
+
+    def test_source_authorization_requires_active_membership_and_exact_grant(self):
+        self._insert_authorization_fixtures()
+        repository = KnowledgeAuthorizationRepository(self.db)
+        self.assertTrue(repository.is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:read"
+        ))
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:ingest"
+        ))
+        self.assertFalse(repository.is_authorized(
+            "user-b", "workspace-a", "source-a", "knowledge:read"
+        ))
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-b", "source-a", "knowledge:read"
+        ))
+
+    def test_revoked_membership_or_source_grant_denies_access(self):
+        self._insert_authorization_fixtures()
+        repository = KnowledgeAuthorizationRepository(self.db)
+        self.db.execute(
+            "UPDATE knowledge_workspace_memberships SET status='revoked' "
+            "WHERE workspace_id='workspace-a' AND user_id='user-a'"
+        )
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:read"
+        ))
+        self.db.execute(
+            "UPDATE knowledge_workspace_memberships SET status='active' "
+            "WHERE workspace_id='workspace-a' AND user_id='user-a'"
+        )
+        self.db.execute(
+            "UPDATE knowledge_source_grants SET status='revoked' WHERE grant_id='grant-a'"
+        )
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-a", "source-a", "knowledge:read"
+        ))
+
+    def test_source_grant_cannot_cross_workspace(self):
+        self.insert_source()
+        self.db.execute(
+            "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+            ("workspace-b", "user-a", "member", "active", "now", "now"),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO knowledge_source_grants VALUES (?,?,?,?,?,?,?,?,?)",
+                ("grant-b", "source-a", "scope-a", "workspace-b", "user-a",
+                 "knowledge:read", "active", "now", "now"),
+            )
+
+    def test_unknown_action_and_malformed_identity_fail_closed(self):
+        self._insert_authorization_fixtures()
+        repository = KnowledgeAuthorizationRepository(self.db)
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-a", "source-a", "workflow:approve"
+        ))
+        self.assertFalse(repository.is_authorized(
+            "", "workspace-a", "source-a", "knowledge:read"
+        ))
 
     def test_foreign_key_check_is_clean(self):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
