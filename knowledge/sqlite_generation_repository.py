@@ -539,7 +539,7 @@ class KnowledgeGenerationRepository:
             candidates = self._db.execute(
                 f"""SELECT c.chunk_id,c.source_id,c.scope_id,c.generation_id,
                            c.ordinal,c.text,c.text_sha256,c.byte_start,c.byte_end,
-                           s.relative_path,g.content_sha256,
+                           s.relative_path,s.file_identity,g.content_sha256,
                            SUM(t.frequency) AS score
                     FROM knowledge_terms AS t
                     JOIN knowledge_chunks AS c ON c.chunk_id=t.chunk_id
@@ -577,10 +577,12 @@ class KnowledgeGenerationRepository:
                     authorized_sources.add(source_id)
                 generation_id = row["generation_id"]
                 if generation_id not in verified_generations:
-                    generation, _inputs, _chunks = self._load_and_verify_manifest(generation_id)
+                    generation, inputs, _chunks = self._load_and_verify_manifest(generation_id)
                     if (generation["state"] != "active"
                             or generation["source_id"] != source_id
-                            or generation["scope_id"] != row["scope_id"]):
+                            or generation["scope_id"] != row["scope_id"]
+                            or inputs["relative_path"] != row["relative_path"]
+                            or inputs["source_file_identity"] != row["file_identity"]):
                         raise KnowledgeGenerationError("published_generation_state_mismatch")
                     pointer = self._db.execute(
                         "SELECT generation_id FROM knowledge_source_activation "
@@ -589,6 +591,29 @@ class KnowledgeGenerationRepository:
                     ).fetchone()
                     if pointer is None or pointer[0] != generation_id:
                         raise KnowledgeGenerationError("published_generation_pointer_mismatch")
+                    # A published index is not proof the workspace file is still
+                    # unchanged. Re-read through the secure host reader before
+                    # releasing any stored chunk text.
+                    if not self._local_authorized(
+                        actor, workspace, source_id, "knowledge:read", revision
+                    ):
+                        raise KnowledgeGenerationError("local_read_grant_revoked")
+                    try:
+                        source_verified = self._verify_source(
+                            token, workspace, source_id, inputs["relative_path"],
+                            inputs["source_file_identity"], generation["content_sha256"],
+                        )
+                    except Exception as exc:
+                        raise KnowledgeGenerationError("fresh_source_verification_unavailable") from exc
+                    if source_verified is not True:
+                        raise KnowledgeGenerationError("published_source_changed")
+                    actor, revision = self._authorization(
+                        token, workspace, source_id, "knowledge:read"
+                    )
+                    if not self._local_authorized(
+                        actor, workspace, source_id, "knowledge:read", revision
+                    ):
+                        raise KnowledgeGenerationError("local_read_grant_denied")
                     verified_generations.add(generation_id)
                 encoded = row["text"].encode("utf-8")
                 if _sha256(encoded) != row["text_sha256"]:
