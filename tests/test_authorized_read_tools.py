@@ -124,6 +124,26 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertTrue(result.data["truncated"])
         self.assertLessEqual(result.data["scanned_files"], 500)
 
+    def test_search_applies_entry_budget_across_nested_directories(self):
+        try:
+            for directory_index in range(3):
+                directory = self.root / f"links-{directory_index}"
+                directory.mkdir()
+                for entry_index in range(200):
+                    (directory / f"link-{entry_index:03d}").symlink_to(
+                        self.root / "missing-target"
+                    )
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+
+        result = self.tools.execute(
+            principal=self.principal,
+            tool_name="workspace.search",
+            arguments={"query": "never-match"},
+        )
+        self.assertTrue(result.data["truncated"])
+        self.assertEqual(result.data["scanned_files"], 0)
+
     def test_unknown_tool_is_denied(self):
         with self.assertRaises(ToolAuthorizationError):
             self.tools.execute(principal=self.principal, tool_name="workspace.write",
