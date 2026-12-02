@@ -202,9 +202,7 @@ CREATE TABLE knowledge_generation_inputs (
  expected_file_identity TEXT NOT NULL CHECK(length(expected_file_identity) BETWEEN 1 AND 512),
  manifest_version INTEGER NOT NULL CHECK(manifest_version=1),
  FOREIGN KEY(source_id,scope_id,generation_id)
-  REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE,
- FOREIGN KEY(source_id,scope_id,expected_generation_id)
-  REFERENCES knowledge_generations(source_id,scope_id,generation_id)
+  REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE
 );
 CREATE INDEX knowledge_generation_inputs_source
  ON knowledge_generation_inputs(source_id,scope_id,generation_id);
