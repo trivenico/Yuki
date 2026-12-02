@@ -218,6 +218,8 @@ class DockerGateContainerClient:
             config, state = item.get("Config"), item.get("State")
             labels = config.get("Labels") if type(config) is dict else None
             host_config = item.get("HostConfig")
+            restart_policy = host_config.get("RestartPolicy") if type(host_config) is dict else None
+            restart_count = item.get("RestartCount")
             mounts = item.get("Mounts")
             expected_mounts = {
                 (expected_workspace, "/workspace"): ("bind", expected_workspace_writable),
@@ -260,6 +262,13 @@ class DockerGateContainerClient:
                 or host_config.get("MemorySwap") != expected_memory_mb * 1024 * 1024
                 or host_config.get("NanoCpus") != expected_cpu_millis * 1_000_000
                 or host_config.get("PidsLimit") != expected_max_processes
+                # A gate container must never inherit a daemon restart policy:
+                # restarting PID 1 after the one-shot handoff would create a
+                # second gate lifecycle outside the original supervisor session.
+                or type(restart_policy) is not dict
+                or restart_policy.get("Name") not in {"", "no"}
+                or restart_policy.get("MaximumRetryCount", 0) != 0
+                or type(restart_count) is not int or restart_count != 0
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
                 or type(state.get("Pid")) is not int or state.get("Pid") != 0
