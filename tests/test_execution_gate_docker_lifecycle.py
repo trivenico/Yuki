@@ -730,8 +730,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Docker gate lifecycle requires POSIX process groups")
     def test_bounded_docker_runner_reaps_process_group_after_wait_interruption(self):
         pid_file = Path(self.temp.name) / "docker-cli.pid"
-        self.docker.write_text(
-            "#!/bin/sh\\necho $ > " + str(pid_file) + "\\n"
+            "#!/bin/sh\necho $$ > " + str(pid_file) + "\n"
+            "trap '' TERM\nwhile :; do sleep 1; done\n",
             "trap '' TERM\\nwhile :; do sleep 1; done\\n",
             encoding="utf-8",
         )
