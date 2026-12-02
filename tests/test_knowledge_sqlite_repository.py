@@ -307,7 +307,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='trigger' "
-            "AND name='knowledge_activation_insert_publishes_generation'"
+            "AND name='knowledge_source_active_requires_activation_insert'"
         ).fetchone())
         db.close()
 
