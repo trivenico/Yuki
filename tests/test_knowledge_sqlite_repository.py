@@ -93,7 +93,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_activation_insert_publishes_generation'"
         ).fetchone())
-        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()
 
     def test_v3_database_migrates_to_v4_generation_inputs(self):
