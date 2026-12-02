@@ -177,8 +177,6 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     """Initialize/verify the versioned schema on a caller-owned connection."""
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("connection must be a sqlite3.Connection")
-    # sqlite3.Connection.executescript() commits any pending transaction before
-    # running its script. Never let schema setup commit caller-owned work.
     if connection.in_transaction:
         raise KnowledgeSchemaError("knowledge_schema_requires_idle_connection")
     connection.execute("PRAGMA foreign_keys=ON")
@@ -188,71 +186,71 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version > KNOWLEDGE_SCHEMA_VERSION:
         raise KnowledgeSchemaError("knowledge_schema_newer_than_runtime")
-    if version == KNOWLEDGE_SCHEMA_VERSION:
+
+    def catalog(script: str):
         expected_connection = sqlite3.connect(":memory:")
         try:
             expected_connection.execute("PRAGMA foreign_keys=ON")
-            expected_connection.executescript(_SCHEMA_V1 + _SCHEMA_V2)
-            expected = expected_connection.execute(
+            expected_connection.executescript(script)
+            return expected_connection.execute(
                 "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
                 "AND type IN ('table','index','trigger','view') ORDER BY type,name"
             ).fetchall()
         finally:
             expected_connection.close()
-        actual = connection.execute(
+
+    def actual_catalog():
+        return connection.execute(
             "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
             "AND type IN ('table','index','trigger','view') ORDER BY type,name"
         ).fetchall()
-        if actual != expected:
-            raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
+
+    if version == KNOWLEDGE_SCHEMA_VERSION:
+        if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
+            raise KnowledgeSchemaError("knowledge_schema_v3_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
         return version
-    if version == 1:
-        expected_connection = sqlite3.connect(":memory:")
-        try:
-            expected_connection.execute("PRAGMA foreign_keys=ON")
-            expected_connection.executescript(_SCHEMA_V1)
-            expected_v1 = expected_connection.execute(
-                "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
-                "AND type IN ('table','index','trigger','view') ORDER BY type,name"
-            ).fetchall()
-        finally:
-            expected_connection.close()
-        actual_v1 = connection.execute(
-            "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
-            "AND type IN ('table','index','trigger','view') ORDER BY type,name"
-        ).fetchall()
-        if actual_v1 != expected_v1:
+
+    if version == 2:
+        if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2):
+            raise KnowledgeSchemaError("knowledge_schema_v2_definition_mismatch")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+        migration = _SCHEMA_V3
+        target = 3
+        error_name = "knowledge_schema_v3_migration_failed"
+    elif version == 1:
+        if actual_catalog() != catalog(_SCHEMA_V1):
             raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
-        try:
-            connection.executescript(
-                "BEGIN IMMEDIATE;\n" + _SCHEMA_V2
-                + f"\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\nCOMMIT;"
-            )
-        except sqlite3.Error as exc:
-            if connection.in_transaction:
-                connection.rollback()
-            raise KnowledgeSchemaError("knowledge_schema_v2_migration_failed") from exc
-        if connection.execute("PRAGMA foreign_key_check").fetchall():
-            raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
-        return KNOWLEDGE_SCHEMA_VERSION
-    partial = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
-    ).fetchone()
-    if partial is not None:
-        raise KnowledgeSchemaError("partial_or_unversioned_knowledge_schema")
+        migration = _SCHEMA_V2 + _SCHEMA_V3
+        target = 3
+        error_name = "knowledge_schema_v3_migration_failed"
+    elif version == 0:
+        partial = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
+        ).fetchone()
+        if partial is not None:
+            raise KnowledgeSchemaError("partial_or_unversioned_knowledge_schema")
+        migration = _SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3
+        target = 3
+        error_name = "knowledge_schema_migration_failed"
+    else:
+        raise KnowledgeSchemaError("knowledge_schema_version_unsupported")
+
     try:
         connection.executescript(
-            "BEGIN IMMEDIATE;\n" + _SCHEMA_V1
-            + f"\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\nCOMMIT;"
+            "BEGIN IMMEDIATE;\n" + migration
+            + f"\nPRAGMA user_version={target};\nCOMMIT;"
         )
     except sqlite3.Error as exc:
         if connection.in_transaction:
             connection.rollback()
-        raise KnowledgeSchemaError("knowledge_schema_migration_failed") from exc
+        raise KnowledgeSchemaError(error_name) from exc
     if connection.execute("PRAGMA foreign_key_check").fetchall():
         raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
-    return KNOWLEDGE_SCHEMA_VERSION
+    if actual_catalog() != catalog(_SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3):
+        raise KnowledgeSchemaError("knowledge_schema_post_migration_definition_mismatch")
+    return target
