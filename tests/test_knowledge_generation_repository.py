@@ -167,6 +167,11 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeGenerationError, "fresh_authorization_denied"):
             self.repo.search_published(
                 session_token="live-session", workspace_id="workspace-a", query="alpha")
+        audit = self.db.execute(
+            "SELECT outcome,actor_id FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+        ).fetchone()
+        self.assertEqual(audit["outcome"], "denied")
+        self.assertEqual(audit["actor_id"], "user-a")
 
     def test_search_denies_revoked_read_grant_before_returning_text(self):
         candidate = self.stage()
