@@ -4,7 +4,6 @@ from functools import partial
 from providers.factory import create_provider
 from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
-from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
 from providers.offline import OfflineProvider
@@ -32,18 +31,26 @@ class ProviderFactoryTests(unittest.TestCase):
                 tools=[{"name": "shell"}],
             )
 
-    def test_micro_profile_blocks_local_model_providers_before_construction(self):
+    def test_micro_profile_blocks_loopback_and_hybrid_local_models(self):
         micro = partial(build_resource_profile, 512 * 1024 ** 2)
-        with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
-            create_provider(
-                {"provider": "ollama", "ollama_model": "local-model"},
-                environ={}, resource_profile_builder=micro,
-            )
-        with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
-            create_provider(
-                {"provider": "hybrid", "ollama_model": "local-model"},
-                environ={}, resource_profile_builder=micro,
-            )
+        for config in (
+            {"provider": "ollama", "ollama_model": "local-model"},
+            {"provider": "ollama", "ollama_model": "local-model",
+             "ollama_base_url": "http://[::1]:11434"},
+            {"provider": "hybrid", "ollama_model": "local-model"},
+        ):
+            with self.subTest(config=config):
+                with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
+                    create_provider(config, environ={}, resource_profile_builder=micro)
+
+    def test_micro_profile_allows_explicit_remote_ollama_endpoint(self):
+        micro = partial(build_resource_profile, 512 * 1024 ** 2)
+        provider = create_provider(
+            {"provider": "ollama", "ollama_model": "remote-model",
+             "ollama_base_url": "https://inference.example.net:11434"},
+            environ={}, resource_profile_builder=micro,
+        )
+        self.assertIsInstance(provider, OllamaProvider)
 
     def test_offline_provider_remains_available_in_micro_profile(self):
         micro = partial(build_resource_profile, 512 * 1024 ** 2)
@@ -52,7 +59,7 @@ class ProviderFactoryTests(unittest.TestCase):
         )
         self.assertIsInstance(provider, OfflineProvider)
 
-    def test_unknown_memory_profile_blocks_local_model_provider(self):
+    def test_unknown_memory_profile_blocks_loopback_model_provider(self):
         unknown_profile = ResourceProfile(
             "unknown", None, False, 0, 512, 1, False, "test fixture"
         )
