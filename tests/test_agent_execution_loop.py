@@ -4,6 +4,7 @@ import unittest
 from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 
 
 class AllowPolicy:
@@ -295,6 +296,44 @@ class AgentExecutionLoopTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(deltas, ["partial"])
+
+    def test_agent_loop_propagates_context_only_to_guarded_tool_dispatch(self):
+        observed = []
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context.actor_id, context.session_token))
+                return "authorized source"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowPolicy(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model = lambda **kwargs: {
+            "text": "",
+            "tool_calls": {"tool_calls": [{
+                "id": "knowledge-call", "name": "knowledge.search",
+                "arguments": {"query": "hello"},
+            }]},
+        }
+        context = ToolExecutionContext(
+            actor_id="actor-2", session_token="live-session-token", request_id="chat-request-2"
+        )
+        result = AgentExecutionLoop(model, protocol).run(
+            "Search my documents",
+            tools=[{"type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized docs",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            }}],
+            execution_context=context,
+        )
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(observed, [({"query": "hello"}, "actor-2", "live-session-token")])
+
 
 if __name__ == "__main__":
     unittest.main()
