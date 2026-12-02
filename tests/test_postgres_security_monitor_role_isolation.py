@@ -32,7 +32,6 @@ class PostgresSecurityMonitorRoleIsolationTests(unittest.TestCase):
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS yuki_schema_migrations (version TEXT PRIMARY KEY)"
             )
-            conn.execute("TRUNCATE security_monitor_incident_history, security_monitor_incidents, security_monitor_signals CASCADE")
             conn.execute(
                 "REVOKE ALL ON security_monitor_signals, security_monitor_incidents, "
                 "security_monitor_incident_history, yuki_schema_migrations FROM PUBLIC"
