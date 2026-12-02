@@ -50,13 +50,18 @@ class PosixSecureSourceReader:
     must reauthorize and compare identity/digest before committing ingestion.
     """
 
-    def __init__(self, workspace_root, *, authorize: AuthorizationCheck, max_bytes: int = 256 * 1024):
+    def __init__(self, workspace_root, *, authorize: AuthorizationCheck,
+                 trusted_mount_topology: bool, max_bytes: int = 256 * 1024):
         if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
             raise SecureSourceReadError("POSIX no-follow descriptor access is unavailable")
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 16 * 1024 * 1024:
             raise ValueError("max_bytes must be between 1 and 16777216")
         if not callable(authorize):
             raise TypeError("authorize callback is required")
+        if trusted_mount_topology is not True:
+            raise SecureSourceReadError(
+                "workspace mount topology must be explicitly trusted by the caller"
+            )
         # The configured root is trusted. Descendant components are not.
         root = os.path.realpath(os.fspath(workspace_root))
         root_fd = None
