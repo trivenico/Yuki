@@ -73,7 +73,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
                                        arguments={"path": path})
 
     def test_search_does_not_follow_symlinked_directories_or_files(self):
-        outside = Path(self.temp.name).parent / (Path(self.temp.name).name + "-outside")
+        outside = Path(self.tmp.name).parent / (Path(self.tmp.name).name + "-outside")
         outside.mkdir()
         self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
         (outside / "leak.txt").write_text("needle outside\\n", encoding="utf-8")
