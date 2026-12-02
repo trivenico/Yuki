@@ -7,6 +7,7 @@ from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
 from providers.offline import OfflineProvider
+from core.resource_profile import build_resource_profile
 
 
 class ProviderFactoryTests(unittest.TestCase):
@@ -28,6 +29,34 @@ class ProviderFactoryTests(unittest.TestCase):
             provider.generate_chat(
                 messages=[{"role": "user", "content": "run this"}],
                 tools=[{"name": "shell"}],
+            )
+
+    def test_micro_profile_blocks_local_model_providers_before_construction(self):
+        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
+            create_provider(
+                {"provider": "ollama", "ollama_model": "local-model"},
+                environ={}, resource_profile_builder=micro,
+            )
+        with self.assertRaisesRegex(ValueError, "disabled by the 'micro' resource profile"):
+            create_provider(
+                {"provider": "hybrid", "ollama_model": "local-model"},
+                environ={}, resource_profile_builder=micro,
+            )
+
+    def test_offline_provider_remains_available_in_micro_profile(self):
+        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        provider = create_provider(
+            {"provider": "offline"}, environ={}, resource_profile_builder=micro,
+        )
+        self.assertIsInstance(provider, OfflineProvider)
+
+    def test_unknown_memory_profile_blocks_local_model_provider(self):
+        unknown = lambda: build_resource_profile(None)
+        with self.assertRaisesRegex(ValueError, "resource profile"):
+            create_provider(
+                {"provider": "ollama", "ollama_model": "local-model"},
+                environ={}, resource_profile_builder=unknown,
             )
 
     def test_default_factory_uses_real_openai_provider(self):
