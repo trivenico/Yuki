@@ -129,13 +129,13 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
             expected_connection.executescript(_SCHEMA_V1)
             expected = expected_connection.execute(
                 "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
-                "AND type IN ('table','index','trigger') ORDER BY type,name"
+                "AND type IN ('table','index','trigger','view') ORDER BY type,name"
             ).fetchall()
         finally:
             expected_connection.close()
         actual = connection.execute(
             "SELECT type,name,sql FROM sqlite_master WHERE name LIKE 'knowledge_%' "
-            "AND type IN ('table','index','trigger') ORDER BY type,name"
+            "AND type IN ('table','index','trigger','view') ORDER BY type,name"
         ).fetchall()
         if actual != expected:
             raise KnowledgeSchemaError("knowledge_schema_v1_definition_mismatch")
