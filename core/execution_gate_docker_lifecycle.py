@@ -661,6 +661,22 @@ def _bounded_subprocess_run(
             pass
         process.wait(timeout=1.0)
         raise
+    except BaseException as operation_error:
+        # KeyboardInterrupt, cancellation and unexpected wait failures must
+        # not leave a Docker CLI process running after the caller has abandoned
+        # the operation. Killing the client does not prove daemon cancellation;
+        # the reservation therefore remains subject to reconciliation.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired as cleanup_error:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker CLI process could not be reaped after interruption"
+            ) from operation_error
+        raise
     finally:
         for thread in threads:
             thread.join(timeout=1.0)
