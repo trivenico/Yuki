@@ -110,6 +110,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          python -m pip install "pytest>=8,<10"
       - name: Verify dependencies
         run: python -m pip check
       - name: Compile lease implementation and tests
