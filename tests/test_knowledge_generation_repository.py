@@ -137,6 +137,17 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0]["generation_id"], candidate.generation_id)
         self.assertEqual(results[0]["content_sha256"], hashlib.sha256(self.source_bytes).hexdigest())
 
+    def test_search_refuses_source_that_changed_after_publication(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        self.source_bytes = b"changed after publication"
+        with self.assertRaisesRegex(KnowledgeGenerationError, "published_source_changed"):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha")
+
     def test_search_denies_revoked_read_grant_before_returning_text(self):
         candidate = self.stage()
         self.repo.activate_generation(
