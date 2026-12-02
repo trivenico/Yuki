@@ -100,6 +100,30 @@ CREATE TABLE knowledge_deletion_tombstones (
 );
 CREATE INDEX knowledge_tombstones_source
  ON knowledge_deletion_tombstones(scope_id,source_id,requested_at);
+CREATE TABLE knowledge_workspace_memberships (
+ workspace_id TEXT NOT NULL CHECK(length(workspace_id) BETWEEN 1 AND 200),
+ user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 200),
+ role TEXT NOT NULL CHECK(role IN ('owner','admin','member')),
+ status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(workspace_id,user_id)
+);
+CREATE INDEX knowledge_memberships_user_status
+ ON knowledge_workspace_memberships(user_id,status,workspace_id);
+CREATE TABLE knowledge_source_grants (
+ grant_id TEXT PRIMARY KEY,
+ source_id TEXT NOT NULL, scope_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+ user_id TEXT NOT NULL, action TEXT NOT NULL
+  CHECK(action IN ('knowledge:read','knowledge:ingest','knowledge:manage')),
+ status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(source_id,user_id,action),
+ FOREIGN KEY(source_id,scope_id) REFERENCES knowledge_sources(source_id,scope_id) ON DELETE CASCADE,
+ FOREIGN KEY(workspace_id,user_id)
+  REFERENCES knowledge_workspace_memberships(workspace_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_source_grants_lookup
+ ON knowledge_source_grants(workspace_id,user_id,source_id,action,status);
 """
 
 
