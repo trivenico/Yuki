@@ -246,9 +246,19 @@ class DockerGateContainerClient:
                 or config.get("Entrypoint") != [expected_entrypoint]
                 or config.get("Cmd") != list(expected_cmd)
                 or config.get("User") != expected_user
+                or config.get("WorkingDir") != "/workspace"
                 or type(labels) is not dict or labels != expected_labels
                 or actual_mounts != expected_mounts
                 or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
+                # Match the create contract exactly: a bounded private tmpfs
+                # is the only writable container-local scratch space, PID 1
+                # must remain the image-owned gate (no init wrapper), and
+                # Docker auto-removal is part of the one-shot lifecycle.
+                or host_config.get("Tmpfs") != {
+                    "/tmp": f"rw,noexec,nosuid,nodev,size={min(expected_memory_mb, 256)}m"
+                }
+                or host_config.get("Init") not in (None, False)
+                or host_config.get("AutoRemove") is not True
                 or host_config.get("Privileged") is not False
                 or host_config.get("CapDrop") != ["ALL"]
                 or host_config.get("CapAdd") not in (None, [])
