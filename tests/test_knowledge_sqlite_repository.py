@@ -40,8 +40,8 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
         db.execute("PRAGMA user_version=1")
-        self.assertEqual(initialize_knowledge_schema(db), 2)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
         names = {
             row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -49,7 +49,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         }
         self.assertIn("knowledge_workspace_memberships", names)
         self.assertIn("knowledge_source_grants", names)
-        self.assertEqual(initialize_knowledge_schema(db), 2)
+        self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
 
     def test_failed_v1_to_v2_migration_rolls_back_and_can_retry(self):
@@ -64,7 +64,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             return sqlite3.SQLITE_OK
 
         db.set_authorizer(deny_v2_index)
-        with self.assertRaisesRegex(KnowledgeSchemaError, "v2_migration_failed"):
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v3_migration_failed"):
             initialize_knowledge_schema(db)
         db.set_authorizer(None)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
@@ -182,6 +182,37 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                         ("source-a","scope-a","g1","now"))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+
+    def test_active_source_requires_matching_active_activation(self):
+        self.db.execute("INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+                        ("scope-a","owner-a","workspace-a","policy-1","active","now","now"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+                ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
+                 "identity-a","active","now","now"))
+        self.insert_source()
+        self.insert_generation("g1","active")
+        self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
+                        ("source-a","scope-a","g1","now"))
+        self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
+        self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
+        self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
+        self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+
+    def test_v2_database_migrates_to_v3_activation_invariant(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
+        db.execute("PRAGMA user_version=2")
+        self.assertEqual(initialize_knowledge_schema(db), 3)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertIsNotNone(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+            "AND name='knowledge_active_activation_cannot_be_removed'"
+        ).fetchone())
+        db.close()
 
     def test_chunks_cannot_cross_source_or_scope(self):
         self.insert_source()
