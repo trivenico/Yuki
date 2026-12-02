@@ -27,12 +27,14 @@ class PostgresWorkloadKeyRegistryRoleIsolationTests(unittest.TestCase):
         cls.role = "yuki_key_registry_" + uuid.uuid4().hex[:12]
         cls.password = uuid.uuid4().hex
         with psycopg.connect(cls.admin_url) as conn:
-            migration = root / "migrations/security/0004_workload_key_registry.sql"
-            conn.execute(migration.read_text(encoding="utf-8"), prepare=False)
-            # The negative cross-domain privilege assertion below must target
-            # a real relation; otherwise UndefinedTable is a false-positive.
-            monitor_migration = root / "migrations/security/0005_security_monitor.sql"
-            conn.execute(monitor_migration.read_text(encoding="utf-8"), prepare=False)
+            # Load all security relations probed below so standalone execution
+            # cannot mistake UndefinedTable for a successful privilege denial.
+            for version in range(1, 7):
+                migration = root / f"migrations/security/{version:04d}_"
+                matches = sorted(migration.parent.glob(migration.name + "*.sql"))
+                if len(matches) != 1:
+                    raise RuntimeError(f"security_migration_not_unique:{version:04d}")
+                conn.execute(matches[0].read_text(encoding="utf-8"), prepare=False)
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS yuki_schema_migrations (version TEXT PRIMARY KEY)"
             )
