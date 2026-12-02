@@ -232,3 +232,13 @@ Knowledge Core must request authorization for each exact normalized source path 
 ### File identity and content-stability requirements
 
 The future reader result should contain a stable platform-specific identity captured from the opened handle, the byte count, and SHA-256 computed over exactly the returned bytes. On POSIX, capture `st_dev`, `st_ino`, `st_nlink`, file type, size, and high-resolution change metadata from `fstat()` before and after the bounded read; reject identity/link-count/type changes and detectable in-place mutation. This is a race-detection contract, not a claim that inode metadata alone is a universal immutable version identifier. The open handle pins the object identity, while the digest identifies the exact bytes ingested. The Windows implementation must define an equivalent volume/file ID and safe handle-read contract, and remain disabled until validated.
+
+### Mount-topology boundary for the POSIX reader
+
+The identity-bearing POSIX reader in PR #1369 uses descriptor-relative traversal and `O_NOFOLLOW`. This prevents symlink traversal but does **not** prevent crossing mount points or bind mounts below the configured workspace root. A same-filesystem bind mount may not be detected by comparing `st_dev`.
+
+The current reader therefore requires the integrating caller to explicitly attest that the workspace root and all descendant mount topology are trusted and immutable to untrusted workspace writers. This is a deployment precondition, not technical mount isolation. Do not enable Knowledge Core ingestion in a workspace where an untrusted user or process can create, replace, or alter descendant mount points.
+
+A future Linux backend may enforce a stronger boundary with `openat2(2)` and `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`, subject to a documented and tested kernel/filesystem support matrix. Other platforms must provide an equivalent verified guarantee or remain fail-closed. A `st_dev`-only check is not sufficient.
+
+Acceptance tests must include a mount/bind-mount escape test where CI privileges permit, plus a deterministic test proving that the reader refuses to initialize unless the caller explicitly supplies the trusted-mount-topology assertion. The assertion must never be presented as proof that the mount boundary was technically enforced.
