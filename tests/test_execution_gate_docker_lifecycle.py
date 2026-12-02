@@ -730,9 +730,11 @@ class DockerGateContainerClientTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Docker gate lifecycle requires POSIX process groups")
     def test_bounded_docker_runner_reaps_process_group_after_wait_interruption(self):
         pid_file = Path(self.temp.name) / "docker-cli.pid"
-            "#!/bin/sh\necho $$ > " + str(pid_file) + "\n"
-            "trap '' TERM\nwhile :; do sleep 1; done\n",
-            "trap '' TERM\\nwhile :; do sleep 1; done\\n",
+        self.docker.write_text(
+            "#!/bin/sh\n"
+            "echo $$ > " + str(pid_file) + "\n"
+            "trap '' TERM\n"
+            "while :; do sleep 1; done\n",
             encoding="utf-8",
         )
         self.docker.chmod(0o700)
@@ -770,6 +772,7 @@ class DockerGateContainerClientTests(unittest.TestCase):
         pid = int(pid_file.read_text(encoding="utf-8").strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
 
     def test_follow_logs_terminates_real_process_group_on_deadline(self):
         self.docker.write_text(
