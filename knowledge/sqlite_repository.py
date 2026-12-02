@@ -79,6 +79,7 @@ CREATE TABLE knowledge_chunks (
  text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64 AND text_sha256 NOT GLOB '*[^0-9a-f]*'),
  byte_start INTEGER NOT NULL CHECK(byte_start>=0), byte_end INTEGER NOT NULL CHECK(byte_end>byte_start),
  created_at TEXT NOT NULL, UNIQUE(generation_id,ordinal),
+ UNIQUE(chunk_id,scope_id,source_id,generation_id),
  FOREIGN KEY(source_id,scope_id,generation_id)
   REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE
 );
@@ -87,7 +88,8 @@ CREATE TABLE knowledge_terms (
  scope_id TEXT NOT NULL, source_id TEXT NOT NULL, generation_id TEXT NOT NULL,
  chunk_id TEXT NOT NULL, term TEXT NOT NULL CHECK(length(term) BETWEEN 2 AND 64),
  frequency INTEGER NOT NULL CHECK(frequency>0), PRIMARY KEY(chunk_id,term),
- FOREIGN KEY(chunk_id) REFERENCES knowledge_chunks(chunk_id) ON DELETE CASCADE
+ FOREIGN KEY(chunk_id,scope_id,source_id,generation_id)
+  REFERENCES knowledge_chunks(chunk_id,scope_id,source_id,generation_id) ON DELETE CASCADE
 );
 CREATE INDEX knowledge_terms_lookup ON knowledge_terms(scope_id,term,chunk_id);
 CREATE TABLE knowledge_deletion_tombstones (
