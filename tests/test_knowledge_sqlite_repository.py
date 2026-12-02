@@ -35,13 +35,13 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             VALUES (?,'source-a','scope-a',?,?,'plain','1','fixed','1',?,0,'now')""",
             (gid,"a"*64,"b"*64,state))
 
-    def test_v1_database_migrates_atomically_to_v3_schema(self):
+    def test_v1_database_migrates_atomically_to_v4_schema(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
         db.execute("PRAGMA user_version=1")
-        self.assertEqual(initialize_knowledge_schema(db), 3)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(initialize_knowledge_schema(db), 4)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         names = {
             row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -52,7 +52,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
 
-    def test_failed_v1_to_v3_migration_rolls_back_and_can_retry(self):
+    def test_failed_v1_to_v4_migration_rolls_back_and_can_retry(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1)
@@ -64,7 +64,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             return sqlite3.SQLITE_OK
 
         db.set_authorizer(deny_v2_index)
-        with self.assertRaisesRegex(KnowledgeSchemaError, "v3_migration_failed"):
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
         db.set_authorizer(None)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
@@ -74,7 +74,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
 
-    def test_failed_v2_to_v3_migration_rolls_back_and_can_retry(self):
+    def test_failed_v2_to_v4_migration_rolls_back_and_can_retry(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
@@ -94,6 +94,22 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_activation_insert_publishes_generation'"
         ).fetchone())
         self.assertEqual(initialize_knowledge_schema(db), 3)
+        db.close()
+
+    def test_v3_database_migrates_to_v4_generation_inputs(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2 + schema_module._SCHEMA_V3)
+        db.execute("PRAGMA user_version=3")
+        self.assertEqual(initialize_knowledge_schema(db), 4)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(knowledge_generation_inputs)")}
+        self.assertEqual(columns, {
+            "generation_id", "source_id", "scope_id", "relative_path",
+            "source_file_identity", "source_byte_count", "expected_generation_id",
+            "expected_file_identity", "manifest_version",
+        })
+        self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()
 
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
@@ -260,7 +276,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         ).fetchone())
         db.close()
 
-    def test_v2_database_migrates_to_v3_activation_invariant(self):
+    def test_v2_database_migrates_to_v4_activation_invariant(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
