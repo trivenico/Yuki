@@ -99,23 +99,42 @@ CREATE TABLE knowledge_source_activation (
         ON DELETE CASCADE
 );
 
-CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+CREATE TRIGGER knowledge_activation_insert_requires_staging_generation
 BEFORE INSERT ON knowledge_source_activation
 WHEN NOT EXISTS (
     SELECT 1 FROM knowledge_generations
     WHERE source_id = NEW.source_id AND scope_id = NEW.scope_id
-      AND generation_id = NEW.generation_id AND state = 'active'
+      AND generation_id = NEW.generation_id AND state = 'staging'
 )
-BEGIN SELECT RAISE(ABORT, 'activation_requires_active_generation'); END;
+BEGIN SELECT RAISE(ABORT, 'activation_requires_staging_generation'); END;
 
-CREATE TRIGGER knowledge_activation_update_requires_active_generation
-BEFORE UPDATE ON knowledge_source_activation
-WHEN NOT EXISTS (
-    SELECT 1 FROM knowledge_generations
+CREATE TRIGGER knowledge_activation_insert_publishes_generation
+AFTER INSERT ON knowledge_source_activation
+BEGIN
+    UPDATE knowledge_generations
+    SET state = 'active', activated_at = NEW.activated_at
     WHERE source_id = NEW.source_id AND scope_id = NEW.scope_id
-      AND generation_id = NEW.generation_id AND state = 'active'
-)
-BEGIN SELECT RAISE(ABORT, 'activation_requires_active_generation'); END;
+      AND generation_id = NEW.generation_id AND state = 'staging';
+END;
+
+CREATE TRIGGER knowledge_activation_update_forbidden
+BEFORE UPDATE ON knowledge_source_activation
+BEGIN SELECT RAISE(ABORT, 'activation_pointer_is_immutable'); END;
+
+CREATE TRIGGER knowledge_generation_insert_cannot_be_active
+BEFORE INSERT ON knowledge_generations
+WHEN NEW.state = 'active'
+BEGIN SELECT RAISE(ABORT, 'generation_must_be_published_through_activation'); END;
+
+CREATE TRIGGER knowledge_generation_activation_requires_pointer
+BEFORE UPDATE OF state ON knowledge_generations
+WHEN NEW.state = 'active'
+ AND NOT EXISTS (
+    SELECT 1 FROM knowledge_source_activation
+    WHERE source_id = NEW.source_id AND scope_id = NEW.scope_id
+      AND generation_id = NEW.generation_id
+ )
+BEGIN SELECT RAISE(ABORT, 'generation_must_be_published_through_activation'); END;
 
 CREATE TRIGGER knowledge_active_generation_cannot_be_demoted_while_published
 BEFORE UPDATE OF state ON knowledge_generations
@@ -184,9 +203,9 @@ CREATE INDEX knowledge_tombstones_source
 ### Schema notes and required implementation details
 
 - The source-to-generation pointer is stored in a separate `knowledge_source_activation` table. This avoids a cyclic source/generation foreign-key dependency while retaining composite foreign keys to the exact source, scope, and generation.
-- The partial unique index enforces at most one generation in the `active` state. The activation table's primary key enforces at most one published generation per source. The repository must additionally enforce that an active source has exactly one activation row and a non-active source has none.
+- The partial unique index enforces at most one generation in the `active` state. The activation table's primary key enforces at most one published generation per source. Triggers require active sources to have a matching active activation and prevent direct active-generation insertion/update outside the activation-table publication path.
 - `knowledge_source_activation` is the authoritative retrieval pointer. Queries must join through this table and verify generation state = active; never query chunks by scope alone.
-- Activation insert/update triggers reject pointers to non-active generations. A published active generation cannot be demoted until its activation row is removed.
+- Activation insertion accepts only a staging generation and atomically publishes it via an `AFTER INSERT` trigger. Direct activation of a generation is rejected; activation pointers are immutable and must be replaced by delete/insert. A published active generation cannot be demoted until its activation row is removed.
 - The composite foreign keys make scope/source/generation mismatches fail at write time. All connections must enable foreign keys; SQLite defaults do not guarantee this.
 - The schema deliberately stores no authorization grant as a durable permission. Grants are short-lived runtime capabilities and must not be replayable from database rows.
 - Tombstones contain no document text. Retention and purge policy must be explicit; tombstones are not a reason to retain deleted chunks.
@@ -221,7 +240,7 @@ Recommended transaction sequence:
 5. It verifies chunk count, ordinal continuity, per-chunk digest, byte-range bounds, and canonical manifest digest before committing staging data.
 6. The service revalidates authorization and reopens/rechecks the same source identity and digest through the secure reader. If either differs, the candidate is marked aborted and is never activated.
 7. In a second `BEGIN IMMEDIATE` transaction, the service revalidates the short-lived grant immediately before promotion. It verifies the candidate is still staging, all staged rows match the manifest, and the source/scope are still eligible.
-8. In that one transaction, delete the old `knowledge_source_activation` row, set the old active generation to `superseded`, set the candidate to `active`, insert the new activation row, and set source status to `active`. Commit all changes together. The activation triggers enforce the required ordering.
+8. In that one transaction, first move the source out of `active`, delete the old `knowledge_source_activation` row, set the old active generation to `superseded`, then insert the new activation row while the candidate is still `staging`. Its `AFTER INSERT` trigger changes the candidate to `active`. Finally set source status to `active` and commit. All intermediate states remain invisible outside the transaction.
 9. Only after commit may retrieval observe the new generation. Reclamation of old generations is asynchronous and idempotent.
 
 The exact reauthorization and file revalidation operations must be supplied by the central authorization/reader services. A database transaction cannot make filesystem bytes immutable, cannot revoke an already-issued capability, and cannot replace the secure-reader race guarantees.
