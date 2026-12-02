@@ -53,15 +53,23 @@ Recovery APIs now include `mark_execution_provisioning_reconciliation_required(.
 The recovery primitive enumerates one reservation and queries Docker by the
 exact reservation label. It may remove a container only after a trusted
 verifier validates the complete immutable daemon-owned identity/configuration,
-then removes by the returned full daemon ID and verifies absence. Zero matches
-can be finalized as confirmed absence; multiple matches, malformed inspect
-data, or an unavailable daemon remain unresolved. No recovery path may guess
-by name or start/release a container. A production recovery loop must enumerate
-all unresolved reservations, apply bounded retries, persist incident evidence,
-and be restart-safe. Fault-injection coverage is still required for crashes
-before create, after daemon create but before response, after response but
-before inspect, after inspect but before identity binding, and during
-reservation-to-release-intent conversion.
+then removes by the returned full daemon ID and verifies absence. A zero-match
+lookup is **not by itself proof that create cannot still complete**: Docker
+create may be in flight while a concurrent recovery scan observes no object.
+Therefore zero matches may be finalized only after a supervisor-owned
+single-writer/fencing protocol proves that the create attempt has terminated
+(or its owner has been fenced and cannot issue/complete a create), followed by
+a fresh exact-label lookup. The current recovery helper does not establish
+that precondition and must not be run concurrently with provisioning; it is
+manual orchestration scaffolding, not a safe independent recovery loop.
+Multiple matches, malformed inspect data, or an unavailable daemon remain
+unresolved. No recovery path may guess by name or start/release a container.
+A production recovery loop must enumerate all unresolved reservations, apply
+bounded retries, persist incident evidence, and be restart-safe. Fault-injection
+coverage is still required for concurrent create/recovery, owner crash and
+fencing, crashes before create, after daemon create but before response, after
+response but before inspect, after inspect but before identity binding, and
+during reservation-to-release-intent conversion.
 
 ## Authorization linearization and revocation semantics
 
