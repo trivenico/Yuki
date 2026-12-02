@@ -93,7 +93,7 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.verifier(
                 "live-session", "workspace-a", "source-a", "docs/a.md",
-                '{"kind":"windows-file-id-v1"}', hashlib.sha256(self.content).hexdigest(),
+                '{"kind":"windows-file-id-v1"}', hashlib.sha256(self.content).hexdigest(), action="knowledge:ingest",
             )
 
     def test_identity_change_during_reader_callback_fails_closed(self):
@@ -117,7 +117,7 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
         )
         self.assertFalse(verifier(
             "live-session", "workspace-a", "source-a", "docs/a.md",
-            self.identity_text, hashlib.sha256(self.content).hexdigest(),
+            self.identity_text, hashlib.sha256(self.content).hexdigest(), action="knowledge:ingest",
         ))
 
 
