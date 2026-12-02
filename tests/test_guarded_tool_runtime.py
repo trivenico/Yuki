@@ -2,6 +2,7 @@
 import unittest
 
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.tool_execution_context import ToolExecutionContext
 
 
 class Policy:
@@ -84,6 +85,52 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
         )
         self.assertEqual(runtime.invoke("echo", "ok"), "ok")
+
+
+    def test_context_required_tool_receives_trusted_context_out_of_band(self):
+        observed = []
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                self.fail("legacy handler path must not be used")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((argument, context.actor_id, context.session_token, context.request_id))
+                return "authorized"
+
+        handler = ProtectedHandler()
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": handler}, Policy(),
+            context_required_tools={"knowledge.search"},
+        )
+        self.assertIn("authenticated execution context is required",
+                      runtime.invoke("knowledge.search", "{}"))
+        context = ToolExecutionContext(
+            actor_id="actor-1", session_token="secret-token-value", request_id="request-1"
+        )
+        self.assertEqual(
+            runtime.invoke("knowledge.search", "{}", execution_context=context),
+            "authorized",
+        )
+        self.assertEqual(observed, [("{}", "actor-1", "secret-token-value", "request-1")])
+        self.assertNotIn("secret-token-value", repr(context))
+
+    def test_context_required_tool_must_be_explicitly_registered(self):
+        with self.assertRaises(ValueError):
+            GuardedToolRuntime({"echo": lambda value: value}, Policy(),
+                               context_required_tools={"missing"})
+        with self.assertRaises(TypeError):
+            GuardedToolRuntime({"echo": lambda value: value}, Policy(),
+                               context_required_tools={"echo"})
+
+    def test_invalid_execution_context_fails_closed(self):
+        runtime = GuardedToolRuntime(
+            {"echo": lambda value: value}, Policy(),
+        )
+        self.assertEqual(
+            runtime.invoke("echo", "ok", execution_context=object()),
+            "Tool execution context is invalid.",
+        )
 
 
 if __name__ == "__main__":
