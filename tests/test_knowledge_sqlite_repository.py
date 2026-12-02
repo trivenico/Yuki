@@ -49,6 +49,28 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.assertEqual(initialize_knowledge_schema(db), 2)
         db.close()
 
+    def test_failed_v1_to_v2_migration_rolls_back_and_can_retry(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1)
+        db.execute("PRAGMA user_version=1")
+
+        def deny_v2_index(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "knowledge_sources_source_workspace":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny_v2_index)
+        with self.assertRaisesRegex(KnowledgeSchemaError, "v2_migration_failed"):
+            initialize_knowledge_schema(db)
+        db.set_authorizer(None)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertIsNone(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
+        ).fetchone())
+        self.assertEqual(initialize_knowledge_schema(db), 2)
+        db.close()
+
     def test_schema_is_idempotent_and_foreign_keys_enabled(self):
         self.assertEqual(initialize_knowledge_schema(self.db), 1)
         self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
