@@ -1,0 +1,222 @@
+import hashlib
+import json
+import sqlite3
+import unittest
+from types import SimpleNamespace
+
+from knowledge.sqlite_generation_repository import (
+    KnowledgeGenerationError, KnowledgeGenerationRepository,
+    canonical_posix_file_identity,
+)
+from knowledge.sqlite_repository import initialize_knowledge_schema
+
+
+class KnowledgeGenerationRepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        initialize_knowledge_schema(self.db)
+        self.db.execute(
+            "INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+            ("scope-a", "owner-a", "workspace-a", "policy-1", "active", "now", "now"),
+        )
+        self.db.execute(
+            "INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+            ("source-a", "scope-a", "owner-a", "workspace-a", "docs/a.md",
+             "legacy-file-identity", "pending", "now", "now"),
+        )
+        self.db.execute(
+            "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+            ("workspace-a", "user-a", "member", "active", "now", "now"),
+        )
+        self.db.execute(
+            "INSERT INTO knowledge_source_grants VALUES (?,?,?,?,?,?,?,?,?)",
+            ("grant-a", "source-a", "scope-a", "workspace-a", "user-a",
+             "knowledge:ingest", "active", "now", "now"),
+        )
+        self.db.commit()
+        self.authorizations = []
+        self.verifications = []
+        def authorize(token, workspace, source, action, revision):
+            self.authorizations.append((token, workspace, source, action, revision))
+            if token != "live-session":
+                return None
+            return SimpleNamespace(
+                actor_id="user-a", workspace_id=workspace, resource_id=source,
+                action=action, policy_revision=revision,
+            )
+        def verify(token, workspace, source, path, identity, digest):
+            self.verifications.append((token, workspace, source, path, identity, digest))
+            return token == "live-session" and digest == hashlib.sha256(self.source_bytes).hexdigest()
+        self.source_bytes = b"alpha beta gamma"
+        self.identity = canonical_posix_file_identity(SimpleNamespace(
+            device=1, inode=2, link_count=1, size=len(self.source_bytes),
+            mtime_ns=3, ctime_ns=4,
+        ))
+        self.repo = KnowledgeGenerationRepository(
+            self.db, authorize=authorize, verify_source=verify,
+        )
+
+    def tearDown(self):
+        self.db.close()
+
+    def stage(self, token="live-session", data=None):
+        data = self.source_bytes if data is None else data
+        return self.repo.stage_generation(
+            session_token=token, workspace_id="workspace-a", source_id="source-a",
+            relative_path="docs/a.md", source_file_identity=self.identity,
+            source_bytes=data, parser_id="plain", parser_version="1",
+            chunker_id="fixed", chunker_version="1",
+            chunks=[{"text": data.decode("utf-8"), "byte_start": 0, "byte_end": len(data)}],
+            created_at="2026-12-02T12:00:00Z",
+        )
+
+    def test_stage_is_invisible_until_atomic_activation(self):
+        candidate = self.stage()
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (candidate.generation_id,)).fetchone()[0],
+            "staging",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT status FROM knowledge_sources WHERE source_id='source-a'").fetchone()[0],
+            "pending",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM knowledge_source_activation").fetchone()[0], 0,
+        )
+        self.assertEqual(self.repo.verify_staged_generation(candidate.generation_id), candidate)
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a",
+            source_id="source-a", generation_id=candidate.generation_id,
+            activated_at="2026-12-02T12:01:00Z",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (candidate.generation_id,)).fetchone()[0],
+            "active",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT status FROM knowledge_sources WHERE source_id='source-a'").fetchone()[0],
+            "active",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT generation_id FROM knowledge_source_activation").fetchone()[0],
+            candidate.generation_id,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT file_identity FROM knowledge_sources").fetchone()[0],
+            self.identity,
+        )
+        self.assertTrue(self.verifications)
+
+    def test_expired_session_cannot_stage(self):
+        with self.assertRaises(KnowledgeGenerationError):
+            self.stage(token="expired")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM knowledge_generations").fetchone()[0], 0)
+
+    def test_revoked_local_ingest_grant_cannot_activate_candidate(self):
+        candidate = self.stage()
+        self.db.execute("UPDATE knowledge_source_grants SET status='revoked'")
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "local_ingest_grant_revoked"):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a",
+                source_id="source-a", generation_id=candidate.generation_id,
+                activated_at="2026-12-02T12:01:00Z",
+            )
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (candidate.generation_id,)).fetchone()[0],
+            "staging",
+        )
+        self.assertEqual(self.db.execute("SELECT count(*) FROM knowledge_source_activation").fetchone()[0], 0)
+
+    def test_source_digest_mismatch_prevents_activation(self):
+        candidate = self.stage()
+        self.source_bytes = b"different source"
+        with self.assertRaisesRegex(KnowledgeGenerationError, "source_identity_or_digest_changed"):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a",
+                source_id="source-a", generation_id=candidate.generation_id,
+                activated_at="2026-12-02T12:01:00Z",
+            )
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (candidate.generation_id,)).fetchone()[0],
+            "staging",
+        )
+
+    def test_failed_second_generation_keeps_previous_active_generation(self):
+        first = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=first.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        second = self.stage()
+        self.db.execute(
+            "CREATE TRIGGER fail_activation BEFORE INSERT ON knowledge_source_activation "
+            "WHEN NEW.generation_id != '" + first.generation_id + "' "
+            "BEGIN SELECT RAISE(ABORT,'injected failure'); END"
+        )
+        self.db.commit()
+        with self.assertRaises(KnowledgeGenerationError):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+                generation_id=second.generation_id, activated_at="2026-12-02T12:02:00Z",
+            )
+        self.assertEqual(
+            self.db.execute("SELECT generation_id FROM knowledge_source_activation").fetchone()[0],
+            first.generation_id,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (first.generation_id,)).fetchone()[0],
+            "active",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT state FROM knowledge_generations WHERE generation_id=?",
+                            (second.generation_id,)).fetchone()[0],
+            "staging",
+        )
+        self.assertEqual(
+            self.db.execute("SELECT status FROM knowledge_sources").fetchone()[0], "active",
+        )
+
+    def test_manifest_tampering_is_detected(self):
+        candidate = self.stage()
+        self.db.execute(
+            "UPDATE knowledge_chunks SET text='tampered' WHERE generation_id=?",
+            (candidate.generation_id,),
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "staged_chunk_integrity_mismatch"):
+            self.repo.verify_staged_generation(candidate.generation_id)
+
+    def test_reclaim_only_unpublished_terminal_generation(self):
+        candidate = self.stage()
+        with self.assertRaisesRegex(KnowledgeGenerationError, "not_reclaimable"):
+            self.repo.reclaim_generation(candidate.generation_id)
+        self.repo.abort_generation(
+            session_token="live-session", workspace_id="workspace-a",
+            source_id="source-a", generation_id=candidate.generation_id,
+        )
+        self.assertTrue(self.repo.reclaim_generation(candidate.generation_id))
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM knowledge_generations WHERE generation_id=?",
+            (candidate.generation_id,),
+        ).fetchone())
+
+    def test_bounds_reject_empty_or_out_of_range_chunks(self):
+        with self.assertRaises(KnowledgeGenerationError):
+            self.repo.stage_generation(
+                session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+                relative_path="docs/a.md", source_file_identity=self.identity,
+                source_bytes=self.source_bytes, parser_id="plain", parser_version="1",
+                chunker_id="fixed", chunker_version="1",
+                chunks=[{"text":"bad", "byte_start":0, "byte_end":999}],
+                created_at="now",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
