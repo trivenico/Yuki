@@ -7,6 +7,7 @@ from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.ollama import OllamaProvider
+from providers.offline import OfflineProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -27,6 +28,8 @@ def create_provider(config=None, *, environ=None):
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
+    if selected == "offline":
+        return OfflineProvider()
     if selected == "mock":
         return MockProvider()
     if selected == "openai":
@@ -45,7 +48,7 @@ def create_provider(config=None, *, environ=None):
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
     if selected not in {"ollama", "hybrid"}:
-        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
+        raise ValueError("provider must be one of: offline, openai, ollama, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
         base_url=str(cfg.get("ollama_base_url", "http://127.0.0.1:11434")),
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
