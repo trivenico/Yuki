@@ -373,7 +373,7 @@ class AuthorizedReadOnlyTools:
             directory_overflow = False
             try:
                 # Never materialize an attacker-controlled directory listing in
-                # full. Keep only a bounded, deterministic prefix.
+                # full. Sort only the bounded prefix retained for this scan.
                 names = []
                 with os.scandir(directory_fd) as entries:
                     for entry in entries:
