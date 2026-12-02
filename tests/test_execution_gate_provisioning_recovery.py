@@ -61,14 +61,15 @@ class ProvisioningRecoveryTests(unittest.TestCase):
         self.reservation_id = "a" * 64
         self.container_id = "c" * 64
 
-    def test_zero_matches_finalizes_confirmed_absence(self):
+    def test_zero_matches_remain_unresolved_without_create_fence(self):
         docker = FakeDocker()
         result = recover_provisioning_reservation(
             store=self.store, docker=docker, reservation_id=self.reservation_id,
             verify_identity=lambda _reservation, _inspect: self.fail("must not inspect"),
         )
-        self.assertEqual(result["state"], "terminal")
-        self.assertEqual(self.store.finalized[0][1]["evidence"]["match_count"], 0)
+        self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(result["reason"], "zero_matches_create_not_fenced")
+        self.assertEqual(self.store.finalized, [])
         self.assertEqual(docker.removed_ids, [])
 
     def test_multiple_matches_remain_unresolved_without_deletion(self):
@@ -98,12 +99,10 @@ class ProvisioningRecoveryTests(unittest.TestCase):
                 reservation["container_name"] == inspected["name"].lstrip("/")
             ),
         )
-        self.assertEqual(result["state"], "terminal")
+        self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(result["reason"], "cleanup_complete_create_not_fenced")
         self.assertEqual(docker.removed_ids, [self.container_id])
-        evidence = self.store.finalized[0][1]["evidence"]
-        self.assertEqual(evidence["cleanup_method"], "exact_container_id")
-        self.assertTrue(evidence["cleanup_verified"])
-        self.assertEqual(evidence["post_cleanup_match_count"], 0)
+        self.assertEqual(self.store.finalized, [])
         self.assertEqual(docker.lookup_calls, 2)
 
     def test_daemon_lookup_error_never_finalizes_reservation(self):
@@ -148,7 +147,7 @@ class ProvisioningRecoveryTests(unittest.TestCase):
         self.assertEqual(docker.removed_ids, [])
         self.assertEqual(self.store.finalized, [])
 
-    def test_disappearing_container_requires_fresh_absence_lookup(self):
+    def test_disappearing_container_remains_unresolved_without_create_fence(self):
         from core.execution_gate_docker_lifecycle import DockerGateContainerNotFound
         class DisappearingDocker(FakeDocker):
             def find_containers_by_reservation(self, *, reservation_id):
@@ -162,10 +161,11 @@ class ProvisioningRecoveryTests(unittest.TestCase):
             store=self.store, docker=docker, reservation_id=self.reservation_id,
             verify_identity=lambda _reservation, _inspect: True,
         )
-        self.assertEqual(result["state"], "terminal")
-        self.assertEqual(result["reason"], "confirmed_absent")
+        self.assertEqual(result["state"], "reconciliation_required")
+        self.assertEqual(result["reason"], "container_disappeared_create_not_fenced")
         self.assertEqual(docker.lookup_calls, 2)
         self.assertEqual(docker.removed_ids, [])
+        self.assertEqual(self.store.finalized, [])
 
 
     def test_running_or_restarted_container_is_never_auto_removed(self):
