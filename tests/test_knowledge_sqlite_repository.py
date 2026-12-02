@@ -305,6 +305,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                         ("source-a", "scope-a", "g1", "t1"))
         self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
         self.insert_generation("g2", "staging")
+        self.db.commit()
 
         self.db.execute("BEGIN IMMEDIATE")
         self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
@@ -331,6 +332,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
                         ("source-a", "scope-a", "g1", "t1"))
         self.db.execute("UPDATE knowledge_sources SET status='active' WHERE source_id='source-a'")
         self.insert_generation("g2", "staging")
+        self.db.commit()
 
         self.db.execute("BEGIN IMMEDIATE")
         self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
