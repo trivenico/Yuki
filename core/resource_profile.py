@@ -1,8 +1,8 @@
 """Conservative hardware profiling for resource-aware Yuki startup.
 
-Profiles are planning hints, not operating-system memory limits. In particular,
-Micro mode deliberately does not load a generative model; it keeps the local
-assistant shell, deterministic utilities, and bounded storage available.
+Profiles are planning hints, not operating-system memory limits. Micro marks
+model loading as disallowed; callers must enforce that policy before constructing
+a provider. The profile itself only reports hardware and recommended limits.
 """
 from __future__ import annotations
 
