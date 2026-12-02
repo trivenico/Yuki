@@ -314,8 +314,8 @@ class AuthorizedReadOnlyTools:
             )
             opened.append(file_fd)
             metadata = os.fstat(file_fd)
-            if not stat.S_ISREG(metadata.st_mode):
-                raise ToolInputError("path must identify a regular file.")
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                raise ToolInputError("path must identify a regular, single-link file.")
             if metadata.st_size > limit:
                 raise ToolInputError("file exceeds the read size limit.")
             chunks = []
@@ -356,44 +356,106 @@ class AuthorizedReadOnlyTools:
         if type(case_sensitive) is not bool:
             raise ToolInputError("case_sensitive must be a boolean.")
         base_arg = arguments.get("path", ".")
-        base = self._root if base_arg == "." else self._safe_path(base_arg, allow_root=True)
-        if not base.is_dir():
-            raise ToolInputError("search path must identify a directory.")
+        base, base_fd = self._open_directory_secure(base_arg)
         needle = query if case_sensitive else query.casefold()
         matches: list[dict[str, Any]] = []
-        scanned_files = scanned_bytes = 0
+        scanned_files = scanned_bytes = scanned_directories = scanned_entries = 0
         truncated = False
-        for path in sorted(base.rglob("*")):
-            if path.is_symlink() or any(part in _BLOCKED_PARTS or _SECRET_NAME.search(part) for part in path.relative_to(self._root).parts):
-                continue
+
+        def visit(directory_fd: int, relative_directory: Path) -> None:
+            nonlocal scanned_files, scanned_bytes, scanned_directories, scanned_entries, truncated
+            if truncated:
+                return
+            scanned_directories += 1
+            if scanned_directories > _MAX_SEARCH_FILES:
+                truncated = True
+                return
+            directory_overflow = False
             try:
-                resolved = path.resolve(strict=True)
-                resolved.relative_to(self._root)
-                if not resolved.is_file() or resolved.is_symlink():
+                # Never materialize an attacker-controlled directory listing in
+                # full. Sort only the bounded prefix retained for this scan.
+                names = []
+                with os.scandir(directory_fd) as entries:
+                    for entry in entries:
+                        if scanned_entries >= _MAX_SEARCH_FILES:
+                            directory_overflow = True
+                            break
+                        names.append(entry.name)
+                        scanned_entries += 1
+                names = sorted(names, key=lambda item: item.lower())
+            except OSError:
+                return
+            for name in names:
+                if name in _BLOCKED_PARTS or _SECRET_NAME.search(name):
                     continue
-                size = resolved.stat().st_size
-                if size > _MAX_FILE_BYTES:
+                try:
+                    metadata = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                except OSError:
                     continue
-                if scanned_files >= _MAX_SEARCH_FILES or scanned_bytes + size > _MAX_SEARCH_BYTES:
+                if stat.S_ISDIR(metadata.st_mode):
+                    try:
+                        child_fd = os.open(
+                            name,
+                            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW,
+                            dir_fd=directory_fd,
+                        )
+                    except OSError:
+                        continue
+                    try:
+                        opened = os.fstat(child_fd)
+                        if not stat.S_ISDIR(opened.st_mode):
+                            continue
+                        visit(child_fd, relative_directory / name)
+                    finally:
+                        os.close(child_fd)
+                    if truncated:
+                        return
+                    continue
+                if not stat.S_ISREG(metadata.st_mode):
+                    continue
+                if scanned_files >= _MAX_SEARCH_FILES:
                     truncated = True
-                    break
-                relative_path = self._relative(self._root, path)
-                _opened_path, raw_bytes = self._read_bytes_secure(relative_path)
-                raw = raw_bytes.decode("utf-8")
-            except (OSError, UnicodeDecodeError, ValueError, ToolInputError):
-                continue
-            scanned_files += 1
-            scanned_bytes += len(raw_bytes)
-            lines = raw.splitlines()
-            for line_number, line in enumerate(lines, 1):
-                haystack = line if case_sensitive else line.casefold()
-                if needle in haystack:
-                    matches.append({"path": self._relative(self._root, resolved), "line": line_number,
-                                    "snippet": line[:500]})
-                    if len(matches) >= _MAX_SEARCH_RESULTS:
-                        truncated = True
-                        break
-            if len(matches) >= _MAX_SEARCH_RESULTS:
-                break
-        return {"query": query, "matches": matches, "scanned_files": scanned_files,
-                "scanned_bytes": scanned_bytes, "truncated": truncated, "untrusted_content": True}
+                    return
+                relative_path = (relative_directory / name).as_posix()
+                try:
+                    _opened_path, raw_bytes = self._read_bytes_secure(relative_path)
+                except (OSError, ValueError, ToolInputError):
+                    continue
+                # The directory-entry size is only a pre-open observation. A
+                # concurrent writer can grow the inode before the descriptor
+                # read, so enforce the aggregate budget against bytes actually
+                # returned by the bounded secure read. Count undecodable files
+                # too, otherwise a workspace full of binary files can bypass
+                # both scan limits.
+                if scanned_bytes + len(raw_bytes) > _MAX_SEARCH_BYTES:
+                    truncated = True
+                    return
+                scanned_files += 1
+                scanned_bytes += len(raw_bytes)
+                try:
+                    raw = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                for line_number, line in enumerate(raw.splitlines(), 1):
+                    haystack = line if case_sensitive else line.casefold()
+                    if needle in haystack:
+                        matches.append({"path": relative_path, "line": line_number, "snippet": line[:500]})
+                        if len(matches) >= _MAX_SEARCH_RESULTS:
+                            truncated = True
+                            return
+            if directory_overflow:
+                truncated = True
+
+        try:
+            relative_base = Path(".") if base == self._root else Path(self._relative(self._root, base))
+            visit(base_fd, relative_base)
+        finally:
+            os.close(base_fd)
+        return {
+            "query": query,
+            "matches": matches,
+            "scanned_files": scanned_files,
+            "scanned_bytes": scanned_bytes,
+            "truncated": truncated,
+            "untrusted_content": True,
+        }

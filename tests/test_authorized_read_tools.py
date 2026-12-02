@@ -72,6 +72,78 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
                     self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                        arguments={"path": path})
 
+    def test_search_does_not_follow_symlinked_directories_or_files(self):
+        outside = Path(self.tmp.name).parent / (Path(self.tmp.name).name + "-outside")
+        outside.mkdir()
+        self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
+        (outside / "leak.txt").write_text("needle outside\\n", encoding="utf-8")
+        link_dir = self.root / "linked-dir"
+        link_file = self.root / "linked-file.txt"
+        try:
+            link_dir.symlink_to(outside, target_is_directory=True)
+            link_file.symlink_to(outside / "leak.txt")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        result = self.tools.execute(
+            principal=self.principal,
+            tool_name="workspace.search",
+            arguments={"query": "needle"},
+        )
+        self.assertFalse(any("linked-dir" in item["path"] or "linked-file" in item["path"]
+                             for item in result.data["matches"]))
+
+    def test_search_enforces_aggregate_budget_on_bytes_actually_read(self):
+        for index in range(9):
+            (self.root / f"budget-{index}.txt").write_text("x", encoding="utf-8")
+        original_read = self.tools._read_bytes_secure
+
+        def grow_after_directory_stat(value, *, limit=256 * 1024):
+            return self.root / value, b"x" * (256 * 1024)
+
+        self.tools._read_bytes_secure = grow_after_directory_stat
+        try:
+            result = self.tools.execute(
+                principal=self.principal,
+                tool_name="workspace.search",
+                arguments={"query": "not-present"},
+            )
+        finally:
+            self.tools._read_bytes_secure = original_read
+
+        self.assertEqual(result.data["scanned_bytes"], 2 * 1024 * 1024)
+        self.assertTrue(result.data["truncated"])
+
+    def test_search_bounds_large_directory_enumeration(self):
+        for index in range(510):
+            (self.root / f"bulk-{index:04d}.txt").write_text("no match", encoding="utf-8")
+        result = self.tools.execute(
+            principal=self.principal,
+            tool_name="workspace.search",
+            arguments={"query": "needle-not-present"},
+        )
+        self.assertTrue(result.data["truncated"])
+        self.assertLessEqual(result.data["scanned_files"], 500)
+
+    def test_search_applies_entry_budget_across_nested_directories(self):
+        try:
+            for directory_index in range(3):
+                directory = self.root / f"links-{directory_index}"
+                directory.mkdir()
+                for entry_index in range(200):
+                    (directory / f"link-{entry_index:03d}").symlink_to(
+                        self.root / "missing-target"
+                    )
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+
+        result = self.tools.execute(
+            principal=self.principal,
+            tool_name="workspace.search",
+            arguments={"query": "never-match"},
+        )
+        self.assertTrue(result.data["truncated"])
+        self.assertEqual(result.data["scanned_files"], 0)
+
     def test_unknown_tool_is_denied(self):
         with self.assertRaises(ToolAuthorizationError):
             self.tools.execute(principal=self.principal, tool_name="workspace.write",
@@ -116,6 +188,45 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertEqual(self.audit_events[0]["outcome"], "started")
         self.assertEqual(self.audit_events[-1]["outcome"], "succeeded")
         self.assertEqual(self.audit_events[-1]["actor_id"], "alice")
+
+    def test_read_rejects_symlink_swap_after_path_validation(self):
+        outside = Path(self.tmp.name) / "outside-race.txt"
+        outside.write_text("outside secret", encoding="utf-8")
+        target = self.root / "src" / "app.py"
+        original = target.read_text(encoding="utf-8")
+        safe_path = self.tools._safe_path
+
+        def swap_after_validation(value, **kwargs):
+            resolved = safe_path(value, **kwargs)
+            if value == "src/app.py":
+                resolved.unlink()
+                try:
+                    resolved.symlink_to(outside)
+                except (OSError, NotImplementedError):
+                    self.skipTest("symlinks are unavailable")
+            return resolved
+
+        self.tools._safe_path = swap_after_validation
+        try:
+            with self.assertRaises(ToolInputError):
+                self.tools.execute(principal=self.principal, tool_name="workspace.read",
+                                   arguments={"path": "src/app.py"})
+        finally:
+            target.unlink(missing_ok=True)
+            target.write_text(original, encoding="utf-8")
+            self.tools._safe_path = safe_path
+
+    def test_workspace_read_rejects_hard_link_to_outside_file(self):
+        outside = Path(self.tmp.name) / "outside-secret.txt"
+        outside.write_text("outside secret", encoding="utf-8")
+        linked = self.root / "linked-secret.txt"
+        try:
+            linked.hardlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable on this runner")
+        with self.assertRaises(ToolInputError):
+            self.tools.execute(principal=self.principal, tool_name="workspace.read",
+                               arguments={"path": "linked-secret.txt"})
 
     def test_workspace_reads_reject_in_workspace_symlink(self):
         target = self.root / "src" / "app.py"
