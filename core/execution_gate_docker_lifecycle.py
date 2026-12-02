@@ -247,6 +247,9 @@ class DockerGateContainerClient:
                 or config.get("Cmd") != list(expected_cmd)
                 or config.get("User") != expected_user
                 or config.get("WorkingDir") != "/workspace"
+                or config.get("OpenStdin") is not False
+                or config.get("Tty") is not False
+                or config.get("AttachStdin") is not False
                 or type(labels) is not dict or labels != expected_labels
                 or actual_mounts != expected_mounts
                 or type(host_config) is not dict or host_config.get("ReadonlyRootfs") is not True
