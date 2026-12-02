@@ -242,3 +242,22 @@ The current reader therefore requires the integrating caller to explicitly attes
 A future Linux backend may enforce a stronger boundary with `openat2(2)` and `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`, subject to a documented and tested kernel/filesystem support matrix. Other platforms must provide an equivalent verified guarantee or remain fail-closed. A `st_dev`-only check is not sufficient.
 
 Acceptance tests must include a mount/bind-mount escape test where CI privileges permit, plus a deterministic test proving that the reader refuses to initialize unless the caller explicitly supplies the trusted-mount-topology assertion. The assertion must never be presented as proof that the mount boundary was technically enforced.
+
+### Authenticated-session freshness: current integration gap
+
+The current built-in authentication service can resolve an opaque bearer token against the live `auth_sessions` and `auth_users` tables, rejecting revoked, expired, or disabled sessions. However, the workspace tool adapter currently accepts a `ToolPrincipal(actor_id, permissions)`; the central `Principal` and `AuthorizationRequest` contracts do not carry an authenticated-session reference. The configured `principal_is_trusted` and `principal_for_tool_principal` callbacks are arbitrary injected callbacks and their signatures do not prove that they re-resolve a live session or workspace membership.
+
+Consequently, central policy evaluation alone must not be described as fresh-session authorization. A static actor-to-Principal mapper, cached permission set, or task payload is insufficient.
+
+Before Knowledge Core ingestion is enabled, provide a trusted host-side session adapter with these properties:
+
+1. The transport extracts the bearer credential; model/tool arguments and persisted task definitions cannot supply or override it.
+2. On every protected operation, the adapter calls the authentication service's live session resolver and rejects missing, expired, revoked, or disabled sessions.
+3. It resolves current workspace membership and source-specific grants from an authoritative store; role-derived global permissions are not a substitute for workspace membership.
+4. It constructs the principal and authorization request from that fresh result, binding actor, workspace, source-relative resource, action, task/delegation context, and policy revision.
+5. It repeats the checks at the resource-owning boundary immediately before source read and again before generation activation or retrieval/citation disclosure.
+6. It never persists or logs the raw bearer credential. If a stable session correlation is needed, use a non-reversible digest or opaque server-side session identifier.
+
+Required tests: revoke session between task creation and read; disable user between read and activation; remove workspace membership between staging and activation; change source ACL between staging and retrieval; ensure cached actor/permissions cannot bypass these transitions. Every denial must prevent the protected operation and be durably audited.
+
+This is an integration requirement, not functionality currently supplied by the workspace adapter. Keep Knowledge Core ingestion and retrieval disabled until the adapter and race tests exist.
