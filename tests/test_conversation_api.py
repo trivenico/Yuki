@@ -12,6 +12,7 @@ from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 
 
 class _NoApprovals:
@@ -307,6 +308,76 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+
+    def test_authenticated_chat_passes_live_context_outside_model_arguments(self):
+        observed = []
+        model_inputs = []
+
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context))
+                return "Authorized document excerpt"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model_turn = []
+
+        def model(**kwargs):
+            model_inputs.append(kwargs)
+            model_turn.append(True)
+            if len(model_turn) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [{
+                    "id": "knowledge-1", "name": "knowledge.search",
+                    "arguments": {
+                        "query": "my document",
+                        "workspace_id": "model-selected-workspace",
+                        "session_token": "model-forged-token",
+                    },
+                }]}}
+            return {"text": "Here is the grounded answer.", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(model, protocol)
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {
+                    "query": {"type": "string"},
+                    "workspace_id": {"type": "string"},
+                    "session_token": {"type": "string"},
+                }},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        request_id = "trusted-context-api"
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Find my document", "request_id": request_id, "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "Here is the grounded answer.")
+        self.assertEqual(len(observed), 1)
+        arguments, context = observed[0]
+        self.assertEqual(arguments["workspace_id"], "model-selected-workspace")
+        self.assertEqual(arguments["session_token"], "model-forged-token")
+        self.assertIsInstance(context, ToolExecutionContext)
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, request_id)
+        self.assertNotIn(self.issued.token, repr(context))
+        self.assertNotIn(self.issued.token, repr(model_inputs))
+        self.assertNotIn(self.issued.token, str(model_inputs))
 
 if __name__ == "__main__":
     unittest.main()
