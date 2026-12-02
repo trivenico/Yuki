@@ -1418,7 +1418,7 @@ class WorkflowRunStore:
         self, *, task_id: str, expected_version: int, worker_id: str,
         worker_session: tuple[str, str], execution_spec_id: str,
         execution_spec_digest: str, image_digest: str, argv: list[str],
-        container_id: str, gate_pid: int, reservation_id: str | None = None,
+        container_id: str, gate_pid: int, reservation_id: str,
     ) -> dict[str, Any]:
         """Atomically authorize one prepared gate tuple; never retries an existing intent.
 
@@ -1460,6 +1460,8 @@ class WorkflowRunStore:
             raise ValueError("argv arguments must be bounded non-empty NUL-free strings.")
         argv_json = _bounded_json(argv, 16 * 1024, "execution argv")
         argv_digest = hashlib.sha256(argv_json.encode("utf-8")).hexdigest()
+        if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
+            raise ValueError("reservation_id must be a 64-character lowercase hex token.")
         worker_session_hash = hashlib.sha256(worker_session[1].encode("utf-8")).hexdigest()
         now = _now()
         intent_id = secrets.token_hex(32)
@@ -1556,15 +1558,11 @@ class WorkflowRunStore:
                     ).fetchone()
                     if active_approval is None:
                         raise WorkflowConflict("approving session is revoked, expired, or unavailable.")
-            reservation = None
-            if reservation_id is not None:
-                if type(reservation_id) is not str or not re.fullmatch(r"[0-9a-f]{64}", reservation_id):
-                    raise ValueError("reservation_id must be a 64-character lowercase hex token.")
-                reservation = db.execute(
+            reservation = db.execute(
                     "SELECT * FROM execution_provisioning_reservations WHERE reservation_id=?",
-                    (reservation_id,),
-                ).fetchone()
-                if reservation is None or reservation["state"] != "provisioning":
+                (reservation_id,),
+            ).fetchone()
+            if reservation is None or reservation["state"] != "provisioning":
                     raise WorkflowConflict("active provisioning reservation is required for conversion.")
                 if (reservation["task_id"] != task_id
                     or reservation["worker_id"] != worker_id
