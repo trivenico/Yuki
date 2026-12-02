@@ -1,0 +1,133 @@
+"""Versioned SQLite schema for the isolated Knowledge Core repository.
+
+Schema initialization only: no filesystem reads, authorization, ingestion, or retrieval.
+The caller owns connection creation and the platform's private database-file policy.
+"""
+from __future__ import annotations
+import sqlite3
+
+KNOWLEDGE_SCHEMA_VERSION = 1
+
+
+class KnowledgeSchemaError(RuntimeError):
+    """The Knowledge Core database schema is incompatible or unsafe to migrate."""
+
+
+_SCHEMA_V1 = """
+CREATE TABLE knowledge_scopes (
+ scope_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL CHECK(length(owner_id) BETWEEN 1 AND 200),
+ workspace_id TEXT NOT NULL CHECK(length(workspace_id) BETWEEN 1 AND 200),
+ policy_version TEXT NOT NULL CHECK(length(policy_version) BETWEEN 1 AND 200),
+ status TEXT NOT NULL CHECK(status IN ('active','revoked','deleting','deleted')),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(owner_id,workspace_id), UNIQUE(scope_id,owner_id,workspace_id)
+);
+CREATE TABLE knowledge_sources (
+ source_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+ workspace_id TEXT NOT NULL,
+ relative_path TEXT NOT NULL CHECK(length(relative_path) BETWEEN 1 AND 2048),
+ file_identity TEXT NOT NULL CHECK(length(file_identity) BETWEEN 1 AND 512),
+ status TEXT NOT NULL CHECK(status IN ('pending','active','stale','deleting','deleted','failed')),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(scope_id,relative_path), UNIQUE(source_id,scope_id),
+ FOREIGN KEY(scope_id,owner_id,workspace_id)
+  REFERENCES knowledge_scopes(scope_id,owner_id,workspace_id)
+);
+CREATE TABLE knowledge_generations (
+ generation_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, scope_id TEXT NOT NULL,
+ content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'),
+ manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64 AND manifest_sha256 NOT GLOB '*[^0-9a-f]*'),
+ parser_id TEXT NOT NULL, parser_version TEXT NOT NULL, chunker_id TEXT NOT NULL,
+ chunker_version TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('staging','active','superseded','aborted','deleting')),
+ chunk_count INTEGER NOT NULL DEFAULT 0 CHECK(chunk_count>=0),
+ created_at TEXT NOT NULL, activated_at TEXT,
+ UNIQUE(source_id,scope_id,generation_id),
+ FOREIGN KEY(source_id,scope_id) REFERENCES knowledge_sources(source_id,scope_id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX knowledge_one_active_generation_per_source
+ ON knowledge_generations(source_id) WHERE state='active';
+CREATE TABLE knowledge_source_activation (
+ source_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, generation_id TEXT NOT NULL,
+ activated_at TEXT NOT NULL,
+ FOREIGN KEY(source_id,scope_id) REFERENCES knowledge_sources(source_id,scope_id) ON DELETE CASCADE,
+ FOREIGN KEY(source_id,scope_id,generation_id)
+  REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE
+);
+CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+BEFORE INSERT ON knowledge_source_activation
+WHEN NOT EXISTS (SELECT 1 FROM knowledge_generations
+ WHERE source_id=NEW.source_id AND scope_id=NEW.scope_id
+ AND generation_id=NEW.generation_id AND state='active')
+BEGIN SELECT RAISE(ABORT,'activation_requires_active_generation'); END;
+CREATE TRIGGER knowledge_activation_update_requires_active_generation
+BEFORE UPDATE ON knowledge_source_activation
+WHEN NOT EXISTS (SELECT 1 FROM knowledge_generations
+ WHERE source_id=NEW.source_id AND scope_id=NEW.scope_id
+ AND generation_id=NEW.generation_id AND state='active')
+BEGIN SELECT RAISE(ABORT,'activation_requires_active_generation'); END;
+CREATE TRIGGER knowledge_active_generation_cannot_be_demoted_while_published
+BEFORE UPDATE OF state ON knowledge_generations
+WHEN OLD.state='active' AND NEW.state<>'active'
+AND EXISTS (SELECT 1 FROM knowledge_source_activation
+ WHERE source_id=OLD.source_id AND scope_id=OLD.scope_id AND generation_id=OLD.generation_id)
+BEGIN SELECT RAISE(ABORT,'remove_activation_before_demoting_generation'); END;
+CREATE TABLE knowledge_chunks (
+ chunk_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, scope_id TEXT NOT NULL,
+ generation_id TEXT NOT NULL, ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ text TEXT NOT NULL CHECK(length(text) BETWEEN 1 AND 12000),
+ text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64 AND text_sha256 NOT GLOB '*[^0-9a-f]*'),
+ byte_start INTEGER NOT NULL CHECK(byte_start>=0), byte_end INTEGER NOT NULL CHECK(byte_end>byte_start),
+ created_at TEXT NOT NULL, UNIQUE(generation_id,ordinal),
+ FOREIGN KEY(source_id,scope_id,generation_id)
+  REFERENCES knowledge_generations(source_id,scope_id,generation_id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_chunks_scope_generation ON knowledge_chunks(scope_id,generation_id,ordinal);
+CREATE TABLE knowledge_terms (
+ scope_id TEXT NOT NULL, source_id TEXT NOT NULL, generation_id TEXT NOT NULL,
+ chunk_id TEXT NOT NULL, term TEXT NOT NULL CHECK(length(term) BETWEEN 2 AND 64),
+ frequency INTEGER NOT NULL CHECK(frequency>0), PRIMARY KEY(chunk_id,term),
+ FOREIGN KEY(chunk_id) REFERENCES knowledge_chunks(chunk_id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_terms_lookup ON knowledge_terms(scope_id,term,chunk_id);
+CREATE TABLE knowledge_deletion_tombstones (
+ tombstone_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, source_id TEXT NOT NULL,
+ content_sha256 TEXT, reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 200),
+ requested_at TEXT NOT NULL, completed_at TEXT,
+ FOREIGN KEY(scope_id) REFERENCES knowledge_scopes(scope_id)
+);
+CREATE INDEX knowledge_tombstones_source
+ ON knowledge_deletion_tombstones(scope_id,source_id,requested_at);
+"""
+
+
+def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
+    """Initialize/verify v1 on a caller-owned connection; no app data APIs."""
+    if not isinstance(connection, sqlite3.Connection):
+        raise TypeError("connection must be a sqlite3.Connection")
+    connection.execute("PRAGMA foreign_keys=ON")
+    row = connection.execute("PRAGMA foreign_keys").fetchone()
+    if row is None or row[0] != 1:
+        raise KnowledgeSchemaError("sqlite_foreign_keys_unavailable")
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version > KNOWLEDGE_SCHEMA_VERSION:
+        raise KnowledgeSchemaError("knowledge_schema_newer_than_runtime")
+    if version == KNOWLEDGE_SCHEMA_VERSION:
+        return version
+    partial = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%' LIMIT 1"
+    ).fetchone()
+    if partial is not None:
+        raise KnowledgeSchemaError("partial_or_unversioned_knowledge_schema")
+    try:
+        connection.executescript(
+            "BEGIN IMMEDIATE;\n" + _SCHEMA_V1
+            + f"\nPRAGMA user_version={KNOWLEDGE_SCHEMA_VERSION};\nCOMMIT;"
+        )
+    except sqlite3.Error as exc:
+        if connection.in_transaction:
+            connection.rollback()
+        raise KnowledgeSchemaError("knowledge_schema_migration_failed") from exc
+    if connection.execute("PRAGMA foreign_key_check").fetchall():
+        raise KnowledgeSchemaError("knowledge_schema_foreign_key_check_failed")
+    return KNOWLEDGE_SCHEMA_VERSION
