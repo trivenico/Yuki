@@ -330,9 +330,14 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
     def test_authenticated_owner_can_manage_membership_and_source_grants(self):
         self.insert_source()
-        manager = KnowledgeAuthorizationManager(self.db)
+        manager = KnowledgeAuthorizationManager(
+            self.db,
+            resolve_session=lambda token: type(
+                "Session", (), {"user_id": token.removesuffix("-token")}
+            )(),
+        )
         manager.bootstrap_workspace_owner(
-            actor_id="owner-a", workspace_id="workspace-a", scope_id="scope-a"
+            session_token="owner-a-token", workspace_id="workspace-a", scope_id="scope-a"
         )
         manager.set_membership(
             actor_id="owner-a", workspace_id="workspace-a", user_id="user-a", role="member"
@@ -362,7 +367,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.set_source_grant(
-                actor_id="user-a", workspace_id="workspace-a", user_id="user-a",
+                session_token="user-a-token", workspace_id="workspace-a", user_id="user-a",
                 source_id="source-a", action="knowledge:read",
             )
         self.assertEqual(self.db.execute(
