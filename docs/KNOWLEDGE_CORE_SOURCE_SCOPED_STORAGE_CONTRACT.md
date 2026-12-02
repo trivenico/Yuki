@@ -216,3 +216,19 @@ The secure-reader work exists in open, stacked pull requests, not in the current
 - PR #1365 is documentation-only and does not itself depend on merging #1191/#1363. Knowledge Core must not be enabled merely because those PRs merge.
 
 The next implementation must preserve this dependency ordering and add a separately testable identity-bearing read result. It must also resolve the authenticated-session freshness boundary: re-running a policy check with a previously constructed `Principal` is not equivalent to resolving the current session and workspace membership again. Session revocation, account disablement, membership revocation, and policy revision changes must be observed by the resource-owning authorization service at the point where it issues or revalidates a source capability.
+
+
+### Search authorization is not per-file authorization
+
+A further review of `AuthorizedReadOnlyTools.execute()` and `_search_text()` on the #1363 branch found an important scope distinction:
+
+- For `workspace.search`, the gateway authorizes the requested base directory once (often `workspace:.`).
+- The recursive walker then opens and reads individual descendant files without issuing a separate resource authorization request for each file.
+- The POSIX descriptor-relative opens protect against symlink traversal and pathname replacement, and the global traversal/read budgets constrain resource use. Those controls do not prove that the principal may read every descendant resource under a path-scoped policy.
+- Therefore #1363 is a useful bounded workspace-search tool, but it is not a per-source authorization primitive for Knowledge Core. Do not treat its search results as authorization to persist or retrieve every discovered file.
+
+Knowledge Core must request authorization for each exact normalized source path before opening it, bind the decision context to the pinned file identity, and revalidate the current session, workspace membership, and policy before committing the source generation. Retrieval must independently authorize each candidate source. Any bulk-scan optimization must be an explicit policy-issued subtree grant with a defined descendant scope, expiry, revocation semantics, and auditable limits—not an implicit consequence of permission on the directory argument.
+
+### File identity and content-stability requirements
+
+The future reader result should contain a stable platform-specific identity captured from the opened handle, the byte count, and SHA-256 computed over exactly the returned bytes. On POSIX, capture `st_dev`, `st_ino`, `st_nlink`, file type, size, and high-resolution change metadata from `fstat()` before and after the bounded read; reject identity/link-count/type changes and detectable in-place mutation. This is a race-detection contract, not a claim that inode metadata alone is a universal immutable version identifier. The open handle pins the object identity, while the digest identifies the exact bytes ingested. The Windows implementation must define an equivalent volume/file ID and safe handle-read contract, and remain disabled until validated.
