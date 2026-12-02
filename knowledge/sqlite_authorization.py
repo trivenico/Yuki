@@ -28,6 +28,7 @@ class KnowledgeAuthorizationRepository:
         workspace_id: str,
         source_id: str,
         action: str,
+        policy_revision: str,
     ) -> bool:
         """Check current active membership and exact active source grant.
 
@@ -40,6 +41,7 @@ class KnowledgeAuthorizationRepository:
             workspace = self._text(workspace_id, "workspace_id")
             source = self._text(source_id, "source_id")
             operation = self._text(action, "action", 64)
+            revision = self._text(policy_revision, "policy_revision", 200)
             if operation not in {"knowledge:read", "knowledge:ingest", "knowledge:manage"}:
                 return False
             row = self._connection.execute(
@@ -55,10 +57,10 @@ class KnowledgeAuthorizationRepository:
                 WHERE m.user_id=? AND m.workspace_id=? AND m.status='active'
                   AND g.source_id=? AND g.action=? AND g.status='active'
                   AND s.status IN ('pending','active','stale')
-                  AND sc.status='active'
+                  AND sc.status='active' AND sc.policy_version=?
                 LIMIT 1
                 """,
-                (user, workspace, source, operation),
+                (user, workspace, source, operation, revision),
             ).fetchone()
             return row is not None
         except (ValueError, sqlite3.Error, TypeError):
