@@ -266,8 +266,10 @@ class DockerGateContainerClient:
                 # restarting PID 1 after the one-shot handoff would create a
                 # second gate lifecycle outside the original supervisor session.
                 or type(restart_policy) is not dict
+                or type(restart_policy.get("Name")) is not str
                 or restart_policy.get("Name") not in {"", "no"}
-                or restart_policy.get("MaximumRetryCount", 0) != 0
+                or type(restart_policy.get("MaximumRetryCount")) is not int
+                or restart_policy.get("MaximumRetryCount") != 0
                 or type(restart_count) is not int or restart_count != 0
                 or type(state) is not dict or state.get("Running") is not False
                 or state.get("Status") != "created"
