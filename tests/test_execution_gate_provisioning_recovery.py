@@ -151,6 +151,10 @@ class ProvisioningRecoveryTests(unittest.TestCase):
     def test_disappearing_container_requires_fresh_absence_lookup(self):
         from core.execution_gate_docker_lifecycle import DockerGateContainerNotFound
         class DisappearingDocker(FakeDocker):
+            def find_containers_by_reservation(self, *, reservation_id):
+                self.lookup_calls += 1
+                return [self.matches[0]] if self.lookup_calls == 1 else []
+
             def inspect_reservation_container(self, *, container_id, reservation_id):
                 raise DockerGateContainerNotFound("gone")
         docker = DisappearingDocker(matches=[self.container_id])
