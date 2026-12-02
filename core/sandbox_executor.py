@@ -210,6 +210,15 @@ class DockerSandboxExecutor:
             permitted = False
         if not permitted:
             raise PermissionError("sandbox task execution is not authorized")
+        # This legacy executor launches the task with generic `docker run`.
+        # It does not create a gate-first container, bind a supervisor-owned
+        # gate identity, or atomically convert a durable provisioning
+        # reservation into a one-shot release intent. It must never be used
+        # as the authorized production execution path.
+        raise SandboxRuntimeError(
+            "authorized sandbox execution requires the supervisor-owned "
+            "gate-first provisioning and release authority"
+        )
         workspace = profile.workspace_resolver(task)
         if type(workspace) is not str or not workspace:
             raise SandboxRuntimeError("trusted workspace resolver returned an invalid path")
