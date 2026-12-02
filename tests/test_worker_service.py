@@ -38,6 +38,8 @@ class WorkerServiceTests(unittest.TestCase):
         security = ProductionSecurityRuntime(
             security=Security(events),
             workload_key_registry=Resource("registry", events),
+            authorization_audit_reader=Resource("authorization-audit-reader", events),
+            workload_key_audit_reader=Resource("workload-key-audit-reader", events),
             security_monitor=Resource("monitor", events),
             ingestion_cursors=Resource("cursors", events),
             ingestor=object(),
@@ -77,6 +79,8 @@ class WorkerServiceTests(unittest.TestCase):
         self.assertEqual(runtime.delegation_authority.closed, 1)
         self.assertEqual(runtime.security_runtime.work_leases.closed, 1)
         self.assertEqual(runtime.security_runtime.security.audit_writer.closed, 1)
+        self.assertEqual(runtime.security_runtime.authorization_audit_reader.closed, 1)
+        self.assertEqual(runtime.security_runtime.workload_key_audit_reader.closed, 1)
 
     def test_service_gracefully_stops_and_closes_worker_before_security(self):
         events = []
@@ -93,6 +97,8 @@ class WorkerServiceTests(unittest.TestCase):
         self.assertLess(events.index("close:workflow"), events.index("close:audit"))
         self.assertEqual(runtime.workflow_store.closed, 1)
         self.assertEqual(runtime.security_runtime.work_leases.closed, 1)
+        self.assertEqual(runtime.security_runtime.authorization_audit_reader.closed, 1)
+        self.assertEqual(runtime.security_runtime.workload_key_audit_reader.closed, 1)
 
     def test_interval_validation_happens_before_resource_ownership_transfer(self):
         events = []
