@@ -225,16 +225,19 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self._insert_authorization_fixtures()
         repository = KnowledgeAuthorizationRepository(self.db)
         self.assertTrue(repository.is_authorized(
-            "user-a", "workspace-a", "source-a", "knowledge:read"
+            "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
         ))
         self.assertFalse(repository.is_authorized(
-            "user-a", "workspace-a", "source-a", "knowledge:ingest"
+            "user-a", "workspace-a", "source-a", "knowledge:ingest", "policy-1"
         ))
         self.assertFalse(repository.is_authorized(
-            "user-b", "workspace-a", "source-a", "knowledge:read"
+            "user-a", "workspace-a", "source-a", "knowledge:read", "stale-policy"
         ))
         self.assertFalse(repository.is_authorized(
-            "user-a", "workspace-b", "source-a", "knowledge:read"
+            "user-b", "workspace-a", "source-a", "knowledge:read", "policy-1"
+        ))
+        self.assertFalse(repository.is_authorized(
+            "user-a", "workspace-b", "source-a", "knowledge:read", "policy-1"
         ))
 
     def test_revoked_membership_or_source_grant_denies_access(self):
@@ -275,10 +278,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self._insert_authorization_fixtures()
         repository = KnowledgeAuthorizationRepository(self.db)
         self.assertFalse(repository.is_authorized(
-            "user-a", "workspace-a", "source-a", "workflow:approve"
+            "user-a", "workspace-a", "source-a", "workflow:approve", "policy-1"
         ))
         self.assertFalse(repository.is_authorized(
-            "", "workspace-a", "source-a", "knowledge:read"
+            "", "workspace-a", "source-a", "knowledge:read", "policy-1"
         ))
 
     def test_foreign_key_check_is_clean(self):
