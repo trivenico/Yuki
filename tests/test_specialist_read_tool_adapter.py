@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,9 @@ from automation.authorized_read_tools import (
     ToolPrincipal,
 )
 from automation.specialist_read_tool_adapter import build_read_tool_specialist_handler
+
+
+SECURE_DESCRIPTOR_ACCESS = hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
 
 
 class FakeProvider:
@@ -62,12 +66,21 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("Never claim files were changed", prompt)
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative search is unavailable")
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
             {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
         ]))
         self.assertIn("app.py", self.provider.prompts[0])
         self.assertIn("greet", self.provider.prompts[0])
+
+    @unittest.skipIf(SECURE_DESCRIPTOR_ACCESS, "unsupported-platform behavior is covered by descriptor-relative tests")
+    def test_search_fails_closed_when_secure_descriptors_are_unavailable(self):
+        with self.assertRaises(ToolInputError):
+            self.handler(self.request(calls=[
+                {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
+            ]))
+        self.assertEqual(self.provider.prompts, [])
 
     def test_model_is_never_allowed_to_invent_or_execute_calls(self):
         handler = build_read_tool_specialist_handler(
