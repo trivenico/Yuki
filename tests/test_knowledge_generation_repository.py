@@ -1,5 +1,4 @@
 import hashlib
-import json
 import sqlite3
 import unittest
 from types import SimpleNamespace
@@ -109,6 +108,18 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             self.identity,
         )
         self.assertTrue(self.verifications)
+
+    def test_repository_refuses_ambient_transaction_without_rolling_it_back(self):
+        self.db.execute("BEGIN")
+        self.db.execute("UPDATE knowledge_sources SET updated_at='caller-owned'")
+        with self.assertRaisesRegex(KnowledgeGenerationError, "requires_idle_connection"):
+            self.stage()
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT updated_at FROM knowledge_sources").fetchone()[0],
+            "caller-owned",
+        )
+        self.db.rollback()
 
     def test_expired_session_cannot_stage(self):
         with self.assertRaises(KnowledgeGenerationError):
