@@ -81,7 +81,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("PRAGMA user_version=2")
 
         def deny_v3_trigger(action, arg1, arg2, database, trigger):
-            if action == sqlite3.SQLITE_CREATE_TRIGGER and arg1 == "knowledge_source_active_requires_activation_insert":
+            if action == sqlite3.SQLITE_CREATE_TRIGGER and arg1 == "knowledge_activation_insert_publishes_generation":
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
 
@@ -91,7 +91,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(None)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='knowledge_source_active_requires_activation_insert'"
+            "SELECT 1 FROM sqlite_master WHERE name='knowledge_activation_insert_publishes_generation'"
         ).fetchone())
         self.assertEqual(initialize_knowledge_schema(db), 3)
         db.close()
@@ -103,14 +103,14 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
 
 
     def test_version_one_schema_missing_trigger_is_rejected(self):
-        self.db.execute("DROP TRIGGER knowledge_activation_insert_requires_active_generation")
+        self.db.execute("DROP TRIGGER knowledge_activation_insert_publishes_generation")
         with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
             initialize_knowledge_schema(self.db)
 
     def test_version_one_schema_rejects_replaced_trigger_definition(self):
-        self.db.execute("DROP TRIGGER knowledge_activation_insert_requires_active_generation")
+        self.db.execute("DROP TRIGGER knowledge_activation_insert_publishes_generation")
         self.db.execute("""
-            CREATE TRIGGER knowledge_activation_insert_requires_active_generation
+            CREATE TRIGGER knowledge_activation_insert_publishes_generation
             BEFORE INSERT ON knowledge_source_activation
             BEGIN SELECT 1; END
         """)
@@ -235,6 +235,30 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.db.execute("UPDATE knowledge_sources SET status='stale' WHERE source_id='source-a'")
         self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
         self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
+
+    def test_v2_migration_rejects_orphan_active_generation_without_mutating_schema(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
+        db.execute("INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+                   ("scope-a","owner-a","workspace-a","policy-1","active","now","now"))
+        db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+                   ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
+                    "identity-a","active","now","now"))
+        db.execute("""INSERT INTO knowledge_generations
+            (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
+             parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
+            VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
+            ("a"*64,"b"*64))
+        db.execute("PRAGMA user_version=2")
+        with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
+            initialize_knowledge_schema(db)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertIsNone(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+            "AND name='knowledge_activation_insert_publishes_generation'"
+        ).fetchone())
+        db.close()
 
     def test_v2_database_migrates_to_v3_activation_invariant(self):
         db = sqlite3.connect(":memory:")
