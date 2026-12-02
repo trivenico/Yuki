@@ -6,7 +6,8 @@ model or making network requests. Its limitations are stated in every reply.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping
+from typing import Any, Sequence
 
 
 class OfflineProvider:
@@ -30,12 +31,24 @@ class OfflineProvider:
             raise ValueError("offline mode does not execute or propose tools.")
         if tool_choice not in {"auto", "none"}:
             raise ValueError("offline mode does not support required tool selection.")
-        user_messages = [item for item in messages if item.get("role") == "user"]
+        if len(messages) > 128:
+            raise ValueError("messages exceeds the item limit.")
+        user_messages = []
+        total_chars = 0
+        for item in messages:
+            if not isinstance(item, Mapping) or set(item) != {"role", "content"}:
+                raise ValueError("each message must contain only role and content.")
+            role, content = item["role"], item["content"]
+            if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+                raise ValueError("message role or content is invalid.")
+            total_chars += len(content)
+            if total_chars > 20_000:
+                raise ValueError("message transcript exceeds the offline limit.")
+            if role == "user":
+                user_messages.append(content)
         if not user_messages:
             raise ValueError("messages must include a user message.")
-        prompt = user_messages[-1].get("content")
-        if not isinstance(prompt, str):
-            raise ValueError("user message content must be text.")
+        prompt = user_messages[-1]
         return {"text": self._reply(prompt), "tool_calls": {"tool_calls": []},
                 "finish_reason": "stop"}
 
