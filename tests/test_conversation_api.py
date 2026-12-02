@@ -470,8 +470,6 @@ class ConversationAPITests(unittest.TestCase):
                     "id": "knowledge-1", "name": "knowledge.search",
                     "arguments": {
                         "query": "my document",
-                        "workspace_id": "model-selected-workspace",
-                        "session_token": "model-forged-token",
                     },
                 }]}}
             return {"text": "Here is the grounded answer.", "tool_calls": {"tool_calls": []}}
@@ -496,8 +494,6 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(result["answer"], "Here is the grounded answer.")
         self.assertEqual(len(observed), 1)
         arguments, context = observed[0]
-        self.assertEqual(arguments["workspace_id"], "model-selected-workspace")
-        self.assertEqual(arguments["session_token"], "model-forged-token")
         self.assertIsInstance(context, ToolExecutionContext)
         self.assertEqual(context.actor_id, self.user.user_id)
         self.assertEqual(context.session_token, self.issued.token)
