@@ -404,7 +404,7 @@ The first implementation is deliberately lexical and bounded:
 - Only chunks joined to the source's current activation pointer, an active generation, active source, and active scope can enter the candidate set.
 - Every candidate chunk independently resolves the live session for \`knowledge:read\`.
 - Before text is fetched, the repository rechecks active workspace membership, the exact source read grant, policy revision, active source/scope, and the exact activation pointer in a short SQLite read transaction.
-- Result count is capped at 20 and each result carries source, scope, generation, chunk identity, ordinal, and lexical score.
+- Result count is capped at 20 and each result carries source, scope, generation, chunk identity, ordinal, and lexical score. Before returning text, the implementation recomputes the stored chunk SHA-256, the deterministic lexical term frequencies, and the candidate score; integrity mismatches abort the read and roll back its transaction.
 
 This is not yet integrated with chat or model prompting. Candidate ranking is not a substitute for authorization: the second-stage per-candidate check is mandatory. The session service and SQLite remain separate transaction domains, so revocation can still race after the final live-session check. Future retrieval work must preserve this boundary while adding optional embeddings, relevance evaluation, citation rendering, and prompt-injection-resistant context assembly.
 
