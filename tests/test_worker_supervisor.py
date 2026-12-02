@@ -18,13 +18,25 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db = str(Path(self.tmp.name) / "supervisor.sqlite3")
         self.store = WorkflowRunStore(db)
-        grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+        grants = {
+            "task:create", "task:read", "task:progress", "task:artifact",
+            "task:complete", "task:fail", "task:cancel", "task:recover",
+            "agent:worker:claim", "agent:invoke",
+        }
+        class Policy:
+            def authorize(_self, request):
+                return AuthorizationDecision(
+                    request.action in grants, "worker-supervisor-tests", "v1",
+                    "allowed" if request.action in grants else "denied",
+                )
+        self.gateway = AuthorizationGateway(Policy(), audit=lambda *_: None)
+        def principal_for_actor(actor):
+            if actor == "alice":
+                return Principal(actor, "human", tenant_id="tenant", agent_id="coordinator")
+            return Principal(actor, "workload", tenant_id="tenant", agent_id="worker")
         self.runtime = TaskRuntime(
-            self.store,
-            authorize=lambda actor, action, _task: (
-                actor == "alice" and action in grants
-            ) or (actor == "worker-service" and action in grants | {"task:recover"}),
+            self.store, authorization_gateway=self.gateway,
+            principal_for_actor=principal_for_actor, policy_revision="v1",
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
@@ -36,6 +48,11 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.worker = SpecialistTaskWorker(
             self.runtime, worker_id="worker-1", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
+            authorization_gateway=self.gateway,
+            principal_for_worker=lambda worker: Principal(
+                worker, "workload", tenant_id="tenant", agent_id="worker",
+            ),
+            policy_revision="v1",
         )
 
     def create_task(self, key):
