@@ -92,6 +92,27 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertFalse(any("linked-dir" in item["path"] or "linked-file" in item["path"]
                              for item in result.data["matches"]))
 
+    def test_search_enforces_aggregate_budget_on_bytes_actually_read(self):
+        for index in range(9):
+            (self.root / f"budget-{index}.txt").write_text("x", encoding="utf-8")
+        original_read = self.tools._read_bytes_secure
+
+        def grow_after_directory_stat(value, *, limit=256 * 1024):
+            return self.root / value, b"x" * (256 * 1024)
+
+        self.tools._read_bytes_secure = grow_after_directory_stat
+        try:
+            result = self.tools.execute(
+                principal=self.principal,
+                tool_name="workspace.search",
+                arguments={"query": "not-present"},
+            )
+        finally:
+            self.tools._read_bytes_secure = original_read
+
+        self.assertEqual(result.data["scanned_bytes"], 2 * 1024 * 1024)
+        self.assertTrue(result.data["truncated"])
+
     def test_unknown_tool_is_denied(self):
         with self.assertRaises(ToolAuthorizationError):
             self.tools.execute(principal=self.principal, tool_name="workspace.write",
