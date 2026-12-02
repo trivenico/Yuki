@@ -36,8 +36,11 @@ class PublishedKnowledgeSearch:
 
 Register its name in `GuardedToolRuntime(context_required_tools={...})`.
 Construction fails if a required tool is missing or does not implement
-`invoke_with_context`. Dispatch without a trusted context is denied. Existing
-ordinary one-argument tools retain their original handler contract.
+`invoke_with_context`. Dispatch without a trusted context is denied. Protected
+arguments are also rejected if they contain identity/scope selectors such as
+`session_token`, `actor_id`, `workspace_id`, `source_id`, or `request_id`,
+even when nested. Existing ordinary one-argument tools retain their original
+handler contract.
 
 The context is not itself an authorization decision. A protected handler must
 resolve the live session and current membership/grant/policy at the operation
