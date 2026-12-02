@@ -13,6 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
+from core.tool_execution_context import ToolExecutionContext
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -125,7 +126,9 @@ class ConversationService:
             limit=limit, after_sequence=after_sequence,
         )
 
-    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
+    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None, execution_context: ToolExecutionContext | None = None) -> dict[str, Any]:
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         system_text = self._system_guidance(system_text)
         token = str(uuid.uuid4())
         self.store.acquire_generation_lease(
@@ -158,6 +161,7 @@ class ConversationService:
                 system_text=system_text, on_text_delta=on_text_delta,
                 cancellation_requested=cancellation_check,
                 lease_lost=heartbeat.lost, lease_token=token,
+                execution_context=execution_context,
             )
             return result
         finally:
@@ -171,6 +175,7 @@ class ConversationService:
         request_id: str, expected_version: int,
         tools: Sequence[dict[str, Any]], system_text: str | None = None,
         on_text_delta=None, cancellation_requested=None, lease_lost=None, lease_token=None,
+        execution_context: ToolExecutionContext | None = None,
     ) -> dict[str, Any]:
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
             raise ValueError("request_id must be non-empty text of at most 160 characters.")
@@ -291,7 +296,11 @@ class ConversationService:
                 kwargs = {"tools": list(tools), "history": history}
                 if system_text is not None:
                     kwargs["system_text"] = system_text
-                result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
+                result = agent_loop.run(
+                    user_text, on_text_delta=on_text_delta,
+                    cancellation_requested=cancellation_requested,
+                    execution_context=execution_context, **kwargs,
+                )
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
                 status = result.status
