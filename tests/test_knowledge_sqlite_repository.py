@@ -88,6 +88,15 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO knowledge_chunks VALUES (?,?,?,?,?,?,?,?,?,?)",
                 ("c2","source-a","scope-a","g1",0,"duplicate","d"*64,6,15,"now"))
 
+    def test_lexical_terms_cannot_spoof_chunk_scope_or_generation(self):
+        self.insert_source()
+        self.insert_generation("g1")
+        self.db.execute("INSERT INTO knowledge_chunks VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("c1","source-a","scope-a","g1",0,"evidence","c"*64,0,8,"now"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO knowledge_terms VALUES (?,?,?,?,?,?)",
+                ("another-scope","source-a","g1","c1","evidence",1))
+
     def test_foreign_key_check_is_clean(self):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
