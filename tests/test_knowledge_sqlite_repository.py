@@ -57,6 +57,13 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
             initialize_knowledge_schema(self.db)
 
+    def test_version_one_schema_rejects_unexpected_knowledge_view(self):
+        self.db.execute(
+            "CREATE VIEW knowledge_shadow AS SELECT scope_id FROM knowledge_scopes"
+        )
+        with self.assertRaisesRegex(KnowledgeSchemaError, "definition_mismatch"):
+            initialize_knowledge_schema(self.db)
+
     def test_schema_initialization_does_not_commit_caller_transaction(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE caller_data(value TEXT)")
