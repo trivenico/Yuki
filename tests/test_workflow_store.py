@@ -1670,7 +1670,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         intent_id = intent["intent_id"]
         first = store.transition_execution_release_intent(
             intent_id, expected_state="authorized", to_state="delivering",
@@ -1700,7 +1700,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         store.transition_execution_release_intent(
             intent["intent_id"], expected_state="authorized",
             to_state="delivering", evidence={"delivery_attempt": 1},
@@ -1733,7 +1733,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         store.transition_execution_release_intent(
             intent["intent_id"], expected_state="authorized",
             to_state="reconciliation_required",
@@ -1768,7 +1768,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, _claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         with self.assertRaises(WorkflowTransitionError):
             store.transition_execution_release_intent(
                 intent["intent_id"], expected_state="authorized",
@@ -1788,7 +1788,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         store.transition_execution_release_intent(
             intent["intent_id"], expected_state="authorized",
             to_state="reconciliation_required",
@@ -1830,7 +1830,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         store, _registry, _session, claimed, args, _approval_hash = (
             self._prepared_release_fixture()
         )
-        intent = store.create_execution_release_intent(**args)
+        intent, _reservation = self._create_reserved_release_intent(store, args)
         store.transition_execution_release_intent(
             intent["intent_id"], expected_state="authorized",
             to_state="reconciliation_required",
