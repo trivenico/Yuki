@@ -107,6 +107,10 @@ def initialize_knowledge_schema(connection: sqlite3.Connection) -> int:
     """Initialize/verify v1 on a caller-owned connection; no app data APIs."""
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("connection must be a sqlite3.Connection")
+    # sqlite3.Connection.executescript() commits any pending transaction before
+    # running its script. Never let schema setup commit caller-owned work.
+    if connection.in_transaction:
+        raise KnowledgeSchemaError("knowledge_schema_requires_idle_connection")
     connection.execute("PRAGMA foreign_keys=ON")
     row = connection.execute("PRAGMA foreign_keys").fetchone()
     if row is None or row[0] != 1:
