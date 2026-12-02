@@ -143,6 +143,28 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
         ).fetchone()[0], "allowed")
 
+    def test_read_only_grant_can_retrieve_without_ingest_grant(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        self.db.execute(
+            "UPDATE knowledge_source_grants SET status='revoked' WHERE action='knowledge:ingest'"
+        )
+        self.db.commit()
+        results = self.repo.search_published(
+            session_token="live-session", workspace_id="workspace-a", query="alpha"
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(self.verifications[-1][-1], "knowledge:read")
+        self.assertEqual(
+            self.db.execute(
+                "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+            ).fetchone()[0],
+            "allowed",
+        )
+
     def test_search_refuses_source_that_changed_after_publication(self):
         candidate = self.stage()
         self.repo.activate_generation(
