@@ -99,6 +99,8 @@ class KnowledgeGenerationRepository:
     MAX_CHUNKS = 512
     MAX_TOTAL_CHUNK_BYTES = 2 * 1024 * 1024
     MAX_TERMS_PER_CHUNK = 512
+    TERM_INDEXER_ID = "ascii-token-regex"
+    TERM_INDEXER_VERSION = "1"
 
     def __init__(
         self,
@@ -188,6 +190,8 @@ class KnowledgeGenerationRepository:
                   expected_file_identity: str, chunks: list[dict[str, Any]]) -> bytes:
         return _canonical_json({
             "format": "yuki-knowledge-generation-v1",
+            "term_indexer_id": self.TERM_INDEXER_ID,
+            "term_indexer_version": self.TERM_INDEXER_VERSION,
             "source_id": source_id, "scope_id": scope_id,
             "relative_path": relative_path,
             "source_file_identity": source_identity,
