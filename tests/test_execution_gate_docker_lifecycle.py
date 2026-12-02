@@ -182,7 +182,8 @@ class DockerGateContainerClientTests(unittest.TestCase):
                            "SecurityOpt": ["no-new-privileges:true", "apparmor=docker-default"],
                            "NetworkMode": "none", "Memory": 512 * 1024 * 1024,
                            "MemorySwap": 512 * 1024 * 1024, "NanoCpus": 1_000_000_000,
-                           "PidsLimit": 32},
+                           "PidsLimit": 32, "RestartPolicy": {"Name": "", "MaximumRetryCount": 0}},
+            "RestartCount": 0,
             "Mounts": [
                 {"Type": "bind", "Source": "/workspace-host", "Destination": "/workspace", "RW": False},
                 {"Type": "bind", "Source": "/gate-host", "Destination": "/run/yuki-gate", "RW": False},
@@ -264,6 +265,10 @@ class DockerGateContainerClientTests(unittest.TestCase):
             ]},
             {"State": {"Running": True, "Status": "running", "Pid": 1234}},
             {"State": {"Running": False, "Status": "created", "Pid": 1234}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 3}}},
+            {"HostConfig": {**good_host, "RestartPolicy": {"Name": "no", "MaximumRetryCount": 1}}},
+            {"RestartCount": 1},
         )
         for overrides in cases:
             with self.subTest(overrides=overrides):
@@ -274,7 +279,9 @@ class DockerGateContainerClientTests(unittest.TestCase):
                                "Entrypoint": ["/usr/local/bin/yuki-execution-gate"],
                                "Cmd": ["--host-uid", "1000"], "User": "1000:1000"},
                     "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"],
-                                   "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none"},
+                                   "SecurityOpt": ["no-new-privileges:true"], "NetworkMode": "none",
+                                   "RestartPolicy": {"Name": "", "MaximumRetryCount": 0}},
+                    "RestartCount": 0,
                     "State": {"Running": False, "Status": "created", "Pid": 0},
                     **overrides,
                 }]
