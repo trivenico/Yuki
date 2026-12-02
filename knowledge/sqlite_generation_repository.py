@@ -511,6 +511,110 @@ class KnowledgeGenerationRepository:
                 raise
             raise KnowledgeGenerationError("generation_activation_failed") from exc
 
+    def search_published(
+        self, *, session_token: str, workspace_id: str, query: str,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Return bounded lexical matches from authorized, published generations only.
+
+        Each candidate source is freshly authorized with knowledge:read and
+        checked against local membership/grants before its text is released.
+        A read transaction pins the publication/authorization snapshot while
+        candidates and their manifests are verified.
+        """
+        self._require_idle_connection()
+        token = self._text(session_token, "session_token", 512)
+        workspace = self._text(workspace_id, "workspace_id")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            raise KnowledgeGenerationError("invalid_search_limit")
+        if not isinstance(query, str) or len(query) > 2000:
+            raise KnowledgeGenerationError("invalid_search_query")
+        query_terms = sorted({term for term, _count in _terms(query)})[:16]
+        if not query_terms:
+            return []
+        placeholders = ",".join("?" for _ in query_terms)
+        results: list[dict[str, Any]] = []
+        try:
+            self._db.execute("BEGIN")
+            candidates = self._db.execute(
+                f"""SELECT c.chunk_id,c.source_id,c.scope_id,c.generation_id,
+                           c.ordinal,c.text,c.text_sha256,c.byte_start,c.byte_end,
+                           s.relative_path,g.content_sha256,
+                           SUM(t.frequency) AS score
+                    FROM knowledge_terms AS t
+                    JOIN knowledge_chunks AS c ON c.chunk_id=t.chunk_id
+                    JOIN knowledge_source_activation AS a
+                      ON a.source_id=c.source_id AND a.scope_id=c.scope_id
+                     AND a.generation_id=c.generation_id
+                    JOIN knowledge_generations AS g
+                      ON g.generation_id=a.generation_id AND g.source_id=a.source_id
+                     AND g.scope_id=a.scope_id AND g.state='active'
+                    JOIN knowledge_sources AS s
+                      ON s.source_id=a.source_id AND s.scope_id=a.scope_id
+                    JOIN knowledge_scopes AS sc
+                      ON sc.scope_id=s.scope_id AND sc.workspace_id=s.workspace_id
+                    WHERE s.workspace_id=? AND s.status='active'
+                      AND sc.status='active' AND t.scope_id=c.scope_id
+                      AND t.source_id=c.source_id AND t.generation_id=c.generation_id
+                      AND t.term IN ({placeholders})
+                    GROUP BY c.chunk_id
+                    ORDER BY score DESC,c.source_id,c.generation_id,c.ordinal
+                    LIMIT 200""",
+                (workspace, *query_terms),
+            ).fetchall()
+            verified_generations: set[str] = set()
+            authorized_sources: set[str] = set()
+            for row in candidates:
+                source_id = row["source_id"]
+                if source_id not in authorized_sources:
+                    actor, revision = self._authorization(
+                        token, workspace, source_id, "knowledge:read"
+                    )
+                    if not self._local_authorized(
+                        actor, workspace, source_id, "knowledge:read", revision
+                    ):
+                        raise KnowledgeGenerationError("local_read_grant_denied")
+                    authorized_sources.add(source_id)
+                generation_id = row["generation_id"]
+                if generation_id not in verified_generations:
+                    generation, _inputs, _chunks = self._load_and_verify_manifest(generation_id)
+                    if (generation["state"] != "active"
+                            or generation["source_id"] != source_id
+                            or generation["scope_id"] != row["scope_id"]):
+                        raise KnowledgeGenerationError("published_generation_state_mismatch")
+                    pointer = self._db.execute(
+                        "SELECT generation_id FROM knowledge_source_activation "
+                        "WHERE source_id=? AND scope_id=?",
+                        (source_id, row["scope_id"]),
+                    ).fetchone()
+                    if pointer is None or pointer[0] != generation_id:
+                        raise KnowledgeGenerationError("published_generation_pointer_mismatch")
+                    verified_generations.add(generation_id)
+                encoded = row["text"].encode("utf-8")
+                if _sha256(encoded) != row["text_sha256"]:
+                    raise KnowledgeGenerationError("published_chunk_integrity_mismatch")
+                results.append({
+                    "source_id": source_id,
+                    "relative_path": row["relative_path"],
+                    "generation_id": generation_id,
+                    "content_sha256": row["content_sha256"],
+                    "chunk_ordinal": row["ordinal"],
+                    "byte_start": row["byte_start"],
+                    "byte_end": row["byte_end"],
+                    "text": row["text"],
+                    "score": row["score"],
+                })
+                if len(results) >= limit:
+                    break
+            self._db.rollback()
+            return results
+        except Exception as exc:
+            if self._db.in_transaction:
+                self._db.rollback()
+            if isinstance(exc, KnowledgeGenerationError):
+                raise
+            raise KnowledgeGenerationError("published_search_failed") from exc
+
     def abort_generation(self, *, session_token: str, workspace_id: str,
                          source_id: str, generation_id: str) -> None:
         self._require_idle_connection()
