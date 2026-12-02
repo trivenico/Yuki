@@ -1564,18 +1564,20 @@ class WorkflowRunStore:
             ).fetchone()
             if reservation is None or reservation["state"] != "provisioning":
                 raise WorkflowConflict("active provisioning reservation is required for conversion.")
-            if (reservation["task_id"] != task_id
-                    or reservation["worker_id"] != worker_id
-                    or reservation["worker_session_hash"] != worker_session_hash
-                    or reservation["parent_worker_id"] != parent_worker_id
-                    or reservation["parent_session_hash"] != parent_session_hash
-                    or reservation["owner_id"] != row["owner_id"]
-                    or reservation["request_digest"] != row["request_digest"]
-                    or reservation["execution_spec_id"] != execution_spec_id
-                    or reservation["execution_spec_digest"] != execution_spec_digest
-                    or reservation["image_digest"] != image_digest
-                    or reservation["argv_digest"] != argv_digest
-                or reservation["approval_session_hash"] != (approval_session_hash if requires_approval else None)):
+            if (
+                reservation["task_id"] != task_id
+                or reservation["worker_id"] != worker_id
+                or reservation["worker_session_hash"] != worker_session_hash
+                or reservation["parent_worker_id"] != parent_worker_id
+                or reservation["parent_session_hash"] != parent_session_hash
+                or reservation["owner_id"] != row["owner_id"]
+                or reservation["request_digest"] != row["request_digest"]
+                or reservation["execution_spec_id"] != execution_spec_id
+                or reservation["execution_spec_digest"] != execution_spec_digest
+                or reservation["image_digest"] != image_digest
+                or reservation["argv_digest"] != argv_digest
+                or reservation["approval_session_hash"] != (approval_session_hash if requires_approval else None)
+            ):
                 raise WorkflowConflict("provisioning reservation does not match the authorized execution tuple.")
             existing = db.execute(
                 "SELECT intent_id FROM execution_release_intents WHERE task_id=?",
