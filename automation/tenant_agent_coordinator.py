@@ -112,6 +112,15 @@ class TenantAgentCoordinator:
         )
         return self.materialize_ready(plan_id=plan.plan_id)
 
+    def list_plan_ids(self, *, limit: int = 100) -> tuple[str, ...]:
+        """Return bounded plan IDs from this coordinator's trusted owner scope."""
+        if not self._allowed("agent:read", ""):
+            raise PermissionError("tenant plan registry listing is not authorized")
+        plans = self.plan_store.list_plans(
+            owner=self.owner, actor_id=self.service_actor_id, limit=limit,
+        )
+        return tuple(plan.plan_id for plan in plans)
+
     def _route(self, subtask: TenantPlanSubtask) -> str:
         routed = {self.agent_by_capability.get(cap) for cap in subtask.required_capabilities}
         if None in routed or len(routed) != 1:
