@@ -102,6 +102,8 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             subtasks=self.specs[:1],
         )
         self.assertEqual(self.coordinator.list_plan_ids(), (plan.plan_id,))
+        supervisor = TenantDelegationSupervisor(self.coordinator, self.coordinator.list_plan_ids)
+        self.assertEqual(supervisor.run_cycle()["processed"], 1)
         other_owner = TaskOwnerContext("tenant-b", "principal-b")
         self.assertNotIn(
             plan.plan_id,
