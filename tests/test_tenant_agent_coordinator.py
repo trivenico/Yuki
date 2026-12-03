@@ -293,5 +293,40 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
 
 
+    def test_crash_after_task_creation_recovers_by_idempotency_key(self):
+        original_set_task = self.plan_store.set_task
+        calls = {"count": 0}
+
+        def fail_once_after_task_creation(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("simulated process crash before plan binding")
+            return original_set_task(**kwargs)
+
+        self.plan_store.set_task = fail_once_after_task_creation
+        with self.assertRaisesRegex(RuntimeError, "simulated process crash"):
+            self.coordinator.submit(
+                idempotency_key="goal-crash-recovery", subtasks=self.specs
+            )
+
+        # The task transaction committed but the plan binding did not. A new
+        # invocation must retrieve the same task via its tenant-scoped
+        # idempotency key rather than create a duplicate.
+        self.plan_store.set_task = original_set_task
+        recovered = self.coordinator.submit(
+            idempotency_key="goal-crash-recovery", subtasks=self.specs
+        )
+        research = next(item for item in recovered.subtasks if item.subtask_id == "research")
+        self.assertIsNotNone(research.task_id)
+        tasks = self.task_store.list(owner=self.owner)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].run.run_id, research.task_id)
+        self.assertEqual(
+            tasks[0].run.idempotency_key,
+            self.coordinator._task_key(recovered.plan_id, "research"),
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
