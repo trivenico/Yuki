@@ -238,7 +238,7 @@ class TenantAgentCoordinator:
             evidence_digest=evidence_digest, accepted=decision,
             expected_plan_version=plan.version,
         )
-        if decision is True:
+        if receipt.accepted is True:
             verified_plan = self.materialize_ready(plan_id=plan_id)
         return verified_plan, receipt
 
