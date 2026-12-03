@@ -105,24 +105,6 @@ class AgentPlanLifecycleMonitor:
         # Both calls enforce their own owner-scoped read permissions. The plan is
         # the authoritative task-to-plan mapping; event payloads never select owners.
         plan: AgentPlan = self.coordinator.get_plan(actor_id=owner_id, plan_id=plan_id)
-        with closing(self._connect()) as db, db:
-            db.execute(
-                "INSERT OR IGNORE INTO agent_lifecycle_plans(owner_id, plan_id) VALUES (?, ?)",
-                (owner_id, plan_id),
-            )
-            state = db.execute(
-                "SELECT next_round FROM agent_lifecycle_plans WHERE owner_id=? AND plan_id=?",
-                (owner_id, plan_id),
-            ).fetchone()
-            next_round = int(state["next_round"])
-            cursors = {
-                row["task_id"]: int(row["sequence"])
-                for row in db.execute(
-                    "SELECT task_id, sequence FROM agent_lifecycle_cursors WHERE owner_id=? AND plan_id=?",
-                    (owner_id, plan_id),
-                ).fetchall()
-            }
-
         # Hold a SQLite write reservation across observation, reconciliation,
         # and checkpointing. This serializes concurrent pollers for this monitor
         # database, so they cannot both reserve different replan rounds from the
