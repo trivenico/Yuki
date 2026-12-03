@@ -137,6 +137,45 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                 )
 
 
+
+    def test_revision_proposal_budget_is_transactional_and_idempotent(self):
+        self.store.max_revision_proposals = 1
+        plan = self.create(key="revision-proposal-budget")
+        first_addition = [{
+            "subtask_id": "followup-one",
+            "description": "First bounded follow-up",
+            "required_capabilities": ["research"],
+            "depends_on": [],
+            "requires_approval": True,
+        }]
+        first = self.store.create_plan_revision_proposal(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, expected_plan_version=plan.version,
+            additions=first_addition,
+        )
+        replay = self.store.create_plan_revision_proposal(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, expected_plan_version=plan.version,
+            additions=first_addition,
+        )
+        self.assertEqual(replay.proposal_id, first.proposal_id)
+        with self.assertRaises(TenantAgentPlanError):
+            self.store.create_plan_revision_proposal(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, expected_plan_version=plan.version,
+                additions=[{
+                    "subtask_id": "followup-two",
+                    "description": "Second follow-up must be bounded out",
+                    "required_capabilities": ["research"],
+                    "depends_on": [],
+                    "requires_approval": True,
+                }],
+            )
+        proposals = self.store.list_plan_revision_proposals(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
+        )
+        self.assertEqual([item.proposal_id for item in proposals], [first.proposal_id])
+
     def test_plan_revision_proposal_rejected_after_plan_version_changes(self):
         self.store.authorize_owner_session = lambda actor, session, action, resource: (
             actor == "principal-a" and bool(session)
