@@ -9,7 +9,7 @@ from automation.task_ownership import TaskOwnerContext
 from automation.tenant_agent_coordinator import TenantAgentCoordinator
 from automation.tenant_agent_plan_store import TenantAgentPlanStore
 from automation.tenant_workflow_store import TenantWorkflowRunStore
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 
 
 class TenantAgentCoordinatorTests(unittest.TestCase):
@@ -218,6 +218,79 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
                 actor_id="planner-service", session_id="forged-session",
                 expected_task_version=0,
             )
+
+
+    def test_evidence_mutation_during_evaluation_rejects_receipt(self):
+        plan = self.coordinator.submit(
+            idempotency_key="goal-evidence-race", subtasks=self.specs
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="session-race",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(owner=self.owner, worker_id="worker-race")
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="worker-race", expected_version=claimed.run.version,
+            state="succeeded", actor_id="worker-race",
+            result={"reviewed": True, "output": "original"},
+        )
+
+        def mutating_evaluator(plan, subtask, task, events):
+            # Simulate a concurrent writer changing persisted evidence after
+            # the coordinator's first snapshot but before receipt persistence.
+            with self.task_store._store._connect() as db:
+                db.execute(
+                    "UPDATE workflow_runs SET result_json=? WHERE run_id=?",
+                    ('{"reviewed":true,"output":"tampered"}', task.run_id),
+                )
+            return True
+
+        self.coordinator.evaluator = mutating_evaluator
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.verify_subtask(
+                plan_id=plan.plan_id, subtask_id="research"
+            )
+        current = self.plan_store.get(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+        )
+        self.assertEqual(
+            next(item for item in current.subtasks if item.subtask_id == "research").status,
+            "running",
+        )
+        self.assertIsNone(
+            next(item for item in current.subtasks if item.subtask_id == "write").task_id
+        )
+
+    def test_verification_receipt_replay_is_idempotent(self):
+        plan = self.coordinator.submit(
+            idempotency_key="goal-verification-replay", subtasks=self.specs
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="session-replay",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(owner=self.owner, worker_id="worker-replay")
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="worker-replay", expected_version=claimed.run.version,
+            state="succeeded", actor_id="worker-replay",
+            result={"reviewed": True, "output": "stable"},
+        )
+        first_plan, first_receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        replay_plan, replay_receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        self.assertEqual(first_receipt.receipt_id, replay_receipt.receipt_id)
+        self.assertEqual(first_plan.version, replay_plan.version)
+        self.assertTrue(replay_receipt.accepted)
+
 
 
 if __name__ == "__main__":
