@@ -127,7 +127,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
 
     def test_invalid_execution_context_fails_closed(self):
         runtime = GuardedToolRuntime(
-            {"echo": lambda value: value}, Policy(),
+            {"echo": lambda value: value}, Policy(), legacy_tools={"echo"},
         )
         self.assertEqual(
             runtime.invoke("echo", "ok", execution_context=object()),
