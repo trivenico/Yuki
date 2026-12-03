@@ -44,6 +44,10 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             ),
             evaluator_id="test-independent-evaluator",
             evaluator_version="1",
+            authorize_owner_session=lambda actor, session, action, resource: (
+                actor == "principal-a" and bool(session)
+                and action == "agent:correction:approve"
+            ),
         )
         self.specs = [
             {
