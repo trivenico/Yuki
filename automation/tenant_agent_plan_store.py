@@ -50,6 +50,16 @@ class TenantAgentPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class TenantAgentPlanResult:
+    plan_id: str
+    tenant_id: str
+    owner_principal_id: str
+    result_json: str
+    result_digest: str
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class TenantAgentVerificationReceipt:
     receipt_id: str
     tenant_id: str
@@ -125,6 +135,20 @@ class TenantAgentPlanStore:
                     UNIQUE(plan_id, subtask_id, task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS tenant_agent_plan_results (
+                    plan_id TEXT PRIMARY KEY REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    result_digest TEXT NOT NULL CHECK(length(result_digest)=64),
+                    created_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_plan_result_no_update
+                BEFORE UPDATE ON tenant_agent_plan_results
+                BEGIN SELECT RAISE(ABORT, 'plan results are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_plan_result_no_delete
+                BEFORE DELETE ON tenant_agent_plan_results
+                BEGIN SELECT RAISE(ABORT, 'plan results are immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_receipt_no_update
                 BEFORE UPDATE ON tenant_agent_verification_receipts
                 BEGIN SELECT RAISE(ABORT, 'verification receipts are immutable'); END;
@@ -466,6 +490,125 @@ class TenantAgentPlanStore:
                 (receipt_id,),
             ).fetchone()
             return self._read(db, plan_id), self._receipt(row)
+
+    def record_plan_result(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        result: dict, expected_plan_version: int,
+    ) -> TenantAgentPlanResult:
+        """Persist one immutable aggregate only after every subtask has accepted evidence."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:finalize", plan_id):
+            raise PermissionError("tenant plan finalization is not authorized")
+        if type(expected_plan_version) is not int or expected_plan_version < 0:
+            raise ValueError("expected_plan_version must be non-negative")
+        if not isinstance(result, dict) or set(result) != {"schema_version", "plan_id", "subtasks"}:
+            raise ValueError("plan result does not match the aggregate contract")
+        if result.get("schema_version") != 1 or result.get("plan_id") != plan_id:
+            raise ValueError("plan result identity or schema version is invalid")
+        items = result.get("subtasks")
+        if not isinstance(items, list) or not 1 <= len(items) <= self.max_subtasks:
+            raise ValueError("plan result subtask collection is outside bounds")
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict) or set(item) != {
+                "subtask_id", "task_id", "task_version", "evaluator_id",
+                "evaluator_version", "evidence_digest", "output",
+            }:
+                raise ValueError("plan result provenance entry is invalid")
+            sid, task_id = item["subtask_id"], item["task_id"]
+            if not isinstance(sid, str) or not _ID.fullmatch(sid) or sid in seen:
+                raise ValueError("plan result subtask IDs must be unique")
+            seen.add(sid)
+            if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
+                raise ValueError("plan result task ID is invalid")
+            if type(item["task_version"]) is not int or item["task_version"] < 0:
+                raise ValueError("plan result task version is invalid")
+            for field, maximum in (("evaluator_id", 200), ("evaluator_version", 100)):
+                value = item[field]
+                if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                    raise ValueError("plan result evaluator provenance is invalid")
+            if not isinstance(item["evidence_digest"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["evidence_digest"]):
+                raise ValueError("plan result evidence digest is invalid")
+        canonical = json.dumps(
+            result, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        if len(canonical.encode("utf-8")) > 100_000:
+            raise ValueError("aggregate plan result exceeds the 100KB bound")
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM tenant_agent_plan_results WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?",
+                (plan_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if existing is not None:
+                if existing["result_digest"] != digest:
+                    raise WorkflowConflict("plan already has a different immutable final result")
+                return TenantAgentPlanResult(
+                    existing["plan_id"], existing["tenant_id"], existing["owner_principal_id"],
+                    existing["result_json"], existing["result_digest"], existing["created_at"],
+                )
+            plan = db.execute(
+                "SELECT version FROM tenant_agent_plans WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?",
+                (plan_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != expected_plan_version:
+                raise WorkflowConflict("plan changed before final result persistence")
+            children = db.execute(
+                "SELECT subtask_id,task_id,status FROM tenant_agent_plan_subtasks WHERE plan_id=?",
+                (plan_id,),
+            ).fetchall()
+            if len(children) != len(items) or {row["subtask_id"] for row in children} != seen:
+                raise WorkflowConflict("final result does not cover every plan subtask")
+            by_id = {item["subtask_id"]: item for item in items}
+            for child in children:
+                artifact = by_id[child["subtask_id"]]
+                if child["status"] != "succeeded" or child["task_id"] != artifact["task_id"]:
+                    raise WorkflowConflict("all plan subtasks must be verified succeeded before finalization")
+                receipt = db.execute("""
+                    SELECT 1 FROM tenant_agent_verification_receipts
+                    WHERE tenant_id=? AND owner_principal_id=? AND plan_id=?
+                      AND subtask_id=? AND task_id=? AND task_version=?
+                      AND evaluator_id=? AND evaluator_version=?
+                      AND evidence_digest=? AND accepted=1
+                """, (
+                    owner.tenant_id, owner.owner_principal_id, plan_id,
+                    artifact["subtask_id"], artifact["task_id"], artifact["task_version"],
+                    artifact["evaluator_id"], artifact["evaluator_version"],
+                    artifact["evidence_digest"],
+                )).fetchone()
+                if receipt is None:
+                    raise WorkflowConflict("final result lacks an accepted verification receipt")
+            db.execute("""
+                INSERT INTO tenant_agent_plan_results(
+                    plan_id,tenant_id,owner_principal_id,result_json,result_digest,created_at
+                ) VALUES(?,?,?,?,?,?)
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id, canonical, digest, now))
+            return TenantAgentPlanResult(
+                plan_id, owner.tenant_id, owner.owner_principal_id, canonical, digest, now,
+            )
+
+    def get_plan_result(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+    ) -> TenantAgentPlanResult | None:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("tenant plan result read is not authorized")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM tenant_agent_plan_results WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?",
+                (plan_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if row is None:
+                return None
+            return TenantAgentPlanResult(
+                row["plan_id"], row["tenant_id"], row["owner_principal_id"],
+                row["result_json"], row["result_digest"], row["created_at"],
+            )
 
     @staticmethod
     def _receipt(row: sqlite3.Row) -> TenantAgentVerificationReceipt:
