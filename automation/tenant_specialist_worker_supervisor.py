@@ -105,12 +105,19 @@ class TenantSpecialistWorkerSupervisor:
                 for worker in self.workers
             }
             threads = tuple(self._threads.values())
+        started_threads: list[Thread] = []
         try:
             for thread in threads:
                 thread.start()
+                started_threads.append(thread)
             self._shutdown.wait()
+        except BaseException:
+            # If startup fails part-way through, stop already-started workers
+            # before joining them. Never leave an orphan poller running.
+            self.request_shutdown()
+            raise
         finally:
-            for thread in threads:
+            for thread in started_threads:
                 thread.join()
             with self._lock:
                 self._running = False
