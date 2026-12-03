@@ -39,8 +39,12 @@ Construction fails if a required tool is missing or does not implement
 `invoke_with_context`. Dispatch without a trusted context is denied. Protected
 arguments are also rejected if they contain identity/scope selectors such as
 `session_token`, `actor_id`, `workspace_id`, `source_id`, or `request_id`,
-even when nested. Existing ordinary one-argument tools retain their original
-handler contract.
+even when nested. Every registered tool is context-required by default. Ordinary one-argument
+handlers remain supported only when their names are explicitly placed in the
+reviewed `legacy_tools={...}` allowlist. The context-required and legacy sets
+must be disjoint and together cover the complete registry; omitted or
+misclassified tools make construction fail. Keep this allowlist small and
+exclude tools that read user data, credentials, workspace files, or remote state.
 
 The context is not itself an authorization decision. A protected handler must
 resolve the live session using `context.session_token`, require the resolved
@@ -54,3 +58,14 @@ model's arguments.
 Both streaming and non-streaming chat routes pass the same request-scoped
 context. Direct/internal callers may omit it for backwards compatibility, but
 context-required tools remain unavailable to those calls.
+
+
+## Live-session handler wrapper
+
+`SessionBoundToolHandler(auth_service, reader)` provides the common session
+and actor fence for protected readers. It resolves the live session and checks
+that its user ID matches `context.actor_id` before invoking the reader, then
+resolves the session again before returning the reader result. If the session
+was revoked or the account disabled during the read, the result is discarded.
+The reader remains responsible for resource-level authorization, workspace
+membership, source freshness, and any operation-specific policy checks.
