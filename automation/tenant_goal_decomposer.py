@@ -66,13 +66,15 @@ class TenantGoalDecomposer:
             if not isinstance(item, dict) or set(item) != {"subtask_id", "description", "required_capabilities", "depends_on", "requires_approval"} or item["requires_approval"] is not True:
                 raise TenantGoalDecompositionError("decomposition does not match approval-gated plan schema")
             capabilities = item["required_capabilities"]
+            if any(not isinstance(cap, str) for cap in capabilities):
+                raise TenantGoalDecompositionError("capability identifiers must be text")
             if not isinstance(capabilities, list) or not capabilities:
                 raise TenantGoalDecompositionError("every subtask requires capabilities")
             routed = {self.coordinator.agent_by_capability.get(cap) for cap in capabilities}
             if None in routed or len(routed) != 1:
                 raise TenantGoalDecompositionError("subtask has no single registered specialist route")
         try:
-            self.coordinator.plan_store._validate_specs(specs)
+            self.coordinator.plan_store.validate_specs(specs)
         except Exception as exc:
             raise TenantGoalDecompositionError("decomposition failed plan contract validation") from exc
         return specs
