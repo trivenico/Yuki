@@ -91,9 +91,15 @@ class TenantWorkflowRunStore:
                 WHEN (
                     NEW.ownership_status='owned'
                     AND (
-                        NEW.tenant_id IS NULL OR NEW.tenant_id=''
+                        NEW.tenant_id IS NULL OR trim(NEW.tenant_id)=''
+                        OR NEW.tenant_id != trim(NEW.tenant_id)
+                        OR length(NEW.tenant_id) > 200
+                        OR instr(NEW.tenant_id, char(0)) > 0
                         OR NEW.owner_principal_id IS NULL
-                        OR NEW.owner_principal_id=''
+                        OR trim(NEW.owner_principal_id)=''
+                        OR NEW.owner_principal_id != trim(NEW.owner_principal_id)
+                        OR length(NEW.owner_principal_id) > 200
+                        OR instr(NEW.owner_principal_id, char(0)) > 0
                     )
                 ) OR (
                     NEW.ownership_status='legacy_unassigned'
