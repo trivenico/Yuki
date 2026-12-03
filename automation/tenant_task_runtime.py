@@ -1,8 +1,8 @@
-"""TaskRuntime-compatible read view for one tenant-owned worker task.
+"""TaskRuntime-compatible facade bound to one tenant-owned worker task.
 
-The view is intentionally bound to one trusted owner context and one task ID.
-It exists so the existing TaskInvocationGuard can re-read the authoritative
-tenant-scoped lease before each local or remote tool side effect.
+The facade binds one trusted owner context, task ID, and optional worker ID.
+It re-reads authoritative tenant storage for lease checks and routes lifecycle
+writes through tenant-scoped SQL operations only.
 """
 from __future__ import annotations
 
@@ -37,8 +37,8 @@ class TenantTaskRuntime(TaskRuntime):
         if not callable(authorize):
             raise TypeError("authorize must be callable.")
         # Deliberately do not call TaskRuntime.__init__: its store contract is
-        # the legacy WorkflowRunStore. This subclass implements only the
-        # TaskRuntime.get surface required by TaskInvocationGuard.
+        # the legacy WorkflowRunStore. This adapter implements the TaskRuntime
+        # task lifecycle methods explicitly against tenant-scoped operations.
         self.store = store
         self.authorize = authorize
         if worker_id is not None and (
@@ -110,7 +110,11 @@ class TenantTaskRuntime(TaskRuntime):
         worker = self._require_worker()
         if task_id != self._task_id:
             raise KeyError("task not found.")
-        payload = {"message": message, "percent": percent}
+        if not isinstance(message, str) or not message.strip() or len(message) > 1000 or "\x00" in message:
+            raise ValueError("message must be non-empty bounded text.")
+        if percent is not None and (type(percent) is not int or not 0 <= percent <= 100):
+            raise ValueError("percent must be an integer from 0 to 100.")
+        payload = {"message": message.strip(), "percent": percent}
         self.store.append_event(
             owner=self._owner, run_id=self._task_id, kind="task.progress",
             actor_id=worker, worker_id=worker, payload=payload,
@@ -126,9 +130,18 @@ class TenantTaskRuntime(TaskRuntime):
         worker = self._require_worker()
         if task_id != self._task_id:
             raise KeyError("task not found.")
+        import re
+        if not isinstance(artifact_type, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", artifact_type):
+            raise ValueError("artifact_type must be a bounded identifier.")
+        if not isinstance(reference, str) or not reference.strip() or len(reference) > 2000 or "\x00" in reference:
+            raise ValueError("reference must be non-empty bounded text.")
+        if metadata is None:
+            metadata = {}
+        if not isinstance(metadata, dict):
+            raise ValueError("metadata must be an object.")
         payload = {
-            "artifact_type": artifact_type, "reference": reference,
-            "metadata": metadata or {},
+            "artifact_type": artifact_type, "reference": reference.strip(),
+            "metadata": metadata,
         }
         self.store.append_event(
             owner=self._owner, run_id=self._task_id, kind="task.artifact",
