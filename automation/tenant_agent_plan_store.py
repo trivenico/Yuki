@@ -1,0 +1,361 @@
+"""Tenant-owned durable plan journal for the adaptive delegation loop.
+
+Plans are isolated by trusted tenant/principal context. This store persists
+planning metadata only; it never grants task permissions, approves work, or
+executes a worker. Task lifecycle remains in TenantWorkflowRunStore.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Callable, Iterable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+from automation.task_ownership import TaskOwnerContext
+from automation.workflow_store import WorkflowConflict
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_TERMINAL = {"succeeded", "failed", "cancelled", "blocked"}
+
+
+class TenantAgentPlanError(ValueError):
+    """Invalid, conflicting, or unauthorized tenant plan operation."""
+
+
+@dataclass(frozen=True, slots=True)
+class TenantPlanSubtask:
+    subtask_id: str
+    description: str
+    required_capabilities: tuple[str, ...]
+    depends_on: tuple[str, ...]
+    requires_approval: bool
+    task_id: str | None
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAgentPlan:
+    plan_id: str
+    tenant_id: str
+    owner_principal_id: str
+    idempotency_key: str
+    created_at: str
+    version: int
+    subtasks: tuple[TenantPlanSubtask, ...]
+
+
+class TenantAgentPlanStore:
+    """Append-safe ownership boundary for durable delegation plan metadata."""
+
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        authorize: Callable[[str, str, str], bool],
+        max_subtasks: int = 20,
+    ) -> None:
+        if not callable(authorize):
+            raise TypeError("trusted authorization callback is required")
+        if type(max_subtasks) is not int or not 1 <= max_subtasks <= 20:
+            raise ValueError("max_subtasks must be between 1 and 20")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self.authorize = authorize
+        self.max_subtasks = max_subtasks
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS tenant_agent_plans (
+                    plan_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(tenant_id, owner_principal_id, idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS tenant_agent_plan_subtasks (
+                    plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
+                    subtask_id TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    capabilities_json TEXT NOT NULL,
+                    dependencies_json TEXT NOT NULL,
+                    requires_approval INTEGER NOT NULL CHECK(requires_approval IN (0,1)),
+                    task_id TEXT,
+                    status TEXT NOT NULL CHECK(status IN (
+                        'pending','queued','waiting_approval','running',
+                        'succeeded','failed','cancelled','blocked'
+                    )),
+                    PRIMARY KEY(plan_id, subtask_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_tenant_agent_plans_owner
+                    ON tenant_agent_plans(tenant_id, owner_principal_id, created_at);
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_plan_owner_immutable
+                BEFORE UPDATE OF tenant_id, owner_principal_id ON tenant_agent_plans
+                WHEN OLD.tenant_id IS NOT NEW.tenant_id
+                  OR OLD.owner_principal_id IS NOT NEW.owner_principal_id
+                BEGIN SELECT RAISE(ABORT, 'plan ownership is immutable'); END;
+            """)
+
+    def _connect(self):
+        self.database_path = prepare_private_sqlite_path(self.database_path)
+        db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
+        return _PlanConnection(db)
+
+    @staticmethod
+    def _owner(owner: TaskOwnerContext) -> TaskOwnerContext:
+        if type(owner) is not TaskOwnerContext:
+            raise TypeError("trusted TaskOwnerContext is required")
+        return owner
+
+    def _allowed(self, actor_id: str, action: str, plan_id: str) -> bool:
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            return False
+        try:
+            return self.authorize(actor_id.strip(), action, plan_id) is True
+        except Exception:
+            return False
+
+    def _validate_specs(self, subtasks: Iterable[dict]) -> tuple[dict, ...]:
+        if isinstance(subtasks, (str, bytes)):
+            raise TenantAgentPlanError("subtasks must be structured specifications")
+        try:
+            items = tuple(subtasks)
+        except TypeError as exc:
+            raise TenantAgentPlanError("subtasks must be iterable") from exc
+        if not 1 <= len(items) <= self.max_subtasks:
+            raise TenantAgentPlanError("plan subtask count is outside configured bounds")
+        ids: set[str] = set()
+        normalized = []
+        for item in items:
+            if not isinstance(item, dict) or set(item) != {
+                "subtask_id", "description", "required_capabilities",
+                "depends_on", "requires_approval"
+            }:
+                raise TenantAgentPlanError("subtask fields do not match the plan contract")
+            sid = item["subtask_id"]
+            desc = item["description"]
+            caps = item["required_capabilities"]
+            deps = item["depends_on"]
+            approval = item["requires_approval"]
+            if not isinstance(sid, str) or not _ID.fullmatch(sid) or sid in ids:
+                raise TenantAgentPlanError("subtask IDs must be unique bounded identifiers")
+            ids.add(sid)
+            if not isinstance(desc, str) or not desc.strip() or len(desc) > 2000 or "\x00" in desc:
+                raise TenantAgentPlanError("subtask description is invalid")
+            if not isinstance(caps, (list, tuple)) or not caps or len(caps) > 32:
+                raise TenantAgentPlanError("each subtask requires bounded capabilities")
+            if any(not isinstance(c, str) or not _ID.fullmatch(c) for c in caps) or len(set(caps)) != len(caps):
+                raise TenantAgentPlanError("capabilities must be unique bounded identifiers")
+            if not isinstance(deps, (list, tuple)) or len(deps) > self.max_subtasks:
+                raise TenantAgentPlanError("dependencies must be a bounded sequence")
+            if any(not isinstance(d, str) or not _ID.fullmatch(d) for d in deps) or len(set(deps)) != len(deps) or sid in deps:
+                raise TenantAgentPlanError("dependencies must be unique valid identifiers")
+            if type(approval) is not bool:
+                raise TenantAgentPlanError("requires_approval must be boolean")
+            normalized.append({
+                "subtask_id": sid, "description": desc.strip(),
+                "required_capabilities": sorted(caps),
+                "depends_on": sorted(deps),
+                # Tenant plan creation cannot lower the approval boundary.
+                "requires_approval": True if approval else False,
+            })
+        for item in normalized:
+            if any(dep not in ids for dep in item["depends_on"]):
+                raise TenantAgentPlanError("plan references an unknown dependency")
+        by_id = {item["subtask_id"]: item for item in normalized}
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        def visit(sid: str) -> None:
+            if sid in visiting:
+                raise TenantAgentPlanError("dependency graph contains a cycle")
+            if sid in visited:
+                return
+            visiting.add(sid)
+            for dep in by_id[sid]["depends_on"]:
+                visit(dep)
+            visiting.remove(sid)
+            visited.add(sid)
+        for sid in by_id:
+            visit(sid)
+        encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 24_000:
+            raise TenantAgentPlanError("plan exceeds serialized size limit")
+        return tuple(normalized)
+
+    def create(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        idempotency_key: str, subtasks: Iterable[dict],
+    ) -> TenantAgentPlan:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:plan", ""):
+            raise PermissionError("tenant plan creation is not authorized")
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200 or "\x00" in idempotency_key:
+            raise ValueError("idempotency_key must be bounded non-empty text")
+        key = idempotency_key.strip()
+        items = self._validate_specs(subtasks)
+        canonical = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        plan_id = hashlib.sha256(
+            ("yuki-tenant-plan\0" + owner.tenant_id + "\0" +
+             owner.owner_principal_id + "\0" + key).encode("utf-8")
+        ).hexdigest()[:32]
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("""
+                SELECT * FROM tenant_agent_plans
+                WHERE tenant_id=? AND owner_principal_id=? AND idempotency_key=?
+            """, (owner.tenant_id, owner.owner_principal_id, key)).fetchone()
+            if old is not None:
+                if old["request_digest"] != digest:
+                    raise WorkflowConflict("tenant plan idempotency key conflicts with another request")
+                return self._read(db, old["plan_id"])
+            db.execute("""
+                INSERT INTO tenant_agent_plans(
+                    plan_id,tenant_id,owner_principal_id,idempotency_key,
+                    request_digest,created_at,version
+                ) VALUES(?,?,?,?,?,?,0)
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id, key, digest, now))
+            for item in items:
+                db.execute("""
+                    INSERT INTO tenant_agent_plan_subtasks(
+                        plan_id,subtask_id,description,capabilities_json,
+                        dependencies_json,requires_approval,task_id,status
+                    ) VALUES(?,?,?,?,?,?,NULL,'pending')
+                """, (plan_id, item["subtask_id"], item["description"],
+                      json.dumps(item["required_capabilities"]),
+                      json.dumps(item["depends_on"]),
+                      int(item["requires_approval"])))
+            return self._read(db, plan_id)
+
+    def get(self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str) -> TenantAgentPlan:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("tenant plan read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT plan_id FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("plan not found")
+            return self._read(db, plan_id)
+
+    def set_task(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str, task_id: str, status: str, expected_version: int,
+    ) -> TenantAgentPlan:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:dispatch", plan_id):
+            raise PermissionError("tenant plan dispatch is not authorized")
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
+            raise ValueError("task_id must be bounded non-empty text")
+        if status not in {"queued", "waiting_approval", "running"}:
+            raise ValueError("new task status is invalid")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be non-negative")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            plan = db.execute("""
+                SELECT version FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != expected_version:
+                raise WorkflowConflict("plan version changed")
+            row = db.execute("""
+                SELECT task_id,status FROM tenant_agent_plan_subtasks
+                WHERE plan_id=? AND subtask_id=?
+            """, (plan_id, subtask_id)).fetchone()
+            if row is None:
+                raise KeyError("subtask not found")
+            if row["task_id"] is not None and row["task_id"] != task_id:
+                raise WorkflowConflict("subtask is already bound to another task")
+            if row["status"] in _TERMINAL:
+                raise WorkflowConflict("terminal subtask cannot be rebound")
+            db.execute("""
+                UPDATE tenant_agent_plan_subtasks SET task_id=?,status=?
+                WHERE plan_id=? AND subtask_id=? AND task_id IS NULL
+            """, (task_id, status, plan_id, subtask_id))
+            db.execute("""
+                UPDATE tenant_agent_plans SET version=version+1
+                WHERE plan_id=? AND version=?
+            """, (plan_id, expected_version))
+            return self._read(db, plan_id)
+
+    def update_status(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str, status: str, expected_version: int,
+    ) -> TenantAgentPlan:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:reconcile", plan_id):
+            raise PermissionError("tenant plan reconciliation is not authorized")
+        if status not in {"pending", "queued", "waiting_approval", "running", *_TERMINAL}:
+            raise ValueError("subtask status is invalid")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be non-negative")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            plan = db.execute("""
+                SELECT version FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != expected_version:
+                raise WorkflowConflict("plan version changed")
+            changed = db.execute("""
+                UPDATE tenant_agent_plan_subtasks SET status=?
+                WHERE plan_id=? AND subtask_id=?
+            """, (status, plan_id, subtask_id))
+            if changed.rowcount != 1:
+                raise KeyError("subtask not found")
+            db.execute("UPDATE tenant_agent_plans SET version=version+1 WHERE plan_id=? AND version=?",
+                       (plan_id, expected_version))
+            return self._read(db, plan_id)
+
+    @staticmethod
+    def _read(db: sqlite3.Connection, plan_id: str) -> TenantAgentPlan:
+        row = db.execute("SELECT * FROM tenant_agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
+        if row is None:
+            raise KeyError("plan not found")
+        children = db.execute("""
+            SELECT * FROM tenant_agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id
+        """, (plan_id,)).fetchall()
+        return TenantAgentPlan(
+            row["plan_id"], row["tenant_id"], row["owner_principal_id"],
+            row["idempotency_key"], row["created_at"], row["version"],
+            tuple(TenantPlanSubtask(
+                child["subtask_id"], child["description"],
+                tuple(json.loads(child["capabilities_json"])),
+                tuple(json.loads(child["dependencies_json"])),
+                bool(child["requires_approval"]), child["task_id"], child["status"],
+            ) for child in children),
+        )
+
+
+class _PlanConnection:
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+    def __enter__(self):
+        return self.db
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self.db.commit()
+            else:
+                self.db.rollback()
+        finally:
+            self.db.close()
+        return False
