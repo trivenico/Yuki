@@ -324,16 +324,22 @@ class TenantAgentPlanStore:
                   OR OLD.owner_principal_id IS NOT NEW.owner_principal_id
                 BEGIN SELECT RAISE(ABORT, 'plan ownership is immutable'); END;
             """)
-            db.execute(
-                "INSERT OR IGNORE INTO tenant_agent_store_config(config_key,config_value) VALUES(?,?)",
-                ("max_revision_proposals", str(self.max_revision_proposals)),
-            )
-            configured = db.execute(
-                "SELECT config_value FROM tenant_agent_store_config WHERE config_key=?",
-                ("max_revision_proposals",),
-            ).fetchone()
-            if configured is None or configured["config_value"] != str(self.max_revision_proposals):
-                raise ValueError("max_revision_proposals differs from the immutable database policy")
+            configured_policies = {
+                "max_subtasks": self.max_subtasks,
+                "max_retry_attempts": self.max_retry_attempts,
+                "max_revision_proposals": self.max_revision_proposals,
+            }
+            for policy_name, policy_value in configured_policies.items():
+                db.execute(
+                    "INSERT OR IGNORE INTO tenant_agent_store_config(config_key,config_value) VALUES(?,?)",
+                    (policy_name, str(policy_value)),
+                )
+                configured = db.execute(
+                    "SELECT config_value FROM tenant_agent_store_config WHERE config_key=?",
+                    (policy_name,),
+                ).fetchone()
+                if configured is None or configured["config_value"] != str(policy_value):
+                    raise ValueError(f"{policy_name} differs from the immutable database policy")
 
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
