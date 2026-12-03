@@ -1,7 +1,7 @@
 """Tests for guarded CLI tool dispatch."""
 import unittest
 
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, SessionBoundToolHandler
 from core.tool_execution_context import ToolExecutionContext
 
 
@@ -163,6 +163,78 @@ class GuardedToolRuntimeTests(unittest.TestCase):
                 )
                 self.assertIn("cannot select identity or workspace scope", result)
         self.assertEqual(invoked, [])
+
+
+    def test_registry_defaults_to_context_required_and_requires_explicit_legacy_allowlist(self):
+        with self.assertRaisesRegex(TypeError, "context-required tools must implement invoke_with_context"):
+            GuardedToolRuntime({"sensitive.read": lambda _: "private"}, Policy())
+        runtime = GuardedToolRuntime(
+            {"public.echo": lambda value: value}, Policy(), legacy_tools={"public.echo"}
+        )
+        self.assertEqual(runtime.invoke("public.echo", "ok"), "ok")
+
+    def test_registry_rejects_unclassified_or_overlapping_tools(self):
+        with self.assertRaisesRegex(ValueError, "every registered tool must be classified"):
+            GuardedToolRuntime(
+                {"protected": self._protected_handler(), "unclassified": lambda _: "x"},
+                Policy(), context_required_tools={"protected"},
+            )
+        with self.assertRaisesRegex(ValueError, "cannot be both"):
+            GuardedToolRuntime(
+                {"public": lambda _: "x"}, Policy(),
+                context_required_tools={"public"}, legacy_tools={"public"},
+            )
+
+    @staticmethod
+    def _protected_handler():
+        class Handler:
+            def __call__(self, argument):
+                raise AssertionError("legacy path must not be used")
+            def invoke_with_context(self, argument, context):
+                return "protected"
+        return Handler()
+
+    def test_session_bound_handler_denies_revoked_session_before_reader(self):
+        from core.auth import BuiltInAuthService
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth.bootstrap_admin("secure-admin", "a-secure-test-password")
+            issued = auth.authenticate("secure-admin", "a-secure-test-password")
+            self.assertTrue(auth.revoke_session(issued.token))
+            reads = []
+            handler = SessionBoundToolHandler(auth, lambda argument, principal: reads.append(argument) or "private")
+            context = ToolExecutionContext(
+                actor_id=issued.user.user_id, session_token=issued.token, request_id="revoked-request"
+            )
+            self.assertEqual(handler.invoke_with_context("{}", context), "Protected data access denied.")
+            self.assertEqual(reads, [])
+
+    def test_session_bound_handler_discards_content_if_revoked_during_read(self):
+        from core.auth import BuiltInAuthService
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth.bootstrap_admin("secure-admin", "a-secure-test-password")
+            issued = auth.authenticate("secure-admin", "a-secure-test-password")
+            reads = []
+            def reader(argument, principal):
+                reads.append(principal.user_id)
+                auth.revoke_session(issued.token)
+                return "PRIVATE EXCERPT MUST NOT ESCAPE"
+            handler = SessionBoundToolHandler(auth, reader)
+            context = ToolExecutionContext(
+                actor_id=issued.user.user_id, session_token=issued.token, request_id="raced-request"
+            )
+            result = handler.invoke_with_context("{}", context)
+            self.assertEqual(result, "Protected data access denied.")
+            self.assertEqual(reads, [issued.user.user_id])
+            self.assertNotIn("PRIVATE EXCERPT", result)
+
 
 
 if __name__ == "__main__":
