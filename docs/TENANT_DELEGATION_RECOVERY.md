@@ -173,6 +173,27 @@ execute tools. An empty/no-candidate response is surfaced as a generation error
 rather than creating an empty revision.
 
 
+## Natural-language goal decomposition
+
+`automation.tenant_goal_decomposer.build_tenant_goal_decomposer(coordinator, provider)`
+creates an explicitly provider-backed goal decomposer. `submit_goal(goal=...,
+idempotency_key=...)` asks the provider for a bounded JSON task DAG with no
+tools, then validates the exact schema, registered capability routes, approval
+requirements, dependency references and acyclic graph before calling the
+tenant coordinator. The tenant coordinator and plan store remain the only
+persistence and dispatch authority; roots are materialized but remain
+owner-approval gated.
+
+The original normalized goal is represented in the durable request digest
+alongside the normalized task graph. Reusing an idempotency key with the same
+goal and graph converges on the existing plan; reusing it for a different goal
+or graph raises an idempotency conflict. Only the SHA-256 digest is persisted,
+not a separate raw-goal field. Because decomposition uses a provider call, the
+provider may be invoked again on a retry before the durable idempotency check;
+provider adapters must enforce finite timeouts and deterministic output is
+recommended. This flow does not auto-approve, execute, or bypass independent
+verification.
+
 ## Provider-backed adaptive proposal composition
 
 `TenantAgentCoordinator.generate_plan_revision_proposal()` is the evidence-bound
