@@ -109,7 +109,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         }
         class CandidateProvider:
             def generate_chat(self, *, messages, tools, tool_choice):
-                captured["messages"] = messages
+                captured.update(json.loads(messages[1]["content"].split("\\n", 1)[1]))
                 captured["tools"] = tools
                 captured["tool_choice"] = tool_choice
                 return {"text": json.dumps([candidate]), "tool_calls": {"tool_calls": []}}
