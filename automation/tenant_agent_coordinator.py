@@ -232,8 +232,9 @@ class TenantAgentCoordinator:
     def retry_subtask(
         self, *, plan_id: str, subtask_id: str, actor_id: str,
         expected_plan_version: int,
+        revised_objective: str | None = None,
     ) -> TenantAgentPlan:
-        """Create a fresh task only after both service policy and owner retry authorization."""
+        """Create a fresh task with optional owner-supplied bounded objective refinement."""
         if actor_id != self.owner.owner_principal_id:
             raise PermissionError("only the authenticated plan owner may authorize a retry")
         if not self._allowed("agent:retry", plan_id):
@@ -246,6 +247,13 @@ class TenantAgentCoordinator:
             raise PermissionError("plan owner has not authorized this retry")
         if type(expected_plan_version) is not int or expected_plan_version < 0:
             raise ValueError("expected_plan_version must be non-negative")
+        if revised_objective is not None and (
+            not isinstance(revised_objective, str)
+            or not revised_objective.strip()
+            or len(revised_objective) > 8_000
+            or "\\x00" in revised_objective
+        ):
+            raise ValueError("revised_objective must be bounded non-empty text")
         plan = self.plan_store.get(
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
         )
@@ -299,7 +307,14 @@ class TenantAgentCoordinator:
             raise WorkflowConflict("retry requires the supported single-step task contract")
         original_argument = retry_definition[0].get("argument")
         retry_definition[0]["argument"] = json.dumps({
-            "objective": original_argument,
+            "objective": (
+                revised_objective.strip()
+                if revised_objective is not None else original_argument
+            ),
+            "original_objective": original_argument,
+            "revision_source": (
+                "authenticated_owner" if revised_objective is not None else "unchanged"
+            ),
             "retry_cause": retry_cause,
             "retry_safety_notice": (
                 "This is a new attempt after a prior failed, interrupted, or evaluator-rejected attempt. "
