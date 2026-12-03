@@ -49,6 +49,7 @@ class TenantAgentPlan:
     subtasks: tuple[TenantPlanSubtask, ...]
 
 
+@dataclass(frozen=True, slots=True)
 class TenantAgentVerificationReceipt:
     receipt_id: str
     tenant_id: str
@@ -380,6 +381,100 @@ class TenantAgentPlanStore:
             if bumped.rowcount != 1:
                 raise WorkflowConflict("plan version changed concurrently")
             return self._read(db, plan_id)
+
+    def record_verification(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str, task_id: str, task_version: int,
+        evaluator_id: str, evaluator_version: str, evidence_digest: str,
+        accepted: bool, expected_plan_version: int,
+    ) -> tuple[TenantAgentPlan, TenantAgentVerificationReceipt]:
+        """Persist an immutable evaluator receipt and verified state atomically."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:verify", plan_id):
+            raise PermissionError("tenant plan verification is not authorized")
+        for value, label, maximum in (
+            (task_id, "task_id", 200),
+            (evaluator_id, "evaluator_id", 200),
+            (evaluator_version, "evaluator_version", 100),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > maximum or "\x00" in value:
+                raise ValueError(f"{label} must be bounded non-empty text")
+        if type(task_version) is not int or task_version < 0:
+            raise ValueError("task_version must be non-negative")
+        if type(expected_plan_version) is not int or expected_plan_version < 0:
+            raise ValueError("expected_plan_version must be non-negative")
+        if not isinstance(evidence_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_digest):
+            raise ValueError("evidence_digest must be a lowercase SHA-256 digest")
+        if type(accepted) is not bool:
+            raise ValueError("accepted must be a boolean decision")
+        receipt_id = hashlib.sha256(json.dumps([
+            owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id,
+            task_id, task_version, evaluator_id.strip(), evaluator_version.strip(),
+            evidence_digest,
+        ], separators=(",", ":")).encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM tenant_agent_verification_receipts WHERE receipt_id=? AND tenant_id=? AND owner_principal_id=?",
+                (receipt_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if existing is not None:
+                return self._read(db, plan_id), self._receipt(existing)
+            plan = db.execute(
+                "SELECT version FROM tenant_agent_plans WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?",
+                (plan_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != expected_plan_version:
+                raise WorkflowConflict("plan version changed before verification")
+            child = db.execute(
+                "SELECT task_id,status FROM tenant_agent_plan_subtasks WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
+            ).fetchone()
+            if child is None:
+                raise KeyError("subtask not found")
+            if child["task_id"] != task_id or child["status"] != "running":
+                raise WorkflowConflict("only the bound running subtask can be evaluated")
+            db.execute("""
+                INSERT INTO tenant_agent_verification_receipts(
+                    receipt_id,tenant_id,owner_principal_id,plan_id,subtask_id,
+                    task_id,task_version,evaluator_id,evaluator_version,
+                    evidence_digest,accepted,created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (
+                receipt_id, owner.tenant_id, owner.owner_principal_id, plan_id,
+                subtask_id, task_id, task_version, evaluator_id.strip(),
+                evaluator_version.strip(), evidence_digest, int(accepted), now,
+            ))
+            new_status = "succeeded" if accepted else "failed"
+            updated = db.execute("""
+                UPDATE tenant_agent_plan_subtasks SET status=?
+                WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='running'
+            """, (new_status, plan_id, subtask_id, task_id))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("subtask changed during verification")
+            bumped = db.execute(
+                "UPDATE tenant_agent_plans SET version=version+1 WHERE plan_id=? AND version=?",
+                (plan_id, expected_plan_version),
+            )
+            if bumped.rowcount != 1:
+                raise WorkflowConflict("plan version changed during verification")
+            row = db.execute(
+                "SELECT * FROM tenant_agent_verification_receipts WHERE receipt_id=?",
+                (receipt_id,),
+            ).fetchone()
+            return self._read(db, plan_id), self._receipt(row)
+
+    @staticmethod
+    def _receipt(row: sqlite3.Row) -> TenantAgentVerificationReceipt:
+        return TenantAgentVerificationReceipt(
+            row["receipt_id"], row["tenant_id"], row["owner_principal_id"],
+            row["plan_id"], row["subtask_id"], row["task_id"],
+            row["task_version"], row["evaluator_id"], row["evaluator_version"],
+            row["evidence_digest"], bool(row["accepted"]), row["created_at"],
+        )
 
     @staticmethod
     def _read(db: sqlite3.Connection, plan_id: str) -> TenantAgentPlan:
