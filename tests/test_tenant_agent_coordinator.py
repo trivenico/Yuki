@@ -32,6 +32,12 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             service_actor_id="planner-service",
             authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action == "agent:approve"),
             agent_by_capability={"research": "researcher", "writing": "writer"},
+            evaluator=lambda plan, subtask, task, events: (
+                isinstance(task.result, dict) and task.result.get("reviewed") is True
+                and any(event.kind == "task.completed" for event in events)
+            ),
+            evaluator_id="test-independent-evaluator",
+            evaluator_version="1",
         )
         self.specs = [
             {
@@ -139,6 +145,70 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(research.status, "running")
         self.assertIsNone(write.task_id)
 
+
+    def test_verified_receipt_releases_dependent_task_but_keeps_approval_gate(self):
+        plan = self.coordinator.submit(
+            idempotency_key="goal-verified-chain", subtasks=self.specs
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="session-verified",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="worker-verified"
+        )
+        self.assertEqual(claimed.run.run_id, research.task_id)
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="worker-verified", expected_version=claimed.run.version,
+            state="succeeded", actor_id="worker-verified",
+            result={"reviewed": True, "output": "evidence-backed research"},
+        )
+        verified, receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        self.assertTrue(receipt.accepted)
+        self.assertEqual(receipt.task_id, research.task_id)
+        self.assertEqual(
+            next(item for item in verified.subtasks if item.subtask_id == "research").status,
+            "succeeded",
+        )
+        writing = next(item for item in verified.subtasks if item.subtask_id == "write")
+        self.assertIsNotNone(writing.task_id)
+        downstream = self.task_store.get(owner=self.owner, run_id=writing.task_id)
+        self.assertTrue(downstream.run.definition[0]["requires_approval"])
+        self.assertEqual(downstream.run.state, "queued")
+
+    def test_rejected_verification_does_not_release_dependent_task(self):
+        plan = self.coordinator.submit(
+            idempotency_key="goal-rejected-chain", subtasks=self.specs
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="session-rejected",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(owner=self.owner, worker_id="worker-rejected")
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="worker-rejected", expected_version=claimed.run.version,
+            state="succeeded", actor_id="worker-rejected",
+            result={"reviewed": False, "output": "unacceptable"},
+        )
+        rejected, receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        self.assertFalse(receipt.accepted)
+        self.assertEqual(
+            next(item for item in rejected.subtasks if item.subtask_id == "research").status,
+            "failed",
+        )
+        self.assertIsNone(
+            next(item for item in rejected.subtasks if item.subtask_id == "write").task_id
+        )
 
     def test_service_actor_cannot_impersonate_owner_approval(self):
         plan = self.coordinator.submit(idempotency_key="spoof-approval", subtasks=self.specs)
