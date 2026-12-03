@@ -14,6 +14,10 @@ import urllib.request
 from urllib.parse import urlsplit
 
 
+def _reject_json_constant(value: str):
+    raise ValueError(f"Non-standard JSON constant is not allowed: {value}")
+
+
 class _RejectRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -70,8 +74,8 @@ class LlamaCppProvider:
         if len(raw) > limit:
             raise RuntimeError("llama.cpp response exceeded the configured size limit.")
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, ValueError) as exc:
             raise RuntimeError("llama.cpp returned invalid JSON.") from exc
 
     def is_available(self):
@@ -127,7 +131,7 @@ class LlamaCppProvider:
             if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", name)
                     or name in names or not isinstance(description, str) or len(description) > 1024
                     or not isinstance(parameters, dict)
-                    or len(json.dumps(parameters, separators=(",", ":"))) > 8_000):
+                    or len(json.dumps(parameters, separators=(",", ":"), allow_nan=False)) > 8_000):
                 raise ValueError("Function tool definition is invalid.")
             names.add(name)
             normalized_tools.append({"type": "function", "function": {
@@ -163,8 +167,8 @@ class LlamaCppProvider:
                 function = call["function"]
                 name = function["name"]
                 raw_arguments = function["arguments"]
-                arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
-            except (AttributeError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                arguments = json.loads(raw_arguments, parse_constant=_reject_json_constant) if isinstance(raw_arguments, str) else raw_arguments
+            except (AttributeError, TypeError, KeyError, ValueError) as exc:
                 raise RuntimeError("llama.cpp returned malformed tool-call data.") from exc
             if (not isinstance(call_id, str) or not call_id or len(call_id) > 64
                     or call_id in seen_ids or not isinstance(name, str) or name not in names or not isinstance(arguments, dict)):
