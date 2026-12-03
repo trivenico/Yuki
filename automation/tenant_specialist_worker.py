@@ -163,6 +163,8 @@ class TenantSpecialistTaskWorker:
             # Do not turn lease loss, cancellation, or owner isolation failures
             # into a global retry. Only fail while this exact lease remains live.
             current = runtime.get(actor_id=self.service_actor_id, task_id=run.run_id)
+            if current.state == "cancelled":
+                return current
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return runtime.fail(
