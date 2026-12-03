@@ -93,6 +93,25 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
             [a.run.run_id],
         )
 
+    def test_event_reads_are_scoped_to_persisted_owner(self):
+        created = self.create(self.owner_a)
+        self.store.append_task_event(
+            created.run.run_id,
+            kind="task.progress",
+            actor_id="worker-a",
+            payload={"message": "private"},
+            expected_version=created.run.version,
+        )
+        own_events = self.tenant_store.events(
+            owner=self.owner_a, run_id=created.run.run_id,
+        )
+        foreign_events = self.tenant_store.events(
+            owner=self.owner_a2, run_id=created.run.run_id,
+        )
+        self.assertEqual(len(own_events), 1)
+        self.assertEqual(own_events[0].payload["message"], "private")
+        self.assertEqual(foreign_events, [])
+
     def test_ownership_is_immutable_at_sqlite_boundary(self):
         created = self.create(self.owner_a)
         with self.store._connect() as db:
