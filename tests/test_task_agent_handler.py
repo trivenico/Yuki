@@ -178,6 +178,26 @@ class TaskAgentHandlerTests(unittest.TestCase):
                 service_actor_id="worker-service", worker_id="worker-1",
             )
 
+    def test_stops_when_authoritative_lease_has_expired(self):
+        task = make_task()
+        runtime = self.runtime(task)
+        runtime.record = TaskRecord(
+            **{**task.__dict__, "lease_expires_at": (
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()}
+        )
+        handler = TaskAgentHandler(
+            provider=FakeProvider(),
+            harness_factory=self.harness_factory,
+            toolbox_factory=self.toolbox_factory,
+            tool_definitions=(),
+        )
+        with self.assertRaisesRegex(PermissionError, "invocation is fenced"):
+            handler.run_task(
+                task=task, runtime=runtime,
+                service_actor_id="worker-service", worker_id="worker-1",
+            )
+
     def test_stops_if_claim_is_lost_before_agent_execution(self):
         task = make_task()
         runtime = self.runtime(task)
