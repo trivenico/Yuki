@@ -4,7 +4,8 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from automation.task_runtime import TaskRecord, TaskRuntime
+from automation.task_runtime import TaskRecord
+from automation.tenant_task_runtime import TenantTaskRuntime
 from automation.task_agent_handler import TaskAgentHandler
 from core.task_harness import TaskHarness, TaskBudget
 from core.task_toolbox import TaskToolboxSession, ToolboxEntry, ToolboxRegistry
@@ -49,7 +50,7 @@ def make_task():
 
 class TaskAgentHandlerTests(unittest.TestCase):
     def runtime(self, task=None):
-        runtime = object.__new__(TaskRuntime)
+        runtime = object.__new__(TenantTaskRuntime)
         runtime.record = task or make_task()
         runtime.get = lambda **_kwargs: runtime.record
         return runtime
