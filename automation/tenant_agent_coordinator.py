@@ -502,6 +502,22 @@ class TenantAgentCoordinator:
         """Persist a bounded append-only graph extension for owner review."""
         if not self._allowed("agent:revise", plan_id):
             raise PermissionError("adaptive plan revision is not authorized")
+        if isinstance(additions, (str, bytes)) or not isinstance(additions, (tuple, list)):
+            raise ValueError("revision additions must be a bounded structured sequence")
+        if not additions or len(additions) > self.plan_store.max_subtasks:
+            raise ValueError("revision addition count exceeds the configured plan bound")
+        # Reject unroutable work before persisting a proposal. A proposal that
+        # cannot be assigned to one registered specialist must never enter the
+        # owner-review queue.
+        for item in additions:
+            if not isinstance(item, dict) or "required_capabilities" not in item:
+                raise ValueError("revision item must declare required capabilities")
+            capabilities = item["required_capabilities"]
+            if not isinstance(capabilities, (list, tuple)) or not capabilities:
+                raise ValueError("revision item requires at least one capability")
+            routes = {self.agent_by_capability.get(capability) for capability in capabilities}
+            if None in routes or len(routes) != 1:
+                raise ValueError("revision item has no single registered specialist route")
         return self.plan_store.create_plan_revision_proposal(
             owner=self.owner,
             actor_id=self.service_actor_id,
