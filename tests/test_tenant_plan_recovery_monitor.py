@@ -82,5 +82,43 @@ class TenantPlanRecoveryMonitorTests(unittest.TestCase):
             monitor.poll(owner_id="principal-a", plan_id="plan-1")
 
 
+    def test_existing_supervisor_runs_only_owner_consented_tenant_recovery(self):
+        import tempfile
+        from pathlib import Path
+
+        from automation.agent_plan_monitor_subscriptions import AgentPlanMonitorSubscriptionStore
+        from automation.agent_plan_monitor_supervisor import AgentPlanMonitorSupervisor
+
+        with tempfile.TemporaryDirectory() as temp:
+            subscriptions = AgentPlanMonitorSubscriptionStore(
+                Path(temp) / "subscriptions.sqlite3",
+                authorize_owner=lambda owner, action, plan: (
+                    owner == "principal-a" and action == "agent:lifecycle:subscribe"
+                ),
+                authorize_service=lambda actor, action: (
+                    actor == "recovery-service"
+                    and action == "agent:lifecycle:subscriptions:read"
+                ),
+            )
+            subscriptions.subscribe(owner_id="principal-a", plan_id="plan-1")
+            supervisor = AgentPlanMonitorSupervisor(
+                self.monitor,
+                lambda: subscriptions.list_for_monitor(
+                    service_actor_id="recovery-service", limit=10
+                ),
+                max_plans_per_cycle=10,
+            )
+            cycle = supervisor.run_cycle()
+            self.assertEqual(cycle.plans_seen, 1)
+            self.assertEqual(cycle.plans_polled, 1)
+            self.assertEqual(self.coordinator.calls, ["plan-1"])
+            subscriptions.unsubscribe(owner_id="principal-a", plan_id="plan-1")
+            empty = supervisor.run_cycle()
+            self.assertEqual(empty.plans_seen, 0)
+            self.assertEqual(empty.plans_polled, 0)
+            self.assertEqual(self.coordinator.calls, ["plan-1"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
