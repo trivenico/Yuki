@@ -1,0 +1,117 @@
+"""Regression tests for the tenant-scoped SQLite workflow storage slice."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.task_ownership import TaskOwnerContext
+from automation.tenant_workflow_store import TenantWorkflowRunStore
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore
+
+
+class TenantWorkflowRunStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = WorkflowRunStore(str(Path(self.temp.name) / "workflow.sqlite3"))
+        self.tenant_store = TenantWorkflowRunStore(self.store)
+        self.owner_a = TaskOwnerContext("tenant-a", "principal-a")
+        self.owner_a2 = TaskOwnerContext("tenant-a", "principal-b")
+        self.owner_b = TaskOwnerContext("tenant-b", "principal-a")
+        self.definition = [{
+            "name": "report",
+            "action": "emit",
+            "argument": "hello",
+            "requires_approval": False,
+        }]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def create(self, owner, key="same-key", definition=None):
+        return self.tenant_store.create(
+            owner=owner,
+            idempotency_key=key,
+            workflow_name="report",
+            definition=self.definition if definition is None else definition,
+        )
+
+    def test_existing_rows_are_legacy_unassigned_and_invisible(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-key",
+            workflow_name="legacy",
+            definition=self.definition,
+        )
+        self.tenant_store = TenantWorkflowRunStore(self.store)
+        self.assertIsNone(self.tenant_store.get(owner=self.owner_a, run_id=legacy.run_id))
+        self.assertEqual(self.tenant_store.list(owner=self.owner_a), [])
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT ownership_status, tenant_id, owner_principal_id "
+                "FROM workflow_runs WHERE run_id=?", (legacy.run_id,)
+            ).fetchone()
+        self.assertEqual(row["ownership_status"], "legacy_unassigned")
+        self.assertIsNone(row["tenant_id"])
+        self.assertIsNone(row["owner_principal_id"])
+
+    def test_same_idempotency_key_is_independent_between_tenants(self):
+        a = self.create(self.owner_a)
+        b = self.create(self.owner_b)
+        self.assertNotEqual(a.run.run_id, b.run.run_id)
+        self.assertEqual(a.tenant_id, "tenant-a")
+        self.assertEqual(b.tenant_id, "tenant-b")
+
+    def test_same_tenant_same_key_and_digest_replays_same_run(self):
+        first = self.create(self.owner_a)
+        replay = self.create(self.owner_a)
+        self.assertEqual(first.run.run_id, replay.run.run_id)
+
+    def test_same_tenant_same_key_different_digest_conflicts(self):
+        self.create(self.owner_a)
+        changed = [{"name": "report", "action": "emit", "argument": "changed",
+                    "requires_approval": False}]
+        with self.assertRaises(WorkflowConflict):
+            self.create(self.owner_a, definition=changed)
+
+    def test_idempotency_replay_cannot_disclose_another_principals_task(self):
+        self.create(self.owner_a)
+        with self.assertRaises(PermissionError):
+            self.create(self.owner_a2)
+
+    def test_get_and_list_are_scoped_to_tenant_and_principal(self):
+        a = self.create(self.owner_a)
+        b = self.create(self.owner_b)
+        self.assertEqual(
+            self.tenant_store.get(owner=self.owner_a, run_id=a.run.run_id).run.run_id,
+            a.run.run_id,
+        )
+        self.assertIsNone(
+            self.tenant_store.get(owner=self.owner_a, run_id=b.run.run_id)
+        )
+        self.assertEqual(
+            [item.run.run_id for item in self.tenant_store.list(owner=self.owner_a)],
+            [a.run.run_id],
+        )
+
+    def test_ownership_is_immutable_at_sqlite_boundary(self):
+        created = self.create(self.owner_a)
+        with self.store._connect() as db:
+            with self.assertRaises(Exception):
+                db.execute(
+                    "UPDATE workflow_runs SET tenant_id='tenant-b' WHERE run_id=?",
+                    (created.run.run_id,),
+                )
+
+    def test_migration_is_idempotent(self):
+        first = self.create(self.owner_a)
+        self.tenant_store = TenantWorkflowRunStore(self.store)
+        replay = self.create(self.owner_a)
+        self.assertEqual(first.run.run_id, replay.run.run_id)
+
+    def test_invalid_owner_type_fails_closed(self):
+        with self.assertRaises(TypeError):
+            self.tenant_store.list(owner={"tenant_id": "tenant-a"}, limit=10)
+
+
+if __name__ == "__main__":
+    unittest.main()
