@@ -96,6 +96,60 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                 idempotency_key="unknown", subtasks=unknown,
             )
 
+    def test_plan_revision_proposal_is_immutable_and_requires_trusted_session(self):
+        plan = self.create(key="append-only-revision")
+        proposal = self.store.create_plan_revision_proposal(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, expected_plan_version=plan.version,
+            additions=[{
+                "subtask_id": "synthesis",
+                "description": "Synthesize verified material",
+                "required_capabilities": ["writing"],
+                "depends_on": [],
+                "requires_approval": True,
+            }],
+        )
+        self.assertEqual(proposal.expected_plan_version, plan.version)
+        self.assertEqual(len(self.store.get(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id
+        ).subtasks), 1)
+        with self.assertRaises(PermissionError):
+            self.store.approve_plan_revision(
+                owner=self.owner_a, actor_id="principal-a",
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                session_id="caller-invented-session",
+            )
+        with self.assertRaises(PermissionError):
+            self.store.apply_approved_plan_revision(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            )
+        listed = self.store.list_plan_revision_proposals(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
+        )
+        self.assertEqual(listed[0].proposal_id, proposal.proposal_id)
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE tenant_agent_revision_proposals SET additions_json='[]' WHERE proposal_id=?",
+                    (proposal.proposal_id,),
+                )
+
+    def test_plan_revision_rejects_existing_unfinished_dependencies(self):
+        plan = self.create(key="revision-unfinished-dependency")
+        with self.assertRaises(WorkflowConflict):
+            self.store.create_plan_revision_proposal(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, expected_plan_version=plan.version,
+                additions=[{
+                    "subtask_id": "followup",
+                    "description": "Use prior task output",
+                    "required_capabilities": ["research"],
+                    "depends_on": ["research"],
+                    "requires_approval": True,
+                }],
+            )
+
     def test_task_binding_and_status_updates_are_versioned(self):
         plan = self.create()
         bound = self.store.set_task(
