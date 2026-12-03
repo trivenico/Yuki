@@ -160,14 +160,14 @@ class TenantAgentPlanStore:
                 raise TenantAgentPlanError("dependencies must be a bounded sequence")
             if any(not isinstance(d, str) or not _ID.fullmatch(d) for d in deps) or len(set(deps)) != len(deps) or sid in deps:
                 raise TenantAgentPlanError("dependencies must be unique valid identifiers")
-            if type(approval) is not bool:
-                raise TenantAgentPlanError("requires_approval must be boolean")
+            if approval is not True:
+                raise TenantAgentPlanError("tenant delegated tasks must remain approval-gated")
             normalized.append({
                 "subtask_id": sid, "description": desc.strip(),
                 "required_capabilities": sorted(caps),
                 "depends_on": sorted(deps),
                 # Tenant plan creation cannot lower the approval boundary.
-                "requires_approval": True if approval else False,
+                "requires_approval": True,
             })
         for item in normalized:
             if any(dep not in ids for dep in item["depends_on"]):
