@@ -363,6 +363,50 @@ class TenantAgentCoordinator:
             )
         return plan
 
+    def finalize_plan(self, *, plan_id: str):
+        """Persist a complete immutable result manifest from verified task outputs."""
+        if not self._allowed("agent:finalize", plan_id):
+            raise PermissionError("tenant plan finalization is not authorized")
+        plan = self.plan_store.get(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
+        )
+        if not plan.subtasks or any(item.status != "succeeded" or not item.task_id for item in plan.subtasks):
+            raise WorkflowConflict("plan cannot finalize while any required subtask is incomplete")
+        artifacts = []
+        for subtask in plan.subtasks:
+            owned = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
+            if owned is None or owned.run.state != "succeeded":
+                raise WorkflowConflict("plan cannot finalize without every succeeded task record")
+            receipt = self.plan_store.get_accepted_verification_receipt(
+                owner=self.owner, actor_id=self.service_actor_id,
+                plan_id=plan_id, subtask_id=subtask.subtask_id,
+            )
+            if (
+                receipt is None
+                or receipt.task_id != subtask.task_id
+                or receipt.task_version != owned.run.version
+            ):
+                raise WorkflowConflict("plan cannot finalize without current accepted evidence")
+            artifacts.append({
+                "subtask_id": subtask.subtask_id,
+                "task_id": subtask.task_id,
+                "task_version": receipt.task_version,
+                "evaluator_id": receipt.evaluator_id,
+                "evaluator_version": receipt.evaluator_version,
+                "evidence_digest": receipt.evidence_digest,
+                "output": owned.run.result,
+            })
+        aggregate = {
+            "schema_version": 1,
+            "plan_id": plan_id,
+            "subtasks": artifacts,
+        }
+        return self.plan_store.record_plan_result(
+            owner=self.owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, result=aggregate,
+            expected_plan_version=plan.version,
+        )
+
     def recover_plan(self, *, plan_id: str) -> TenantAgentPlan:
         """Reconcile one tenant-owned plan after restart without replaying work.
 
@@ -398,4 +442,7 @@ class TenantAgentCoordinator:
 
         # This also closes the crash window after an accepted receipt committed
         # but before dependent task materialization completed.
-        return self.materialize_ready(plan_id=plan_id)
+        final_plan = self.materialize_ready(plan_id=plan_id)
+        if final_plan.subtasks and all(item.status == "succeeded" for item in final_plan.subtasks):
+            self.finalize_plan(plan_id=plan_id)
+        return final_plan
