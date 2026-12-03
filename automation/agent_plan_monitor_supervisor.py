@@ -75,9 +75,12 @@ class AgentPlanMonitorSupervisor:
         result: list[MonitoredPlan] = []
         seen: set[tuple[str, str]] = set()
         for item in value:
-            if not isinstance(item, MonitoredPlan):
-                raise TypeError("registry entries must be MonitoredPlan values")
-            owner_id, plan_id = item.owner_id, item.plan_id
+            try:
+                owner_id, plan_id = item.owner_id, item.plan_id
+            except AttributeError as exc:
+                raise TypeError(
+                    "registry entries must expose owner_id and plan_id"
+                ) from exc
             if (
                 not isinstance(owner_id, str) or not owner_id.strip()
                 or len(owner_id) > 200 or "\x00" in owner_id
