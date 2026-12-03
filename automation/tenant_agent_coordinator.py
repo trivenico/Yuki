@@ -500,6 +500,8 @@ class TenantAgentCoordinator:
         """Owner approval records consent to use one exact evaluator proposal."""
         if actor_id != self.owner.owner_principal_id:
             raise PermissionError("only the authenticated plan owner may approve corrections")
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256 or "\x00" in session_id:
+            raise ValueError("authenticated session_id is required")
         try:
             authorized = (
                 self.authorize(actor_id, "agent:correction:approve", plan_id) is True
