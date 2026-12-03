@@ -77,9 +77,12 @@ class TenantPlanCandidateGenerator:
             raise TenantPlanCandidateGenerationError("provider response envelope is invalid")
         text = response.get("text")
         tool_calls = response.get("tool_calls", {"tool_calls": []})
-        if not isinstance(text, str) or not isinstance(tool_calls, Mapping):
+        if (not isinstance(text, str) or not isinstance(tool_calls, Mapping)
+                or set(tool_calls) != {"tool_calls"}):
             raise TenantPlanCandidateGenerationError("provider response fields are invalid")
-        calls = tool_calls.get("tool_calls", [])
+        calls = tool_calls["tool_calls"]
+        if not isinstance(calls, list):
+            raise TenantPlanCandidateGenerationError("provider tool-call envelope is invalid")
         if calls:
             raise TenantPlanCandidateGenerationError("candidate provider attempted a tool call")
         if len(text) > self.max_response_chars:
