@@ -126,6 +126,73 @@ class TaskToolboxSessionTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertIn("blocked", results[1].output)
 
+    def test_session_checks_live_invocation_guard_before_each_local_side_effect(self):
+        lease = {"valid": True}
+        checks = []
+
+        def invocation_guard():
+            checks.append(lease["valid"])
+            return lease["valid"]
+
+        def first_tool(raw):
+            lease["valid"] = False
+            return "first completed"
+
+        calls = []
+        registry = ToolboxRegistry([
+            ToolboxEntry("echo", first_tool),
+            ToolboxEntry("danger", lambda raw: calls.append("danger") or "second"),
+        ])
+        session = TaskToolboxSession(
+            make_harness(), registry, trusted_policy=Policy({"echo", "danger"}),
+            invocation_guard=invocation_guard,
+        )
+        envelope = json.dumps({"tool_calls": [
+            {"id": "first", "name": "echo", "arguments": {}},
+            {"id": "second", "name": "danger", "arguments": {}},
+        ]})
+        results = session.protocol.dispatch(envelope)
+        self.assertEqual(checks, [True, False])
+        self.assertEqual(calls, [])
+        self.assertIn("blocked", results[1].output)
+
+    def test_session_fails_closed_when_invocation_guard_raises(self):
+        calls = []
+        def broken_guard():
+            raise OSError("private lease storage details")
+
+        session = TaskToolboxSession(
+            make_harness(scope=("echo",)),
+            ToolboxRegistry([ToolboxEntry("echo", lambda raw: calls.append(raw) or "ran")]),
+            trusted_policy=Policy({"echo"}),
+            invocation_guard=broken_guard,
+        )
+        result = session.protocol.dispatch(json.dumps({"tool_calls": [
+            {"id": "guarded", "name": "echo", "arguments": {}},
+        ]}))
+        self.assertEqual(calls, [])
+        self.assertIn("blocked", result[0].output)
+
+    def test_invocation_guard_must_be_shared_with_remote_mcp_sessions(self):
+        class Remote:
+            harness = make_harness()
+            available_tool_names = ("mcp.provider.read",)
+            _invocation_guard = lambda self: True
+            def dispatch(self, response):
+                return ()
+            def filter_tool_definitions(self):
+                return ()
+
+        guard = lambda: True
+        with self.assertRaisesRegex(ValueError, "same task invocation guard"):
+            TaskToolboxSession(
+                make_harness(scope=("echo", "mcp.provider.read")),
+                self.registry,
+                trusted_policy=Policy({"echo"}),
+                invocation_guard=guard,
+                mcp_sessions=[Remote()],
+            )
+
     def test_registry_rejects_unreviewed_or_duplicate_entries(self):
         with self.assertRaises(ValueError):
             ToolboxRegistry([ToolboxEntry("x", lambda raw: raw, status="discovered")])
