@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -73,6 +74,48 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertIsNone(self.plan_store.get_plan_result(
             owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
         ))
+
+    def test_concurrent_materialization_converges_on_one_durable_task(self):
+        plan = self.plan_store.create(
+            owner=self.owner,
+            actor_id="planner-service",
+            idempotency_key="parallel-materialization",
+            subtasks=self.specs,
+        )
+        original_create = self.task_store.create
+        rendezvous = threading.Barrier(2)
+
+        def synchronized_create(**kwargs):
+            rendezvous.wait(timeout=5)
+            return original_create(**kwargs)
+
+        self.task_store.create = synchronized_create
+        results = []
+        errors = []
+
+        def materialize():
+            try:
+                results.append(self.coordinator.materialize_ready(plan_id=plan.plan_id))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=materialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.task_store.create = original_create
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        persisted = self.plan_store.get(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+        )
+        research = next(item for item in persisted.subtasks if item.subtask_id == "research")
+        self.assertIsNotNone(research.task_id)
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 1)
+        self.assertEqual(self.task_store.list(owner=self.owner)[0].run.run_id, research.task_id)
 
     def test_submit_materializes_only_dependency_roots_and_requires_approval(self):
         plan = self.coordinator.submit(
