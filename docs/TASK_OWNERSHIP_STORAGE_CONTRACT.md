@@ -144,8 +144,14 @@ gaps are:
   in-flight synchronous handler unwind. This supervisor does not provision
   worker sessions, provide cross-principal scheduling, or perform expired-lease
   recovery. Recovery remains a separately authorized host operation.
-- The tenant supervisor is a tested integration primitive, not yet wired into
-  the production worker service, monitor/replanner or trusted host factory.
+- `automation/tenant_specialist_worker_service.py` provides an opt-in
+  operator-configured process entry point and the
+  `yuki-tenant-specialist-workers` console command. Its
+  `YUKI_TENANT_SPECIALIST_WORKER_FACTORY=module:callable` factory must be
+  trusted host code that resolves owner contexts and configures service
+  authorization. No task/model payload can select that import.
+- The tenant supervisor/service are tested integration primitives, not yet
+  connected to the production monitor/replanner or deployed host factory.
   The existing `SpecialistTaskWorker` remains a legacy global-queue worker and
   must not receive tenant-owned work. No claim of end-to-end tenant isolation
   is made until every production entry point uses the trusted owner/workload
