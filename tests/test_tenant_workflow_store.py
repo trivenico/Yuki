@@ -194,11 +194,13 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(
             self.tenant_store.recover_expired(
                 owner=self.owner_b, actor_id="recovery-b",
+                authorize=lambda actor, action, task_id: True,
             ),
             [],
         )
         recovered = self.tenant_store.recover_expired(
             owner=self.owner_a, actor_id="recovery-a",
+            authorize=lambda actor, action, task_id: True,
         )
         self.assertEqual(len(recovered), 1)
         self.assertEqual(recovered[0].run.run_id, a.run.run_id)
@@ -209,6 +211,26 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         events = self.tenant_store.events(owner=self.owner_a, run_id=a.run.run_id)
         self.assertEqual(events[-1].kind, "task.interrupted")
         self.assertFalse(events[-1].payload["automatic_replay"])
+
+    def test_expired_lease_recovery_requires_task_scoped_host_authorization(self):
+        created = self.create(self.owner_a, key="recovery-auth")
+        self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", created.run.run_id),
+            )
+        with self.assertRaises(PermissionError):
+            self.tenant_store.recover_expired(
+                owner=self.owner_a,
+                actor_id="untrusted-recovery-actor",
+                authorize=lambda actor, action, task_id: False,
+            )
+        still_running = self.tenant_store.get(
+            owner=self.owner_a, run_id=created.run.run_id,
+        )
+        self.assertEqual(still_running.run.state, "running")
+        self.assertEqual(still_running.run.lease_owner, "worker-a")
 
     def test_worker_lease_renewal_and_finish_are_owner_fenced(self):
         created = self.create(self.owner_a)
