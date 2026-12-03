@@ -211,10 +211,11 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
             ).result_digest,
             persisted.result_digest,
         )
-        with self.assertRaises(KeyError):
+        self.assertIsNone(
             self.store.get_plan_result(
                 owner=self.owner_b, actor_id="principal-b", plan_id=plan.plan_id
             )
+        )
         changed = {
             **result,
             "subtasks": [{
