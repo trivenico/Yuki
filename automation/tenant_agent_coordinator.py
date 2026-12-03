@@ -45,6 +45,7 @@ class TenantAgentCoordinator:
         evaluator: Callable[[TenantAgentPlan, TenantPlanSubtask, object, tuple], bool | TenantAgentEvaluation] | None = None,
         evaluator_id: str | None = None,
         evaluator_version: str | None = None,
+        authorize_owner_session: Callable[[str, str, str, str], bool] | None = None,
     ) -> None:
         if not isinstance(plan_store, TenantAgentPlanStore):
             raise TypeError("plan_store must be a TenantAgentPlanStore")
@@ -70,6 +71,9 @@ class TenantAgentCoordinator:
         self.owner = owner
         self.service_actor_id = service_actor_id.strip()
         self.authorize = authorize
+        if authorize_owner_session is not None and not callable(authorize_owner_session):
+            raise TypeError("authorize_owner_session must be callable when configured")
+        self.authorize_owner_session = authorize_owner_session
         if evaluator is not None and not callable(evaluator):
             raise TypeError("trusted evaluator must be callable")
         if evaluator is not None:
@@ -497,10 +501,17 @@ class TenantAgentCoordinator:
         if actor_id != self.owner.owner_principal_id:
             raise PermissionError("only the authenticated plan owner may approve corrections")
         try:
-            if self.authorize(actor_id, "agent:correction:approve", plan_id) is not True:
-                raise PermissionError("correction approval is not authorized")
+            authorized = (
+                self.authorize(actor_id, "agent:correction:approve", plan_id) is True
+                and self.authorize_owner_session is not None
+                and self.authorize_owner_session(
+                    actor_id, session_id, "agent:correction:approve", plan_id
+                ) is True
+            )
         except Exception as exc:
             raise PermissionError("correction approval is not authorized") from exc
+        if not authorized:
+            raise PermissionError("correction approval is not authorized")
         return self.plan_store.approve_correction_proposal(
             owner=self.owner, actor_id=actor_id, plan_id=plan_id,
             proposal_id=proposal_id, session_id=session_id,
