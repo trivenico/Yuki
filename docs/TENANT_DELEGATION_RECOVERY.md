@@ -179,6 +179,10 @@ rather than creating an empty revision.
 provides a bounded host-owned polling loop over a trusted plan-ID registry.
 Construct it with the exact tenant-bound coordinator and an operator-supplied
 `list_plan_ids` callback that returns only plans visible to that coordinator.
+`TenantAgentCoordinator.list_plan_ids(limit=...)` supplies the default
+registry snapshot from the plan store, scoped to that coordinator's immutable
+tenant/principal context; the store fails closed if more rows exist than the
+requested bound. A host may also inject a stricter trusted registry callback.
 Each cycle snapshots at most the configured plan count, rejects duplicate or
 malformed IDs, and calls `coordinator.recover_plan` once per plan. Individual
 plan failures are isolated so later plans still receive a recovery attempt;
