@@ -128,15 +128,22 @@ class LlamaCppProvider:
             if not isinstance(function, dict) or set(function) - {"name", "description", "parameters", "strict"}:
                 raise ValueError("Function tool definition contains unsupported fields.")
             name, description, parameters = function.get("name"), function.get("description", ""), function.get("parameters")
+            strict = function.get("strict", True)
+            try:
+                encoded_parameters = json.dumps(
+                    parameters, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                )
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise ValueError("Function tool parameters must be bounded JSON data.") from exc
             if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", name)
                     or name in names or not isinstance(description, str) or len(description) > 1024
-                    or not isinstance(parameters, dict)
-                    or len(json.dumps(parameters, separators=(",", ":"), allow_nan=False)) > 8_000):
+                    or not isinstance(parameters, dict) or len(encoded_parameters.encode("utf-8")) > 8_000
+                    or type(strict) is not bool):
                 raise ValueError("Function tool definition is invalid.")
             names.add(name)
             normalized_tools.append({"type": "function", "function": {
                 "name": name, "description": description, "parameters": parameters,
-                "strict": function.get("strict", True) is True,
+                "strict": strict,
             }})
         if tool_choice == "required" and not normalized_tools:
             raise ValueError("At least one tool is required.")
@@ -163,8 +170,14 @@ class LlamaCppProvider:
         normalized_calls, seen_ids = [], set()
         for index, call in enumerate(calls):
             try:
+                if not isinstance(call, dict) or set(call) - {"id", "type", "function", "index"}:
+                    raise ValueError("unsupported tool-call envelope")
+                if call.get("type", "function") != "function":
+                    raise ValueError("unsupported tool-call type")
                 call_id = call.get("id") or f"llamacpp_{index + 1}"
                 function = call["function"]
+                if not isinstance(function, dict) or set(function) != {"name", "arguments"}:
+                    raise ValueError("unsupported function-call envelope")
                 name = function["name"]
                 raw_arguments = function["arguments"]
                 arguments = json.loads(raw_arguments, parse_constant=_reject_json_constant) if isinstance(raw_arguments, str) else raw_arguments
