@@ -145,15 +145,39 @@ The branch now includes `automation/task_ownership.py` with an immutable `TaskOw
 This is intentionally only the identity-boundary primitive. It does not change `WorkflowRunStore`, add ownership columns, scope SQL, implement tenant idempotency, or make worker claims tenant-safe. The runtime remains non-tenant-isolated until the complete storage migration and every lifecycle call path satisfy this contract. Do not enable multi-tenant worker or Toolbox execution based on this primitive alone.
 
 
-## Tenant-scoped SQLite storage slice (not yet worker-capable)
+## Tenant-scoped SQLite lifecycle slice (not yet production-integrated)
 
-The integration branch now includes `automation/tenant_workflow_store.py`:
+The integration branch now includes the following owner-scoped operations in
+`automation/tenant_workflow_store.py`:
 
-- An additive SQLite migration adds `ownership_status`, `tenant_id`, and `owner_principal_id` to `workflow_runs`. Existing records remain `legacy_unassigned`; no owner is inferred.
-- A database trigger prevents changes to persisted ownership fields.
-- A separate `tenant_workflow_idempotency` table provides a composite `(tenant_id, idempotency_key)` namespace and binds the digest to one run.
-- The adapter implements transactional owned creation, idempotent replay, owner-scoped get/list, and owner-scoped event reads. SQL predicates include both tenant and principal before limiting results or returning event payloads.
-- The legacy globally unique idempotency column is populated with a deterministic opaque tenant/key digest so two tenants can use the same external key without changing the legacy table constraint. A collision with an existing legacy key fails closed.
-- Tests are in `tests/test_tenant_workflow_store.py`, covering legacy isolation, same-key cross-tenant creation, replay, payload mismatch, principal isolation, SQL-scoped reads/lists, immutability, and migration idempotence.
+- Transactional owned creation, idempotent replay, get/list and event reads.
+- Approval and cancellation with state changes and audit receipts committed
+  atomically. Approval/cancellation require the actor to match the authenticated
+  owner principal; privileged administrative actions need a separate explicit
+  authorization design.
+- Worker claims scoped to the exact tenant and owner principal. Approval-required
+  definitions are not claimable until the exact definition has a session-bound
+  approval receipt.
+- Lease renewal and completion/failure require the exact current worker identity,
+  owner scope, expected version and unexpired lease.
+- Progress/artifact event writes require the current worker lease and bind the
+  event actor to that worker identity.
+- Expired-lease recovery is scoped to the exact tenant/principal and atomically
+  records an interruption receipt. It never replays work.
+- Legacy global `WorkflowRunStore` claim/read/mutation paths are fenced to
+  `legacy_unassigned` rows, so they cannot claim or mutate tenant-owned rows.
 
-**This is not a complete tenant-safe task runtime.** The adapter intentionally has no approve/cancel/progress/artifact/complete/fail/retry/event/lease/claim/recovery methods. The existing `TaskRuntime` and `SpecialistTaskWorker` still use the legacy global store paths. Do not wire this adapter into production workers or enable real-tool execution until every lifecycle operation and worker claim is implemented with persisted ownership predicates and exact-head CI passes. PostgreSQL remains a separate required implementation; this SQLite slice does not satisfy the PostgreSQL contract.
+Regression tests cover cross-tenant/principal claim isolation, approval gating,
+lease renewal, worker identity fencing, completion receipts, expired-lease
+recovery and the legacy worker boundary.
+
+**This remains a storage adapter, not a production tenant-safe runtime.** The
+existing `TaskRuntime`, `SpecialistTaskWorker`, monitor/replanner and
+`TaskInvocationGuard` still consume the legacy `WorkflowRunStore` /
+`TaskRecord` contracts. They do not yet resolve a trusted owner context and
+operate against this adapter. The worker claim currently uses the same
+tenant/principal context as the task owner; cross-principal tenant worker pools
+require a separate trusted workload identity and explicit scheduling policy,
+not a broadened query. PostgreSQL still needs a matching runtime adapter and
+lifecycle implementation. Do not connect real Toolbox/MCP execution or enable
+multi-tenant production traffic until these integration and parity gates pass.
