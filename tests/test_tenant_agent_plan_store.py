@@ -118,6 +118,12 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
         )
         self.assertEqual(completed.version, bound.version + 1)
         with self.assertRaises(WorkflowConflict):
+            self.store.update_status(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+                status="running", expected_version=completed.version,
+            )
+        with self.assertRaises(WorkflowConflict):
             self.store.set_task(
                 owner=self.owner_a, actor_id="planner-service",
                 plan_id=plan.plan_id, subtask_id="research",
