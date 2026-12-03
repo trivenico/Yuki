@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 import secrets
 from typing import Any
 
@@ -269,7 +270,7 @@ class TenantWorkflowRunStore:
                 TaskEvent(
                     row["event_id"], row["task_id"], row["sequence"],
                     row["kind"], row["actor_id"],
-                    __import__("json").loads(row["payload_json"]),
+                    json.loads(row["payload_json"]),
                     row["created_at"],
                 )
                 for row in rows
