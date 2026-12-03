@@ -115,28 +115,43 @@ Accordingly:
 This contract does not implement signed workload credentials, tenant authentication, global scheduling, worker provisioning, or tool permissions. It establishes the persistence and authorization invariants those systems must consume. It does not relax task approval, sandboxing, tool policy, audit, or lease fencing.
 
 
-## Implementation audit snapshot (integration branch)
+## Implementation audit snapshot
 
-The current code does not yet satisfy the contract above. This section records the verified gap so that the PostgreSQL DDL is not mistaken for a complete tenant boundary.
+The initial branch audit below was superseded by the SQLite schema and adapter
+work documented at the end of this file. The remaining production integration
+gaps are:
 
-### SQLite runtime
+### SQLite runtime integration
 
-- `automation/workflow_store.py` creates `workflow_runs` without tenant, owner, or ownership-status columns. Its `idempotency_key` remains globally unique.
-- `WorkflowRunStore.create` performs global idempotency lookup; `get`, `list_runs`, event reads/writes, approvals, transitions, claims, lease renewal, and expiry recovery query by run/task ID or global state without a tenant predicate.
-- `automation/task_runtime.py` accepts actor IDs and calls an authorization callback, but it does not resolve or pass a trusted ownership context to storage. Its retry path reads and creates globally scoped records.
-- Consequently, no tenant-scoped SQLite API can safely be enabled by adding facade-only authorization. A versioned SQLite schema migration and a complete storage/facade call-site conversion are required.
+- The base SQLite schema now includes ownership metadata and fences legacy
+  `WorkflowRunStore` operations to `legacy_unassigned` rows.
+- `TenantWorkflowRunStore` implements owner-scoped persistence and lifecycle
+  primitives, including approval, cancellation, claim, lease renewal,
+  completion/failure, progress/artifact receipts and expired-lease recovery.
+- These methods are not yet wired through `TaskRuntime`, the worker supervisor,
+  specialist worker, monitor/replanner or invocation guard. No claim of
+  end-to-end tenant isolation is made until all production entry points use the
+  trusted owner/workload context and adapter.
+- The separate `yuki_agent_runtime.TaskStore` remains an independent legacy
+  queue and must not be connected to the multi-tenant delegation path.
 
-### PostgreSQL migration state
+### PostgreSQL runtime integration
 
-- Migration `0007_workflow_runs.sql` creates a globally unique `idempotency_key`.
-- Migration `0010_workflow_task_ownership.sql` adds tenant/principal/status metadata, classifies historical rows as `legacy_unassigned`, adds immutable ownership enforcement, and adds a tenant/run uniqueness constraint. It does not change idempotency to a tenant keyspace or implement tenant-scoped read, list, event, mutation, claim, or recovery APIs.
-- Migration `0017_require_owned_workflow_task_inserts.sql` removes the legacy status default and rejects new rows unless explicit ownership fields are supplied. The current SQLite `WorkflowRunStore.create` path does not supply those fields; do not apply this migration to a deployment that still writes through an incompatible adapter.
-- The current `WorkflowRunStore` implementation inspected on this branch is SQLite-backed. The PostgreSQL migrations therefore must not be treated as proof that the application runtime has a PostgreSQL ownership-aware adapter.
+- Existing PostgreSQL migrations provide ownership schema groundwork, but there
+  is still no verified PostgreSQL runtime adapter with equivalent transactional
+  ownership predicates, tenant-scoped idempotency, claims, lease lifecycle,
+  event receipts and recovery.
+- Migration 0017 remains blocked until every production insert path writes
+  trusted ownership metadata and the runtime adapter has matching semantics.
 
 ### Required integration gate
 
-Before claiming multi-tenant readiness, implement and test the SQLite migration plus all storage methods, and separately provide a PostgreSQL adapter whose SQL enforces the same predicates and idempotency semantics. Exercise both against existing databases, including legacy rows. Keep 0017 deployment blocked until every production insert path is ownership-aware. A schema-only test or a facade authorization test is insufficient.
-
+Before claiming multi-tenant readiness, wire every API, task runtime, worker,
+monitor and tool invocation path to the trusted owner/workload resolver and
+tenant-scoped storage; implement PostgreSQL parity; verify existing-database
+migrations; and pass the complete supported OS/Python test matrix on the exact
+final commit. Keep real Toolbox/MCP execution disabled until live worker lease
+fencing is verified on this path.
 
 ## Trusted resolver primitive added on integration branch
 
