@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from automation.task_ownership import TaskOwnerContext
@@ -16,9 +17,17 @@ from automation.tenant_agent_plan_store import (
     TenantAgentPlan,
     TenantAgentPlanStore,
     TenantPlanSubtask,
+    TenantAgentCorrectionProposal,
 )
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAgentEvaluation:
+    """Trusted evaluator result with optional bounded correction findings."""
+    accepted: bool
+    correction_findings: tuple[str, ...] = ()
 
 
 class TenantAgentCoordinator:
@@ -33,7 +42,7 @@ class TenantAgentCoordinator:
         service_actor_id: str,
         authorize: Callable[[str, str, str], bool],
         agent_by_capability: Mapping[str, str],
-        evaluator: Callable[[TenantAgentPlan, TenantPlanSubtask, object, tuple], bool] | None = None,
+        evaluator: Callable[[TenantAgentPlan, TenantPlanSubtask, object, tuple], bool | TenantAgentEvaluation] | None = None,
         evaluator_id: str | None = None,
         evaluator_version: str | None = None,
     ) -> None:
@@ -233,6 +242,7 @@ class TenantAgentCoordinator:
         self, *, plan_id: str, subtask_id: str, actor_id: str,
         expected_plan_version: int,
         revised_objective: str | None = None,
+        correction_proposal_id: str | None = None,
     ) -> TenantAgentPlan:
         """Create a fresh task with optional owner-supplied bounded objective refinement."""
         if actor_id != self.owner.owner_principal_id:
@@ -254,6 +264,12 @@ class TenantAgentCoordinator:
             or "\x00" in revised_objective
         ):
             raise ValueError("revised_objective must be bounded non-empty text")
+        if correction_proposal_id is not None and (
+            not isinstance(correction_proposal_id, str)
+            or not correction_proposal_id.strip()
+            or len(correction_proposal_id) > 128
+        ):
+            raise ValueError("correction_proposal_id is invalid")
         plan = self.plan_store.get(
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
         )
@@ -302,6 +318,26 @@ class TenantAgentCoordinator:
             (plan_id + "\\0" + subtask_id + "\\0" + previous.run.run_id
              + "\\0" + str(previous.run.version)).encode("utf-8")
         ).hexdigest()
+        approved_corrections = None
+        if correction_proposal_id is not None:
+            if rejected_receipt is None:
+                raise WorkflowConflict("evaluator corrections require a rejected verification receipt")
+            proposal = self.plan_store.get_approved_correction_proposal(
+                owner=self.owner,
+                actor_id=self.service_actor_id,
+                plan_id=plan_id,
+                proposal_id=correction_proposal_id,
+            )
+            if (
+                proposal.subtask_id != subtask_id
+                or proposal.task_id != rejected_receipt.task_id
+                or proposal.task_version != rejected_receipt.task_version
+                or proposal.evaluator_id != rejected_receipt.evaluator_id
+                or proposal.evaluator_version != rejected_receipt.evaluator_version
+                or proposal.evidence_digest != rejected_receipt.evidence_digest
+            ):
+                raise WorkflowConflict("approved correction proposal does not match the rejected attempt")
+            approved_corrections = proposal.findings
         retry_definition = [dict(step) for step in previous.run.definition]
         if len(retry_definition) != 1 or retry_definition[0].get("action") != "emit":
             raise WorkflowConflict("retry requires the supported single-step task contract")
@@ -327,6 +363,8 @@ class TenantAgentCoordinator:
             "previous_rejected_receipt_id": (
                 rejected_receipt.receipt_id if rejected_receipt is not None else None
             ),
+            "approved_evaluator_corrections": approved_corrections,
+            "correction_proposal_id": correction_proposal_id,
         }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         replacement = self.task_store.create(
             owner=self.owner,
@@ -391,8 +429,16 @@ class TenantAgentCoordinator:
             return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         evidence_digest = digest_for(task, events)
         decision = self.evaluator(plan, subtask, task, tuple(events))
-        if type(decision) is not bool:
-            raise TypeError("trusted evaluator must return literal bool")
+        correction_findings: tuple[str, ...] = ()
+        if type(decision) is bool:
+            accepted = decision
+        elif type(decision) is TenantAgentEvaluation and type(decision.accepted) is bool:
+            accepted = decision.accepted
+            correction_findings = decision.correction_findings
+            if not isinstance(correction_findings, tuple):
+                raise TypeError("evaluator correction_findings must be a tuple")
+        else:
+            raise TypeError("trusted evaluator must return bool or TenantAgentEvaluation")
         latest = self.task_store.get(owner=self.owner, run_id=task.run_id)
         if latest is None or latest.run.version != task.version or latest.run.state != "succeeded":
             raise WorkflowConflict("task changed while independent evaluation was running")
@@ -417,7 +463,36 @@ class TenantAgentCoordinator:
         )
         if receipt.accepted is True:
             verified_plan = self.materialize_ready(plan_id=plan_id)
+        elif correction_findings:
+            self.plan_store.record_correction_proposal(
+                owner=self.owner,
+                actor_id=self.service_actor_id,
+                plan_id=plan_id,
+                subtask_id=subtask_id,
+                task_id=task.run_id,
+                task_version=task.version,
+                evaluator_id=self.evaluator_id,
+                evaluator_version=self.evaluator_version,
+                evidence_digest=evidence_digest,
+                findings=correction_findings,
+            )
         return verified_plan, receipt
+
+    def approve_correction_proposal(
+        self, *, plan_id: str, proposal_id: str, actor_id: str,
+    ) -> TenantAgentCorrectionProposal:
+        """Owner approval records consent to use one exact evaluator proposal."""
+        if actor_id != self.owner.owner_principal_id:
+            raise PermissionError("only the authenticated plan owner may approve corrections")
+        try:
+            if self.authorize(actor_id, "agent:correction:approve", plan_id) is not True:
+                raise PermissionError("correction approval is not authorized")
+        except Exception as exc:
+            raise PermissionError("correction approval is not authorized") from exc
+        return self.plan_store.approve_correction_proposal(
+            owner=self.owner, actor_id=actor_id, plan_id=plan_id,
+            proposal_id=proposal_id,
+        )
 
     def approve_subtask(
         self,
