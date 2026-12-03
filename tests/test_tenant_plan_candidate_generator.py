@@ -65,6 +65,17 @@ class TenantPlanCandidateGeneratorTests(unittest.TestCase):
         with self.assertRaises(TenantPlanCandidateGenerationError):
             TenantPlanCandidateGenerator(bad_provider)(self.context)
 
+    def test_malformed_tool_call_envelopes_are_rejected(self):
+        responses = [
+            {"text": "[]", "tool_calls": {}},
+            {"text": "[]", "tool_calls": {"tool_calls": "not-a-list"}},
+            {"text": "[]", "tool_calls": {"tool_calls": [], "unexpected": True}},
+        ]
+        for response in responses:
+            with self.subTest(response=response):
+                with self.assertRaises(TenantPlanCandidateGenerationError):
+                    TenantPlanCandidateGenerator(FakeProvider(response))(self.context)
+
     def test_provider_exception_is_redacted(self):
         class BrokenProvider:
             def generate_chat(self, **kwargs):
