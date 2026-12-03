@@ -589,8 +589,17 @@ class TenantAgentCoordinator:
                 raise ValueError("candidate description must be non-empty text")
             if not isinstance(item.get("required_capabilities"), (list, tuple)) or not item["required_capabilities"]:
                 raise ValueError("candidate must declare required capabilities")
-            if not isinstance(item.get("depends_on"), (list, tuple)):
-                raise ValueError("candidate dependencies must be structured identifiers")
+            if not isinstance(item.get("subtask_id"), str) or not item["subtask_id"].strip():
+                raise ValueError("candidate subtask_id must be non-empty text")
+            if not isinstance(item.get("depends_on"), (list, tuple)) or any(
+                not isinstance(value, str) or not value.strip() for value in item["depends_on"]
+            ):
+                raise ValueError("candidate dependencies must be bounded identifiers")
+            if any(
+                not isinstance(value, str) or not value.strip()
+                for value in item["required_capabilities"]
+            ):
+                raise ValueError("candidate capabilities must be bounded identifiers")
             key = fingerprint(item)
             if key in existing or key in proposed:
                 raise ValueError("candidate duplicates existing or previously proposed work")
