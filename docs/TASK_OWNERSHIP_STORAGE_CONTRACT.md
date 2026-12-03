@@ -137,11 +137,19 @@ gaps are:
   worker path. It claims through `TenantWorkflowRunStore`, binds each task to
   `TenantTaskRuntime`, and completes/fails through owner-scoped lifecycle
   operations. It has no fallback to the legacy global queue.
-- This new worker is not yet wired into the production worker supervisor,
-  monitor/replanner or host factory. The existing `SpecialistTaskWorker`
-  remains a legacy global-queue worker and must not receive tenant-owned work.
-  No claim of end-to-end tenant isolation is made until every production entry
-  point uses the trusted owner/workload context and adapter.
+- `automation/tenant_specialist_worker_supervisor.py` now provides a
+  bounded lifecycle loop for explicitly constructed tenant workers. Each worker
+  retains its own trusted owner context; duplicate worker IDs are rejected;
+  worker exceptions are isolated; shutdown stops new claims and lets an
+  in-flight synchronous handler unwind. This supervisor does not provision
+  worker sessions, provide cross-principal scheduling, or perform expired-lease
+  recovery. Recovery remains a separately authorized host operation.
+- The tenant supervisor is a tested integration primitive, not yet wired into
+  the production worker service, monitor/replanner or trusted host factory.
+  The existing `SpecialistTaskWorker` remains a legacy global-queue worker and
+  must not receive tenant-owned work. No claim of end-to-end tenant isolation
+  is made until every production entry point uses the trusted owner/workload
+  context and adapter.
 - The separate `yuki_agent_runtime.TaskStore` remains an independent legacy
   queue and must not be connected to the multi-tenant delegation path.
 
