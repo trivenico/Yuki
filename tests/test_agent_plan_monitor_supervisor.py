@@ -1,10 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
 from threading import Event, Thread
 
 from automation.agent_plan_monitor_supervisor import (
     AgentPlanMonitorSupervisor,
     MonitoredPlan,
 )
+from automation.agent_plan_monitor_subscriptions import AgentPlanMonitorSubscriptionStore
 
 
 class FakeMonitor:
@@ -34,6 +37,28 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         self.assertEqual(report.plans_polled, 2)
         self.assertEqual(report.failures, ())
         self.assertEqual(monitor.calls, [("owner-a", "plan-1"), ("owner-b", "plan-2")])
+
+    def test_supervisor_consumes_owner_consented_durable_registry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = AgentPlanMonitorSubscriptionStore(
+                Path(temp) / "subscriptions.sqlite3",
+                authorize_owner=lambda owner, action, plan: (
+                    owner == "owner" and action == "agent:lifecycle:subscribe"
+                ),
+                authorize_service=lambda actor, action: (
+                    actor == "monitor-service"
+                    and action == "agent:lifecycle:subscriptions:read"
+                ),
+            )
+            store.subscribe(owner_id="owner", plan_id="plan-1")
+            monitor = FakeMonitor()
+            supervisor = AgentPlanMonitorSupervisor(
+                monitor,
+                lambda: store.list_for_monitor(service_actor_id="monitor-service"),
+            )
+            report = supervisor.run_cycle()
+            self.assertEqual(report.plans_polled, 1)
+            self.assertEqual(monitor.calls, [("owner", "plan-1")])
 
     def test_poll_failure_is_isolated_and_sanitized(self):
         monitor = FakeMonitor(fail_plan="plan-b")
