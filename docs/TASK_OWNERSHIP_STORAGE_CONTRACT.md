@@ -1,0 +1,88 @@
+# Trusted Task Ownership and Tenant Isolation Contract
+
+Status: implementation prerequisite; not an authorization mechanism by itself.
+
+## Security objective
+
+A task belongs to exactly one authenticated tenant and one authenticated principal for its entire lifetime. That ownership is established by trusted host authentication context at enqueue time, persisted atomically with the workflow row, and never inferred from a workflow name, task definition, model output, caller-supplied actor string, worker ID, or idempotency key.
+
+The SQLite and PostgreSQL implementations must enforce the same contract. Until both are deployed and verified, multi-tenant task creation and real-tool worker execution remain disabled.
+
+## Trusted boundary
+
+The HTTP/API or application host resolves the authenticated session into an immutable ownership value:
+
+- `tenant_id`: canonical, non-empty tenant identifier from the authenticated tenant/session record.
+- `owner_principal_id`: canonical, non-empty principal identifier from the authenticated identity record.
+
+The resolver is host-owned and receives verified authentication/session state. It must not simply copy a user-provided `actor_id`. The task API requires this ownership value for create and retry. Authorization must separately establish that the authenticated principal may create work for the resolved tenant.
+
+Python object construction is not a security boundary. The trust guarantee comes from keeping the resolver and storage adapter inside the trusted host composition and never accepting ownership fields from model-generated task payloads.
+
+## Persistence invariants
+
+Every newly created workflow row must have:
+
+- `ownership_status = 'owned'`
+- non-empty `tenant_id`
+- non-empty `owner_principal_id`
+
+Historical rows are migrated to `ownership_status = 'legacy_unassigned'` and remain so. They must not be auto-assigned, listed to an ordinary tenant, claimed by tenant workers, or retried as owned work. A privileged migration/reconciliation process may classify them only from independently verified provenance.
+
+Ownership is immutable after insert. Updates attempting to change tenant, principal, or ownership status must fail at the database boundary. Both backends must reject inserts that omit ownership. No permissive default may silently create a new legacy-unassigned task.
+
+## Idempotency
+
+Idempotency is scoped by tenant, not globally:
+
+- uniqueness key: `(tenant_id, idempotency_key)`
+- the canonical request digest includes workflow name and canonical definition
+- replay within the same tenant and same key/digest returns that tenant's existing run
+- replay within the same tenant and same key but a different digest raises a conflict
+- the same key in two different tenants creates two different runs
+- owner authorization is checked on every replay; knowing an idempotency key is not authority to read an existing task
+
+The SQLite migration must preserve historical globally unique keys without making legacy rows visible to new tenants. A separate idempotency mapping table keyed by tenant and key is a viable additive migration; any implementation must reserve a non-tenant legacy namespace and enforce uniqueness transactionally. Do not concatenate untrusted tenant strings into a caller-controlled key.
+
+## Read and mutation boundaries
+
+Every task-scoped operation must authorize against persisted ownership, not just a caller-supplied task ID:
+
+- get, events, detail and artifact reads
+- approve, cancel, progress, artifact, complete and fail
+- retry and lease renewal
+- dashboard listing and summaries
+
+A tenant list query must include `tenant_id = authenticated_tenant` in SQL before ordering/limiting. Filtering results after a global limit is incorrect and can both leak existence and starve the tenant's own results.
+
+A cross-tenant task ID must be indistinguishable from a nonexistent task at the public API boundary, unless the product explicitly defines a privileged administrative disclosure policy.
+
+## Worker claim and lease boundaries
+
+The default worker claim operation must require an explicit tenant/workload scope and select only owned queued rows in that scope. A cross-tenant scheduler, if required, is a separate privileged service API with explicit authorization, auditable scope, and bounded fair scheduling; it must not be the implicit behavior of `claim_next()`.
+
+The live task lease fence remains mandatory immediately before every local or remote tool invocation. It is independent from ownership: ownership determines who may access the task, while the lease fence determines which current worker generation may act now.
+
+## Retry
+
+Retry is a new run, never in-place replay. It copies the original persisted tenant and owner exactly; the retry caller cannot supply replacement ownership. Its idempotency namespace is tenant-scoped and derived from the original run plus observed version. It starts with fresh approval state and is claimable only by workers in the same tenant/workload scope.
+
+## Required migration and regression gates
+
+Before enabling this contract:
+
+1. Add additive SQLite migration and PostgreSQL migration with explicit legacy classification.
+2. Update every trusted enqueue path to pass resolved ownership; update every direct store insert and test fixture.
+3. Add tenant-scoped idempotency with concurrent create/replay tests.
+4. Scope get/list/events/mutations and worker claim in SQL.
+5. Preserve ownership through retry and recovery.
+6. Test existing SQLite databases and existing PostgreSQL rows before/after migration.
+7. Test cross-tenant same-key creation, lookup, list, events, approval, cancellation, retry, and claim.
+8. Test that legacy rows are invisible and unclaimable to tenant-scoped paths.
+9. Run the complete supported Python and OS matrix on the exact commit.
+
+Migration rollout is blocked until all production insert paths supply ownership. In particular, the PostgreSQL insert guard in migration 0017 is intentionally fail-closed and will reject current runtime inserts until the adapter is updated. Do not deploy that migration independently.
+
+## Non-goals
+
+This contract does not implement signed workload credentials, tenant authentication, global scheduling, worker provisioning, or tool permissions. It establishes the persistence and authorization invariants those systems must consume. It does not relax task approval, sandboxing, tool policy, audit, or lease fencing.
