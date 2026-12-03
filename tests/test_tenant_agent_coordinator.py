@@ -36,7 +36,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             self.plan_store, self.task_store,
             owner=self.owner,
             service_actor_id="planner-service",
-            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action in {"agent:approve", "agent:retry", "agent:correction:approve"}),
+            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action in {"agent:approve", "agent:retry", "agent:correction:approve", "agent:revision:approve"}),
             agent_by_capability={"research": "researcher", "writing": "writer"},
             evaluator=lambda plan, subtask, task, events: (
                 isinstance(task.result, dict) and task.result.get("reviewed") is True
@@ -46,7 +46,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             evaluator_version="1",
             authorize_owner_session=lambda actor, session, action, resource: (
                 actor == "principal-a" and bool(session)
-                and action == "agent:correction:approve"
+                and action in {"agent:correction:approve", "agent:revision:approve"}
             ),
         )
         self.specs = [
@@ -68,6 +68,113 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_adaptive_revision_appends_only_after_owner_session_approval(self):
+        plan = self.coordinator.submit(
+            idempotency_key="adaptive-revision", subtasks=self.specs[:1]
+        )
+        research = plan.subtasks[0]
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="initial-approval",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="revision-research-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="revision-research-worker",
+            expected_version=claimed.run.version, state="succeeded",
+            actor_id="revision-research-worker",
+            result={"reviewed": True, "output": "verified sources"},
+        )
+        verified, receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertTrue(receipt.accepted)
+        before = self.task_store.get(owner=self.owner, run_id=research.task_id)
+
+        additions = [{
+            "subtask_id": "synthesis",
+            "description": "Synthesize the verified research into a concise report",
+            "required_capabilities": ["writing"],
+            "depends_on": ["research"],
+            "requires_approval": True,
+        }]
+        proposal = self.coordinator.propose_plan_revision(
+            plan_id=plan.plan_id, expected_plan_version=verified.version,
+            additions=additions,
+        )
+        self.assertEqual(len(proposal.additions), 1)
+        self.assertEqual(
+            len(self.plan_store.get(
+                owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+            ).subtasks),
+            1,
+        )
+        with self.assertRaises(PermissionError):
+            self.coordinator.apply_plan_revision(
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.approve_plan_revision(
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                actor_id="unrelated-principal", session_id="not-owner",
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.approve_plan_revision(
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                actor_id="principal-a", session_id="",
+            )
+        approved = self.coordinator.approve_plan_revision(
+            plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            actor_id="principal-a", session_id="owner-revision-session",
+        )
+        self.assertEqual(approved.proposal_id, proposal.proposal_id)
+        revised = self.coordinator.apply_plan_revision(
+            plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+        )
+        self.assertEqual(len(revised.subtasks), 2)
+        self.assertEqual(revised.subtasks[0].task_id, research.task_id)
+        self.assertEqual(revised.subtasks[0].status, "succeeded")
+        synthesis = next(item for item in revised.subtasks if item.subtask_id == "synthesis")
+        self.assertEqual(synthesis.status, "queued")
+        self.assertIsNotNone(synthesis.task_id)
+        new_task = self.task_store.get(owner=self.owner, run_id=synthesis.task_id)
+        self.assertTrue(new_task.run.definition[0]["requires_approval"])
+        self.assertEqual(
+            json.loads(new_task.run.definition[0]["argument"])["objective"],
+            additions[0]["description"],
+        )
+        self.assertEqual(
+            self.task_store.get(owner=self.owner, run_id=research.task_id).run.version,
+            before.run.version,
+        )
+        self.assertEqual(
+            self.plan_store.apply_approved_plan_revision(
+                owner=self.owner, actor_id="planner-service",
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            ).version,
+            revised.version,
+        )
+
+    def test_adaptive_revision_cannot_depend_on_unfinished_existing_work(self):
+        plan = self.coordinator.submit(
+            idempotency_key="revision-unfinished-dependency", subtasks=self.specs
+        )
+        additions = [{
+            "subtask_id": "extra",
+            "description": "Use the research result",
+            "required_capabilities": ["writing"],
+            "depends_on": ["research"],
+            "requires_approval": True,
+        }]
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.propose_plan_revision(
+                plan_id=plan.plan_id, expected_plan_version=plan.version,
+                additions=additions,
+            )
 
     def test_plan_result_cannot_finalize_before_every_subtask_is_verified(self):
         plan = self.coordinator.submit(
