@@ -97,6 +97,24 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(observed["service_actor_id"], "worker-service")
         self.assertEqual(observed["worker_id"], "worker-a")
 
+    def test_task_aware_handler_cancellation_returns_cancelled_receipt(self):
+        created = self.enqueue(self.owner, "task-aware-cancel")
+
+        class CancellingTaskHandler:
+            def run_task(self, *, task, runtime, service_actor_id, worker_id):
+                current = runtime.get(actor_id=service_actor_id, task_id=task.task_id)
+                self_outer.store.cancel(
+                    owner=self_outer.owner, run_id=task.task_id,
+                    actor_id=self_outer.owner.owner_principal_id,
+                    expected_version=current.version,
+                )
+                raise RuntimeError("agent loop observed cancellation")
+
+        self_outer = self
+        result = self.worker(handlers={"research": CancellingTaskHandler()}).run_once()
+        self.assertEqual(result.task_id, created.run.run_id)
+        self.assertEqual(result.state, "cancelled")
+
     def test_approval_required_task_is_not_claimed_until_approved(self):
         created = self.store.create(
             owner=self.owner, idempotency_key="approval-required",
