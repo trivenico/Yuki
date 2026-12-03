@@ -362,7 +362,7 @@ class WorkflowRunStore:
                 raise WorkflowConflict("expired workflow lease cannot be renewed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'
+                WHERE run_id=? AND version=? AND state='running' AND ownership_status='legacy_unassigned'
                     AND lease_owner=? AND lease_expires_at>=?
             """, (lease_expires, now, run_id, expected_version, worker_id, now))
             if updated.rowcount != 1:
@@ -506,7 +506,7 @@ class WorkflowRunStore:
         with self._connect() as db:
             rows = db.execute("""
                 SELECT * FROM workflow_runs
-                WHERE state='running' AND lease_expires_at IS NOT NULL
+                WHERE state='running' AND ownership_status='legacy_unassigned' AND lease_expires_at IS NOT NULL
                     AND lease_expires_at < ?
                 ORDER BY lease_expires_at LIMIT ?
             """, (cutoff, limit)).fetchall()
@@ -514,7 +514,7 @@ class WorkflowRunStore:
                 updated = db.execute("""
                     UPDATE workflow_runs SET state='interrupted', error_code='lease_expired',
                         updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
-                    WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'
+                    WHERE run_id=? AND version=? AND state='running' AND ownership_status='legacy_unassigned'
                 """, (cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
                     changed_row = db.execute(
@@ -636,7 +636,7 @@ class WorkflowRunStore:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
                     "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL "
-                    "WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'",
+                    "WHERE run_id=? AND version=? AND state='running' AND ownership_status='legacy_unassigned'",
                     (now, row["run_id"], row["version"]),
                 )
                 if updated.rowcount != 1:
