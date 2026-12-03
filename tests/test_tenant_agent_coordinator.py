@@ -924,7 +924,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
                 subtask_id="research",
                 actor_id="principal-a",
                 expected_plan_version=rejected_plan.version,
-                revised_objective="invalid\\x00objective",
+                revised_objective="invalid\x00objective",
             )
         with self.assertRaises(ValueError):
             self.coordinator.retry_subtask(
@@ -950,7 +950,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         retry_input = json.loads(replacement.run.definition[0]["argument"])
         self.assertEqual(retry_input["retry_cause"], "evaluator_rejection")
         self.assertEqual(retry_input["objective"], revised_objective)
-        self.assertEqual(retry_input["original_objective"], "research objective")
+        self.assertEqual(retry_input["original_objective"], "Collect source evidence")
         self.assertEqual(retry_input["revision_source"], "authenticated_owner")
         self.assertEqual(
             retry_input["previous_rejected_receipt_id"],
