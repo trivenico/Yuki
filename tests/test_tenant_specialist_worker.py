@@ -126,6 +126,31 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         events = self.store.events(owner=self.owner, run_id=created.run.run_id)
         self.assertEqual(events[-1].kind, "task.completed")
 
+    def test_heartbeat_authorization_loss_prevents_terminal_mutation(self):
+        created = self.enqueue(self.owner, "heartbeat-auth-loss")
+        def authorize(actor, action, task):
+            if actor != "worker-service" or task != created.run.run_id:
+                return False
+            return action in {"task:read", "task:complete", "task:fail"}
+
+        def slow_handler(_):
+            time.sleep(1.25)
+            return "must not be committed after lease renewal denial"
+
+        worker = TenantSpecialistTaskWorker(
+            self.store, owner=self.owner, worker_id="worker-a",
+            service_actor_id="worker-service", authorize=authorize,
+            handlers={"research": slow_handler}, lease_seconds=1,
+        )
+        with self.assertRaisesRegex(RuntimeError, "heartbeat was lost"):
+            worker.run_once()
+        current = self.store.get(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(current.run.state, "running")
+        self.assertEqual(current.run.lease_owner, "worker-a")
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertNotIn("task.completed", [event.kind for event in events])
+        self.assertNotIn("task.failed", [event.kind for event in events])
+
     def test_handler_failure_is_redacted_and_scoped(self):
         created = self.enqueue(self.owner, "handler-failure")
         def fail(_):
