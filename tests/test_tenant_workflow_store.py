@@ -108,6 +108,21 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         replay = self.create(self.owner_a)
         self.assertEqual(first.run.run_id, replay.run.run_id)
 
+    def test_database_rejects_owned_insert_without_identity(self):
+        with self.store._connect() as db:
+            with self.assertRaises(Exception):
+                db.execute("""
+                    INSERT INTO workflow_runs (
+                        run_id, idempotency_key, request_digest, workflow_name,
+                        definition_json, state, created_at, updated_at,
+                        ownership_status
+                    ) VALUES (
+                        'forged-owned-row', 'forged-key', 'digest', 'forged',
+                        '[]', 'queued', '2026-01-01T00:00:00+00:00',
+                        '2026-01-01T00:00:00+00:00', 'owned'
+                    )
+                """)
+
     def test_invalid_owner_type_fails_closed(self):
         with self.assertRaises(TypeError):
             self.tenant_store.list(owner={"tenant_id": "tenant-a"}, limit=10)
