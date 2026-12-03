@@ -7,6 +7,7 @@ verified subtask state before any dependent work can be released.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from typing import Callable, Mapping
 
@@ -32,6 +33,9 @@ class TenantAgentCoordinator:
         service_actor_id: str,
         authorize: Callable[[str, str, str], bool],
         agent_by_capability: Mapping[str, str],
+        evaluator: Callable[[TenantAgentPlan, TenantPlanSubtask, object, tuple], bool] | None = None,
+        evaluator_id: str | None = None,
+        evaluator_version: str | None = None,
     ) -> None:
         if not isinstance(plan_store, TenantAgentPlanStore):
             raise TypeError("plan_store must be a TenantAgentPlanStore")
@@ -57,7 +61,17 @@ class TenantAgentCoordinator:
         self.owner = owner
         self.service_actor_id = service_actor_id.strip()
         self.authorize = authorize
+        if evaluator is not None and not callable(evaluator):
+            raise TypeError("trusted evaluator must be callable")
+        if evaluator is not None:
+            if not isinstance(evaluator_id, str) or not evaluator_id.strip() or len(evaluator_id) > 200:
+                raise ValueError("evaluator_id is required when evaluator is configured")
+            if not isinstance(evaluator_version, str) or not evaluator_version.strip() or len(evaluator_version) > 100:
+                raise ValueError("evaluator_version is required when evaluator is configured")
         self.agent_by_capability = routes
+        self.evaluator = evaluator
+        self.evaluator_id = evaluator_id.strip() if isinstance(evaluator_id, str) else None
+        self.evaluator_version = evaluator_version.strip() if isinstance(evaluator_version, str) else None
 
     def _allowed(self, action: str, resource: str) -> bool:
         try:
@@ -80,7 +94,7 @@ class TenantAgentCoordinator:
             idempotency_key=idempotency_key,
             subtasks=subtasks,
         )
-        return self.materialize_roots(plan_id=plan.plan_id)
+        return self.materialize_ready(plan_id=plan.plan_id)
 
     def _route(self, subtask: TenantPlanSubtask) -> str:
         routed = {self.agent_by_capability.get(cap) for cap in subtask.required_capabilities}
@@ -102,19 +116,18 @@ class TenantAgentCoordinator:
         ).hexdigest()
         return f"tenant-agent-plan:{digest}"
 
-    def materialize_roots(self, *, plan_id: str) -> TenantAgentPlan:
-        """Create idempotent, approval-gated tasks for dependency-free subtasks.
-
-        Dependent subtasks are intentionally not materialized here. They need
-        independent verification and a later explicit coordinator advancement.
-        """
+    def materialize_ready(self, *, plan_id: str) -> TenantAgentPlan:
+        """Create tasks only when every dependency has a verified success receipt."""
         if not self._allowed("agent:dispatch", plan_id):
             raise PermissionError("tenant plan materialization is not authorized")
         plan = self.plan_store.get(
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
         )
         for subtask in plan.subtasks:
-            if subtask.status != "pending" or subtask.task_id is not None or subtask.depends_on:
+            if subtask.status != "pending" or subtask.task_id is not None:
+                continue
+            by_id = {item.subtask_id: item for item in plan.subtasks}
+            if any(by_id[dependency].status != "succeeded" for dependency in subtask.depends_on):
                 continue
             agent_id = self._route(subtask)
             task = self.task_store.create(
@@ -149,6 +162,84 @@ class TenantAgentCoordinator:
                 owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
             )
         return plan
+
+    def materialize_roots(self, *, plan_id: str) -> TenantAgentPlan:
+        """Compatibility alias for the initially dependency-ready root tasks."""
+        return self.materialize_ready(plan_id=plan_id)
+
+    def verify_subtask(self, *, plan_id: str, subtask_id: str):
+        """Evaluate a completed task and persist a receipt bound to its evidence."""
+        if self.evaluator is None or self.evaluator_id is None or self.evaluator_version is None:
+            raise RuntimeError("no trusted independent evaluator is configured")
+        if not self._allowed("agent:verify", plan_id):
+            raise PermissionError("tenant plan verification is not authorized")
+        plan = self.plan_store.get(owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id)
+        subtask = next((item for item in plan.subtasks if item.subtask_id == subtask_id), None)
+        if subtask is None or subtask.task_id is None:
+            raise KeyError("materialized subtask not found")
+        owned = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
+        if owned is None or owned.run.state != "succeeded":
+            raise WorkflowConflict("only a succeeded tenant task can be evaluated")
+        task = owned.run
+        events = []
+        cursor = 0
+        for _ in range(10):
+            page = self.task_store.events(owner=self.owner, run_id=task.run_id, after_sequence=cursor, limit=500)
+            events.extend(page)
+            if len(page) < 500:
+                break
+            cursor = page[-1].sequence
+        else:
+            raise RuntimeError("task evidence exceeds the evaluator event bound")
+        def digest_for(run, task_events):
+            evidence = {
+                "tenant_id": self.owner.tenant_id,
+                "owner_principal_id": self.owner.owner_principal_id,
+                "plan_id": plan_id,
+                "subtask_id": subtask_id,
+                "task_id": run.run_id,
+                "task_version": run.version,
+                "task_state": run.state,
+                "attempts": run.attempts,
+                "result": run.result,
+                "events": [
+                    {"sequence": event.sequence, "kind": event.kind,
+                     "actor_id": event.actor_id, "payload": event.payload,
+                     "created_at": event.created_at}
+                    for event in task_events
+                ],
+            }
+            encoded = json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        evidence_digest = digest_for(task, events)
+        decision = self.evaluator(plan, subtask, task, tuple(events))
+        if type(decision) is not bool:
+            raise TypeError("trusted evaluator must return literal bool")
+        latest = self.task_store.get(owner=self.owner, run_id=task.run_id)
+        if latest is None or latest.run.version != task.version or latest.run.state != "succeeded":
+            raise WorkflowConflict("task changed while independent evaluation was running")
+        latest_events = []
+        cursor = 0
+        for _ in range(10):
+            page = self.task_store.events(owner=self.owner, run_id=task.run_id, after_sequence=cursor, limit=500)
+            latest_events.extend(page)
+            if len(page) < 500:
+                break
+            cursor = page[-1].sequence
+        else:
+            raise RuntimeError("task evidence exceeds the evaluator event bound")
+        if digest_for(latest.run, latest_events) != evidence_digest:
+            raise WorkflowConflict("task evidence changed during independent evaluation")
+        verified_plan, receipt = self.plan_store.record_verification(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id,
+            subtask_id=subtask_id, task_id=task.run_id, task_version=task.version,
+            evaluator_id=self.evaluator_id, evaluator_version=self.evaluator_version,
+            evidence_digest=evidence_digest, accepted=decision,
+            expected_plan_version=plan.version,
+        )
+        if decision is True:
+            verified_plan = self.materialize_ready(plan_id=plan_id)
+        return verified_plan, receipt
 
     def approve_subtask(
         self,
