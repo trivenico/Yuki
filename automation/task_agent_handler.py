@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Sequence
 
-from automation.task_runtime import TaskRecord, TaskRuntime
+from automation.task_runtime import TaskRecord
+from automation.tenant_task_runtime import TenantTaskRuntime
 from core.agent_execution_loop import AgentExecutionLoop
 from core.task_harness import TaskHarness
 from core.task_invocation_guard import TaskInvocationGuard
@@ -65,8 +66,8 @@ class TaskAgentHandler:
         """Execute a task only while the exact tenant-bound worker claim is live."""
         if type(task) is not TaskRecord:
             raise TypeError("task must be the authoritative TaskRecord.")
-        if not isinstance(runtime, TaskRuntime):
-            raise TypeError("runtime must be a task-bound TaskRuntime.")
+        if not isinstance(runtime, TenantTaskRuntime):
+            raise TypeError("runtime must be a tenant-bound TenantTaskRuntime.")
         if not isinstance(service_actor_id, str) or not service_actor_id.strip():
             raise ValueError("service_actor_id must be non-empty text.")
         if not isinstance(worker_id, str) or not worker_id.strip():
@@ -107,12 +108,12 @@ class TaskAgentHandler:
             raise PermissionError("task invocation is fenced.")
 
         harness = self._harness_factory(current)
-        if not isinstance(harness, TaskHarness) or harness.task_id != task.task_id:
+        if type(harness) is not TaskHarness or harness.task_id != task.task_id:
             raise TypeError("trusted harness factory must return a matching TaskHarness.")
         toolbox = self._toolbox_factory(harness, runtime, guard)
-        if not isinstance(toolbox, TaskToolboxSession):
+        if type(toolbox) is not TaskToolboxSession:
             raise TypeError("trusted Toolbox factory must return a TaskToolboxSession.")
-        if toolbox.harness != harness or toolbox.invocation_guard is not guard:
+        if toolbox.harness is not harness or toolbox.invocation_guard is not guard:
             raise PermissionError("Toolbox does not share the task harness and live invocation guard.")
 
         steps = current.steps
