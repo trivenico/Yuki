@@ -437,6 +437,18 @@ class TenantAgentCoordinator:
             correction_findings = decision.correction_findings
             if not isinstance(correction_findings, tuple):
                 raise TypeError("evaluator correction_findings must be a tuple")
+            if accepted and correction_findings:
+                raise ValueError("accepted evaluator decisions cannot include correction findings")
+            if correction_findings and (
+                not 1 <= len(correction_findings) <= 5
+                or any(
+                    not isinstance(item, str) or not item.strip()
+                    or len(item) > 1_000 or "\x00" in item
+                    for item in correction_findings
+                )
+                or len(json.dumps(correction_findings, ensure_ascii=False).encode("utf-8")) > 4_000
+            ):
+                raise ValueError("evaluator correction findings exceed the bounded contract")
         else:
             raise TypeError("trusted evaluator must return bool or TenantAgentEvaluation")
         latest = self.task_store.get(owner=self.owner, run_id=task.run_id)
