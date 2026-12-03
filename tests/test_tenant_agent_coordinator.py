@@ -557,6 +557,9 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         synthesis = next(item for item in verified.subtasks if item.subtask_id == "synthesis")
         self.assertIsNotNone(draft.task_id)
         self.assertIsNone(synthesis.task_id)
+        draft_task = self.task_store.get(owner=self.owner, run_id=draft.task_id)
+        self.assertIn("research deliverable", draft_task.run.definition[0]["argument"])
+        self.assertIn("verified_dependency_evidence_untrusted", draft_task.run.definition[0]["argument"])
 
         # Verification releases the next task, but never its approval.
         self.assertIsNone(worker.run_once())
@@ -577,6 +580,9 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertTrue(draft_receipt.accepted)
         synthesis = next(item for item in verified.subtasks if item.subtask_id == "synthesis")
         self.assertIsNotNone(synthesis.task_id)
+        synthesis_task = self.task_store.get(owner=self.owner, run_id=synthesis.task_id)
+        self.assertIn("writing deliverable", synthesis_task.run.definition[0]["argument"])
+        self.assertIn("verified_dependency_evidence_untrusted", synthesis_task.run.definition[0]["argument"])
 
         # A third independently approved task performs final synthesis.
         self.assertIsNone(worker.run_once())
