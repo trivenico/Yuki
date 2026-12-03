@@ -32,7 +32,7 @@ class TaskAgentHandler:
         *,
         provider: Any,
         harness_factory: Callable[[TaskRecord], TaskHarness],
-        toolbox_factory: Callable[[TaskHarness, TaskRuntime, Callable[[], bool]], TaskToolboxSession],
+        toolbox_factory: Callable[[TaskHarness, TenantTaskRuntime, Callable[[], bool]], TaskToolboxSession],
         tool_definitions: Sequence[dict[str, Any]],
         system_text: str = (
             "You are Yuki, an execution worker. Follow the task objective, "
@@ -60,7 +60,7 @@ class TaskAgentHandler:
         self,
         *,
         task: TaskRecord,
-        runtime: TaskRuntime,
+        runtime: TenantTaskRuntime,
         service_actor_id: str,
         worker_id: str,
     ) -> str:
