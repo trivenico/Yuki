@@ -75,6 +75,28 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         # The legacy global worker cannot claim either tenant-owned task.
         self.assertIsNone(self.legacy.claim_next(worker_id="legacy-worker"))
 
+    def test_explicit_task_aware_handler_receives_tenant_bound_runtime(self):
+        created = self.enqueue(self.owner, "task-aware-handler")
+        observed = {}
+
+        class TaskAwareHandler:
+            def run_task(self, *, task, runtime, service_actor_id, worker_id):
+                observed["task_id"] = task.task_id
+                observed["runtime_owner"] = runtime._owner
+                observed["runtime_task_id"] = runtime._task_id
+                observed["service_actor_id"] = service_actor_id
+                observed["worker_id"] = worker_id
+                return "agent loop result"
+
+        result = self.worker(handlers={"research": TaskAwareHandler()}).run_once()
+        self.assertEqual(result.task_id, created.run.run_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(observed["task_id"], created.run.run_id)
+        self.assertEqual(observed["runtime_owner"], self.owner)
+        self.assertEqual(observed["runtime_task_id"], created.run.run_id)
+        self.assertEqual(observed["service_actor_id"], "worker-service")
+        self.assertEqual(observed["worker_id"], "worker-a")
+
     def test_approval_required_task_is_not_claimed_until_approved(self):
         created = self.store.create(
             owner=self.owner, idempotency_key="approval-required",
