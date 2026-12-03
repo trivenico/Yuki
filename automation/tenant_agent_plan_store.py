@@ -538,6 +538,24 @@ class TenantAgentPlanStore:
             """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
             return self._receipt(row) if row is not None else None
 
+    def get_latest_verification_receipt(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, subtask_id: str,
+    ) -> TenantAgentVerificationReceipt | None:
+        """Return the latest immutable receipt, including a rejected evaluation."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("tenant verification receipt read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT * FROM tenant_agent_verification_receipts
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=?
+                  AND subtask_id=?
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1
+            """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
+            return self._receipt(row) if row is not None else None
+
     def record_retry_attempt(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
         subtask_id: str, previous_task_id: str, replacement_task_id: str,
