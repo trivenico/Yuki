@@ -206,6 +206,7 @@ class AgentPlanMonitorSupervisor:
             with self._state_lock:
                 self._last_cycle_duration_seconds = max(0.0, monotonic() - started)
             self._cycle_lock.release()
+
     def _backoff_delay(self) -> float:
         """Return capped exponential delay based on consecutive failed cycles."""
         if self._consecutive_failed_cycles <= 0:
@@ -260,6 +261,19 @@ class AgentPlanMonitorSupervisor:
             running = self._running
             closed = self._closed
             last_error_type = self._last_error_type
+            has_successful_cycle = self._has_successful_cycle
+            counters = {
+                "cycles_started_total": self._cycles_started,
+                "cycles_completed_total": self._cycles_completed,
+                "cycles_failed_total": self._cycles_failed,
+                "plans_seen_total": self._plans_seen_total,
+                "plans_polled_total": self._plans_polled_total,
+                "plan_failures_total": self._plan_failures_total,
+                "observer_failures_total": self._observer_failures_total,
+                "last_cycle_duration_seconds": self._last_cycle_duration_seconds,
+                "consecutive_failed_cycles": self._consecutive_failed_cycles,
+                "current_backoff_seconds": self._current_backoff_seconds,
+            }
         return {
             "lifecycle_state": (
                 "closed" if closed else "shutdown_requested" if self._stop.is_set()
@@ -270,26 +284,17 @@ class AgentPlanMonitorSupervisor:
                 else "healthy" if running else "stopped" if closed else "not_started"
             ),
             "readiness_state": (
-                "ready" if running and self._has_successful_cycle and last_error_type is None
+                "ready" if running and has_successful_cycle and last_error_type is None
                 else "not_ready"
             ),
             "last_cycle_plans_seen": 0 if report is None else report.plans_seen,
             "last_cycle_plans_polled": 0 if report is None else report.plans_polled,
             "last_cycle_failure_count": 0 if report is None else len(report.failures),
             "last_error_type": last_error_type,
-            "cycles_started_total": self._cycles_started,
-            "cycles_completed_total": self._cycles_completed,
-            "cycles_failed_total": self._cycles_failed,
-            "plans_seen_total": self._plans_seen_total,
-            "plans_polled_total": self._plans_polled_total,
-            "plan_failures_total": self._plan_failures_total,
-            "observer_failures_total": self._observer_failures_total,
-            "last_cycle_duration_seconds": self._last_cycle_duration_seconds,
+            **counters,
             "max_plans_per_cycle": self.max_plans_per_cycle,
             "poll_interval_seconds": self.poll_interval_seconds,
             "max_backoff_seconds": self.max_backoff_seconds,
-            "consecutive_failed_cycles": self._consecutive_failed_cycles,
-            "current_backoff_seconds": self._current_backoff_seconds,
         }
 
     def close(self) -> None:
