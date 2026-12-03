@@ -95,8 +95,9 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
 
     def test_event_reads_are_scoped_to_persisted_owner(self):
         created = self.create(self.owner_a)
-        self.store.append_task_event(
-            created.run.run_id,
+        self.tenant_store.append_event(
+            owner=self.owner_a,
+            run_id=created.run.run_id,
             kind="task.progress",
             actor_id="worker-a",
             payload={"message": "private"},
@@ -111,6 +112,40 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(len(own_events), 1)
         self.assertEqual(own_events[0].payload["message"], "private")
         self.assertEqual(foreign_events, [])
+
+    def test_tenant_approval_is_scoped_and_audited(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(KeyError):
+            self.tenant_store.approve(
+                owner=self.owner_a2,
+                run_id=created.run.run_id,
+                actor_id="principal-b",
+                session_id="session-b",
+                expected_version=created.run.version,
+            )
+        approved = self.tenant_store.approve(
+            owner=self.owner_a,
+            run_id=created.run.run_id,
+            actor_id="principal-a",
+            session_id="session-a",
+            expected_version=created.run.version,
+        )
+        self.assertEqual(approved.run.approved_by, "principal-a")
+        self.assertEqual(approved.run.version, created.run.version + 1)
+        events = self.tenant_store.events(owner=self.owner_a, run_id=created.run.run_id)
+        self.assertEqual([event.kind for event in events], ["task.approved"])
+
+    def test_tenant_event_write_rejects_foreign_owner(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(KeyError):
+            self.tenant_store.append_event(
+                owner=self.owner_b,
+                run_id=created.run.run_id,
+                kind="task.progress",
+                actor_id="foreign-worker",
+                payload={"message": "no"},
+                expected_version=created.run.version,
+            )
 
     def test_ownership_is_immutable_at_sqlite_boundary(self):
         created = self.create(self.owner_a)
