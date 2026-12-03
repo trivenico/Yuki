@@ -143,3 +143,17 @@ Before claiming multi-tenant readiness, implement and test the SQLite migration 
 The branch now includes `automation/task_ownership.py` with an immutable `TaskOwnerContext(tenant_id, owner_principal_id)` and `resolve_task_owner_context(request_context, resolver=...)`. It accepts identity only from an injected trusted host callback, requires the exact context type, validates canonical bounded identifiers, and fails closed on missing context or resolver errors. Unit coverage is in `tests/test_task_ownership.py`.
 
 This is intentionally only the identity-boundary primitive. It does not change `WorkflowRunStore`, add ownership columns, scope SQL, implement tenant idempotency, or make worker claims tenant-safe. The runtime remains non-tenant-isolated until the complete storage migration and every lifecycle call path satisfy this contract. Do not enable multi-tenant worker or Toolbox execution based on this primitive alone.
+
+
+## Tenant-scoped SQLite storage slice (not yet worker-capable)
+
+The integration branch now includes `automation/tenant_workflow_store.py`:
+
+- An additive SQLite migration adds `ownership_status`, `tenant_id`, and `owner_principal_id` to `workflow_runs`. Existing records remain `legacy_unassigned`; no owner is inferred.
+- A database trigger prevents changes to persisted ownership fields.
+- A separate `tenant_workflow_idempotency` table provides a composite `(tenant_id, idempotency_key)` namespace and binds the digest to one run.
+- The adapter implements transactional owned creation, idempotent replay, owner-scoped get, and owner-scoped list. SQL predicates include both tenant and principal before limiting results.
+- The legacy globally unique idempotency column is populated with a deterministic opaque tenant/key digest so two tenants can use the same external key without changing the legacy table constraint. A collision with an existing legacy key fails closed.
+- Tests are in `tests/test_tenant_workflow_store.py`, covering legacy isolation, same-key cross-tenant creation, replay, payload mismatch, principal isolation, SQL-scoped reads/lists, immutability, and migration idempotence.
+
+**This is not a complete tenant-safe task runtime.** The adapter intentionally has no approve/cancel/progress/artifact/complete/fail/retry/event/lease/claim/recovery methods. The existing `TaskRuntime` and `SpecialistTaskWorker` still use the legacy global store paths. Do not wire this adapter into production workers or enable real-tool execution until every lifecycle operation and worker claim is implemented with persisted ownership predicates and exact-head CI passes. PostgreSQL remains a separate required implementation; this SQLite slice does not satisfy the PostgreSQL contract.
