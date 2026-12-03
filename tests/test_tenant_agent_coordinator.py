@@ -167,6 +167,28 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             revised.version,
         )
 
+    def test_adaptive_revision_rejects_unroutable_capability_before_persisting(self):
+        plan = self.coordinator.submit(
+            idempotency_key="revision-unroutable",
+            subtasks=self.specs[:1],
+        )
+        additions = [{
+            "subtask_id": "unroutable",
+            "description": "Task requiring an unavailable capability",
+            "required_capabilities": ["capability-not-registered"],
+            "depends_on": ["research"],
+            "requires_approval": True,
+        }]
+        with self.assertRaises(ValueError):
+            self.coordinator.propose_plan_revision(
+                plan_id=plan.plan_id, expected_plan_version=plan.version,
+                additions=additions,
+            )
+        self.assertEqual(
+            self.coordinator.list_plan_revision_proposals(plan_id=plan.plan_id),
+            (),
+        )
+
     def test_adaptive_revision_cannot_depend_on_unfinished_existing_work(self):
         plan = self.coordinator.submit(
             idempotency_key="revision-unfinished-dependency", subtasks=self.specs
