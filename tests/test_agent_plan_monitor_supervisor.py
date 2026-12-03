@@ -1,6 +1,5 @@
 import unittest
 from threading import Event, Thread
-from time import monotonic
 
 from automation.agent_plan_monitor_supervisor import (
     AgentPlanMonitorSupervisor,
