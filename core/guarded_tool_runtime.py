@@ -35,7 +35,8 @@ class GuardedToolRuntime:
         audit: Callable[[str, str], None] | None = None,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
-        context_required_tools: set[str] | frozenset[str] = frozenset(),
+        context_required_tools: set[str] | frozenset[str] | None = None,
+        legacy_tools: set[str] | frozenset[str] = frozenset(),
     ):
         if not isinstance(tools, dict):
             raise TypeError("tools must be a dictionary")
@@ -54,17 +55,30 @@ class GuardedToolRuntime:
             raise TypeError("policy must provide authorize_tool(name)")
         if audit is not None and not callable(audit):
             raise TypeError("audit must be callable when provided")
-        if not isinstance(context_required_tools, (set, frozenset)):
+        if not isinstance(legacy_tools, (set, frozenset)):
+            raise TypeError("legacy_tools must be a set or frozenset")
+        if any(not isinstance(name, str) for name in legacy_tools):
+            raise TypeError("legacy tool names must be strings")
+        if not legacy_tools.issubset(tools):
+            raise ValueError("legacy_tools must name registered tools")
+        if context_required_tools is None:
+            context_required_tools = set(tools) - set(legacy_tools)
+        elif not isinstance(context_required_tools, (set, frozenset)):
             raise TypeError("context_required_tools must be a set or frozenset")
         if any(not isinstance(name, str) for name in context_required_tools):
             raise TypeError("context-required tool names must be strings")
         if not context_required_tools.issubset(tools):
             raise ValueError("context_required_tools must name registered tools")
+        if set(context_required_tools) & set(legacy_tools):
+            raise ValueError("a tool cannot be both context-required and legacy")
+        if set(context_required_tools) | set(legacy_tools) != set(tools):
+            raise ValueError("every registered tool must be classified as context-required or explicitly legacy")
         for name in context_required_tools:
             if not callable(getattr(tools[name], "invoke_with_context", None)):
                 raise TypeError("context-required tools must implement invoke_with_context")
         self._tools = dict(tools)
         self._context_required_tools = frozenset(context_required_tools)
+        self._legacy_tools = frozenset(legacy_tools)
         self._policy = policy
         self._audit = audit
         self._max_argument_chars = max_argument_chars
@@ -126,3 +140,35 @@ class GuardedToolRuntime:
             result = result[: self._max_result_chars] + "… [truncated]"
         self._record(name, "completed")
         return result
+
+
+class SessionBoundToolHandler:
+    """Wrap a protected reader with live-session and actor binding checks.
+
+    The wrapped reader must still enforce resource/workspace authorization.
+    Session state is checked before the read and again before returning content
+    so revocation during a read cannot release protected output.
+    """
+
+    def __init__(self, auth_service: Any, reader: Callable[[str, Any], Any]):
+        if not callable(getattr(auth_service, "resolve_session", None)):
+            raise TypeError("auth_service must provide resolve_session(token)")
+        if not callable(reader):
+            raise TypeError("reader must be callable")
+        self._auth = auth_service
+        self._reader = reader
+
+    def __call__(self, argument: str) -> str:
+        raise PermissionError("protected tool requires authenticated execution context")
+
+    def invoke_with_context(self, argument: str, context: ToolExecutionContext) -> str:
+        if not isinstance(context, ToolExecutionContext):
+            return "Protected data access denied."
+        principal = self._auth.resolve_session(context.session_token)
+        if principal is None or principal.user_id != context.actor_id:
+            return "Protected data access denied."
+        result = self._reader(argument, principal)
+        current = self._auth.resolve_session(context.session_token)
+        if current is None or current.user_id != context.actor_id:
+            return "Protected data access denied."
+        return str(result)
