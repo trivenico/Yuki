@@ -195,12 +195,29 @@ class TenantAgentCoordinator:
                 item for item in current.subtasks if item.subtask_id == subtask.subtask_id
             )
             if current_subtask.task_id is None:
-                self.plan_store.set_task(
-                    owner=self.owner, actor_id=self.service_actor_id,
-                    plan_id=plan_id, subtask_id=subtask.subtask_id,
-                    task_id=task.run.run_id, status="queued",
-                    expected_version=current.version,
-                )
+                try:
+                    self.plan_store.set_task(
+                        owner=self.owner, actor_id=self.service_actor_id,
+                        plan_id=plan_id, subtask_id=subtask.subtask_id,
+                        task_id=task.run.run_id, status="queued",
+                        expected_version=current.version,
+                    )
+                except WorkflowConflict:
+                    # Another coordinator may have won the plan-version CAS
+                    # while binding the same idempotently-created task. Treat
+                    # that exact binding as success; never mask a different
+                    # task ID or an unrelated version conflict.
+                    refreshed = self.plan_store.get(
+                        owner=self.owner, actor_id=self.service_actor_id,
+                        plan_id=plan_id,
+                    )
+                    refreshed_subtask = next(
+                        item for item in refreshed.subtasks
+                        if item.subtask_id == subtask.subtask_id
+                    )
+                    if refreshed_subtask.task_id != task.run.run_id:
+                        raise
+                    plan = refreshed
             elif current_subtask.task_id != task.run.run_id:
                 raise WorkflowConflict("plan subtask is bound to a different tenant task")
             plan = self.plan_store.get(
