@@ -1,6 +1,8 @@
 """Tests for tenant-owned delegation plan metadata isolation."""
 from __future__ import annotations
 
+import hashlib
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -111,25 +113,45 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                 task_id="owned-task-2", status="queued",
                 expected_version=plan.version,
             )
-        completed = self.store.update_status(
+        running = self.store.update_status(
             owner=self.owner_a, actor_id="planner-service",
             plan_id=plan.plan_id, subtask_id="research",
-            status="succeeded", expected_version=bound.version,
+            status="running", expected_version=bound.version,
         )
-        self.assertEqual(completed.version, bound.version + 1)
-        with self.assertRaises(WorkflowConflict):
+        with self.assertRaises(ValueError):
             self.store.update_status(
                 owner=self.owner_a, actor_id="planner-service",
                 plan_id=plan.plan_id, subtask_id="research",
-                status="running", expected_version=completed.version,
+                status="succeeded", expected_version=running.version,
             )
-        with self.assertRaises(WorkflowConflict):
-            self.store.set_task(
-                owner=self.owner_a, actor_id="planner-service",
-                plan_id=plan.plan_id, subtask_id="research",
-                task_id="owned-task-1", status="running",
-                expected_version=completed.version,
-            )
+        digest = hashlib.sha256(b"evidence").hexdigest()
+        completed, receipt = self.store.record_verification(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="owned-task-1", task_version=7,
+            evaluator_id="independent-evaluator", evaluator_version="v1",
+            evidence_digest=digest, accepted=True,
+            expected_plan_version=running.version,
+        )
+        self.assertEqual(completed.subtasks[0].status, "succeeded")
+        self.assertTrue(receipt.accepted)
+        self.assertEqual(receipt.task_version, 7)
+        replay_plan, replay_receipt = self.store.record_verification(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="owned-task-1", task_version=7,
+            evaluator_id="independent-evaluator", evaluator_version="v1",
+            evidence_digest=digest, accepted=True,
+            expected_plan_version=running.version,
+        )
+        self.assertEqual(replay_receipt.receipt_id, receipt.receipt_id)
+        self.assertEqual(replay_plan.version, completed.version)
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE tenant_agent_verification_receipts SET accepted=0 WHERE receipt_id=?",
+                    (receipt.receipt_id,),
+                )
 
     def test_authorization_fails_closed(self):
         denied = TenantAgentPlanStore(
