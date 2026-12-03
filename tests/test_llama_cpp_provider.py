@@ -4,6 +4,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from providers.llama_cpp import LlamaCppProvider
+from providers.agent_adapter import ProviderAgentAdapter
+from core.agent_execution_loop import AgentExecutionLoop
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -76,6 +80,39 @@ class LlamaCppProviderTests(unittest.TestCase):
         _Handler.mode = "oversize"
         with self.assertRaisesRegex(RuntimeError, "size limit"):
             self.provider._request("/chat/completions", payload={"model": "test"}, limit=32)
+
+
+    def test_tool_proposal_round_trips_through_agent_loop_guard(self):
+        class AllowEcho:
+            def authorize_tool(self, name):
+                return name == "echo"
+
+        invoked = []
+        runtime = GuardedToolRuntime(
+            {"echo": lambda raw: invoked.append(json.loads(raw)) or "echoed"},
+            AllowEcho(),
+        )
+        provider = LlamaCppProvider("test-model")
+        responses = iter([
+            {"choices": [{"message": {"content": "", "tool_calls": [{
+                "id": "call_echo_1",
+                "type": "function",
+                "function": {"name": "echo", "arguments": "{\\"value\\": \\"hello\\"}"},
+            }]}, "finish_reason": "tool_calls"}]},
+            {"choices": [{"message": {"content": "Done", "tool_calls": []},
+                          "finish_reason": "stop"}]},
+        ])
+        provider._request = lambda *args, **kwargs: next(responses)
+        adapter = ProviderAgentAdapter(provider)
+        loop = AgentExecutionLoop(adapter, StructuredToolProtocol(runtime))
+        tools = [{"type": "function", "function": {
+            "name": "echo", "description": "Echo a value",
+            "parameters": {"type": "object", "properties": {"value": {"type": "string"}}},
+        }}]
+        result = loop.run("Echo hello", tools=tools)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Done")
+        self.assertEqual(invoked, [{"value": "hello"}])
 
     def test_chat_completion_uses_expected_openai_endpoint(self):
         result = self.provider.generate_chat(
