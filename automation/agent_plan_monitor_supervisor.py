@@ -37,7 +37,7 @@ class AgentPlanMonitorSupervisor:
     def __init__(
         self,
         monitor: object,
-        list_monitored_plans: Callable[[], Iterable[MonitoredPlan]],
+        list_monitored_plans: Callable[[], Iterable[object]],
         *,
         poll_interval_seconds: float = 2.0,
         max_plans_per_cycle: int = 100,
@@ -172,7 +172,7 @@ class AgentPlanMonitorSupervisor:
             ),
             "health_state": (
                 "degraded" if last_error_type is not None
-                else "healthy" if running else "not_started"
+                else "healthy" if running else "stopped" if closed else "not_started"
             ),
             "last_cycle_plans_seen": 0 if report is None else report.plans_seen,
             "last_cycle_plans_polled": 0 if report is None else report.plans_polled,
