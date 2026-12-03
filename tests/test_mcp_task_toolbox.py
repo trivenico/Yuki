@@ -1,18 +1,29 @@
 import json
 import unittest
 
+from core.mcp_client import MCPHTTPClient
 from core.mcp_task_toolbox import MCPTaskToolboxError, MCPTaskToolboxSession
 from core.task_harness import HarnessComponentRef, TaskHarness
 
 
-class PolicyBoundClient:
-    def __init__(self, allowed=("read_profile",)):
-        self.allowed_tools = frozenset(allowed)
-        self.calls = []
-
-    def call_tool(self, name, arguments):
-        self.calls.append((name, arguments))
-        return {"result": {"ok": True}, "untrusted": True}
+def policy_bound_client(allowed=("read_profile",), *, approve=True):
+    audit = []
+    client = MCPHTTPClient(
+        "https://mcp.example/rpc",
+        allowed_hosts={"mcp.example"},
+        allowed_tools=allowed,
+        approver=lambda _name, _arguments: approve,
+        access_token_provider=lambda: "test-token",
+        execution_audit=lambda event, invocation, name: audit.append((event, invocation, name)),
+    )
+    calls = []
+    def rpc(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return {"content": [{"type": "text", "text": "profile"}]}
+    client._rpc = rpc
+    client.test_calls = calls
+    client.test_audit = audit
+    return client
 
 
 def make_harness(scope=("mcp.provider.read_profile",)):
@@ -45,7 +56,7 @@ def schema(alias):
 
 class MCPTaskToolboxSessionTests(unittest.TestCase):
     def setUp(self):
-        self.client = PolicyBoundClient()
+        self.client = policy_bound_client()
         self.session = MCPTaskToolboxSession(
             make_harness(),
             provider_id="provider",
@@ -71,7 +82,7 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
             "arguments": {"profile_id": "123"},
         }]})
         result = self.session.dispatch(envelope)
-        self.assertEqual(self.client.calls, [("read_profile", {"profile_id": "123"})])
+        self.assertEqual(self.client.test_calls, [("read_profile", {"profile_id": "123"})])
         self.assertEqual(result[0].name, "mcp.provider.read_profile")
         self.assertIn('"untrusted":true', result[0].output)
         formatted = self.session.format_results(result)
@@ -91,7 +102,7 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
             MCPTaskToolboxSession(
                 make_harness(),
                 provider_id="provider",
-                client=PolicyBoundClient(allowed=()),
+                client=policy_bound_client(allowed=()),
                 tool_definitions=({
                     "alias": "mcp.provider.read_profile",
                     "remote_name": "read_profile",
