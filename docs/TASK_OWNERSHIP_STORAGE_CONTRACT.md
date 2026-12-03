@@ -192,13 +192,19 @@ Regression tests cover cross-tenant/principal claim isolation, approval gating,
 lease renewal, worker identity fencing, completion receipts, expired-lease
 recovery and the legacy worker boundary.
 
-**This remains a storage adapter, not a production tenant-safe runtime.** The
-existing `TaskRuntime`, `SpecialistTaskWorker`, monitor/replanner and
-`TaskInvocationGuard` still consume the legacy `WorkflowRunStore` /
-`TaskRecord` contracts. They do not yet resolve a trusted owner context and
-operate against this adapter. The worker claim currently uses the same
-tenant/principal context as the task owner; cross-principal tenant worker pools
-require a separate trusted workload identity and explicit scheduling policy,
-not a broadened query. PostgreSQL still needs a matching runtime adapter and
-lifecycle implementation. Do not connect real Toolbox/MCP execution or enable
-multi-tenant production traffic until these integration and parity gates pass.
+**This remains a storage adapter, not a production tenant-safe runtime.**
+`automation/tenant_task_runtime.py` now supplies a per-task
+`TaskRuntime`-compatible read view backed by the adapter. It binds one trusted
+owner context and task ID, enforces the host's `task:read` policy, and lets the
+existing `TaskInvocationGuard` re-read tenant-owned lease state before a tool
+invocation. Dedicated tests cover the guard against a tenant-owned claim,
+authorization denial, task-ID isolation and cancellation.
+
+The production `SpecialistTaskWorker`, worker supervisor, monitor/replanner
+and host factory are not yet composed with this adapter or task-bound view.
+The worker claim currently uses the same tenant/principal context as the task
+owner; cross-principal tenant worker pools require a separate trusted workload
+identity and explicit scheduling policy, not a broadened query. PostgreSQL
+still needs a matching runtime adapter and lifecycle implementation. Do not
+connect real Toolbox/MCP execution or enable multi-tenant production traffic
+until these integration and parity gates pass.
