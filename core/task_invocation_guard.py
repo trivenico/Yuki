@@ -42,7 +42,9 @@ class TaskInvocationGuard:
         self.task_id = task_id.strip()
         self.worker_id = worker_id.strip()
         self.expected_attempts = expected_attempts
-        self._cancelled = cancellation_requested or (lambda: False)
+        self._cancelled = (
+            (lambda: False) if cancellation_requested is None else cancellation_requested
+        )
 
     def __call__(self) -> bool:
         """Return literal True only while the original claim is live and uncancelled."""
