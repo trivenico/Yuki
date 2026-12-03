@@ -98,6 +98,7 @@ class TenantAgentCoordinator:
         *,
         idempotency_key: str,
         subtasks: tuple[dict, ...] | list[dict],
+        request_context_digest: str | None = None,
     ) -> TenantAgentPlan:
         """Persist a plan and materialize only dependency-free root tasks."""
         if not self._allowed("agent:plan", ""):
@@ -107,6 +108,7 @@ class TenantAgentCoordinator:
             actor_id=self.service_actor_id,
             idempotency_key=idempotency_key,
             subtasks=subtasks,
+            request_context_digest=request_context_digest,
         )
         return self.materialize_ready(plan_id=plan.plan_id)
 
