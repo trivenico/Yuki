@@ -85,6 +85,24 @@ class TenantWorkflowRunStore:
                     SELECT RAISE(ABORT, 'workflow ownership is immutable');
                 END
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_workflow_owned_insert_requires_identity
+                BEFORE INSERT ON workflow_runs
+                WHEN (
+                    NEW.ownership_status='owned'
+                    AND (
+                        NEW.tenant_id IS NULL OR NEW.tenant_id=''
+                        OR NEW.owner_principal_id IS NULL
+                        OR NEW.owner_principal_id=''
+                    )
+                ) OR (
+                    NEW.ownership_status='legacy_unassigned'
+                    AND (NEW.tenant_id IS NOT NULL OR NEW.owner_principal_id IS NOT NULL)
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'workflow ownership identity is required');
+                END
+            """)
             # Never silently upgrade old rows based on actor IDs or workflow data.
             db.execute("""
                 UPDATE workflow_runs
