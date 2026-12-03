@@ -1,0 +1,99 @@
+"""Integration tests for tenant-scoped specialist task execution."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.task_ownership import TaskOwnerContext
+from automation.tenant_specialist_worker import TenantSpecialistTaskWorker
+from automation.tenant_workflow_store import TenantWorkflowRunStore
+from automation.workflow_store import WorkflowRunStore
+
+
+class TenantSpecialistWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.legacy = WorkflowRunStore(str(Path(self.temp.name) / "tasks.sqlite3"))
+        self.store = TenantWorkflowRunStore(self.legacy)
+        self.owner = TaskOwnerContext("tenant-a", "principal-a")
+        self.other = TaskOwnerContext("tenant-b", "principal-b")
+        self.authorize = lambda actor, action, task: actor == "worker-service" and action in {
+            "task:read", "task:complete", "task:fail", "task:progress",
+            "task:artifact", "task:lease:renew",
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def enqueue(self, owner, key, workflow="agent-research-job"):
+        return self.store.create(
+            owner=owner,
+            idempotency_key=key,
+            workflow_name=workflow,
+            definition=[{
+                "name": "report", "action": "emit",
+                "argument": "research this", "requires_approval": False,
+            }],
+        )
+
+    def worker(self, owner=None, handlers=None):
+        return TenantSpecialistTaskWorker(
+            self.store,
+            owner=owner or self.owner,
+            worker_id="worker-a",
+            service_actor_id="worker-service",
+            authorize=self.authorize,
+            handlers=handlers or {"research": lambda text: "evidence-based result"},
+        )
+
+    def test_executes_only_owned_task_and_completes_with_receipt(self):
+        created = self.enqueue(self.owner, "tenant-a-job")
+        foreign = self.enqueue(self.other, "tenant-b-job")
+        result = self.worker().run_once()
+        self.assertEqual(result.task_id, created.run.run_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.lease_owner, None)
+        self.assertIsNone(self.store.get(owner=self.other, run_id=created.run.run_id))
+        self.assertEqual(
+            self.store.get(owner=self.other, run_id=foreign.run.run_id).run.state,
+            "queued",
+        )
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(events[-1].kind, "task.completed")
+        # The legacy global worker cannot claim either tenant-owned task.
+        self.assertIsNone(self.legacy.claim_next(worker_id="legacy-worker"))
+
+    def test_approval_required_task_is_not_claimed_until_approved(self):
+        created = self.store.create(
+            owner=self.owner, idempotency_key="approval-required",
+            workflow_name="agent-research-job",
+            definition=[{
+                "name": "report", "action": "emit", "argument": "private",
+                "requires_approval": True,
+            }],
+        )
+        self.assertIsNone(self.worker().run_once())
+        approved = self.store.approve(
+            owner=self.owner, run_id=created.run.run_id,
+            actor_id=self.owner.owner_principal_id, session_id="owner-session",
+            expected_version=created.run.version,
+        )
+        result = self.worker().run_once()
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.task_id, approved.run.run_id)
+
+    def test_handler_failure_is_redacted_and_scoped(self):
+        created = self.enqueue(self.owner, "handler-failure")
+        def fail(_):
+            raise RuntimeError("secret prompt and provider token")
+        result = self.worker(handlers={"research": fail}).run_once()
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(events[-1].kind, "task.failed")
+        self.assertNotIn("secret", str(events[-1].payload))
+
+
+if __name__ == "__main__":
+    unittest.main()
