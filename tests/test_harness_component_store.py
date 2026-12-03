@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.task_harness import HarnessComponentRef
 from evaluation.harness_component_store import HarnessComponentStore
 
 
@@ -30,6 +31,17 @@ class HarnessComponentStoreTests(unittest.TestCase):
             ),
             artifact,
         )
+
+    def test_resolves_task_harness_ref_only_when_version_and_digest_match(self):
+        artifact = self.store.put(
+            owner_id="owner-a", component_name="system_prompt",
+            version="v1", content="Baseline.",
+        )
+        ref = HarnessComponentRef("system_prompt", "v1", artifact.digest)
+        self.assertEqual(self.store.resolve_ref(owner_id="owner-a", component_ref=ref), artifact)
+        wrong_version = HarnessComponentRef("system_prompt", "v2", artifact.digest)
+        with self.assertRaisesRegex(ValueError, "version"):
+            self.store.resolve_ref(owner_id="owner-a", component_ref=wrong_version)
 
     def test_component_versions_are_immutable_but_identical_put_is_idempotent(self):
         first = self.store.put(
