@@ -75,6 +75,15 @@ orphan tasks; the transactional store check remains authoritative under
 concurrency. Exact idempotent replay of an already-bound replacement remains
 allowed even when the budget has subsequently been exhausted.
 
+The owner may optionally supply a revised objective with the retry
+request. It is bounded to 8,000 characters, rejects NUL bytes, and is recorded
+in the replacement task definition alongside the original objective and
+`revision_source=authenticated_owner`. Without an owner revision, the original
+objective is retained. Evaluator output is not automatically injected into a
+retry prompt: the current evaluator contract returns only an acceptance
+decision, and model-produced or retrieved feedback must not silently become
+trusted instructions.
+
 Whole-subtree replanning is not automatic. Each replacement remains
 approval-gated and downstream work remains blocked until fresh accepted
 verification exists.
