@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_ownership import TaskOwnerContext
+from automation.specialist_worker_factory import build_tenant_specialist_worker
 from automation.tenant_specialist_worker import TenantSpecialistTaskWorker
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowRunStore
@@ -46,6 +47,15 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
             authorize=self.authorize,
             handlers=handlers or {"research": lambda text: "evidence-based result"},
         )
+
+    def test_factory_rejects_untrusted_owner_shape_before_provider_setup(self):
+        with self.assertRaises(TypeError):
+            build_tenant_specialist_worker(
+                store=self.store, owner={"tenant_id": "tenant-a"},
+                worker_id="worker-a", service_actor_id="worker-service",
+                authorize=self.authorize, provider_manager=None,
+                agent_roles={"research": "research"},
+            )
 
     def test_executes_only_owned_task_and_completes_with_receipt(self):
         created = self.enqueue(self.owner, "tenant-a-job")
