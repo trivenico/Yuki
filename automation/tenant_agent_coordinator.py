@@ -205,6 +205,7 @@ class TenantAgentCoordinator:
                 "queued": "queued",
                 "waiting_approval": "waiting_approval",
                 "running": "running",
+                "succeeded": "running",
                 "failed": "failed",
                 "cancelled": "cancelled",
                 "interrupted": "failed",
