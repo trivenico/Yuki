@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_harness import TaskHarness, TaskScopedToolPolicy
+from core.task_invocation_guard import TaskInvocationPolicy
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,7 @@ class TaskToolboxSession:
         registry: ToolboxRegistry,
         *,
         trusted_policy: Any,
+        invocation_guard: Callable[[], bool] | None = None,
         audit: Callable[[str, str], None] | None = None,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
@@ -127,11 +129,21 @@ class TaskToolboxSession:
             raise TypeError("registry must be a ToolboxRegistry.")
         if not callable(getattr(trusted_policy, "authorize_tool", None)):
             raise TypeError("trusted_policy must provide authorize_tool(name).")
+        if invocation_guard is not None and not callable(invocation_guard):
+            raise TypeError("invocation_guard must be callable when provided.")
+        # A supplied task lease fence is composed with the trusted policy; it
+        # can only narrow access and is checked immediately before each local
+        # side effect by GuardedToolRuntime.
+        effective_policy = (
+            TaskInvocationPolicy(invocation_guard, trusted_policy)
+            if invocation_guard is not None else trusted_policy
+        )
         handlers = registry.resolve(harness.tool_scope)
         self.harness = harness
         self.local_tool_names = tuple(sorted(handlers))
         self.available_tool_names = self.local_tool_names
-        self.policy = TaskScopedToolPolicy(harness, trusted_policy)
+        self.invocation_guard = invocation_guard
+        self.policy = TaskScopedToolPolicy(harness, effective_policy)
         self.runtime = GuardedToolRuntime(
             handlers,
             self.policy,
@@ -145,6 +157,8 @@ class TaskToolboxSession:
         for session in self._mcp_sessions:
             if getattr(session, "harness", None) != harness:
                 raise ValueError("remote MCP session must use the same task harness.")
+            if invocation_guard is not None and getattr(session, "_invocation_guard", None) is not invocation_guard:
+                raise ValueError("remote MCP session must use the same task invocation guard.")
         local_protocol = StructuredToolProtocol(self.runtime)
         if self._mcp_sessions:
             remote_names = {
