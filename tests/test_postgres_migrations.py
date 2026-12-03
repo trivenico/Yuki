@@ -10,7 +10,7 @@ from core import postgres_migrations as migrations
 class MigrationManifestTests(unittest.TestCase):
     def test_manifest_is_contiguous_and_checksums_are_sha256(self) -> None:
         items = migrations.load_migrations()
-        self.assertEqual([item.version for item in items], list(range(1, 17)))
+        self.assertEqual([item.version for item in items], list(range(1, 18)))
         for item in items:
             self.assertEqual(item.checksum, hashlib.sha256(item.sql.encode()).hexdigest())
             self.assertTrue(item.sql.strip())
@@ -40,6 +40,19 @@ class MigrationManifestTests(unittest.TestCase):
         items = migrations.load_migrations()
         applied = {item.version: (item.name, item.checksum) for item in items[:4]}
         migrations._validate_history(applied, items)
+
+
+    def test_new_workflow_rows_require_explicit_trusted_ownership(self) -> None:
+        items = migrations.load_migrations()
+        ownership = next(item for item in items if item.version == 10)
+        follow_up = next(item for item in items if item.version == 17)
+        self.assertIn("DEFAULT 'legacy_unassigned'", ownership.sql)
+        self.assertIn("ALTER COLUMN ownership_status DROP DEFAULT", follow_up.sql)
+        self.assertIn("BEFORE INSERT ON workflow_runs", follow_up.sql)
+        self.assertIn("NEW.ownership_status IS DISTINCT FROM 'owned'", follow_up.sql)
+        self.assertIn("NEW.tenant_id IS NULL", follow_up.sql)
+        self.assertIn("NEW.owner_principal_id IS NULL", follow_up.sql)
+        self.assertIn("new_workflow_task_requires_trusted_ownership", follow_up.sql)
 
 
 class MigrationCredentialTests(unittest.TestCase):
