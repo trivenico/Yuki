@@ -129,7 +129,8 @@ class TaskToolboxSession:
             raise TypeError("trusted_policy must provide authorize_tool(name).")
         handlers = registry.resolve(harness.tool_scope)
         self.harness = harness
-        self.available_tool_names = tuple(sorted(handlers))
+        self.local_tool_names = tuple(sorted(handlers))
+        self.available_tool_names = self.local_tool_names
         self.policy = TaskScopedToolPolicy(harness, trusted_policy)
         self.runtime = GuardedToolRuntime(
             handlers,
@@ -145,14 +146,20 @@ class TaskToolboxSession:
             if getattr(session, "harness", None) != harness:
                 raise ValueError("remote MCP session must use the same task harness.")
         local_protocol = StructuredToolProtocol(self.runtime)
+        if self._mcp_sessions:
+            remote_names = {
+                name for session in self._mcp_sessions
+                for name in session.available_tool_names
+            }
+            self.available_tool_names = tuple(sorted(set(self.local_tool_names) | remote_names))
         self.protocol = (
-            CompositeTaskToolProtocol(local_protocol, self.available_tool_names, self._mcp_sessions)
+            CompositeTaskToolProtocol(local_protocol, self.local_tool_names, self._mcp_sessions)
             if self._mcp_sessions else local_protocol
         )
 
     def filter_tool_definitions(self, definitions):
         """Return schemas for registered tools within the harness's task scope."""
-        allowed = frozenset(self.available_tool_names)
+        allowed = frozenset(self.local_tool_names)
         scoped = self.harness.filter_tool_definitions(definitions)
         local = tuple(
             item for item in scoped
