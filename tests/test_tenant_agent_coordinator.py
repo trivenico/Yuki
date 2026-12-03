@@ -119,9 +119,14 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             supervisor.run_cycle()
         snapshot = supervisor.health_snapshot()
+        with self.assertRaises(ValueError):
+            supervisor.run_cycle()
+        with self.assertRaises(ValueError):
+            supervisor.run_cycle()
+        snapshot = supervisor.health_snapshot()
         self.assertEqual(snapshot.last_error_type, "ValueError")
-        self.assertEqual(snapshot.consecutive_failures, 1)
-        self.assertGreater(snapshot.next_delay_seconds, 0.1)
+        self.assertEqual(snapshot.consecutive_failures, 2)
+        self.assertEqual(snapshot.next_delay_seconds, 0.2)
 
     def test_delegation_supervisor_isolates_plan_failures_and_continues(self):
         recovered = []
