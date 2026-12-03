@@ -706,6 +706,110 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 3)
 
 
+    def test_downstream_failure_preserves_verified_upstream_evidence(self):
+        specs = [
+            {
+                "subtask_id": "research",
+                "description": "Collect source material",
+                "required_capabilities": ["research"],
+                "depends_on": [],
+                "requires_approval": True,
+            },
+            {
+                "subtask_id": "write",
+                "description": "Write using verified research",
+                "required_capabilities": ["writing"],
+                "depends_on": ["research"],
+                "requires_approval": True,
+            },
+            {
+                "subtask_id": "review",
+                "description": "Review the completed draft",
+                "required_capabilities": ["writing"],
+                "depends_on": ["write"],
+                "requires_approval": True,
+            },
+        ]
+        plan = self.coordinator.submit(
+            idempotency_key="partial-failure-preserves-upstream",
+            subtasks=specs,
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            session_id="partial-failure-research",
+            expected_task_version=0,
+        )
+        research_claim = self.task_store.claim_next(
+            owner=self.owner, worker_id="worker-research",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=research.task_id,
+            worker_id="worker-research",
+            expected_version=research_claim.run.version,
+            state="succeeded",
+            actor_id="worker-research",
+            result={"reviewed": True, "output": "verified source evidence"},
+        )
+        after_research, receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertTrue(receipt.accepted)
+        write = next(item for item in after_research.subtasks if item.subtask_id == "write")
+        review = next(item for item in after_research.subtasks if item.subtask_id == "review")
+        self.assertIsNotNone(write.task_id)
+        self.assertIsNone(review.task_id)
+
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="write",
+            actor_id="principal-a",
+            session_id="partial-failure-write",
+            expected_task_version=0,
+        )
+        write_claim = self.task_store.claim_next(
+            owner=self.owner, worker_id="worker-write",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=write.task_id,
+            worker_id="worker-write",
+            expected_version=write_claim.run.version,
+            state="failed",
+            actor_id="worker-write",
+            error_code="draft_generation_failed",
+        )
+
+        recovered = self.coordinator.recover_plan(plan_id=plan.plan_id)
+        research_after = next(item for item in recovered.subtasks if item.subtask_id == "research")
+        write_after = next(item for item in recovered.subtasks if item.subtask_id == "write")
+        review_after = next(item for item in recovered.subtasks if item.subtask_id == "review")
+        self.assertEqual(research_after.status, "succeeded")
+        self.assertEqual(write_after.status, "failed")
+        self.assertIsNone(review_after.task_id)
+        self.assertIsNone(self.plan_store.get_plan_result(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id,
+        ))
+
+        persisted_receipt = self.plan_store.get_accepted_verification_receipt(
+            owner=self.owner,
+            actor_id="planner-service",
+            plan_id=plan.plan_id,
+            subtask_id="research",
+        )
+        self.assertIsNotNone(persisted_receipt)
+        self.assertEqual(persisted_receipt.receipt_id, receipt.receipt_id)
+        research_task = self.task_store.get(owner=self.owner, run_id=research.task_id)
+        self.assertEqual(
+            research_task.run.result["output"],
+            "verified source evidence",
+        )
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()
