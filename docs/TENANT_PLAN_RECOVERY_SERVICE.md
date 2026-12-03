@@ -1,0 +1,56 @@
+# Tenant plan recovery service composition
+
+Yuki reuses the bounded `AgentPlanMonitorSupervisor` and its existing
+owner-consented `AgentPlanMonitorSubscriptionStore`. The tenant adapter is
+`TenantPlanRecoveryMonitor`:
+
+- The subscription registry stores a principal and plan reference, not a tenant
+  identity or an execution grant.
+- The adapter calls a trusted host `resolve_owner(principal_id, plan_id)`
+  callback. That callback must resolve a real authenticated/authorized
+  `TaskOwnerContext`; it must never infer tenant identity from task payloads,
+  plan contents, database enumeration, or model output.
+- The trusted `coordinator_factory(owner_context)` must return a coordinator
+  bound to that exact owner context, with its normal authorization callbacks,
+  tenant plan/task stores, capability routing, and independent evaluator.
+- The adapter verifies the coordinator owner and returned plan's tenant,
+  principal, and plan ID before accepting the recovery result.
+- The existing supervisor bounds subscription enumeration, isolates per-plan
+  failures, supports graceful shutdown, and reports sanitized health state.
+- Unsubscribing prevents future cycles from polling that plan. An in-flight
+  bounded recovery call is allowed to unwind.
+
+## Operator factory
+
+The existing service entry point remains the process boundary:
+`YUKI_AGENT_PLAN_MONITOR_FACTORY=trusted_module:build_supervisor`.
+
+The operator factory should construct:
+
+1. The private SQLite subscription store with distinct owner-subscribe and
+   service-read authorization callbacks.
+2. A trusted owner resolver backed by authenticated host identity/tenant
+   membership data.
+3. A coordinator factory that constructs a tenant-bound
+   `TenantAgentCoordinator` with tenant-scoped stores and an independent
+   evaluator.
+4. `TenantPlanRecoveryMonitor(resolve_owner=..., coordinator_factory=...)`.
+5. `AgentPlanMonitorSupervisor(monitor, bounded_subscription_reader, ...)`.
+
+Return that supervisor from the configured factory. Keep the factory module,
+credentials, stores, evaluator, and authorization callbacks under operator
+control. Do not derive imports or service configuration from model-generated
+plans or task payloads.
+
+## Recovery semantics
+
+Each cycle reconciles only explicitly subscribed plans. It does not claim,
+execute, approve, retry failed/interrupted tasks, or replay side effects.
+Expired lease recovery remains a separate explicit operation requiring
+`task:lease:recover` authorization for the exact task. Follow-up tasks remain
+owner-approval gated. Per-plan failures are isolated and exposed as exception
+types only; operator logs should correlate plan IDs without logging secrets or
+untrusted task content.
+
+This composition is opt-in. It does not start a background thread at import or
+construction time; the existing service process owns lifecycle and shutdown.
