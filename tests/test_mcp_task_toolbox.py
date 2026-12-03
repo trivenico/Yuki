@@ -4,6 +4,7 @@ import unittest
 from core.mcp_client import MCPHTTPClient
 from core.mcp_task_toolbox import MCPTaskToolboxError, MCPTaskToolboxSession
 from core.task_harness import HarnessComponentRef, TaskHarness
+from core.task_toolbox import TaskToolboxSession, ToolboxEntry, ToolboxRegistry
 
 
 def policy_bound_client(allowed=("read_profile",), *, approve=True):
@@ -52,6 +53,23 @@ def schema(alias):
             },
         },
     }
+
+
+class LocalPolicy:
+    def authorize_tool(self, name):
+        return name == "echo"
+
+
+def make_composite_harness():
+    return TaskHarness(
+        task_id="composite-task",
+        goal="Use local and remote tools in order.",
+        domain="research",
+        base_harness_id="baseline-v1",
+        component_refs=(HarnessComponentRef("system_prompt", "v1", "a" * 64),),
+        tool_scope=("echo", "mcp.provider.read_profile"),
+        verifier_ids=("result_check",),
+    )
 
 
 class MCPTaskToolboxSessionTests(unittest.TestCase):
@@ -109,6 +127,43 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
                     "definition": schema("mcp.provider.read_profile"),
                 },),
             )
+
+    def test_central_task_toolbox_composes_local_and_mcp_tools_in_call_order(self):
+        harness = make_composite_harness()
+        client = policy_bound_client()
+        remote = MCPTaskToolboxSession(
+            harness,
+            provider_id="provider",
+            client=client,
+            tool_definitions=({
+                "alias": "mcp.provider.read_profile",
+                "remote_name": "read_profile",
+                "definition": schema("mcp.provider.read_profile"),
+            },),
+        )
+        local_calls = []
+        local = TaskToolboxSession(
+            harness,
+            ToolboxRegistry([ToolboxEntry("echo", lambda raw: local_calls.append(raw) or "local-ok")]),
+            trusted_policy=LocalPolicy(),
+            mcp_sessions=(remote,),
+        )
+        definitions = local.filter_tool_definitions([
+            {"type": "function", "function": {"name": "echo", "parameters": {"type": "object"}}}
+        ])
+        self.assertEqual(
+            {item["function"]["name"] for item in definitions},
+            {"echo", "mcp.provider.read_profile"},
+        )
+        envelope = json.dumps({"tool_calls": [
+            {"id": "local", "name": "echo", "arguments": {"v": 1}},
+            {"id": "remote", "name": "mcp.provider.read_profile", "arguments": {"profile_id": "p1"}},
+        ]})
+        results = local.protocol.dispatch(envelope)
+        self.assertEqual([item.name for item in results], ["echo", "mcp.provider.read_profile"])
+        self.assertEqual(len(local_calls), 1)
+        self.assertEqual(client.test_calls[0][0], "tools/call")
+        self.assertEqual(local.protocol.format_results(results).count("untrusted_tool_output"), 2)
 
     def test_rejects_arbitrary_client_without_runtime_policy_and_audit_contract(self):
         class FakeClient:
