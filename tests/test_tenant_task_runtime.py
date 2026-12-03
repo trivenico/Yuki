@@ -35,9 +35,12 @@ class TenantTaskRuntimeTests(unittest.TestCase):
             owner=self.owner,
             task_id=self.created.run.run_id,
             authorize=lambda actor, action, task: (
-                actor == "service-a" and action == "task:read"
-                and task == self.created.run.run_id
+                actor == "service-a" and action in {
+                    "task:read", "task:progress", "task:lease:renew",
+                    "task:complete", "task:fail",
+                } and task == self.created.run.run_id
             ),
+            worker_id="worker-a",
         )
 
     def tearDown(self):
@@ -66,6 +69,32 @@ class TenantTaskRuntimeTests(unittest.TestCase):
     def test_task_bound_view_cannot_read_another_task(self):
         with self.assertRaises(KeyError):
             self.runtime.get(actor_id="service-a", task_id="other-task")
+
+    def test_runtime_progress_renewal_and_completion_use_tenant_store(self):
+        progress = self.runtime.record_progress(
+            actor_id="service-a", task_id=self.created.run.run_id,
+            expected_version=self.claimed.run.version,
+            message="worker started", percent=25,
+        )
+        self.assertEqual(progress.version, self.claimed.run.version + 1)
+        renewed = self.runtime.renew_lease(
+            actor_id="service-a", task_id=self.created.run.run_id,
+            worker_id="worker-a", expected_version=progress.version,
+            lease_seconds=90,
+        )
+        self.assertEqual(renewed.version, progress.version + 1)
+        completed = self.runtime.complete(
+            actor_id="service-a", task_id=self.created.run.run_id,
+            worker_id="worker-a", expected_version=renewed.version,
+            result={"ok": True},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertIsNone(completed.lease_owner)
+        events = self.store.events(owner=self.owner, run_id=self.created.run.run_id)
+        self.assertEqual(
+            [event.kind for event in events],
+            ["task.progress", "task.completed"],
+        )
 
     def test_guard_fails_after_tenant_task_is_cancelled(self):
         self.store.cancel(
