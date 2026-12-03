@@ -343,6 +343,73 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
 
 
+    def test_restart_recovery_materializes_after_verification_receipt_commit(self):
+        plan = self.coordinator.submit(
+            idempotency_key="goal-recovery-after-receipt", subtasks=self.specs
+        )
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="session-recovery",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(owner=self.owner, worker_id="worker-recovery")
+        self.task_store.finish(
+            owner=self.owner, run_id=research.task_id,
+            worker_id="worker-recovery", expected_version=claimed.run.version,
+            state="succeeded", actor_id="worker-recovery",
+            result={"reviewed": True, "output": "verified source material"},
+        )
+
+        original_materialize = self.coordinator.materialize_ready
+
+        def crash_after_receipt(*, plan_id):
+            raise RuntimeError("simulated crash after verification receipt")
+
+        self.coordinator.materialize_ready = crash_after_receipt
+        with self.assertRaisesRegex(RuntimeError, "after verification receipt"):
+            self.coordinator.verify_subtask(
+                plan_id=plan.plan_id, subtask_id="research"
+            )
+
+        # The receipt and succeeded plan state committed atomically, but the
+        # dependent task was not created before the simulated process crash.
+        persisted = self.plan_store.get(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+        )
+        self.assertEqual(
+            next(item for item in persisted.subtasks if item.subtask_id == "research").status,
+            "succeeded",
+        )
+        self.assertIsNone(
+            next(item for item in persisted.subtasks if item.subtask_id == "write").task_id
+        )
+        self.coordinator.materialize_ready = original_materialize
+
+        # A fresh coordinator instance represents a restarted service process.
+        restarted = TenantAgentCoordinator(
+            self.plan_store, self.task_store,
+            owner=self.owner,
+            service_actor_id="planner-service",
+            authorize=lambda actor, action, resource: actor == "planner-service"
+                or (actor == "principal-a" and action == "agent:approve"),
+            agent_by_capability={"research": "researcher", "writing": "writer"},
+            evaluator=self.coordinator.evaluator,
+            evaluator_id="test-independent-evaluator",
+            evaluator_version="1",
+        )
+        recovered = restarted.recover_plan(plan_id=plan.plan_id)
+        write = next(item for item in recovered.subtasks if item.subtask_id == "write")
+        self.assertIsNotNone(write.task_id)
+        self.assertEqual(write.status, "queued")
+        write_task = self.task_store.get(owner=self.owner, run_id=write.task_id)
+        self.assertTrue(write_task.run.definition[0]["requires_approval"])
+        self.assertIsNone(self.task_store.claim_next(
+            owner=self.owner, worker_id="worker-must-wait-for-owner"
+        ))
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()
