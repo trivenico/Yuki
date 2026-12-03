@@ -13,8 +13,6 @@ import sqlite3
 from typing import Callable
 
 from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator
-from automation.agent_evaluation_evidence import AgentEvaluationEvidenceStore
-from automation.agent_plan_evaluator import AgentPlanEvaluator
 from automation.bounded_agent_replanner import BoundedAgentReplanner, ReplanResult
 from automation.task_runtime import TaskRuntime
 from core.sqlite_file_security import prepare_private_sqlite_path
