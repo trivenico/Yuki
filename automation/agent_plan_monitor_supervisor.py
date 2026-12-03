@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from threading import Event, Lock
+from time import monotonic
 from typing import Callable, Iterable
 
 
@@ -22,6 +23,17 @@ class PlanMonitorFailure:
     owner_id: str
     plan_id: str
     error_type: str
+
+
+@dataclass(frozen=True)
+class PlanMonitorEvent:
+    """Low-cardinality operational event; deliberately contains no tenant IDs."""
+
+    event_type: str
+    plans_seen: int = 0
+    plans_polled: int = 0
+    failure_count: int = 0
+    error_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +53,7 @@ class AgentPlanMonitorSupervisor:
         *,
         poll_interval_seconds: float = 2.0,
         max_plans_per_cycle: int = 100,
+        observe: Callable[[PlanMonitorEvent], None] | None = None,
     ) -> None:
         if not callable(getattr(monitor, "poll", None)):
             raise TypeError("monitor must expose a callable poll method")
@@ -54,8 +67,11 @@ class AgentPlanMonitorSupervisor:
             raise ValueError("poll_interval_seconds must be between 0.1 and 300 seconds")
         if type(max_plans_per_cycle) is not int or not 1 <= max_plans_per_cycle <= 1000:
             raise ValueError("max_plans_per_cycle must be between 1 and 1000")
+        if observe is not None and not callable(observe):
+            raise TypeError("observe must be callable when configured")
         self.monitor = monitor
         self.list_monitored_plans = list_monitored_plans
+        self.observe = observe
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.max_plans_per_cycle = max_plans_per_cycle
         self._stop = Event()
@@ -65,6 +81,14 @@ class AgentPlanMonitorSupervisor:
         self._closed = False
         self._last_cycle: PlanMonitorCycle | None = None
         self._last_error_type: str | None = None
+        self._cycles_started = 0
+        self._cycles_completed = 0
+        self._cycles_failed = 0
+        self._plans_seen_total = 0
+        self._plans_polled_total = 0
+        self._plan_failures_total = 0
+        self._observer_failures_total = 0
+        self._last_cycle_duration_seconds = 0.0
 
     @staticmethod
     def _validated_plans(value: object, limit: int) -> tuple[MonitoredPlan, ...]:
@@ -95,12 +119,26 @@ class AgentPlanMonitorSupervisor:
             result.append(MonitoredPlan(*normalized))
         return tuple(result)
 
+    def _emit(self, event: PlanMonitorEvent) -> None:
+        """Send aggregate audit/metric events without allowing telemetry to run work."""
+        if self.observe is None:
+            return
+        try:
+            self.observe(event)
+        except Exception:
+            with self._state_lock:
+                self._observer_failures_total += 1
+
     def run_cycle(self) -> PlanMonitorCycle:
         """Poll one bounded snapshot; registry failures fail the cycle closed."""
         if self._stop.is_set():
             return PlanMonitorCycle(0, 0, ())
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a plan-monitor cycle is already running")
+        started = monotonic()
+        with self._state_lock:
+            self._cycles_started += 1
+        self._emit(PlanMonitorEvent("cycle_started"))
         try:
             try:
                 plans = self._validated_plans(
@@ -109,6 +147,8 @@ class AgentPlanMonitorSupervisor:
             except Exception as exc:
                 with self._state_lock:
                     self._last_error_type = type(exc).__name__
+                    self._cycles_failed += 1
+                self._emit(PlanMonitorEvent("registry_failed", error_type=type(exc).__name__))
                 raise
             polled = 0
             failures: list[PlanMonitorFailure] = []
@@ -122,16 +162,33 @@ class AgentPlanMonitorSupervisor:
                     failures.append(PlanMonitorFailure(
                         item.owner_id, item.plan_id, type(exc).__name__,
                     ))
+                    self._emit(PlanMonitorEvent(
+                        "plan_failed", failure_count=1, error_type=type(exc).__name__,
+                    ))
             report = PlanMonitorCycle(len(plans), polled, tuple(failures))
+            duration = max(0.0, monotonic() - started)
             with self._state_lock:
                 self._last_cycle = report
+                self._last_cycle_duration_seconds = duration
+                self._plans_seen_total += len(plans)
+                self._plans_polled_total += polled
+                self._plan_failures_total += len(failures)
+                if failures:
+                    self._cycles_failed += 1
+                else:
+                    self._cycles_completed += 1
                 self._last_error_type = (
                     report.failures[0].error_type if report.failures else None
                 )
+            self._emit(PlanMonitorEvent(
+                "cycle_completed", plans_seen=len(plans), plans_polled=polled,
+                failure_count=len(failures),
+            ))
             return report
         finally:
+            with self._state_lock:
+                self._last_cycle_duration_seconds = max(0.0, monotonic() - started)
             self._cycle_lock.release()
-
     def run_until_shutdown(self) -> None:
         """Run on the host-owned service thread until request_shutdown is called."""
         with self._state_lock:
@@ -178,6 +235,14 @@ class AgentPlanMonitorSupervisor:
             "last_cycle_plans_polled": 0 if report is None else report.plans_polled,
             "last_cycle_failure_count": 0 if report is None else len(report.failures),
             "last_error_type": last_error_type,
+            "cycles_started_total": self._cycles_started,
+            "cycles_completed_total": self._cycles_completed,
+            "cycles_failed_total": self._cycles_failed,
+            "plans_seen_total": self._plans_seen_total,
+            "plans_polled_total": self._plans_polled_total,
+            "plan_failures_total": self._plan_failures_total,
+            "observer_failures_total": self._observer_failures_total,
+            "last_cycle_duration_seconds": self._last_cycle_duration_seconds,
             "max_plans_per_cycle": self.max_plans_per_cycle,
             "poll_interval_seconds": self.poll_interval_seconds,
         }
