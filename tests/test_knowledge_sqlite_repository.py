@@ -267,6 +267,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                 ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                  "identity-a","active","now","now"))
+        # The rejected source insert leaves the independently-created scope.
+        # Remove it before the shared fixture recreates the scope/source pair.
+        self.db.execute("DELETE FROM knowledge_scopes WHERE scope_id='scope-a'")
+        self.db.commit()
         self.insert_source()
         self.insert_generation("g1")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
