@@ -79,10 +79,20 @@ The owner may optionally supply a revised objective with the retry
 request. It is bounded to 8,000 characters, rejects NUL bytes, and is recorded
 in the replacement task definition alongside the original objective and
 `revision_source=authenticated_owner`. Without an owner revision, the original
-objective is retained. Evaluator output is not automatically injected into a
-retry prompt: the current evaluator contract returns only an acceptance
-decision, and model-produced or retrieved feedback must not silently become
-trusted instructions.
+objective is retained.
+
+An evaluator may optionally return a `TenantAgentEvaluation` containing a
+literal boolean decision and up to five bounded correction findings. Findings
+are persisted as immutable proposals bound to the exact rejected receipt,
+task/version, evaluator identity/version, and evidence digest. Only the
+authenticated plan owner, through the separate
+`agent:correction:approve` authorization, can approve a proposal. The retry
+must name that approved proposal; the coordinator rechecks all evidence
+bindings before including the findings as a distinct data field. Findings
+remain untrusted review suggestions, not instructions or permissions, and
+the worker system prompt explicitly says so. The replacement still requires
+fresh task approval and independent verification. Legacy boolean evaluators
+remain supported.
 
 Whole-subtree replanning is not automatic. Each replacement remains
 approval-gated and downstream work remains blocked until fresh accepted
