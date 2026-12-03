@@ -127,6 +127,7 @@ class TenantAgentPlanStore:
         authorize_owner_session: Callable[[str, str, str, str], bool] | None = None,
         max_subtasks: int = 20,
         max_retry_attempts: int = 3,
+        max_revision_proposals: int = 20,
     ) -> None:
         if not callable(authorize):
             raise TypeError("trusted authorization callback is required")
@@ -136,11 +137,14 @@ class TenantAgentPlanStore:
             raise ValueError("max_subtasks must be between 1 and 20")
         if type(max_retry_attempts) is not int or not 0 <= max_retry_attempts <= 10:
             raise ValueError("max_retry_attempts must be between 0 and 10")
+        if type(max_revision_proposals) is not int or not 1 <= max_revision_proposals <= 100:
+            raise ValueError("max_revision_proposals must be between 1 and 100")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
         self.authorize_owner_session = authorize_owner_session
         self.max_subtasks = max_subtasks
         self.max_retry_attempts = max_retry_attempts
+        self.max_revision_proposals = max_revision_proposals
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -739,6 +743,19 @@ class TenantAgentPlanStore:
                 owner.tenant_id, owner.owner_principal_id, plan_id,
                 expected_plan_version, digest,
             ], separators=(",", ":")).encode("utf-8")).hexdigest()
+            existing_proposal = db.execute(
+                """SELECT additions_json FROM tenant_agent_revision_proposals
+                   WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?""",
+                (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id),
+            ).fetchone()
+            if existing_proposal is None:
+                proposal_count = db.execute(
+                    """SELECT COUNT(*) AS total FROM tenant_agent_revision_proposals
+                       WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?""",
+                    (plan_id, owner.tenant_id, owner.owner_principal_id),
+                ).fetchone()["total"]
+                if proposal_count >= self.max_revision_proposals:
+                    raise TenantAgentPlanError("plan revision proposal budget exhausted")
             db.execute("""
                 INSERT OR IGNORE INTO tenant_agent_revision_proposals(
                     proposal_id,plan_id,tenant_id,owner_principal_id,
