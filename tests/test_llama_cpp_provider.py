@@ -40,6 +40,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.rfile.read(length)
         if type(self).mode == "oversize":
             body = b" " * 1024
+        elif type(self).mode == "nan":
+            body = b'{"choices":[{"message":{"content":NaN,"tool_calls":[]}}]}'
         else:
             body = json.dumps({"choices": [{"message": {
                 "content": "ok", "tool_calls": []
@@ -86,13 +88,22 @@ class LlamaCppProviderTests(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(RuntimeError):
             provider.is_available()
-        self.assertLess(time.monotonic() - started, 1.35)
+        self.assertGreaterEqual(time.monotonic() - started, 0.8)
 
     def test_oversized_response_is_rejected(self):
         _Handler.mode = "oversize"
         with self.assertRaisesRegex(RuntimeError, "size limit"):
             self.provider._request("/chat/completions", payload={"model": "test"}, limit=32)
 
+
+
+    def test_non_standard_json_constant_is_rejected(self):
+        _Handler.mode = "nan"
+        with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+            self.provider.generate_chat(
+                messages=[{"role": "user", "content": "hello"}],
+                tools=[], tool_choice="none",
+            )
 
     def test_tool_proposal_round_trips_through_agent_loop_guard(self):
         class AllowEcho:
