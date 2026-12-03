@@ -173,6 +173,7 @@ class TenantAgentCoordinator:
             raise RuntimeError("no trusted independent evaluator is configured")
         if not self._allowed("agent:verify", plan_id):
             raise PermissionError("tenant plan verification is not authorized")
+        self.refresh_task_states(plan_id=plan_id)
         plan = self.plan_store.get(owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id)
         subtask = next((item for item in plan.subtasks if item.subtask_id == subtask_id), None)
         if subtask is None or subtask.task_id is None:
@@ -286,7 +287,7 @@ class TenantAgentCoordinator:
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
         )
         for subtask in plan.subtasks:
-            if subtask.task_id is None or subtask.status in {"verified", "failed", "cancelled", "blocked"}:
+            if subtask.task_id is None or subtask.status in {"succeeded", "failed", "cancelled", "blocked"}:
                 continue
             owned = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
             if owned is None:
