@@ -491,7 +491,7 @@ class TenantAgentCoordinator:
         return verified_plan, receipt
 
     def approve_correction_proposal(
-        self, *, plan_id: str, proposal_id: str, actor_id: str,
+        self, *, plan_id: str, proposal_id: str, actor_id: str, session_id: str,
     ) -> TenantAgentCorrectionProposal:
         """Owner approval records consent to use one exact evaluator proposal."""
         if actor_id != self.owner.owner_principal_id:
@@ -503,7 +503,7 @@ class TenantAgentCoordinator:
             raise PermissionError("correction approval is not authorized") from exc
         return self.plan_store.approve_correction_proposal(
             owner=self.owner, actor_id=actor_id, plan_id=plan_id,
-            proposal_id=proposal_id,
+            proposal_id=proposal_id, session_id=session_id,
         )
 
     def approve_subtask(
