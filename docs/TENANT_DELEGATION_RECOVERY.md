@@ -162,6 +162,17 @@ authenticated-session flow, and normal dispatch, task approval, toolbox, lease
 fencing and independent verification gates still apply. This callback is a
 model/planner integration seam, not a built-in model or execution engine.
 
+This callback can be implemented with
+`automation.tenant_plan_candidate_generator.TenantPlanCandidateGenerator`,
+which calls an explicitly configured provider with no tool definitions and
+`tool_choice="none"`. It accepts only a bounded strict-JSON candidate array,
+rejects tool-call proposals and non-standard JSON constants, and treats provider
+failures as redacted generation errors. The provider adapter must enforce its
+own finite request timeout; the generator does not create background work or
+execute tools. An empty/no-candidate response is surfaced as a generation error
+rather than creating an empty revision.
+
+
 ## Legacy replanner boundary
 
 `BoundedAgentReplanner` currently targets the legacy
