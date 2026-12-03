@@ -92,3 +92,35 @@ than one hour and no less than the polling interval). A successful cycle resets
 the delay. Shutdown interrupts the wait immediately. This backoff controls
 monitor polling only; it does not retry failed tasks, replay tool calls, or
 recover expired leases.
+
+## Deployment and shutdown contract
+
+The example systemd unit runs as a dedicated unprivileged account, gives the
+service a private state directory, makes the rest of the filesystem read-only,
+drops Linux capabilities, and enables additional kernel/device protections.
+It is an example, not a drop-in deployment: verify the installed package path,
+virtual environment, service account, and operator environment file on the
+target host. The configured factory and its credentials must be readable only
+by the service account and administrators.
+
+All SQLite databases used by the factory (subscription registry, tenant plan
+store, and tenant task store) must be placed under the service's protected
+state directory or another explicitly provisioned private directory. Do not
+place databases in the source checkout, shared temporary directories, or a
+world-readable path. Backups must preserve restrictive permissions and be
+tested for restore consistency.
+
+The supervisor can stop between plans and interrupts its polling wait on
+SIGTERM. It cannot forcibly interrupt a Python callback already executing.
+Therefore the operator factory must configure finite database busy/connect
+timeouts and finite network/provider timeouts for every callback it supplies.
+Set systemd `TimeoutStopSec` above the measured worst-case bounded poll
+duration. If a callback can block indefinitely, graceful shutdown is not
+guaranteed; systemd may eventually force-kill the process. Do not claim
+zero-downtime shutdown until those callback deadlines are enforced and tested.
+
+A supervisor instance is single-use: once its service loop exits it is closed.
+A process restart constructs a fresh supervisor and reopens the durable
+subscription and tenant stores. Recovery remains idempotent through persisted
+plan/task state, verification receipts, and task idempotency keys; the service
+does not depend on in-memory counters or cursors for correctness.
