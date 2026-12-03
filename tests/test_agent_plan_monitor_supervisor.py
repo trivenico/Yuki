@@ -235,34 +235,35 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
 
 
     def test_supervisor_instance_is_single_use_and_restart_uses_fresh_instance(self):
-        first_calls = []
+        first_cycle = Event()
         first = AgentPlanMonitorSupervisor(
-            FakeMonitor(on_poll=lambda: first_calls.append("first")),
+            FakeMonitor(),
             lambda: [],
             poll_interval_seconds=0.1,
+            observe=lambda event: first_cycle.set()
+            if event.event_type == "cycle_completed" else None,
         )
         first_thread = Thread(target=first.run_until_shutdown)
         first_thread.start()
+        self.assertTrue(first_cycle.wait(timeout=2))
+        first.request_shutdown()
         first_thread.join(timeout=2)
         self.assertFalse(first_thread.is_alive())
         self.assertEqual(first.health_snapshot()["lifecycle_state"], "closed")
         with self.assertRaises(RuntimeError):
             first.run_until_shutdown()
 
-        second_calls = []
+        second_cycle = Event()
         second = AgentPlanMonitorSupervisor(
-            FakeMonitor(on_poll=lambda: second_calls.append("second")),
+            FakeMonitor(),
             lambda: [],
             poll_interval_seconds=0.1,
+            observe=lambda event: second_cycle.set()
+            if event.event_type == "cycle_completed" else None,
         )
         second_thread = Thread(target=second.run_until_shutdown)
         second_thread.start()
-        deadline = Event()
-        # A clean empty-registry cycle is observed before shutdown.
-        for _ in range(20):
-            if second.health_snapshot()["cycles_completed_total"] > 0:
-                break
-            deadline.wait(0.01)
+        self.assertTrue(second_cycle.wait(timeout=2))
         second.request_shutdown()
         second_thread.join(timeout=2)
         self.assertFalse(second_thread.is_alive())
