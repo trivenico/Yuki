@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from automation.task_ownership import TaskOwnerContext
-from automation.tenant_agent_coordinator import TenantAgentCoordinator
+from automation.tenant_agent_coordinator import TenantAgentCoordinator, TenantAgentEvaluation
 from automation.tenant_agent_plan_store import TenantAgentPlanStore
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
@@ -36,7 +36,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             self.plan_store, self.task_store,
             owner=self.owner,
             service_actor_id="planner-service",
-            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action in {"agent:approve", "agent:retry"}),
+            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action in {"agent:approve", "agent:retry", "agent:correction:approve"}),
             agent_by_capability={"research": "researcher", "writing": "writer"},
             evaluator=lambda plan, subtask, task, events: (
                 isinstance(task.result, dict) and task.result.get("reviewed") is True
@@ -953,6 +953,13 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
 
     def test_evaluator_rejection_can_only_retry_with_fresh_task_and_receipt(self):
+        self.coordinator.evaluator = lambda plan, subtask, task, events: TenantAgentEvaluation(
+            accepted=False,
+            correction_findings=(
+                "Cite primary sources for every factual claim.",
+                "Separate confirmed facts from assumptions.",
+            ),
+        )
         plan = self.coordinator.submit(
             idempotency_key="evaluator-rejection-retry",
             subtasks=self.specs[:1],
@@ -990,6 +997,25 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(latest.receipt_id, rejected_receipt.receipt_id)
         self.assertFalse(latest.accepted)
+        proposals = self.plan_store.list_correction_proposals(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(len(proposals), 1)
+        proposal = proposals[0]
+        self.assertEqual(proposal.task_id, original.task_id)
+        self.assertEqual(proposal.evidence_digest, rejected_receipt.evidence_digest)
+        self.assertEqual(len(proposal.findings), 2)
+        with self.assertRaises(PermissionError):
+            self.coordinator.approve_correction_proposal(
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                actor_id="unrelated-principal",
+            )
+        approved_proposal = self.coordinator.approve_correction_proposal(
+            plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            actor_id="principal-a",
+        )
+        self.assertEqual(approved_proposal.proposal_id, proposal.proposal_id)
 
         with self.assertRaises(ValueError):
             self.coordinator.retry_subtask(
@@ -1014,6 +1040,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             actor_id="principal-a",
             expected_plan_version=rejected_plan.version,
             revised_objective=revised_objective,
+            correction_proposal_id=proposal.proposal_id,
         )
         replacement_id = retried_plan.subtasks[0].task_id
         self.assertNotEqual(replacement_id, original.task_id)
@@ -1025,6 +1052,11 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(retry_input["objective"], revised_objective)
         self.assertEqual(retry_input["original_objective"], "Collect source evidence")
         self.assertEqual(retry_input["revision_source"], "authenticated_owner")
+        self.assertEqual(retry_input["correction_proposal_id"], proposal.proposal_id)
+        self.assertEqual(
+            retry_input["approved_evaluator_corrections"],
+            list(proposal.findings),
+        )
         self.assertEqual(
             retry_input["previous_rejected_receipt_id"],
             rejected_receipt.receipt_id,
