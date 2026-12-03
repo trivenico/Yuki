@@ -879,6 +879,84 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
 
 
+    def test_evaluator_rejection_can_only_retry_with_fresh_task_and_receipt(self):
+        plan = self.coordinator.submit(
+            idempotency_key="evaluator-rejection-retry",
+            subtasks=self.specs[:1],
+        )
+        original = plan.subtasks[0]
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            session_id="rejected-attempt-approval",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="rejected-attempt-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=original.task_id,
+            worker_id="rejected-attempt-worker",
+            expected_version=claimed.run.version,
+            state="succeeded",
+            actor_id="rejected-attempt-worker",
+            result={"reviewed": False, "output": "insufficient evidence"},
+        )
+        rejected_plan, rejected_receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertFalse(rejected_receipt.accepted)
+        self.assertEqual(rejected_plan.subtasks[0].status, "failed")
+        self.assertEqual(rejected_receipt.task_id, original.task_id)
+
+        latest = self.plan_store.get_latest_verification_receipt(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(latest.receipt_id, rejected_receipt.receipt_id)
+        self.assertFalse(latest.accepted)
+
+        retried_plan = self.coordinator.retry_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            expected_plan_version=rejected_plan.version,
+        )
+        replacement_id = retried_plan.subtasks[0].task_id
+        self.assertNotEqual(replacement_id, original.task_id)
+        self.assertEqual(retried_plan.subtasks[0].status, "queued")
+        replacement = self.task_store.get(owner=self.owner, run_id=replacement_id)
+        self.assertTrue(replacement.run.definition[0]["requires_approval"])
+        retry_input = json.loads(replacement.run.definition[0]["argument"])
+        self.assertEqual(retry_input["retry_cause"], "evaluator_rejection")
+        self.assertEqual(
+            retry_input["previous_rejected_receipt_id"],
+            rejected_receipt.receipt_id,
+        )
+        self.assertEqual(
+            self.task_store.get(owner=self.owner, run_id=original.task_id).run.state,
+            "succeeded",
+        )
+        preserved = self.plan_store.get_latest_verification_receipt(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(preserved.receipt_id, rejected_receipt.receipt_id)
+        self.assertFalse(preserved.accepted)
+        self.assertIsNone(self.task_store.claim_next(
+            owner=self.owner, worker_id="rejected-retry-waits-for-approval",
+        ))
+        history = self.plan_store.list_retry_attempts(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].previous_task_id, original.task_id)
+        self.assertEqual(history[0].replacement_task_id, replacement_id)
+
+
 
 if __name__ == "__main__":
     unittest.main()
