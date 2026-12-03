@@ -9,6 +9,7 @@ from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.ollama import OllamaProvider
+from providers.llama_cpp import LlamaCppProvider
 from providers.offline import OfflineProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from core.resource_profile import build_resource_profile
@@ -55,7 +56,7 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
     ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
-    requires_host_model = selected == "hybrid" or (
+    requires_host_model = selected in {"hybrid", "llama_cpp"} or (
         selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url)
     )
     if requires_host_model:
@@ -68,6 +69,12 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
             )
     if selected == "offline":
         return OfflineProvider()
+    if selected == "llama_cpp":
+        return LlamaCppProvider(
+            model=str(env.get("YUKI_LLAMA_CPP_MODEL", cfg.get("llama_cpp_model", ""))).strip(),
+            base_url=str(env.get("YUKI_LLAMA_CPP_BASE_URL", cfg.get("llama_cpp_base_url", "http://127.0.0.1:8080/v1"))),
+            timeout=timeout,
+        )
     if selected == "mock":
         return MockProvider()
     if selected == "openai":
@@ -86,7 +93,7 @@ def create_provider(config=None, *, environ=None, resource_profile_builder=build
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
     if selected not in {"ollama", "hybrid"}:
-        raise ValueError("provider must be one of: offline, openai, ollama, gemini, hybrid (mock is test-only).")
+        raise ValueError("provider must be one of: offline, openai, ollama, llama_cpp, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
         base_url=ollama_base_url,
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
