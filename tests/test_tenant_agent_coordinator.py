@@ -14,6 +14,7 @@ from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 from automation.task_agent_handler import TaskAgentHandler
 from automation.tenant_adaptive_planner import build_tenant_adaptive_planner
+from automation.tenant_goal_decomposer import build_tenant_goal_decomposer, TenantGoalDecompositionError
 from automation.specialist_worker_factory import build_tenant_task_agent_worker
 from core.task_harness import TaskBudget, TaskHarness
 from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
@@ -73,6 +74,47 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_natural_language_goal_decomposition_submits_idempotent_approval_gated_dag(self):
+        specs = [
+            {"subtask_id": "research", "description": "Research the topic", "required_capabilities": ["research"], "depends_on": [], "requires_approval": True},
+            {"subtask_id": "draft", "description": "Draft the deliverable from research", "required_capabilities": ["writing"], "depends_on": ["research"], "requires_approval": True},
+        ]
+        class GoalProvider:
+            def __init__(self): self.calls = 0
+            def generate_chat(self, *, messages, tools, tool_choice):
+                self.calls += 1
+                self.assert_no_tools = (tools == [] and tool_choice == "none")
+                request = json.loads(messages[1]["content"])
+                self.goal = request["goal_untrusted"]
+                return {"text": json.dumps(specs), "tool_calls": {"tool_calls": []}}
+        provider = GoalProvider()
+        decomposer = build_tenant_goal_decomposer(self.coordinator, provider)
+        first = decomposer.submit_goal(goal="Prepare a researched briefing", idempotency_key="briefing-001")
+        second = decomposer.submit_goal(goal="Prepare a researched briefing", idempotency_key="briefing-001")
+        self.assertEqual(first.plan_id, second.plan_id)
+        self.assertEqual(provider.calls, 2)
+        self.assertTrue(provider.assert_no_tools)
+        self.assertEqual(provider.goal, "Prepare a researched briefing")
+        self.assertEqual(len(first.subtasks), 2)
+        self.assertEqual(first.subtasks[0].status, "queued")
+        self.assertTrue(all(item.task_id is not None or item.status == "pending" for item in first.subtasks))
+        with self.assertRaises(WorkflowConflict):
+            decomposer.submit_goal(goal="A different goal", idempotency_key="briefing-001")
+
+    def test_goal_decomposition_rejects_unroutable_and_unapproved_output(self):
+        invalid = [
+            [{"subtask_id": "x", "description": "Do work", "required_capabilities": ["unknown"], "depends_on": [], "requires_approval": True}],
+            [{"subtask_id": "x", "description": "Do work", "required_capabilities": ["research"], "depends_on": [], "requires_approval": False}],
+        ]
+        for specs in invalid:
+            class Provider:
+                def generate_chat(self, **kwargs):
+                    return {"text": json.dumps(specs), "tool_calls": {"tool_calls": []}}
+            with self.subTest(specs=specs):
+                decomposer = build_tenant_goal_decomposer(self.coordinator, Provider())
+                with self.assertRaises(TenantGoalDecompositionError):
+                    decomposer.submit_goal(goal="Do something", idempotency_key="invalid-goal")
 
     def test_candidate_generator_receives_only_verified_outcomes_and_rejects_duplicates(self):
         plan = self.coordinator.submit(
