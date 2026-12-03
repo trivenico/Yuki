@@ -60,7 +60,7 @@ class TenantPlanCandidateGenerator:
         )
         user = (
             "Generate at most " + str(self.max_candidates) +
-            " candidate additions for this plan. Context JSON follows:\\n" + encoded
+            " candidate additions for this plan. Context JSON follows:\n" + encoded
         )
         try:
             response = self.provider.generate_chat(
