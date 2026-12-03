@@ -181,6 +181,8 @@ class TenantAgentPlanStore:
                     evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64),
                     findings_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, owner_principal_id, plan_id, subtask_id,
+                           task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id)
                 );
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_proposal_no_update
@@ -194,6 +196,7 @@ class TenantAgentPlanStore:
                     tenant_id TEXT NOT NULL,
                     owner_principal_id TEXT NOT NULL,
                     approved_by TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
                     approved_at TEXT NOT NULL
                 );
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_approval_no_update
@@ -666,8 +669,22 @@ class TenantAgentPlanStore:
             )).fetchone()
             if receipt is None or receipt["accepted"] != 0:
                 raise WorkflowConflict("correction findings require an exact rejected verification receipt")
+            existing = db.execute("""
+                SELECT * FROM tenant_agent_correction_proposals
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=? AND subtask_id=?
+                  AND task_id=? AND task_version=? AND evaluator_id=?
+                  AND evaluator_version=? AND evidence_digest=?
+            """, (
+                owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id,
+                task_id, task_version, evaluator_id.strip(), evaluator_version.strip(),
+                evidence_digest,
+            )).fetchone()
+            if existing is not None:
+                if existing["findings_json"] != findings_json:
+                    raise WorkflowConflict("evaluator findings changed without an evaluator version change")
+                return self._correction_proposal(existing)
             db.execute("""
-                INSERT OR IGNORE INTO tenant_agent_correction_proposals(
+                INSERT INTO tenant_agent_correction_proposals(
                     proposal_id,tenant_id,owner_principal_id,plan_id,subtask_id,
                     task_id,task_version,evaluator_id,evaluator_version,
                     evidence_digest,findings_json,created_at
@@ -725,9 +742,11 @@ class TenantAgentPlanStore:
 
     def approve_correction_proposal(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
-        proposal_id: str,
+        proposal_id: str, session_id: str,
     ) -> TenantAgentCorrectionProposal:
         owner = self._owner(owner)
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256 or "\x00" in session_id:
+            raise ValueError("authenticated session_id is required")
         if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:correction:approve", plan_id):
             raise PermissionError("only the authorized plan owner may approve evaluator corrections")
         now = datetime.now(timezone.utc).isoformat()
@@ -741,9 +760,9 @@ class TenantAgentPlanStore:
                 raise KeyError("correction proposal not found")
             db.execute("""
                 INSERT OR IGNORE INTO tenant_agent_correction_approvals(
-                    proposal_id,tenant_id,owner_principal_id,approved_by,approved_at
-                ) VALUES(?,?,?,?,?)
-            """, (proposal_id, owner.tenant_id, owner.owner_principal_id, actor_id, now))
+                    proposal_id,tenant_id,owner_principal_id,approved_by,session_id,approved_at
+                ) VALUES(?,?,?,?,?,?)
+            """, (proposal_id, owner.tenant_id, owner.owner_principal_id, actor_id, session_id.strip(), now))
             return self._correction_proposal(proposal)
 
     def get_approved_correction_proposal(
