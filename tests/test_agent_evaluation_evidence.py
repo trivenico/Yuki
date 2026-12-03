@@ -46,6 +46,6 @@ class AgentEvaluationEvidenceStoreTests(unittest.TestCase):
             self.store.append(owner_id="alice",plan_id="plan-1",evaluation=invalid)
     def test_null_bytes_are_rejected(self):
         with self.assertRaises(ValueError):
-            self.store.list_plan(owner_id="alice\\x00",plan_id="plan-1")
+            self.store.list_plan(owner_id="alice" + chr(0),plan_id="plan-1")
 
 if __name__=="__main__": unittest.main()
