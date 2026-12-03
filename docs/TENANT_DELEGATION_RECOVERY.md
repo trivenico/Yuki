@@ -184,9 +184,9 @@ requires bounded strict-JSON output. Provider tool-call proposals, malformed
 envelopes and oversized output are rejected.
 
 Trusted host composition can wrap the coordinator and generator with
-`automation.tenant_adaptive_planner.TenantAdaptivePlanner`. Its
-`propose(plan_id=...)` method persists a reviewable proposal and does nothing
-else. Inject the provider explicitly after applying the deployment's tenant
+`automation.tenant_adaptive_planner.build_tenant_adaptive_planner(coordinator, provider)`
+to create the `TenantAdaptivePlanner`. Its `propose(plan_id=...)` method
+persists a reviewable proposal and does nothing else. Inject the provider explicitly after applying the deployment's tenant
 data-residency and cloud-routing policy; this adapter never selects a provider,
 reads credentials, or silently falls back to cloud. The provider must enforce
 a finite request timeout. This adapter does not start workers or run in the
