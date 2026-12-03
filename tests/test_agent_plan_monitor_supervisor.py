@@ -157,6 +157,37 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             AgentPlanMonitorSupervisor(object(), lambda: [])
 
+    def test_metrics_and_observer_are_aggregate_and_fail_closed_independently(self):
+        events = []
+        def observe(event):
+            events.append(event)
+            if event.event_type == "plan_failed":
+                raise RuntimeError("telemetry unavailable")
+
+        monitor = FakeMonitor(fail_plan="plan-b")
+        supervisor = AgentPlanMonitorSupervisor(
+            monitor,
+            lambda: [MonitoredPlan("sensitive-owner", "plan-a"),
+                     MonitoredPlan("sensitive-owner", "plan-b")],
+            observe=observe,
+        )
+        report = supervisor.run_cycle()
+        self.assertEqual(report.plans_seen, 2)
+        self.assertEqual(report.plans_polled, 1)
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot["cycles_started_total"], 1)
+        self.assertEqual(snapshot["cycles_failed_total"], 1)
+        self.assertEqual(snapshot["plans_seen_total"], 2)
+        self.assertEqual(snapshot["plans_polled_total"], 1)
+        self.assertEqual(snapshot["plan_failures_total"], 1)
+        self.assertEqual(snapshot["observer_failures_total"], 1)
+        self.assertGreaterEqual(snapshot["last_cycle_duration_seconds"], 0)
+        self.assertEqual([event.event_type for event in events],
+                         ["cycle_started", "plan_failed", "cycle_completed"])
+        for event in events:
+            self.assertFalse(hasattr(event, "owner_id"))
+            self.assertFalse(hasattr(event, "plan_id"))
+
 
 if __name__ == "__main__":
     unittest.main()
