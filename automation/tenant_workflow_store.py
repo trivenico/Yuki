@@ -726,3 +726,66 @@ class TenantWorkflowRunStore:
                 owner.tenant_id, owner.owner_principal_id, self._store._row(finished)
             )
 \n
+
+    def recover_expired(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        actor_id: str,
+        limit: int = 50,
+    ) -> list[OwnedWorkflowRun]:
+        """Interrupt only expired leases belonging to this exact tenant/principal."""
+        owner = self._context(owner)
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        now = _now()
+        recovered: list[OwnedWorkflowRun] = []
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=? AND state='running'
+                  AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
+                ORDER BY lease_expires_at, run_id LIMIT ?
+            """, (owner.tenant_id, owner.owner_principal_id, now, limit)).fetchall()
+            for row in rows:
+                changed = db.execute("""
+                    UPDATE workflow_runs SET state='interrupted',
+                        error_code='lease_expired', updated_at=?, version=version+1,
+                        lease_owner=NULL, lease_expires_at=NULL
+                    WHERE run_id=? AND version=? AND state='running'
+                      AND ownership_status='owned' AND tenant_id=?
+                      AND owner_principal_id=? AND lease_expires_at < ?
+                """, (
+                    now, row["run_id"], row["version"], owner.tenant_id,
+                    owner.owner_principal_id, now,
+                ))
+                if changed.rowcount != 1:
+                    continue
+                sequence = db.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                    (row["run_id"],),
+                ).fetchone()[0]
+                payload_json = _bounded_json({
+                    "state": "interrupted",
+                    "error_code": "lease_expired",
+                    "automatic_replay": False,
+                    "state_version": row["version"] + 1,
+                }, 8 * 1024, "event payload")
+                db.execute("""
+                    INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                    VALUES (?, ?, 'task.interrupted', ?, ?, ?)
+                """, (row["run_id"], sequence, actor_id.strip(), payload_json, now))
+                updated = db.execute("""
+                    SELECT * FROM workflow_runs
+                    WHERE run_id=? AND ownership_status='owned'
+                      AND tenant_id=? AND owner_principal_id=?
+                """, (row["run_id"], owner.tenant_id, owner.owner_principal_id)).fetchone()
+                recovered.append(OwnedWorkflowRun(
+                    owner.tenant_id, owner.owner_principal_id, self._store._row(updated)
+                ))
+        return recovered
+\n
