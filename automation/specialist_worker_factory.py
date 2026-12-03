@@ -114,3 +114,43 @@ def build_tenant_specialist_worker(
         handlers=handlers,
         lease_seconds=lease_seconds,
     )
+
+
+
+def build_tenant_task_agent_worker(
+    *,
+    store: TenantWorkflowRunStore,
+    owner: TaskOwnerContext,
+    worker_id: str,
+    service_actor_id: str,
+    authorize: Callable[[str, str, str], bool],
+    task_agent_handlers: Mapping[str, object],
+    lease_seconds: int = 300,
+) -> TenantSpecialistTaskWorker:
+    """Build a tenant worker with explicitly reviewed task-aware agent handlers.
+
+    Each handler must be a TaskAgentHandler created by trusted host composition.
+    This path is opt-in; the existing text-only provider worker remains unchanged.
+    """
+    from automation.task_agent_handler import TaskAgentHandler
+
+    if not isinstance(store, TenantWorkflowRunStore):
+        raise TypeError("store must be a TenantWorkflowRunStore.")
+    if type(owner) is not TaskOwnerContext:
+        raise TypeError("trusted TaskOwnerContext is required.")
+    if not isinstance(task_agent_handlers, Mapping) or not task_agent_handlers or len(task_agent_handlers) > 32:
+        raise ValueError("task_agent_handlers must be a non-empty bounded mapping.")
+    validated = {}
+    for agent_id, handler in task_agent_handlers.items():
+        if not isinstance(handler, TaskAgentHandler):
+            raise TypeError("task-aware handlers must be explicit TaskAgentHandler instances.")
+        validated[agent_id] = handler
+    return TenantSpecialistTaskWorker(
+        store,
+        owner=owner,
+        worker_id=worker_id,
+        service_actor_id=service_actor_id,
+        authorize=authorize,
+        handlers=validated,
+        lease_seconds=lease_seconds,
+    )
