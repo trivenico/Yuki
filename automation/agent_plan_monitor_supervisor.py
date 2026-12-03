@@ -142,7 +142,13 @@ class AgentPlanMonitorSupervisor:
             self._running = True
         try:
             while not self._stop.is_set():
-                self.run_cycle()
+                try:
+                    self.run_cycle()
+                except Exception as exc:
+                    # A transient registry/storage failure must degrade health,
+                    # not permanently terminate the long-lived host service.
+                    with self._state_lock:
+                        self._last_error_type = type(exc).__name__
                 self._stop.wait(self.poll_interval_seconds)
         finally:
             with self._state_lock:
