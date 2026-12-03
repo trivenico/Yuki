@@ -148,6 +148,16 @@ class TenantAgentPlanStore:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS tenant_agent_store_config (
+                    config_key TEXT PRIMARY KEY,
+                    config_value TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_store_config_no_update
+                BEFORE UPDATE ON tenant_agent_store_config
+                BEGIN SELECT RAISE(ABORT, 'tenant agent store policy is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_store_config_no_delete
+                BEFORE DELETE ON tenant_agent_store_config
+                BEGIN SELECT RAISE(ABORT, 'tenant agent store policy is immutable'); END;
                 CREATE TABLE IF NOT EXISTS tenant_agent_plans (
                     plan_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -314,6 +324,16 @@ class TenantAgentPlanStore:
                   OR OLD.owner_principal_id IS NOT NEW.owner_principal_id
                 BEGIN SELECT RAISE(ABORT, 'plan ownership is immutable'); END;
             """)
+            db.execute(
+                "INSERT OR IGNORE INTO tenant_agent_store_config(config_key,config_value) VALUES(?,?)",
+                ("max_revision_proposals", str(self.max_revision_proposals)),
+            )
+            configured = db.execute(
+                "SELECT config_value FROM tenant_agent_store_config WHERE config_key=?",
+                ("max_revision_proposals",),
+            ).fetchone()
+            if configured is None or configured["config_value"] != str(self.max_revision_proposals):
+                raise ValueError("max_revision_proposals differs from the immutable database policy")
 
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
