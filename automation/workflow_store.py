@@ -284,7 +284,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
+                WHERE run_id=? AND version=? AND state='queued' AND ownership_status='legacy_unassigned'
             """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
@@ -324,7 +324,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
                     lease_expires_at=?
-                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
+                WHERE run_id=? AND version=? AND state='queued' AND ownership_status='legacy_unassigned'
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
@@ -600,7 +600,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
+                WHERE run_id=? AND version=? AND state='queued' AND ownership_status='legacy_unassigned'
             """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
