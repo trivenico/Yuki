@@ -79,7 +79,8 @@ class AgentEvaluationEvidenceStore:
         evidence=tuple(x.strip() for x in evaluation.evidence)
         payload={"owner_id":owner,"plan_id":plan,"subtask_id":sub,"task_id":task,"task_version":evaluation.task_version,"outcome":evaluation.outcome,"verifier_id":verifier,"result_digest":result_digest,"reason":reason,"evidence":list(evidence)}
         digest=self._digest(payload)
-        rid=hashlib.sha256(f"{owner}\\0{plan}\\0{sub}\\0{task}\\0{evaluation.task_version}\\0{verifier}".encode()).hexdigest()
+        identity=[owner,plan,sub,task,evaluation.task_version,verifier]
+        rid=self._digest({"receipt_identity":identity})
         created=datetime.now(timezone.utc).isoformat()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
