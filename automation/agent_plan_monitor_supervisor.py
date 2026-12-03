@@ -159,6 +159,8 @@ class AgentPlanMonitorSupervisor:
                 with self._state_lock:
                     self._last_error_type = type(exc).__name__
                     self._cycles_failed += 1
+                    self._consecutive_failed_cycles += 1
+                    self._current_backoff_seconds = self._backoff_delay()
                 self._emit(PlanMonitorEvent("registry_failed", error_type=type(exc).__name__))
                 raise
             polled = 0
