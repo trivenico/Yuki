@@ -32,7 +32,7 @@ def _loopback_base_url(value: str) -> str:
         address = ipaddress.ip_address(host)
     except (ValueError, TypeError) as exc:
         raise ValueError("llama.cpp endpoint must use a literal loopback IP address.") from exc
-    if (parsed.scheme.lower() != "http" or not address.is_loopback
+    if (parsed.scheme.lower() != "http" or (port is not None and port == 0) or not address.is_loopback
             or parsed.username or parsed.password or parsed.query or parsed.fragment
             or parsed.path not in ("", "/", "/v1")):
         raise ValueError("llama.cpp endpoint must be plain HTTP on loopback without credentials or extra URL components.")
@@ -140,7 +140,7 @@ class LlamaCppProvider:
             "model": self.model, "messages": normalized_messages,
             "tool_choice": tool_choice, "stream": False,
         }
-        if normalized_tools:
+        if normalized_tools and tool_choice != "none":
             payload["tools"] = normalized_tools
         body = self._request("/chat/completions", payload=payload)
         try:
