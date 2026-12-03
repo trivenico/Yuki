@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
@@ -88,6 +89,26 @@ class AgentPlanLifecycleMonitorTests(unittest.TestCase):
         self.assertEqual(second.terminal_events, 0)
         self.assertIsNone(second.replan)
         self.assertEqual(second.next_round, 2)
+
+    def test_concurrent_pollers_reconcile_terminal_event_once(self):
+        first_monitor = self._monitor()
+        second_monitor = self._monitor()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(first_monitor.poll, owner_id="owner", plan_id=self.plan.plan_id),
+                pool.submit(second_monitor.poll, owner_id="owner", plan_id=self.plan.plan_id),
+            ]
+            results = [future.result(timeout=10) for future in futures]
+
+        self.assertEqual(sum(result.terminal_events for result in results), 1)
+        self.assertEqual(
+            sum(
+                result.replan is not None and result.replan.followup_plan is not None
+                for result in results
+            ),
+            1,
+        )
+        self.assertEqual(max(result.next_round for result in results), 2)
 
     def test_monitor_fails_closed_without_checkpoint_authorization(self):
         monitor = AgentPlanLifecycleMonitor(
