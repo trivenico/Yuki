@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -150,6 +151,40 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertIsNone(
             self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
         )
+
+    def test_parallel_workers_claim_only_their_own_tenant_tasks(self):
+        task_a = self.create(self.owner_a, key="parallel-tenant-a")
+        task_b = self.create(self.owner_b, key="parallel-tenant-b")
+        rendezvous = threading.Barrier(2)
+        claimed = {}
+        errors = []
+
+        def claim(label, owner):
+            try:
+                rendezvous.wait(timeout=5)
+                claimed[label] = self.tenant_store.claim_next(
+                    owner=owner, worker_id=f"worker-{label}", lease_seconds=30,
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=claim, args=("a", self.owner_a)),
+            threading.Thread(target=claim, args=("b", self.owner_b)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(claimed["a"].run.run_id, task_a.run.run_id)
+        self.assertEqual(claimed["b"].run.run_id, task_b.run.run_id)
+        self.assertEqual(claimed["a"].run.lease_owner, "worker-a")
+        self.assertEqual(claimed["b"].run.lease_owner, "worker-b")
+        self.assertIsNone(self.tenant_store.get(owner=self.owner_a, run_id=task_b.run.run_id))
+        self.assertIsNone(self.tenant_store.get(owner=self.owner_b, run_id=task_a.run.run_id))
 
     def test_worker_claim_requires_session_bound_approval(self):
         gated_definition = [{
