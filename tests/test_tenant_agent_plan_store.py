@@ -153,6 +153,88 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                     (receipt.receipt_id,),
                 )
 
+    def test_final_plan_result_requires_accepted_receipt_and_is_immutable(self):
+        plan = self.create(key="final-result")
+        bound = self.store.set_task(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="owned-task-final", status="queued",
+            expected_version=plan.version,
+        )
+        running = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="running", expected_version=bound.version,
+        )
+        evidence_digest = hashlib.sha256(b"verified evidence").hexdigest()
+        result = {
+            "schema_version": 1,
+            "plan_id": plan.plan_id,
+            "subtasks": [{
+                "subtask_id": "research",
+                "task_id": "owned-task-final",
+                "task_version": 9,
+                "evaluator_id": "independent-evaluator",
+                "evaluator_version": "v1",
+                "evidence_digest": evidence_digest,
+                "output": {"summary": "verified"},
+            }],
+        }
+        with self.assertRaises(WorkflowConflict):
+            self.store.record_plan_result(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, result=result,
+                expected_plan_version=running.version,
+            )
+        completed, receipt = self.store.record_verification(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="owned-task-final", task_version=9,
+            evaluator_id="independent-evaluator", evaluator_version="v1",
+            evidence_digest=evidence_digest, accepted=True,
+            expected_plan_version=running.version,
+        )
+        persisted = self.store.record_plan_result(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, result=result,
+            expected_plan_version=completed.version,
+        )
+        replay = self.store.record_plan_result(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, result=result,
+            expected_plan_version=completed.version,
+        )
+        self.assertEqual(persisted.result_digest, replay.result_digest)
+        self.assertEqual(
+            self.store.get_plan_result(
+                owner=self.owner_a, actor_id="principal-a", plan_id=plan.plan_id
+            ).result_digest,
+            persisted.result_digest,
+        )
+        with self.assertRaises(KeyError):
+            self.store.get_plan_result(
+                owner=self.owner_b, actor_id="principal-b", plan_id=plan.plan_id
+            )
+        changed = {
+            **result,
+            "subtasks": [{
+                **result["subtasks"][0],
+                "output": {"summary": "replaced"},
+            }],
+        }
+        with self.assertRaises(WorkflowConflict):
+            self.store.record_plan_result(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, result=changed,
+                expected_plan_version=completed.version,
+            )
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE tenant_agent_plan_results SET result_json='{}' WHERE plan_id=?",
+                    (plan.plan_id,),
+                )
+
     def test_authorization_fails_closed(self):
         denied = TenantAgentPlanStore(
             Path(self.tmp.name) / "denied.sqlite3",
