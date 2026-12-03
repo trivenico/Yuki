@@ -122,8 +122,11 @@ must be recreated against the latest plan version.
 Proposal accumulation is bounded per plan by the trusted store configuration
 `max_revision_proposals` (default 20, allowed range 1–100). The limit is
 checked inside the same SQLite write transaction as proposal insertion, so
-concurrent callers cannot exceed it. Exact idempotent replay of an existing
-proposal remains available after the budget is full. Operators should size this
+concurrent callers cannot exceed it. The configured value is persisted as
+immutable store policy; opening the same database with a different value fails
+closed rather than silently changing the budget. Retry and maximum-subtask
+budgets are persisted under the same rule. Exact idempotent replay of an
+existing proposal remains available after the budget is full. Operators should size this
 limit together with the plan's subtask and retry budgets to bound durable state.
 
 After application, normal dependency materialization creates tasks only when
