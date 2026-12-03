@@ -112,6 +112,52 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(own_events[0].kind, "task.approved")
         self.assertEqual(foreign_events, [])
 
+    def test_worker_claim_is_scoped_to_exact_tenant_and_principal(self):
+        created = self.create(self.owner_a)
+        self.assertIsNone(
+            self.tenant_store.claim_next(owner=self.owner_a2, worker_id="worker-b")
+        )
+        self.assertIsNone(
+            self.tenant_store.claim_next(owner=self.owner_b, worker_id="worker-c")
+        )
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a", lease_seconds=30,
+        )
+        self.assertEqual(claimed.run.run_id, created.run.run_id)
+        self.assertEqual(claimed.run.state, "running")
+        self.assertEqual(claimed.run.lease_owner, "worker-a")
+        self.assertEqual(claimed.run.attempts, 1)
+        self.assertEqual(claimed.run.version, created.run.version + 1)
+        self.assertIsNone(
+            self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        )
+
+    def test_worker_claim_requires_session_bound_approval(self):
+        gated_definition = [{
+            "name": "report",
+            "action": "emit",
+            "argument": "sensitive",
+            "requires_approval": True,
+        }]
+        created = self.create(self.owner_a, key="approval-gated", definition=gated_definition)
+        self.assertIsNone(
+            self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        )
+        self.tenant_store.approve(
+            owner=self.owner_a,
+            run_id=created.run.run_id,
+            actor_id="principal-a",
+            session_id="session-a",
+            expected_version=created.run.version,
+        )
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a",
+        )
+        self.assertEqual(claimed.run.state, "running")
+        self.assertEqual(claimed.run.approved_session_hash, __import__("hashlib").sha256(
+            b"session-a"
+        ).hexdigest())
+
     def test_tenant_approval_is_scoped_and_audited(self):
         created = self.create(self.owner_a)
         with self.assertRaises(KeyError):
