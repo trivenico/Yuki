@@ -75,3 +75,20 @@ The operator callback must be fast, non-blocking, and must not call back into
 the supervisor. If durable audit records are required, the host should enqueue
 these aggregate events into its own bounded audit pipeline. A telemetry outage
 must never trigger a retry, approval, task dispatch, or lease recovery.
+
+## Readiness and transient-failure backoff
+
+The supervisor exposes `readiness_state` separately from process liveness.
+Readiness becomes `ready` only while the service loop is running, after at
+least one complete cycle with no registry or per-plan failures. It returns to
+`not_ready` during shutdown or after a failure. Operators should use this
+signal for readiness probes; a live process alone does not mean recovery is
+working.
+
+The service loop uses bounded exponential backoff after registry or per-plan
+failures. The initial delay is `poll_interval_seconds`; repeated failed cycles
+double the delay up to `max_backoff_seconds` (which is validated to be no more
+than one hour and no less than the polling interval). A successful cycle resets
+the delay. Shutdown interrupts the wait immediately. This backoff controls
+monitor polling only; it does not retry failed tasks, replay tool calls, or
+recover expired leases.
