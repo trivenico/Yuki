@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import secrets
-from typing import Any
+from typing import Any, Callable
 
 from automation.task_ownership import TaskOwnerContext
 from automation.workflow_store import (
@@ -742,6 +742,7 @@ class TenantWorkflowRunStore:
         *,
         owner: TaskOwnerContext,
         actor_id: str,
+        authorize: Callable[[str, str, str], bool],
         limit: int = 50,
     ) -> list[OwnedWorkflowRun]:
         """Interrupt only expired leases belonging to this exact tenant/principal."""
@@ -762,6 +763,12 @@ class TenantWorkflowRunStore:
                 ORDER BY lease_expires_at, run_id LIMIT ?
             """, (owner.tenant_id, owner.owner_principal_id, now, limit)).fetchall()
             for row in rows:
+                # Recovery is a privileged service operation, not an owner action.
+                # Authorize each exact task immediately before its state mutation.
+                if not callable(authorize):
+                    raise TypeError("authorize must be callable.")
+                if authorize(actor_id.strip(), "task:lease:recover", row["run_id"]) is not True:
+                    raise PermissionError("expired task recovery is not authorized.")
                 changed = db.execute("""
                     UPDATE workflow_runs SET state='interrupted',
                         error_code='lease_expired', updated_at=?, version=version+1,
