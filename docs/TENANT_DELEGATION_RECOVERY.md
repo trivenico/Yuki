@@ -67,11 +67,16 @@ never verify the replacement: the replacement must complete and receive its
 own independent evaluation receipt. A succeeded task without a matching
 rejected receipt is not retryable.
 
-This first retry path applies to failed/interrupted task records. A task that
-completed but was rejected by the independent evaluator requires a separate
-evidence-aware retry policy; it is not silently treated as an execution
-failure. Whole-subtree replanning is also not automatic: each replacement
-remains approval-gated and downstream work remains blocked until fresh accepted
+The plan store enforces a configurable `max_retry_attempts` budget
+(default 3, allowed range 0–10) inside the same SQLite transaction that binds
+the replacement and appends the immutable retry journal. The coordinator also
+checks the budget before creating a replacement task to avoid predictable
+orphan tasks; the transactional store check remains authoritative under
+concurrency. Exact idempotent replay of an already-bound replacement remains
+allowed even when the budget has subsequently been exhausted.
+
+Whole-subtree replanning is not automatic. Each replacement remains
+approval-gated and downstream work remains blocked until fresh accepted
 verification exists.
 
 ## Deployment requirements
