@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import json
 import secrets
 from typing import Any
 
@@ -21,7 +20,6 @@ from automation.workflow_store import (
     WorkflowRunStore,
     _MAX_DEFINITION_BYTES,
     _MAX_KEY_CHARS,
-    _MAX_NAME_CHARS,
     _bounded_json,
     _now,
 )
