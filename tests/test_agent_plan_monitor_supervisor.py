@@ -199,10 +199,7 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         for expected in (0.1, 0.2, 0.25, 0.25):
             with self.assertRaises(RuntimeError):
                 supervisor.run_cycle()
-            # run_cycle is the deterministic unit boundary; service-loop
-            # exception handling advances the consecutive-failure counter.
-            supervisor._consecutive_failed_cycles += 1
-            self.assertAlmostEqual(supervisor._backoff_delay(), expected, places=2)
+            self.assertAlmostEqual(supervisor.health_snapshot()["current_backoff_seconds"], expected, places=2)
         self.assertEqual(supervisor.max_backoff_seconds, 0.25)
 
     def test_backoff_configuration_must_be_bounded_and_not_below_poll_interval(self):
