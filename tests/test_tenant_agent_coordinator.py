@@ -73,6 +73,62 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_candidate_generator_receives_only_verified_outcomes_and_rejects_duplicates(self):
+        plan = self.coordinator.submit(
+            idempotency_key="generated-revision", subtasks=self.specs[:1]
+        )
+        subtask = plan.subtasks[0]
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="candidate-owner-approval",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="candidate-generator-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner, run_id=subtask.task_id,
+            worker_id="candidate-generator-worker",
+            expected_version=claimed.run.version, state="succeeded",
+            actor_id="candidate-generator-worker",
+            result={"reviewed": True, "output": "verified findings"},
+        )
+        verified, receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertTrue(receipt.accepted)
+        captured = {}
+        candidate = {
+            "subtask_id": "candidate-summary",
+            "description": "Summarize the verified findings",
+            "required_capabilities": ["writing"],
+            "depends_on": ["research"],
+            "requires_approval": True,
+        }
+        def generator(context):
+            captured.update(context)
+            return [candidate]
+        proposal = self.coordinator.generate_plan_revision_proposal(
+            plan_id=plan.plan_id, candidate_generator=generator,
+        )
+        self.assertEqual(proposal.expected_plan_version, verified.version)
+        self.assertEqual(len(captured["verified_outcomes_untrusted"]), 1)
+        evidence = captured["verified_outcomes_untrusted"][0]
+        self.assertEqual(evidence["evidence_digest"], receipt.evidence_digest)
+        self.assertEqual(evidence["result_untrusted"]["output"], "verified findings")
+        self.assertTrue(captured["constraints"]["requires_approval"])
+        with self.assertRaises(ValueError):
+            self.coordinator.generate_plan_revision_proposal(
+                plan_id=plan.plan_id, candidate_generator=lambda context: [candidate],
+            )
+        with self.assertRaises(ValueError):
+            self.coordinator.generate_plan_revision_proposal(
+                plan_id=plan.plan_id, candidate_generator=lambda context: [{
+                    **candidate, "subtask_id": "candidate-unapproved",
+                    "requires_approval": False,
+                }],
+            )
+
     def test_adaptive_revision_appends_only_after_owner_session_approval(self):
         plan = self.coordinator.submit(
             idempotency_key="adaptive-revision", subtasks=self.specs[:1]
