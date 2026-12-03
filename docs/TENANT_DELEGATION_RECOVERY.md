@@ -173,6 +173,25 @@ execute tools. An empty/no-candidate response is surfaced as a generation error
 rather than creating an empty revision.
 
 
+## Provider-backed adaptive proposal composition
+
+`TenantAgentCoordinator.generate_plan_revision_proposal()` is the evidence-bound
+proposal seam. It supplies only bounded tenant-scoped results from succeeded
+subtasks with matching accepted immutable verification receipts. The
+`TenantPlanCandidateGenerator` adapter sends that evidence to an explicitly
+configured provider with no tool definitions and `tool_choice="none"`, then
+requires bounded strict-JSON output. Provider tool-call proposals, malformed
+envelopes and oversized output are rejected.
+
+Trusted host composition can wrap the coordinator and generator with
+`automation.tenant_adaptive_planner.TenantAdaptivePlanner`. Its
+`propose(plan_id=...)` method persists a reviewable proposal and does nothing
+else. Inject the provider explicitly after applying the deployment's tenant
+data-residency and cloud-routing policy; this adapter never selects a provider,
+reads credentials, or silently falls back to cloud. The provider must enforce
+a finite request timeout. This adapter does not start workers or run in the
+background. Owner approval and normal task execution gates remain mandatory.
+
 ## Legacy replanner boundary
 
 `BoundedAgentReplanner` currently targets the legacy
