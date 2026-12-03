@@ -102,6 +102,26 @@ class TenantSpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(health["health_state"], "degraded")
         supervisor.close()
 
+    def test_repeated_worker_failure_is_backed_off(self):
+        worker = self.worker(self.owner_a, "worker-a")
+        attempts = []
+        def fail():
+            attempts.append(time.monotonic())
+            raise RuntimeError("private failure")
+        worker.run_once = fail
+        supervisor = TenantSpecialistWorkerSupervisor(
+            [worker], idle_sleep_seconds=0.05,
+        )
+        thread = threading.Thread(target=supervisor.run_until_shutdown)
+        thread.start()
+        time.sleep(0.18)
+        supervisor.request_shutdown()
+        thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertLessEqual(len(attempts), 6)
+        supervisor.close()
+
     def test_rejects_duplicate_worker_ids_and_legacy_worker_types(self):
         first = self.worker(self.owner_a, "worker-a")
         second = self.worker(self.owner_b, "worker-a")
