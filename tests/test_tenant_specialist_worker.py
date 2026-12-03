@@ -93,6 +93,22 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(result.task_id, approved.run.run_id)
 
+    def test_cancellation_during_handler_prevents_completion(self):
+        created = self.enqueue(self.owner, "cancel-during-handler")
+        def cancel_during_run(_):
+            current = self.store.get(owner=self.owner, run_id=created.run.run_id)
+            self.store.cancel(
+                owner=self.owner, run_id=created.run.run_id,
+                actor_id=self.owner.owner_principal_id,
+                expected_version=current.run.version,
+            )
+            return "late result must not be committed"
+        result = self.worker(handlers={"research": cancel_during_run}).run_once()
+        self.assertEqual(result.state, "cancelled")
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(events[-1].kind, "task.cancelled")
+        self.assertNotIn("task.completed", [event.kind for event in events])
+
     def test_handler_failure_is_redacted_and_scoped(self):
         created = self.enqueue(self.owner, "handler-failure")
         def fail(_):
