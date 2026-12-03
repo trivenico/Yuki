@@ -74,6 +74,8 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [("read_profile", {"profile_id": "123"})])
         self.assertEqual(result[0].name, "mcp.provider.read_profile")
         self.assertIn('"untrusted":true', result[0].output)
+        formatted = self.session.format_results(result)
+        self.assertIn('"trust":"untrusted_tool_output"', formatted)
 
     def test_task_scope_rejects_before_any_remote_dispatch(self):
         envelope = json.dumps({"tool_calls": [
