@@ -7,6 +7,8 @@ from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordin
 from automation.agent_evaluation_evidence import AgentEvaluationEvidenceStore
 from automation.agent_plan_evaluator import AgentPlanEvaluator, VerificationDecision
 from automation.agent_plan_lifecycle_monitor import AgentPlanLifecycleMonitor
+from automation.agent_plan_monitor_subscriptions import AgentPlanMonitorSubscriptionStore
+from automation.agent_plan_monitor_supervisor import AgentPlanMonitorSupervisor
 from automation.bounded_agent_replanner import BoundedAgentReplanner
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -109,6 +111,51 @@ class AgentPlanLifecycleMonitorTests(unittest.TestCase):
             1,
         )
         self.assertEqual(max(result.next_round for result in results), 2)
+
+    def test_owner_subscription_to_verified_replan_stays_approval_gated(self):
+        subscriptions = AgentPlanMonitorSubscriptionStore(
+            Path(self.temp.name) / "subscriptions.sqlite3",
+            authorize_owner=lambda owner, action, plan: owner == "owner" and action in {
+                "agent:lifecycle:subscribe", "agent:lifecycle:unsubscribe"
+            },
+            authorize_service=lambda actor, action: actor == "monitor-service"
+                and action == "agent:lifecycle:subscriptions:read",
+        )
+        subscriptions.subscribe(owner_id="owner", plan_id=self.plan.plan_id)
+
+        class CapturingMonitor:
+            def __init__(self, delegate):
+                self.delegate = delegate
+                self.results = []
+
+            def poll(self, *, owner_id, plan_id):
+                result = self.delegate.poll(owner_id=owner_id, plan_id=plan_id)
+                self.results.append(result)
+                return result
+
+        captured = CapturingMonitor(self._monitor())
+        supervisor = AgentPlanMonitorSupervisor(
+            captured,
+            lambda: subscriptions.list_for_monitor(
+                service_actor_id="monitor-service", limit=10,
+            ),
+        )
+        cycle = supervisor.run_cycle()
+        self.assertEqual(cycle.plans_seen, 1)
+        self.assertEqual(cycle.plans_polled, 1)
+        self.assertEqual(len(captured.results), 1)
+        followup = captured.results[0].replan.followup_plan
+        self.assertIsNotNone(followup)
+        self.assertEqual(len(followup.subtasks), 1)
+        self.assertTrue(followup.subtasks[0].requires_approval)
+        self.assertEqual(followup.subtasks[0].status, "pending")
+        self.assertIsNone(followup.subtasks[0].task_id)
+
+        subscriptions.unsubscribe(owner_id="owner", plan_id=self.plan.plan_id)
+        empty_cycle = supervisor.run_cycle()
+        self.assertEqual(empty_cycle.plans_seen, 0)
+        self.assertEqual(empty_cycle.plans_polled, 0)
+        self.assertEqual(len(captured.results), 1)
 
     def test_monitor_fails_closed_without_checkpoint_authorization(self):
         monitor = AgentPlanLifecycleMonitor(
