@@ -503,6 +503,25 @@ class TenantAgentPlanStore:
                       int(item["requires_approval"])))
             return self._read(db, plan_id)
 
+    def list_plans(
+        self, *, owner: TaskOwnerContext, actor_id: str, limit: int = 100,
+    ) -> tuple[TenantAgentPlan, ...]:
+        """List a bounded set of plans for exactly one tenant/principal."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", ""):
+            raise PermissionError("tenant plan listing is not authorized")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT plan_id FROM tenant_agent_plans
+                WHERE tenant_id=? AND owner_principal_id=?
+                ORDER BY created_at DESC, plan_id DESC LIMIT ?
+            """, (owner.tenant_id, owner.owner_principal_id, limit + 1)).fetchall()
+            if len(rows) > limit:
+                raise ValueError("tenant plan registry exceeds the requested bound")
+            return tuple(self._read(db, row["plan_id"]) for row in rows)
+
     def get(self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str) -> TenantAgentPlan:
         owner = self._owner(owner)
         if not self._allowed(actor_id, "agent:read", plan_id):
