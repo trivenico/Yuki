@@ -255,7 +255,30 @@ class TenantAgentCoordinator:
         if subtask is None or subtask.task_id is None or subtask.status != "failed":
             raise WorkflowConflict("only a failed materialized subtask can be retried")
         previous = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
-        if previous is None or previous.run.state not in {"failed", "interrupted"}:
+        if previous is None:
+            raise WorkflowConflict("the bound task record is unavailable")
+        rejected_receipt = None
+        retry_cause = "execution_failure"
+        if previous.run.state in {"failed", "interrupted"}:
+            pass
+        elif previous.run.state == "succeeded":
+            rejected_receipt = self.plan_store.get_latest_verification_receipt(
+                owner=self.owner,
+                actor_id=self.service_actor_id,
+                plan_id=plan_id,
+                subtask_id=subtask_id,
+            )
+            if (
+                rejected_receipt is None
+                or rejected_receipt.accepted is not False
+                or rejected_receipt.task_id != previous.run.run_id
+                or rejected_receipt.task_version != previous.run.version
+            ):
+                raise WorkflowConflict(
+                    "a succeeded task is retryable only after a current rejected evaluator receipt"
+                )
+            retry_cause = "evaluator_rejection"
+        else:
             raise WorkflowConflict("the bound task is not eligible for explicit retry")
         # Preserve the original task and its event history. A deterministic key
         # makes a crash after task creation but before plan binding recoverable.
@@ -269,14 +292,18 @@ class TenantAgentCoordinator:
         original_argument = retry_definition[0].get("argument")
         retry_definition[0]["argument"] = json.dumps({
             "objective": original_argument,
+            "retry_cause": retry_cause,
             "retry_safety_notice": (
-                "This is a new attempt after a prior failed or interrupted attempt. "
+                "This is a new attempt after a prior failed, interrupted, or evaluator-rejected attempt. "
                 "The previous attempt may have completed partial external side effects. "
                 "Inspect authoritative state before repeating any action; use the "
                 "configured idempotency and verification contracts. Do not assume "
-                "that failure means no side effect occurred."
+                "that failure or rejection means no side effect occurred."
             ),
             "previous_attempt_id": previous.run.run_id,
+            "previous_rejected_receipt_id": (
+                rejected_receipt.receipt_id if rejected_receipt is not None else None
+            ),
         }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         replacement = self.task_store.create(
             owner=self.owner,
