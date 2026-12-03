@@ -35,6 +35,36 @@ Expired leases must be handled separately through `TenantWorkflowRunStore.recove
 - **Concurrent recovery calls:** plan/task compare-and-set operations and tenant idempotency prevent duplicate task creation. A conflict is surfaced for a later retry rather than bypassed.
 - **Partial external side effects:** no automatic replay is attempted. Side effects require their own idempotency/reconciliation contract.
 
+## Explicit tenant subtask retry
+
+A failed subtask can be retried only through
+`TenantAgentCoordinator.retry_subtask()`. The call requires the authenticated
+owner principal and both owner-level `agent:retry` authorization and the
+coordinator service's `agent:retry` authorization. The plan store independently
+checks the owner-scoped authorization before recording the attempt.
+
+A retry creates a new tenant task with a deterministic idempotency key derived
+from the prior task identity and version. The prior task, its result and event
+history remain unchanged. An append-only plan retry journal records the attempt
+number, prior and replacement task IDs, authorizing owner principal, and
+timestamp. Journal rows cannot be updated or deleted. A plan-version
+transaction binds the replacement task and advances plan metadata; repeated
+calls converge on the same replacement task rather than creating duplicates.
+
+The replacement preserves the approval-required task contract and must receive
+a fresh owner approval before execution. Its input includes a retry safety
+notice: a failed or interrupted attempt may already have caused partial
+external effects, so the worker must inspect authoritative state and follow
+the configured idempotency/verification contract rather than blindly replaying
+actions. Retry creation does not grant tools, permissions, or approval.
+
+This first retry path applies to failed/interrupted task records. A task that
+completed but was rejected by the independent evaluator requires a separate
+evidence-aware retry policy; it is not silently treated as an execution
+failure. Whole-subtree replanning is also not automatic: each replacement
+remains approval-gated and downstream work remains blocked until fresh accepted
+verification exists.
+
 ## Deployment requirements
 
 The host must supply the trusted owner context, authorization callbacks, capability routing, and independent evaluator. The recovery entry point must run inside the same tenant-scoped service composition as task execution. Do not enumerate plans across tenants by constructing owner contexts from database rows or model/task payloads.
