@@ -157,6 +157,36 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
                     )
                 """)
 
+    def test_legacy_global_worker_cannot_claim_tenant_owned_task(self):
+        created = self.create(self.owner_a)
+        self.assertIsNone(self.store.claim_next(worker_id="legacy-worker"))
+        self.assertIsNone(self.store.get(created.run.run_id))
+        self.assertEqual(self.store.list_runs(), [])
+
+    def test_legacy_global_mutations_cannot_touch_tenant_owned_task(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(KeyError):
+            self.store.append_task_event(
+                created.run.run_id,
+                kind="task.progress",
+                actor_id="legacy-worker",
+                payload={"message": "must not write"},
+                expected_version=created.run.version,
+            )
+        with self.assertRaises(KeyError):
+            self.store.approve(
+                created.run.run_id,
+                actor_id="legacy-user",
+                session_id="legacy-session",
+                expected_version=created.run.version,
+            )
+        with self.assertRaises(KeyError):
+            self.store.transition(
+                created.run.run_id,
+                expected_version=created.run.version,
+                to_state="cancelled",
+            )
+
     def test_invalid_owner_type_fails_closed(self):
         with self.assertRaises(TypeError):
             self.tenant_store.list(owner={"tenant_id": "tenant-a"}, limit=10)
