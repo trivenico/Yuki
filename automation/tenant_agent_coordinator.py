@@ -495,6 +495,110 @@ class TenantAgentCoordinator:
             )
         return verified_plan, receipt
 
+    def generate_plan_revision_proposal(
+        self, *, plan_id: str, candidate_generator: Callable[[dict], object],
+    ) -> TenantAgentPlanRevisionProposal:
+        """Generate an owner-review proposal from verified, tenant-scoped outcomes.
+
+        The generator is a trusted host-selected model adapter, not a tool executor.
+        It receives bounded task results and immutable receipt metadata as untrusted
+        evidence. It cannot approve, dispatch, alter policy, or access task events.
+        """
+        if not callable(candidate_generator):
+            raise TypeError("candidate_generator must be a trusted callable")
+        if not self._allowed("agent:revise", plan_id):
+            raise PermissionError("adaptive plan revision is not authorized")
+        plan = self.plan_store.get(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id,
+        )
+        verified = []
+        for subtask in plan.subtasks:
+            if subtask.status != "succeeded" or not subtask.task_id:
+                continue
+            receipt = self.plan_store.get_accepted_verification_receipt(
+                owner=self.owner, actor_id=self.service_actor_id,
+                plan_id=plan_id, subtask_id=subtask.subtask_id,
+            )
+            if receipt is None or receipt.task_id != subtask.task_id:
+                continue
+            owned = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
+            if owned is None or owned.run.state != "succeeded":
+                raise WorkflowConflict("verified task result is no longer available")
+            verified.append({
+                "subtask_id": subtask.subtask_id,
+                "task_id": subtask.task_id,
+                "task_version": receipt.task_version,
+                "evaluator_id": receipt.evaluator_id,
+                "evaluator_version": receipt.evaluator_version,
+                "evidence_digest": receipt.evidence_digest,
+                "result_untrusted": owned.run.result,
+            })
+        if not verified:
+            raise WorkflowConflict("adaptive planning requires at least one accepted verification receipt")
+        context = {
+            "plan_id": plan.plan_id,
+            "plan_version": plan.version,
+            "verified_outcomes_untrusted": verified,
+            "constraints": {
+                "max_subtasks": self.plan_store.max_subtasks,
+                "requires_approval": True,
+                "append_only": True,
+                "no_permission_or_policy_changes": True,
+                "candidate_output_schema": [
+                    "subtask_id", "description", "required_capabilities",
+                    "depends_on", "requires_approval",
+                ],
+            },
+        }
+        try:
+            encoded = json.dumps(
+                context, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise WorkflowConflict("verified outcomes are not bounded JSON evidence") from exc
+        if len(encoded) > 24_000:
+            raise WorkflowConflict("adaptive planning evidence exceeds the context bound")
+        additions = candidate_generator(context)
+        if not isinstance(additions, (list, tuple)) or not additions:
+            raise ValueError("candidate generator must return a non-empty structured sequence")
+        if len(additions) > self.plan_store.max_subtasks:
+            raise ValueError("candidate generator exceeded the plan subtask budget")
+        def fingerprint(item):
+            description = " ".join(item["description"].casefold().split())
+            capabilities = tuple(sorted(item["required_capabilities"]))
+            dependencies = tuple(sorted(item["depends_on"]))
+            return description, capabilities, dependencies
+        existing = {fingerprint({
+            "description": item.description,
+            "required_capabilities": list(item.required_capabilities),
+            "depends_on": list(item.depends_on),
+        }) for item in plan.subtasks}
+        for prior in self.plan_store.list_plan_revision_proposals(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id,
+        ):
+            existing.update(fingerprint(item) for item in prior.additions)
+        proposed = set()
+        for item in additions:
+            if not isinstance(item, dict):
+                raise ValueError("candidate entries must be objects")
+            required = {"subtask_id", "description", "required_capabilities", "depends_on", "requires_approval"}
+            if set(item) != required or item.get("requires_approval") is not True:
+                raise ValueError("candidate entry does not match the approval-gated schema")
+            if not isinstance(item.get("description"), str) or not item["description"].strip():
+                raise ValueError("candidate description must be non-empty text")
+            if not isinstance(item.get("required_capabilities"), (list, tuple)) or not item["required_capabilities"]:
+                raise ValueError("candidate must declare required capabilities")
+            if not isinstance(item.get("depends_on"), (list, tuple)):
+                raise ValueError("candidate dependencies must be structured identifiers")
+            key = fingerprint(item)
+            if key in existing or key in proposed:
+                raise ValueError("candidate duplicates existing or previously proposed work")
+            proposed.add(key)
+        return self.propose_plan_revision(
+            plan_id=plan_id, expected_plan_version=plan.version, additions=additions,
+        )
+
     def propose_plan_revision(
         self, *, plan_id: str, expected_plan_version: int,
         additions: tuple[dict, ...] | list[dict],
