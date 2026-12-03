@@ -787,17 +787,17 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             user_id="admin-a", role="admin",
         )
         manager.set_membership(
-            session_token="admin-a-token", workspace_id="workspace-a",
-            user_id="member-a", role="admin",
+            session_token="owner-a-token", workspace_id="workspace-a",
+            user_id="admin-b", role="admin",
         )
         with self.assertRaises(KnowledgeAuthorizationManagementError):
             manager.set_membership(
                 session_token="admin-a-token", workspace_id="workspace-a",
-                user_id="admin-a", role="member",
+                user_id="admin-b", role="member",
             )
         self.assertEqual(self.db.execute(
             "SELECT role,status FROM knowledge_workspace_memberships "
-            "WHERE workspace_id='workspace-a' AND user_id='admin-a'"
+            "WHERE workspace_id='workspace-a' AND user_id='admin-b'"
         ).fetchone(), ("admin", "active"))
 
     def test_workspace_owner_membership_cannot_be_revoked(self):
