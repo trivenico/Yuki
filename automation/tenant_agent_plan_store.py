@@ -634,12 +634,15 @@ class TenantAgentPlanStore:
             raise ValueError("evidence_digest must be a SHA-256 digest")
         if isinstance(findings, (str, bytes)):
             raise ValueError("findings must be a bounded sequence of strings")
-        normalized = tuple(item.strip() for item in findings) if isinstance(findings, (list, tuple)) else ()
-        if not 1 <= len(normalized) <= 5 or any(
-            not isinstance(item, str) or not item or len(item) > 1_000 or "\x00" in item
-            for item in normalized
+        if not isinstance(findings, (list, tuple)):
+            raise ValueError("findings must be a bounded sequence of strings")
+        if not 1 <= len(findings) <= 5 or any(
+            not isinstance(item, str) or not item.strip()
+            or len(item) > 1_000 or "\x00" in item
+            for item in findings
         ):
             raise ValueError("correction findings must contain 1–5 bounded non-empty strings")
+        normalized = tuple(item.strip() for item in findings)
         findings_json = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(findings_json.encode("utf-8")) > 4_000:
             raise ValueError("correction findings exceed the serialized size limit")
@@ -704,6 +707,21 @@ class TenantAgentPlanStore:
             if row is None:
                 raise KeyError("correction proposal not found")
             return self._correction_proposal(row)
+
+    def list_correction_proposals(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str,
+    ) -> tuple[TenantAgentCorrectionProposal, ...]:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("correction proposal read is not authorized")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT * FROM tenant_agent_correction_proposals
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=? AND subtask_id=?
+                ORDER BY created_at, proposal_id
+            """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchall()
+            return tuple(self._correction_proposal(row) for row in rows)
 
     def approve_correction_proposal(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
