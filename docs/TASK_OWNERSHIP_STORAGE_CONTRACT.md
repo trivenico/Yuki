@@ -113,3 +113,26 @@ Accordingly:
 ## Non-goals
 
 This contract does not implement signed workload credentials, tenant authentication, global scheduling, worker provisioning, or tool permissions. It establishes the persistence and authorization invariants those systems must consume. It does not relax task approval, sandboxing, tool policy, audit, or lease fencing.
+
+
+## Implementation audit snapshot (integration branch)
+
+The current code does not yet satisfy the contract above. This section records the verified gap so that the PostgreSQL DDL is not mistaken for a complete tenant boundary.
+
+### SQLite runtime
+
+- `automation/workflow_store.py` creates `workflow_runs` without tenant, owner, or ownership-status columns. Its `idempotency_key` remains globally unique.
+- `WorkflowRunStore.create` performs global idempotency lookup; `get`, `list_runs`, event reads/writes, approvals, transitions, claims, lease renewal, and expiry recovery query by run/task ID or global state without a tenant predicate.
+- `automation/task_runtime.py` accepts actor IDs and calls an authorization callback, but it does not resolve or pass a trusted ownership context to storage. Its retry path reads and creates globally scoped records.
+- Consequently, no tenant-scoped SQLite API can safely be enabled by adding facade-only authorization. A versioned SQLite schema migration and a complete storage/facade call-site conversion are required.
+
+### PostgreSQL migration state
+
+- Migration `0007_workflow_runs.sql` creates a globally unique `idempotency_key`.
+- Migration `0010_workflow_task_ownership.sql` adds tenant/principal/status metadata, classifies historical rows as `legacy_unassigned`, adds immutable ownership enforcement, and adds a tenant/run uniqueness constraint. It does not change idempotency to a tenant keyspace or implement tenant-scoped read, list, event, mutation, claim, or recovery APIs.
+- Migration `0017_require_owned_workflow_task_inserts.sql` removes the legacy status default and rejects new rows unless explicit ownership fields are supplied. The current SQLite `WorkflowRunStore.create` path does not supply those fields; do not apply this migration to a deployment that still writes through an incompatible adapter.
+- The current `WorkflowRunStore` implementation inspected on this branch is SQLite-backed. The PostgreSQL migrations therefore must not be treated as proof that the application runtime has a PostgreSQL ownership-aware adapter.
+
+### Required integration gate
+
+Before claiming multi-tenant readiness, implement and test the SQLite migration plus all storage methods, and separately provide a PostgreSQL adapter whose SQL enforces the same predicates and idempotency semantics. Exercise both against existing databases, including legacy rows. Keep 0017 deployment blocked until every production insert path is ownership-aware. A schema-only test or a facade authorization test is insufficient.
