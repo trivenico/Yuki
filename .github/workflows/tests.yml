@@ -37,7 +37,7 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
       - name: Run unit tests
-        run: python -m pytest -q
+        run: python -m pytest -q --maxfail=3 --tb=short
 
   installed-cli:
     name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}
