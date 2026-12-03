@@ -29,6 +29,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             {"echo": lambda argument: self.calls.append(json.loads(argument)) or argument},
             self.policy,
             audit=lambda action, outcome: self.audit.append((action, outcome)),
+            legacy_tools={"echo"},
         )
         self.protocol = StructuredToolProtocol(runtime)
 
