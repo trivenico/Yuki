@@ -1,5 +1,6 @@
 """Tool-free natural-language goal decomposition into approval-gated tenant plans."""
 from __future__ import annotations
+import hashlib
 import json
 from typing import Any, Mapping
 from automation.tenant_agent_coordinator import TenantAgentCoordinator
@@ -78,8 +79,16 @@ class TenantGoalDecomposer:
 
     def submit_goal(self, *, goal: str, idempotency_key: str):
         """Decompose, validate and submit through durable tenant-scoped idempotency."""
-        specs = self._generate(goal)
-        return self.coordinator.submit(idempotency_key=idempotency_key, subtasks=specs)
+        if not isinstance(goal, str):
+            raise TenantGoalDecompositionError("goal must be bounded non-empty text")
+        normalized_goal = goal.strip()
+        specs = self._generate(normalized_goal)
+        goal_digest = hashlib.sha256(normalized_goal.encode("utf-8")).hexdigest()
+        return self.coordinator.submit(
+            idempotency_key=idempotency_key,
+            subtasks=specs,
+            request_context_digest=goal_digest,
+        )
 
 def build_tenant_goal_decomposer(coordinator: TenantAgentCoordinator, provider, *, max_goal_chars: int = 8_000, max_response_chars: int = 24_000) -> TenantGoalDecomposer:
     """Build a goal decomposer with an explicitly selected trusted provider."""
