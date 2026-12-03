@@ -154,9 +154,9 @@ evidence; task events, credentials, approvals, tool access and policy objects
 are not passed to the generator.
 
 The callback must return the strict append-only subtask schema. The coordinator
-checks candidate count, capability routing, identifiers, approval requirement
-and semantic duplicates against existing subtasks and prior proposals before
-persisting through the normal revision path. Generated proposals are never
+checks candidate count, registered specialist routing, identifiers, approval
+requirement and semantic duplicates against existing subtasks and prior proposals
+before persisting through the normal revision path. Generated proposals are never
 approved or applied automatically. The owner must approve using the existing
 authenticated-session flow, and normal dispatch, task approval, toolbox, lease
 fencing and independent verification gates still apply. This callback is a
