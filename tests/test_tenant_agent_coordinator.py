@@ -106,6 +106,10 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         invalid = [
             [{"subtask_id": "x", "description": "Do work", "required_capabilities": ["unknown"], "depends_on": [], "requires_approval": True}],
             [{"subtask_id": "x", "description": "Do work", "required_capabilities": ["research"], "depends_on": [], "requires_approval": False}],
+            [
+                {"subtask_id": "x", "description": "First", "required_capabilities": ["research"], "depends_on": ["y"], "requires_approval": True},
+                {"subtask_id": "y", "description": "Second", "required_capabilities": ["writing"], "depends_on": ["x"], "requires_approval": True},
+            ],
         ]
         for specs in invalid:
             class Provider:
