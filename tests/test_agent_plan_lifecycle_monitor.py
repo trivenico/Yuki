@@ -1,0 +1,103 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.agent_evaluation_evidence import AgentEvaluationEvidenceStore
+from automation.agent_plan_evaluator import AgentPlanEvaluator, VerificationDecision
+from automation.agent_plan_lifecycle_monitor import AgentPlanLifecycleMonitor
+from automation.bounded_agent_replanner import BoundedAgentReplanner
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+
+
+class AgentPlanLifecycleMonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.workflow_store = WorkflowRunStore(str(root / "runtime.sqlite3"))
+        self.runtime = TaskRuntime(
+            self.workflow_store,
+            authorize=lambda actor, action, resource: actor == "owner" and action in {
+                "task:create", "task:read", "task:cancel"
+            },
+        )
+        self.coordinator = SpecialistAgentCoordinator(
+            self.runtime, str(root / "plans.sqlite3"),
+            [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: actor == "owner" and action in {
+                "agent:plan", "agent:dispatch", "agent:read"
+            },
+        )
+        self.evidence = AgentEvaluationEvidenceStore(
+            root / "evidence.sqlite3",
+            authorize=lambda owner, action, plan: owner == "owner" and action in {
+                "agent:evidence:write", "agent:evidence:read"
+            },
+        )
+        self.plan = self.coordinator.submit(
+            actor_id="owner", idempotency_key="monitor-source",
+            subtasks=[SubtaskSpec("research", "Research topic", ("research",), requires_approval=False)],
+        )
+        dispatched = self.coordinator.advance(actor_id="owner", plan_id=self.plan.plan_id)
+        self.task_id = dispatched.subtasks[0].task_id
+        claimed = self.workflow_store.claim_next(worker_id="test-worker")
+        self.workflow_store.transition(
+            self.task_id, expected_version=claimed.version, to_state="succeeded",
+            result={"output": "Needs more evidence"},
+        )
+        completed = self.workflow_store.get(self.task_id)
+        self.workflow_store.append_task_event(
+            self.task_id, kind="task.completed", actor_id="owner",
+            payload={"state_version": completed.version},
+            expected_version=completed.version,
+        )
+        evaluator = AgentPlanEvaluator(
+            self.coordinator,
+            verifier_by_capability={"research": ("reviewer", lambda *_: VerificationDecision(
+                False, "reviewer", "Evidence threshold not met."
+            ))},
+            evidence_store=self.evidence,
+        )
+        self.replanner = BoundedAgentReplanner(
+            self.coordinator, evaluator, self.evidence,
+            build_followup=lambda *_: [
+                SubtaskSpec("remediate", "Collect additional evidence", ("research",))
+            ],
+        )
+
+    def _monitor(self):
+        return AgentPlanLifecycleMonitor(
+            self.coordinator, self.replanner,
+            Path(self.temp.name) / "monitor.sqlite3",
+            authorize=lambda owner, action, plan: owner == "owner"
+                and action == "agent:lifecycle:monitor",
+        )
+
+    def test_terminal_event_replans_once_and_checkpoint_survives_restart(self):
+        monitor = self._monitor()
+        first = monitor.poll(owner_id="owner", plan_id=self.plan.plan_id)
+        self.assertEqual(first.terminal_events, 1)
+        self.assertIsNotNone(first.replan.followup_plan)
+        self.assertEqual(first.next_round, 2)
+
+        restarted = self._monitor()
+        second = restarted.poll(owner_id="owner", plan_id=self.plan.plan_id)
+        self.assertEqual(second.events_read, 0)
+        self.assertEqual(second.terminal_events, 0)
+        self.assertIsNone(second.replan)
+        self.assertEqual(second.next_round, 2)
+
+    def test_monitor_fails_closed_without_checkpoint_authorization(self):
+        monitor = AgentPlanLifecycleMonitor(
+            self.coordinator, self.replanner,
+            Path(self.temp.name) / "denied.sqlite3",
+            authorize=lambda *_: False,
+        )
+        with self.assertRaises(PermissionError):
+            monitor.poll(owner_id="owner", plan_id=self.plan.plan_id)
+
+
+if __name__ == "__main__":
+    unittest.main()
