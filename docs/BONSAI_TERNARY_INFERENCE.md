@@ -1,6 +1,6 @@
 # Ternary local inference for Yuki
 
-Status: proposed integration design; no model is downloaded or enabled by this document.
+Status: initial opt-in provider adapter and unit tests implemented; no model is downloaded and no inference server is started automatically.
 
 ## Decision
 
@@ -32,8 +32,8 @@ Ternary quantization applies to neural-network weights, not to Yuki's Python cod
 - The dedicated provider adapter and provider-factory selection (`provider: llama_cpp`) are implemented on the existing low-resource PR branch. Model name and endpoint are explicit (`YUKI_LLAMA_CPP_MODEL`, `YUKI_LLAMA_CPP_BASE_URL`, or configuration); the default endpoint is loopback `127.0.0.1:8080`. No model download or server startup is performed.
 - The factory blocks llama.cpp on Micro and unknown resource profiles before provider construction.
 - Chat responses are normalized into tool-call proposals and restricted to tool names supplied by the task. The adapter does not execute tools; Toolbox, guarded runtime, task lease/cancellation fencing, and MCP policy remain authoritative.
-- Unit tests were added for loopback URL restrictions, resource-profile blocking, explicit model configuration, valid tool proposals, and rejection of unadvertised tool names. These tests have been committed but have not yet been confirmed by CI.
-- Remaining before enablement: pinned llama.cpp/model integration test, redirect/oversize/timeout tests against a local test server, runtime/model hash reporting, memory/latency benchmarks, and end-to-end AgentExecutionLoop + task-toolbox lease-fencing validation.
+- Unit tests cover loopback URL restrictions (including zero ports), resource-profile blocking, explicit model configuration, valid tool proposals, rejection of unadvertised tool names, HTTP redirect rejection, response-size limits, and a two-turn ProviderAgentAdapter → AgentExecutionLoop → GuardedToolRuntime round trip. These tests are committed but have not yet been confirmed by CI.
+- Remaining before enablement: pinned llama.cpp/model integration test, timeout test against a local test server, runtime/model hash reporting, memory/latency benchmarks, and end-to-end task-toolbox lease-fencing validation.
 
 ## Acceptance gates
 
