@@ -144,8 +144,10 @@ gaps are:
   claims and joins in-flight synchronous handlers before reporting closure.
   A blocked handler intentionally leaves shutdown pending rather than allowing
   the service to claim it stopped while lease renewals or task mutations may
-  still be active. This supervisor does not provision worker sessions, provide
-  cross-principal scheduling, or perform expired-lease recovery. Recovery
+  still be active. Partial thread-start failure requests shutdown and joins
+  workers already started before propagating the startup error. This supervisor
+  does not provision worker sessions, provide cross-principal scheduling, or
+  perform expired-lease recovery. Recovery
   remains a separately authorized host operation.
 - `automation/tenant_specialist_worker_service.py` provides an opt-in
   operator-configured process entry point and the
