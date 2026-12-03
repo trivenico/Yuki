@@ -251,7 +251,7 @@ class TenantAgentCoordinator:
             not isinstance(revised_objective, str)
             or not revised_objective.strip()
             or len(revised_objective) > 8_000
-            or "\\x00" in revised_objective
+            or "\x00" in revised_objective
         ):
             raise ValueError("revised_objective must be bounded non-empty text")
         plan = self.plan_store.get(
