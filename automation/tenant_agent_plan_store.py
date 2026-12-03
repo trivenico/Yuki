@@ -443,6 +443,10 @@ class TenantAgentPlanStore:
             raise TenantAgentPlanError("plan exceeds serialized size limit")
         return tuple(normalized)
 
+    def validate_specs(self, subtasks: Iterable[dict]) -> tuple[dict, ...]:
+        """Public, side-effect-free validation for trusted plan adapters."""
+        return self._validate_specs(subtasks)
+
     def create(
         self, *, owner: TaskOwnerContext, actor_id: str,
         idempotency_key: str, subtasks: Iterable[dict],
