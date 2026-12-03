@@ -1,0 +1,91 @@
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from providers.llama_cpp import LlamaCppProvider
+
+
+class _Handler(BaseHTTPRequestHandler):
+    mode = "ok"
+    requests = 0
+
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):
+        type(self).requests += 1
+        if type(self).mode == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "/v1/models")
+            self.end_headers()
+            return
+        body = json.dumps({"data": [{"id": "test-model"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        type(self).requests += 1
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(length)
+        if type(self).mode == "oversize":
+            body = b" " * 1024
+        else:
+            body = json.dumps({"choices": [{"message": {
+                "content": "ok", "tool_calls": []
+            }, "finish_reason": "stop"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class LlamaCppProviderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base_url = "http://127.0.0.1:%d/v1" % cls.server.server_port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=2)
+
+    def setUp(self):
+        _Handler.mode = "ok"
+        _Handler.requests = 0
+        self.provider = LlamaCppProvider("test-model", base_url=self.base_url, timeout=2)
+
+    def test_models_endpoint_reports_server_reachability(self):
+        self.assertTrue(self.provider.is_available())
+        self.assertEqual(_Handler.requests, 1)
+
+    def test_redirect_is_not_followed(self):
+        _Handler.mode = "redirect"
+        self.assertFalse(self.provider.is_available())
+        self.assertEqual(_Handler.requests, 1)
+
+    def test_oversized_response_is_rejected(self):
+        _Handler.mode = "oversize"
+        with self.assertRaisesRegex(RuntimeError, "size limit"):
+            self.provider._request("/chat/completions", payload={"model": "test"}, limit=32)
+
+    def test_chat_completion_uses_expected_openai_endpoint(self):
+        result = self.provider.generate_chat(
+            messages=[{"role": "user", "content": "hello"}],
+            tools=[],
+            tool_choice="none",
+        )
+        self.assertEqual(result["text"], "ok")
+        self.assertEqual(result["tool_calls"], {"tool_calls": []})
+
+
+if __name__ == "__main__":
+    unittest.main()
