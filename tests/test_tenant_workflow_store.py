@@ -162,6 +162,9 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next(worker_id="legacy-worker"))
         self.assertIsNone(self.store.get(created.run.run_id))
         self.assertEqual(self.store.list_runs(), [])
+        self.assertEqual(
+            self.store.list_task_events(created.run.run_id), []
+        )
 
     def test_legacy_global_mutations_cannot_touch_tenant_owned_task(self):
         created = self.create(self.owner_a)
