@@ -234,5 +234,41 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         self.assertEqual(supervisor.health_snapshot()["readiness_state"], "not_ready")
 
 
+    def test_supervisor_instance_is_single_use_and_restart_uses_fresh_instance(self):
+        first_calls = []
+        first = AgentPlanMonitorSupervisor(
+            FakeMonitor(on_poll=lambda: first_calls.append("first")),
+            lambda: [],
+            poll_interval_seconds=0.1,
+        )
+        first_thread = Thread(target=first.run_until_shutdown)
+        first_thread.start()
+        first_thread.join(timeout=2)
+        self.assertFalse(first_thread.is_alive())
+        self.assertEqual(first.health_snapshot()["lifecycle_state"], "closed")
+        with self.assertRaises(RuntimeError):
+            first.run_until_shutdown()
+
+        second_calls = []
+        second = AgentPlanMonitorSupervisor(
+            FakeMonitor(on_poll=lambda: second_calls.append("second")),
+            lambda: [],
+            poll_interval_seconds=0.1,
+        )
+        second_thread = Thread(target=second.run_until_shutdown)
+        second_thread.start()
+        deadline = Event()
+        # A clean empty-registry cycle is observed before shutdown.
+        for _ in range(20):
+            if second.health_snapshot()["cycles_completed_total"] > 0:
+                break
+            deadline.wait(0.01)
+        second.request_shutdown()
+        second_thread.join(timeout=2)
+        self.assertFalse(second_thread.is_alive())
+        self.assertGreaterEqual(second.health_snapshot()["cycles_completed_total"], 1)
+        self.assertEqual(second.health_snapshot()["lifecycle_state"], "closed")
+
+
 if __name__ == "__main__":
     unittest.main()
