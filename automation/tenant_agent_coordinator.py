@@ -600,6 +600,15 @@ class TenantAgentCoordinator:
                 for value in item["required_capabilities"]
             ):
                 raise ValueError("candidate capabilities must be bounded identifiers")
+            self._route(TenantPlanSubtask(
+                subtask_id=item["subtask_id"],
+                description=item["description"],
+                required_capabilities=tuple(item["required_capabilities"]),
+                depends_on=tuple(item["depends_on"]),
+                requires_approval=True,
+                task_id=None,
+                status="queued",
+            ))
             key = fingerprint(item)
             if key in existing or key in proposed:
                 raise ValueError("candidate duplicates existing or previously proposed work")
