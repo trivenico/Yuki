@@ -679,7 +679,14 @@ class TenantAgentPlanStore:
             raise PermissionError("plan revision proposal is not authorized")
         if type(expected_plan_version) is not int or expected_plan_version < 0:
             raise ValueError("expected_plan_version must be non-negative")
-        new_items = self._validate_specs(additions)
+        if isinstance(additions, (str, bytes)):
+            raise TenantAgentPlanError("revision additions must be structured specifications")
+        try:
+            raw_additions = tuple(additions)
+        except TypeError as exc:
+            raise TenantAgentPlanError("revision additions must be iterable") from exc
+        if not raw_additions:
+            raise TenantAgentPlanError("revision must add at least one subtask")
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -704,13 +711,12 @@ class TenantAgentPlanStore:
                 "requires_approval": row["requires_approval"] == 1,
             } for row in existing_rows]
             existing_ids = {row["subtask_id"] for row in existing_rows}
-            if existing_ids.intersection(item["subtask_id"] for item in new_items):
-                raise WorkflowConflict("revision cannot replace or reuse an existing subtask identity")
+            merged = self._validate_specs(existing + list(raw_additions))
+            new_items = merged[len(existing):]
             successful_ids = {row["subtask_id"] for row in existing_rows if row["status"] == "succeeded"}
             for item in new_items:
                 if any(dep in existing_ids and dep not in successful_ids for dep in item["depends_on"]):
                     raise WorkflowConflict("new work may depend only on already-succeeded existing subtasks")
-            merged = self._validate_specs(existing + [dict(item) for item in new_items])
             merged_by_id = {item["subtask_id"]: item for item in merged}
             if any(merged_by_id[item["subtask_id"]] != item for item in existing):
                 raise WorkflowConflict("revision must preserve every existing subtask unchanged")
