@@ -158,6 +158,44 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
             b"session-a"
         ).hexdigest())
 
+    def test_worker_lease_renewal_and_finish_are_owner_fenced(self):
+        created = self.create(self.owner_a)
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a", lease_seconds=30,
+        )
+        with self.assertRaises(KeyError):
+            self.tenant_store.renew_lease(
+                owner=self.owner_b, run_id=created.run.run_id,
+                worker_id="worker-a", expected_version=claimed.run.version,
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.tenant_store.renew_lease(
+                owner=self.owner_a, run_id=created.run.run_id,
+                worker_id="worker-b", expected_version=claimed.run.version,
+            )
+        renewed = self.tenant_store.renew_lease(
+            owner=self.owner_a, run_id=created.run.run_id,
+            worker_id="worker-a", expected_version=claimed.run.version,
+            lease_seconds=45,
+        )
+        self.assertEqual(renewed.run.version, claimed.run.version + 1)
+        with self.assertRaises(WorkflowTransitionError):
+            self.tenant_store.finish(
+                owner=self.owner_a, run_id=created.run.run_id,
+                worker_id="worker-b", expected_version=renewed.run.version,
+                state="succeeded", actor_id="worker-b", result={"ok": True},
+            )
+        finished = self.tenant_store.finish(
+            owner=self.owner_a, run_id=created.run.run_id,
+            worker_id="worker-a", expected_version=renewed.run.version,
+            state="succeeded", actor_id="worker-a", result={"ok": True},
+        )
+        self.assertEqual(finished.run.state, "succeeded")
+        self.assertIsNone(finished.run.lease_owner)
+        self.assertEqual(finished.run.result, {"ok": True})
+        events = self.tenant_store.events(owner=self.owner_a, run_id=created.run.run_id)
+        self.assertEqual([event.kind for event in events], ["task.completed"])
+
     def test_tenant_approval_is_scoped_and_audited(self):
         created = self.create(self.owner_a)
         with self.assertRaises(KeyError):
