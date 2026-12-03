@@ -573,3 +573,142 @@ class TenantWorkflowRunStore:
                 self._store._row(claimed),
             )
 \n
+
+    def renew_lease(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        worker_id: str,
+        expected_version: int,
+        lease_seconds: int = 60,
+    ) -> OwnedWorkflowRun:
+        """Renew only this task owner's current, unexpired worker lease."""
+        owner = self._context(owner)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        from datetime import datetime, timedelta, timezone
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+                raise WorkflowTransitionError("only the current worker may renew this task lease.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before renewing.")
+            if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                raise WorkflowConflict("expired task lease cannot be renewed.")
+            changed = db.execute("""
+                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                WHERE run_id=? AND version=? AND state='running'
+                  AND ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=? AND lease_owner=? AND lease_expires_at>=?
+            """, (
+                expires, now, run_id, expected_version, owner.tenant_id,
+                owner.owner_principal_id, worker_id.strip(), now,
+            ))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("task lease changed concurrently or expired.")
+            renewed = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id, self._store._row(renewed)
+            )
+
+    def finish(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        worker_id: str,
+        expected_version: int,
+        state: str,
+        actor_id: str,
+        result: dict[str, Any] | list[Any] | None = None,
+        error_code: str | None = None,
+    ) -> OwnedWorkflowRun:
+        """Complete or fail a task only under its live owner-scoped worker lease."""
+        owner = self._context(owner)
+        if state not in {"succeeded", "failed"}:
+            raise ValueError("state must be succeeded or failed.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if state == "failed" and (
+            not isinstance(error_code, str) or not error_code
+            or len(error_code) > 100
+            or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
+        ):
+            raise ValueError("failed tasks require a bounded error_code.")
+        if state == "succeeded" and error_code is not None:
+            raise ValueError("successful tasks cannot include an error_code.")
+        result_json = None if result is None else _bounded_json(result, 16 * 1024, "result")
+        now = _now()
+        event_kind = "task.completed" if state == "succeeded" else "task.failed"
+        event_payload = {"state_version": expected_version + 1}
+        if error_code is not None:
+            event_payload["error_code"] = error_code
+        payload_json = _bounded_json(event_payload, 8 * 1024, "event payload")
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before finishing.")
+            if row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+                raise WorkflowTransitionError("only the current worker may finish a running task.")
+            if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                raise WorkflowConflict("expired worker lease cannot finish task.")
+            changed = db.execute("""
+                UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
+                    updated_at=?, version=version+1, lease_owner=NULL,
+                    lease_expires_at=NULL
+                WHERE run_id=? AND version=? AND state='running'
+                  AND ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=? AND lease_owner=? AND lease_expires_at>=?
+            """, (
+                state, result_json, error_code, now, run_id, expected_version,
+                owner.tenant_id, owner.owner_principal_id, worker_id.strip(), now,
+            ))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("task lease changed concurrently or expired.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (run_id,),
+            ).fetchone()[0]
+            db.execute("""
+                INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (run_id, sequence, event_kind, actor_id.strip(), payload_json, now))
+            finished = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id, self._store._row(finished)
+            )
+\n
