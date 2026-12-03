@@ -142,9 +142,9 @@ class TenantAgentPlanStore:
         self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
         self.authorize_owner_session = authorize_owner_session
-        self.max_subtasks = max_subtasks
-        self.max_retry_attempts = max_retry_attempts
-        self.max_revision_proposals = max_revision_proposals
+        self._max_subtasks = max_subtasks
+        self._max_retry_attempts = max_retry_attempts
+        self._max_revision_proposals = max_revision_proposals
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -340,6 +340,18 @@ class TenantAgentPlanStore:
                 ).fetchone()
                 if configured is None or configured["config_value"] != str(policy_value):
                     raise ValueError(f"{policy_name} differs from the immutable database policy")
+
+    @property
+    def max_subtasks(self) -> int:
+        return self._max_subtasks
+
+    @property
+    def max_retry_attempts(self) -> int:
+        return self._max_retry_attempts
+
+    @property
+    def max_revision_proposals(self) -> int:
+        return self._max_revision_proposals
 
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
