@@ -257,5 +257,76 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
             )
 
 
+    def test_retry_attempt_history_is_authorized_immutable_and_tenant_scoped(self):
+        plan = self.create(key="retry-history")
+        bound = self.store.set_task(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="failed-task-original", status="queued",
+            expected_version=plan.version,
+        )
+        running = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="running", expected_version=bound.version,
+        )
+        failed = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="failed", expected_version=running.version,
+        )
+        retried = self.store.record_retry_attempt(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            previous_task_id="failed-task-original",
+            replacement_task_id="replacement-task-2",
+            expected_plan_version=failed.version,
+        )
+        self.assertEqual(retried.subtasks[0].task_id, "replacement-task-2")
+        self.assertEqual(retried.subtasks[0].status, "queued")
+        self.assertEqual(retried.version, failed.version + 1)
+
+        history = self.store.list_retry_attempts(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].attempt_number, 2)
+        self.assertEqual(history[0].previous_task_id, "failed-task-original")
+        self.assertEqual(history[0].replacement_task_id, "replacement-task-2")
+        self.assertEqual(history[0].authorized_by, "planner-service")
+
+        # Exact retry replay is idempotent; a different replacement cannot
+        # overwrite the already-bound attempt.
+        replay = self.store.record_retry_attempt(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            previous_task_id="failed-task-original",
+            replacement_task_id="replacement-task-2",
+            expected_plan_version=failed.version,
+        )
+        self.assertEqual(replay.version, retried.version)
+        with self.assertRaises(WorkflowConflict):
+            self.store.record_retry_attempt(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+                previous_task_id="failed-task-original",
+                replacement_task_id="replacement-task-3",
+                expected_plan_version=retried.version,
+            )
+        with self.assertRaises(KeyError):
+            self.store.list_retry_attempts(
+                owner=self.owner_b, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+            )
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE tenant_agent_retry_attempts SET authorized_by='attacker' "
+                    "WHERE plan_id=? AND subtask_id='research'",
+                    (plan.plan_id,),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
