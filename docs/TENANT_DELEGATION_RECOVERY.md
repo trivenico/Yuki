@@ -96,6 +96,39 @@ the worker system prompt explicitly says so. The replacement still requires
 fresh task approval and independent verification. Legacy boolean evaluators
 remain supported.
 
+## Owner-approved adaptive plan extensions
+
+The first adaptive revision contract is intentionally append-only. The planner
+may propose one or more new bounded subtasks against an exact plan version;
+the proposal is immutable and does not change the live plan. Every new subtask
+must retain `requires_approval=true`, use a unique identity, and pass the
+same full-graph DAG and size validation as initial plans.
+
+New work may depend on other new nodes in the proposal, or on existing
+subtasks that are already `succeeded`. It cannot depend on an existing queued,
+running, failed, cancelled, or blocked task. Existing subtask definitions,
+task bindings, statuses, verification receipts, and outputs are never rewritten
+by this revision operation. Existing completed work therefore remains intact.
+
+Only the authenticated plan owner can approve a proposal. Approval requires
+both `agent:revision:approve` and the trusted owner-session authorization
+callback at the coordinator and storage boundaries; only a session digest is
+persisted. Application is a separate service action and is atomic: it verifies
+the original plan version, proposal digest, owner approval, graph validity, and
+verified dependency states before inserting new pending nodes and bumping the
+plan version. Replaying an applied proposal is idempotent. A stale proposal
+must be recreated against the latest plan version.
+
+After application, normal dependency materialization creates tasks only when
+their dependencies have accepted verification. New tasks still require fresh
+owner approval and run through their own task-scoped harness, Toolbox, lease,
+and invocation guard. Revisions do not change permissions, tool scopes,
+worker registrations, retry budgets, or trusted policy.
+
+This initial contract deliberately does not edit, remove, or rewire existing
+nodes. More general graph replacement and subtree cancellation require a
+separate lifecycle design with explicit handling for in-flight side effects.
+
 Whole-subtree replanning is not automatic. Each replacement remains
 approval-gated and downstream work remains blocked until fresh accepted
 verification exists.
