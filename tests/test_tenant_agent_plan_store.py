@@ -328,5 +328,53 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                 )
 
 
+    def test_retry_budget_is_enforced_inside_store_transaction(self):
+        plan = self.create(key="retry-budget")
+        bound = self.store.set_task(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="budget-original", status="queued",
+            expected_version=plan.version,
+        )
+        running = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="running", expected_version=bound.version,
+        )
+        failed = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="failed", expected_version=running.version,
+        )
+        limited = TenantAgentPlanStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "planner-service",
+            max_retry_attempts=0,
+        )
+        self.assertEqual(limited.max_retry_attempts, 0)
+        with self.assertRaises(WorkflowConflict):
+            limited.record_retry_attempt(
+                owner=self.owner_a,
+                actor_id="planner-service",
+                plan_id=plan.plan_id,
+                subtask_id="research",
+                previous_task_id="budget-original",
+                replacement_task_id="budget-replacement",
+                expected_plan_version=failed.version,
+            )
+        self.assertEqual(
+            limited.list_retry_attempts(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+            ),
+            (),
+        )
+        unchanged = limited.get(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
+        )
+        self.assertEqual(unchanged.subtasks[0].task_id, "budget-original")
+        self.assertEqual(unchanged.subtasks[0].status, "failed")
+
+
 if __name__ == "__main__":
     unittest.main()
