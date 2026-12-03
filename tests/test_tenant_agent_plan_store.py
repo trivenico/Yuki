@@ -139,7 +139,13 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
 
 
     def test_revision_proposal_budget_is_transactional_and_idempotent(self):
-        self.store.max_revision_proposals = 1
+        self.store = TenantAgentPlanStore(
+            Path(self.tmp.name) / "budget.sqlite3",
+            authorize=lambda actor, action, resource: actor in {
+                "principal-a", "principal-b", "planner-service"
+            },
+            max_revision_proposals=1,
+        )
         plan = self.create(key="revision-proposal-budget")
         first_addition = [{
             "subtask_id": "followup-one",
@@ -175,6 +181,18 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
             owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
         )
         self.assertEqual([item.proposal_id for item in proposals], [first.proposal_id])
+
+    def test_revision_proposal_budget_is_immutable_across_store_instances(self):
+        path = Path(self.tmp.name) / "policy.sqlite3"
+        TenantAgentPlanStore(
+            path, authorize=lambda actor, action, resource: True,
+            max_revision_proposals=2,
+        )
+        with self.assertRaises(ValueError):
+            TenantAgentPlanStore(
+                path, authorize=lambda actor, action, resource: True,
+                max_revision_proposals=3,
+            )
 
     def test_plan_revision_proposal_rejected_after_plan_version_changes(self):
         self.store.authorize_owner_session = lambda actor, session, action, resource: (
