@@ -7,7 +7,7 @@ from pathlib import Path
 
 from automation.task_ownership import TaskOwnerContext
 from automation.tenant_workflow_store import TenantWorkflowRunStore
-from automation.workflow_store import WorkflowConflict, WorkflowRunStore
+from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 
 
 class TenantWorkflowRunStoreTests(unittest.TestCase):
