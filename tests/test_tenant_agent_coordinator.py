@@ -13,6 +13,8 @@ from automation.tenant_agent_plan_store import TenantAgentPlanStore
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 from automation.task_agent_handler import TaskAgentHandler
+from automation.tenant_adaptive_planner import TenantAdaptivePlanner
+from automation.tenant_plan_candidate_generator import TenantPlanCandidateGenerator
 from automation.specialist_worker_factory import build_tenant_task_agent_worker
 from core.task_harness import TaskBudget, TaskHarness
 from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
@@ -105,12 +107,16 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             "depends_on": ["research"],
             "requires_approval": True,
         }
-        def generator(context):
-            captured.update(context)
-            return [candidate]
-        proposal = self.coordinator.generate_plan_revision_proposal(
-            plan_id=plan.plan_id, candidate_generator=generator,
+        class CandidateProvider:
+            def generate_chat(self, *, messages, tools, tool_choice):
+                captured["messages"] = messages
+                captured["tools"] = tools
+                captured["tool_choice"] = tool_choice
+                return {"text": json.dumps([candidate]), "tool_calls": {"tool_calls": []}}
+        planner = TenantAdaptivePlanner(
+            self.coordinator, TenantPlanCandidateGenerator(CandidateProvider()),
         )
+        proposal = planner.propose(plan_id=plan.plan_id)
         self.assertEqual(proposal.expected_plan_version, verified.version)
         self.assertEqual(len(captured["verified_outcomes_untrusted"]), 1)
         evidence = captured["verified_outcomes_untrusted"][0]
