@@ -49,6 +49,21 @@ class TenantAgentPlan:
     subtasks: tuple[TenantPlanSubtask, ...]
 
 
+class TenantAgentVerificationReceipt:
+    receipt_id: str
+    tenant_id: str
+    owner_principal_id: str
+    plan_id: str
+    subtask_id: str
+    task_id: str
+    task_version: int
+    evaluator_id: str
+    evaluator_version: str
+    evidence_digest: str
+    accepted: bool
+    created_at: str
+
+
 class TenantAgentPlanStore:
     """Append-safe ownership boundary for durable delegation plan metadata."""
 
@@ -93,6 +108,28 @@ class TenantAgentPlanStore:
                     )),
                     PRIMARY KEY(plan_id, subtask_id)
                 );
+                CREATE TABLE IF NOT EXISTS tenant_agent_verification_receipts (
+                    receipt_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
+                    subtask_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    task_version INTEGER NOT NULL CHECK(task_version >= 0),
+                    evaluator_id TEXT NOT NULL,
+                    evaluator_version TEXT NOT NULL,
+                    evidence_digest TEXT NOT NULL,
+                    accepted INTEGER NOT NULL CHECK(accepted IN (0,1)),
+                    created_at TEXT NOT NULL,
+                    UNIQUE(plan_id, subtask_id, task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_receipt_no_update
+                BEFORE UPDATE ON tenant_agent_verification_receipts
+                BEGIN SELECT RAISE(ABORT, 'verification receipts are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_receipt_no_delete
+                BEFORE DELETE ON tenant_agent_verification_receipts
+                BEGIN SELECT RAISE(ABORT, 'verification receipts are immutable'); END;
                 CREATE INDEX IF NOT EXISTS idx_tenant_agent_plans_owner
                     ON tenant_agent_plans(tenant_id, owner_principal_id, created_at);
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_plan_owner_immutable
@@ -301,8 +338,8 @@ class TenantAgentPlanStore:
         owner = self._owner(owner)
         if not self._allowed(actor_id, "agent:reconcile", plan_id):
             raise PermissionError("tenant plan reconciliation is not authorized")
-        if status not in {"pending", "queued", "waiting_approval", "running", *_TERMINAL}:
-            raise ValueError("subtask status is invalid")
+        if status not in {"pending", "queued", "waiting_approval", "running", "failed", "cancelled", "blocked"}:
+            raise ValueError("subtask status is invalid; succeeded requires a verification receipt")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be non-negative")
         with self._connect() as db:
@@ -323,9 +360,9 @@ class TenantAgentPlanStore:
                 raise KeyError("subtask not found")
             allowed = {
                 "pending": {"queued", "cancelled", "failed", "blocked"},
-                "queued": {"waiting_approval", "running", "succeeded", "failed", "cancelled", "blocked"},
+                "queued": {"waiting_approval", "running", "failed", "cancelled", "blocked"},
                 "waiting_approval": {"queued", "cancelled", "failed", "blocked"},
-                "running": {"succeeded", "failed", "cancelled"},
+                "running": {"failed", "cancelled"},
                 "succeeded": set(), "failed": set(), "cancelled": set(), "blocked": set(),
             }
             if status != child["status"] and status not in allowed[child["status"]]:
