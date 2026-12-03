@@ -1,0 +1,112 @@
+import unittest
+from threading import Event, Thread
+from time import monotonic
+
+from automation.agent_plan_monitor_supervisor import (
+    AgentPlanMonitorSupervisor,
+    MonitoredPlan,
+)
+
+
+class FakeMonitor:
+    def __init__(self, *, fail_plan=None, on_poll=None):
+        self.calls = []
+        self.fail_plan = fail_plan
+        self.on_poll = on_poll
+
+    def poll(self, *, owner_id, plan_id):
+        self.calls.append((owner_id, plan_id))
+        if self.on_poll is not None:
+            self.on_poll()
+        if plan_id == self.fail_plan:
+            raise PermissionError("not authorized")
+
+
+class AgentPlanMonitorSupervisorTests(unittest.TestCase):
+    def test_cycle_uses_only_explicit_bounded_registry_entries(self):
+        monitor = FakeMonitor()
+        supervisor = AgentPlanMonitorSupervisor(
+            monitor,
+            lambda: [MonitoredPlan("owner-a", "plan-1"), MonitoredPlan("owner-b", "plan-2")],
+            max_plans_per_cycle=2,
+        )
+        report = supervisor.run_cycle()
+        self.assertEqual(report.plans_seen, 2)
+        self.assertEqual(report.plans_polled, 2)
+        self.assertEqual(report.failures, ())
+        self.assertEqual(monitor.calls, [("owner-a", "plan-1"), ("owner-b", "plan-2")])
+
+    def test_poll_failure_is_isolated_and_sanitized(self):
+        monitor = FakeMonitor(fail_plan="plan-b")
+        supervisor = AgentPlanMonitorSupervisor(
+            monitor,
+            lambda: [MonitoredPlan("owner", "plan-a"), MonitoredPlan("owner", "plan-b")],
+        )
+        report = supervisor.run_cycle()
+        self.assertEqual(report.plans_polled, 1)
+        self.assertEqual(len(report.failures), 1)
+        self.assertEqual(report.failures[0].error_type, "PermissionError")
+        self.assertNotIn("not authorized", repr(report.failures))
+
+    def test_registry_must_be_bounded_valid_and_unique(self):
+        monitor = FakeMonitor()
+        too_many = AgentPlanMonitorSupervisor(
+            monitor, lambda: [MonitoredPlan("owner", f"p-{i}") for i in range(2)],
+            max_plans_per_cycle=1,
+        )
+        with self.assertRaises(ValueError):
+            too_many.run_cycle()
+        duplicate = AgentPlanMonitorSupervisor(
+            monitor, lambda: [MonitoredPlan("owner", "p"), MonitoredPlan("owner", "p")],
+        )
+        with self.assertRaises(ValueError):
+            duplicate.run_cycle()
+        invalid = AgentPlanMonitorSupervisor(monitor, lambda: [("owner", "p")])
+        with self.assertRaises(TypeError):
+            invalid.run_cycle()
+
+    def test_shutdown_stops_after_current_poll(self):
+        entered = Event()
+        release = Event()
+
+        def block():
+            entered.set()
+            release.wait(timeout=5)
+
+        monitor = FakeMonitor(on_poll=block)
+        supervisor = AgentPlanMonitorSupervisor(
+            monitor,
+            lambda: [MonitoredPlan("owner", "p1"), MonitoredPlan("owner", "p2")],
+            poll_interval_seconds=0.1,
+        )
+        thread = Thread(target=supervisor.run_until_shutdown)
+        thread.start()
+        self.assertTrue(entered.wait(timeout=2))
+        supervisor.request_shutdown()
+        release.set()
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(monitor.calls, [("owner", "p1")])
+        self.assertEqual(supervisor.health_snapshot()["lifecycle_state"], "closed")
+
+    def test_registry_failure_fails_cycle_closed(self):
+        monitor = FakeMonitor()
+        supervisor = AgentPlanMonitorSupervisor(
+            monitor, lambda: (_ for _ in ()).throw(RuntimeError("registry unavailable")),
+        )
+        with self.assertRaises(RuntimeError):
+            supervisor.run_cycle()
+        self.assertEqual(monitor.calls, [])
+
+    def test_configuration_is_bounded(self):
+        monitor = FakeMonitor()
+        with self.assertRaises(ValueError):
+            AgentPlanMonitorSupervisor(monitor, lambda: [], poll_interval_seconds=0)
+        with self.assertRaises(ValueError):
+            AgentPlanMonitorSupervisor(monitor, lambda: [], max_plans_per_cycle=1001)
+        with self.assertRaises(TypeError):
+            AgentPlanMonitorSupervisor(object(), lambda: [])
+
+
+if __name__ == "__main__":
+    unittest.main()
