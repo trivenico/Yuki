@@ -158,6 +158,39 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
             b"session-a"
         ).hexdigest())
 
+    def test_expired_lease_recovery_is_tenant_and_principal_scoped(self):
+        a = self.create(self.owner_a, key="recover-a")
+        b = self.create(self.owner_b, key="recover-b")
+        claimed_a = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a",
+        )
+        claimed_b = self.tenant_store.claim_next(
+            owner=self.owner_b, worker_id="worker-b",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", a.run.run_id),
+            )
+        self.assertEqual(
+            self.tenant_store.recover_expired(
+                owner=self.owner_b, actor_id="recovery-b",
+            ),
+            [],
+        )
+        recovered = self.tenant_store.recover_expired(
+            owner=self.owner_a, actor_id="recovery-a",
+        )
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(recovered[0].run.run_id, a.run.run_id)
+        self.assertEqual(recovered[0].run.state, "interrupted")
+        self.assertEqual(recovered[0].run.error_code, "lease_expired")
+        still_running = self.tenant_store.get(owner=self.owner_b, run_id=b.run.run_id)
+        self.assertEqual(still_running.run.state, "running")
+        events = self.tenant_store.events(owner=self.owner_a, run_id=a.run.run_id)
+        self.assertEqual(events[-1].kind, "task.interrupted")
+        self.assertFalse(events[-1].payload["automatic_replay"])
+
     def test_worker_lease_renewal_and_finish_are_owner_fenced(self):
         created = self.create(self.owner_a)
         claimed = self.tenant_store.claim_next(
