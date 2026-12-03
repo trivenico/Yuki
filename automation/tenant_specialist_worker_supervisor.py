@@ -1,13 +1,12 @@
-"""Tenant-aware lifecycle supervisor for owned specialist workers.
+"""Tenant-aware concurrent supervisor for owned specialist workers.
 
-This supervisor deliberately does not wrap the legacy registered-worker adapter:
-each worker remains bound to its own trusted TaskOwnerContext and
-TenantWorkflowRunStore. It owns polling and shutdown only; task authorization,
-leases, and recovery remain in the tenant runtime/store.
+Each worker runs in its own host-owned thread while retaining its immutable
+tenant/principal binding. The supervisor never performs task recovery or grants
+tool permissions; those remain in the tenant runtime and trusted host factory.
 """
 from __future__ import annotations
 
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Iterable
 
@@ -15,7 +14,7 @@ from automation.tenant_specialist_worker import TenantSpecialistTaskWorker
 
 
 class TenantSpecialistWorkerSupervisor:
-    """Poll a bounded set of tenant-bound workers with graceful shutdown."""
+    """Run a bounded set of tenant-bound workers concurrently."""
 
     def __init__(
         self,
@@ -43,25 +42,52 @@ class TenantSpecialistWorkerSupervisor:
         self._lock = Lock()
         self._running = False
         self._closed = False
-        self._cycles = 0
-        self._claimed = 0
-        self._idle_cycles = 0
-        self._worker_errors = 0
-        self._last_error_type: str | None = None
-        self._last_activity_at: float | None = None
+        self._threads: dict[str, Thread] = {}
+        self._cycles = {worker.worker_id: 0 for worker in items}
+        self._claimed = {worker.worker_id: 0 for worker in items}
+        self._idle_cycles = {worker.worker_id: 0 for worker in items}
+        self._worker_errors = {worker.worker_id: 0 for worker in items}
+        self._last_error_type: dict[str, str | None] = {
+            worker.worker_id: None for worker in items
+        }
+        self._last_activity_at: dict[str, float | None] = {
+            worker.worker_id: None for worker in items
+        }
 
     def request_shutdown(self) -> None:
-        """Stop new claims; an in-flight synchronous handler is allowed to unwind."""
+        """Stop new claims; in-flight synchronous handlers are allowed to unwind."""
         self._shutdown.set()
 
-    def run_until_shutdown(self) -> None:
-        """Poll each worker once per cycle until shutdown is requested.
+    def _worker_loop(self, worker: TenantSpecialistTaskWorker) -> None:
+        worker_id = worker.worker_id
+        while not self._shutdown.is_set():
+            try:
+                result = worker.run_once()
+            except Exception as exc:
+                with self._lock:
+                    self._worker_errors[worker_id] += 1
+                    self._last_error_type[worker_id] = type(exc).__name__
+                # Back off only this worker; unrelated tenant workers continue.
+                self._shutdown.wait(self.idle_sleep_seconds)
+                continue
+            with self._lock:
+                self._cycles[worker_id] += 1
+                if result is None:
+                    self._idle_cycles[worker_id] += 1
+                else:
+                    self._claimed[worker_id] += 1
+                    self._last_activity_at[worker_id] = monotonic()
+                    self._last_error_type[worker_id] = None
+            if result is None:
+                self._shutdown.wait(self.idle_sleep_seconds)
 
-        Worker exceptions are isolated so one tenant's provider/storage failure
-        does not stop unrelated workers. Failed polls are backed off to avoid
-        a hot loop during persistent provider, authorization, or storage outages.
-        The worker itself remains responsible for leaving uncertain leases
-        untouched and for recording safe failures.
+    def run_until_shutdown(self) -> None:
+        """Start one isolated thread per worker and join all after shutdown.
+
+        This is deliberately not a timed/best-effort join: returning while a
+        worker can still renew or mutate a task would make shutdown ambiguous.
+        A stuck handler therefore keeps service shutdown pending and observable
+        rather than allowing the host to claim the process stopped.
         """
         with self._lock:
             if self._closed:
@@ -69,65 +95,71 @@ class TenantSpecialistWorkerSupervisor:
             if self._running:
                 raise RuntimeError("tenant worker supervisor is already running.")
             self._running = True
+            self._threads = {
+                worker.worker_id: Thread(
+                    target=self._worker_loop,
+                    args=(worker,),
+                    name=f"yuki-tenant-worker-{worker.worker_id[:32]}",
+                    daemon=True,
+                )
+                for worker in self.workers
+            }
+            threads = tuple(self._threads.values())
         try:
-            while not self._shutdown.is_set():
-                did_work = False
-                for worker in self.workers:
-                    if self._shutdown.is_set():
-                        break
-                    try:
-                        result = worker.run_once()
-                    except Exception as exc:
-                        with self._lock:
-                            self._worker_errors += 1
-                            self._last_error_type = type(exc).__name__
-                        # Shutdown interrupts the backoff; never spin on a
-                        # failing worker and consume a full CPU core.
-                        self._shutdown.wait(self.idle_sleep_seconds)
-                        continue
-                    if result is not None:
-                        did_work = True
-                        with self._lock:
-                            self._claimed += 1
-                            self._last_activity_at = monotonic()
-                with self._lock:
-                    self._cycles += 1
-                    if not did_work:
-                        self._idle_cycles += 1
-                if not did_work:
-                    self._shutdown.wait(self.idle_sleep_seconds)
+            for thread in threads:
+                thread.start()
+            self._shutdown.wait()
         finally:
+            for thread in threads:
+                thread.join()
             with self._lock:
                 self._running = False
 
     def close(self) -> None:
-        """Request shutdown and mark closed after the run loop has unwound."""
+        """Request shutdown and mark closed only after every worker has joined."""
         self.request_shutdown()
         with self._lock:
             if self._running:
-                raise RuntimeError("cannot close tenant supervisor while its run loop is active.")
+                raise RuntimeError("tenant worker shutdown is pending; run loop has not joined.")
+            if any(thread.is_alive() for thread in self._threads.values()):
+                raise RuntimeError("tenant worker shutdown is pending; worker thread remains active.")
             self._closed = True
 
     def health_snapshot(self) -> dict[str, object]:
         with self._lock:
+            workers = []
+            for worker in self.workers:
+                worker_id = worker.worker_id
+                thread = self._threads.get(worker_id)
+                workers.append({
+                    "worker_id": worker_id,
+                    "tenant_id": worker.owner.tenant_id,
+                    "owner_principal_id": worker.owner.owner_principal_id,
+                    "thread_alive": bool(thread and thread.is_alive()),
+                    "cycle_count": self._cycles[worker_id],
+                    "claimed_task_count": self._claimed[worker_id],
+                    "idle_cycle_count": self._idle_cycles[worker_id],
+                    "worker_error_count": self._worker_errors[worker_id],
+                    "last_error_type": self._last_error_type[worker_id],
+                    "last_activity_monotonic": self._last_activity_at[worker_id],
+                })
             running = self._running
             closed = self._closed
             shutdown_requested = self._shutdown.is_set()
-            cycles = self._cycles
-            claimed = self._claimed
-            idle_cycles = self._idle_cycles
-            worker_errors = self._worker_errors
-            last_error_type = self._last_error_type
-            last_activity_at = self._last_activity_at
+        active = sum(1 for item in workers if item["thread_alive"])
+        total_errors = sum(int(item["worker_error_count"]) for item in workers)
         state = (
             "closed" if closed else
+            "shutdown_pending" if shutdown_requested and active else
             "shutdown_requested" if shutdown_requested else
             "running" if running else "not_started"
         )
-        health = "degraded" if worker_errors else (
-            "shutting_down" if shutdown_requested else
-            "healthy" if running else
-            "stopped" if closed else "not_started"
+        health = (
+            "degraded" if total_errors else
+            "shutting_down" if shutdown_requested and active else
+            "stopped" if closed else
+            "healthy" if running and active == len(workers) else
+            "not_started"
         )
         return {
             "lifecycle_state": state,
@@ -135,11 +167,16 @@ class TenantSpecialistWorkerSupervisor:
             "running": running,
             "closed": closed,
             "shutdown_requested": shutdown_requested,
-            "worker_count": len(self.workers),
-            "cycle_count": cycles,
-            "claimed_task_count": claimed,
-            "idle_cycle_count": idle_cycles,
-            "worker_error_count": worker_errors,
-            "last_error_type": last_error_type,
-            "last_activity_monotonic": last_activity_at,
+            "worker_count": len(workers),
+            "active_worker_count": active,
+            "cycle_count": sum(int(item["cycle_count"]) for item in workers),
+            "claimed_task_count": sum(int(item["claimed_task_count"]) for item in workers),
+            "idle_cycle_count": sum(int(item["idle_cycle_count"]) for item in workers),
+            "worker_error_count": total_errors,
+            "last_error_type": next(
+                (item["last_error_type"] for item in workers if item["last_error_type"]),
+                None,
+            ),
+            "workers": tuple(workers),
+            "recovery": "disabled; tenant-scoped recovery must be host-composed",
         }
