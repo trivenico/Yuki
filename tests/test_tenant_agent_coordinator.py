@@ -109,7 +109,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         }
         class CandidateProvider:
             def generate_chat(self, *, messages, tools, tool_choice):
-                captured.update(json.loads(messages[1]["content"].split("\\n", 1)[1]))
+                captured.update(json.loads(messages[1]["content"].split("\n", 1)[1]))
                 captured["tools"] = tools
                 captured["tool_choice"] = tool_choice
                 return {"text": json.dumps([candidate]), "tool_calls": {"tool_calls": []}}
@@ -118,6 +118,8 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
         proposal = planner.propose(plan_id=plan.plan_id)
         self.assertEqual(proposal.expected_plan_version, verified.version)
+        self.assertEqual(captured["tools"], [])
+        self.assertEqual(captured["tool_choice"], "none")
         self.assertEqual(len(captured["verified_outcomes_untrusted"]), 1)
         evidence = captured["verified_outcomes_untrusted"][0]
         self.assertEqual(evidence["evidence_digest"], receipt.evidence_digest)
