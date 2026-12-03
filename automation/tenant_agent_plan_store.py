@@ -260,8 +260,8 @@ class TenantAgentPlanStore:
             raise PermissionError("tenant plan dispatch is not authorized")
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
             raise ValueError("task_id must be bounded non-empty text")
-        if status not in {"queued", "waiting_approval", "running"}:
-            raise ValueError("new task status is invalid")
+        if status != "queued":
+            raise ValueError("new tenant tasks must enter the plan in queued state")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be non-negative")
         with self._connect() as db:
@@ -315,14 +315,33 @@ class TenantAgentPlanStore:
                 raise KeyError("plan not found")
             if plan["version"] != expected_version:
                 raise WorkflowConflict("plan version changed")
-            changed = db.execute("""
-                UPDATE tenant_agent_plan_subtasks SET status=?
+            child = db.execute("""
+                SELECT task_id,status FROM tenant_agent_plan_subtasks
                 WHERE plan_id=? AND subtask_id=?
-            """, (status, plan_id, subtask_id))
-            if changed.rowcount != 1:
+            """, (plan_id, subtask_id)).fetchone()
+            if child is None:
                 raise KeyError("subtask not found")
-            db.execute("UPDATE tenant_agent_plans SET version=version+1 WHERE plan_id=? AND version=?",
-                       (plan_id, expected_version))
+            allowed = {
+                "pending": {"queued", "cancelled", "failed", "blocked"},
+                "queued": {"waiting_approval", "running", "succeeded", "failed", "cancelled", "blocked"},
+                "waiting_approval": {"queued", "cancelled", "failed", "blocked"},
+                "running": {"succeeded", "failed", "cancelled"},
+                "succeeded": set(), "failed": set(), "cancelled": set(), "blocked": set(),
+            }
+            if status != child["status"] and status not in allowed[child["status"]]:
+                raise WorkflowConflict("invalid tenant plan subtask state transition")
+            if status in {"running", "succeeded"} and child["task_id"] is None:
+                raise WorkflowConflict("subtask must be bound to a tenant task before execution")
+            db.execute("""
+                UPDATE tenant_agent_plan_subtasks SET status=?
+                WHERE plan_id=? AND subtask_id=? AND status=?
+            """, (status, plan_id, subtask_id, child["status"]))
+            bumped = db.execute(
+                "UPDATE tenant_agent_plans SET version=version+1 WHERE plan_id=? AND version=?",
+                (plan_id, expected_version),
+            )
+            if bumped.rowcount != 1:
+                raise WorkflowConflict("plan version changed concurrently")
             return self._read(db, plan_id)
 
     @staticmethod
