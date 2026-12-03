@@ -14,6 +14,7 @@ from typing import Callable, Mapping
 
 from automation.agent_coordinator import AgentPlan, PlannedSubtask, SpecialistAgentCoordinator
 from automation.task_runtime import TaskRecord
+from automation.agent_evaluation_evidence import AgentEvaluationEvidenceStore
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class AgentPlanEvaluator:
         *,
         verifier_by_capability: Mapping[str, tuple[str, Callable[[PlannedSubtask, TaskRecord], VerificationDecision]]],
         max_evidence_items: int = 16,
+        evidence_store: AgentEvaluationEvidenceStore | None = None,
     ) -> None:
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
@@ -84,7 +86,10 @@ class AgentPlanEvaluator:
             verified[capability] = (verifier_id, callback)
         self.coordinator = coordinator
         self.verifier_by_capability = verified
+        if evidence_store is not None and not isinstance(evidence_store, AgentEvaluationEvidenceStore):
+            raise TypeError("evidence_store must be an AgentEvaluationEvidenceStore")
         self.max_evidence_items = max_evidence_items
+        self.evidence_store = evidence_store
 
     @staticmethod
     def _result_digest(result: object) -> str:
@@ -165,4 +170,9 @@ class AgentPlanEvaluator:
                 reason=decision.reason.strip(),
                 evidence=decision.evidence,
             ))
+        if self.evidence_store is not None:
+            # Persistence failures propagate: volatile results must never be
+            # mistaken for durable evidence by a downstream replanner.
+            for item in results:
+                self.evidence_store.append(owner_id=actor_id, plan_id=plan.plan_id, evaluation=item)
         return PlanEvaluation(plan_id=plan.plan_id, evaluations=tuple(results))
