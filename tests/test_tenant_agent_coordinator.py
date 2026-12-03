@@ -1,6 +1,7 @@
 """Tests for tenant-scoped approval-gated delegation coordination."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +63,16 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_plan_result_cannot_finalize_before_every_subtask_is_verified(self):
+        plan = self.coordinator.submit(
+            idempotency_key="incomplete-finalization", subtasks=self.specs
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.finalize_plan(plan_id=plan.plan_id)
+        self.assertIsNone(self.plan_store.get_plan_result(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+        ))
 
     def test_submit_materializes_only_dependency_roots_and_requires_approval(self):
         plan = self.coordinator.submit(
@@ -602,6 +613,22 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
         self.assertTrue(final_receipt.accepted)
         self.assertTrue(all(item.status == "succeeded" for item in completed_plan.subtasks))
+        final_manifest = coordinator.finalize_plan(plan_id=plan.plan_id)
+        manifest_data = json.loads(final_manifest.result_json)
+        self.assertEqual(manifest_data["plan_id"], plan.plan_id)
+        self.assertEqual(
+            {item["subtask_id"] for item in manifest_data["subtasks"]},
+            {"research", "draft", "synthesis"},
+        )
+        self.assertEqual(len(final_manifest.result_digest), 64)
+        self.assertEqual(
+            coordinator.finalize_plan(plan_id=plan.plan_id).result_digest,
+            final_manifest.result_digest,
+        )
+        persisted_manifest = self.plan_store.get_plan_result(
+            owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
+        )
+        self.assertEqual(persisted_manifest.result_digest, final_manifest.result_digest)
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 3)
         self.assertEqual(
             sum(
