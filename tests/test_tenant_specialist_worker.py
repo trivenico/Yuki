@@ -99,6 +99,7 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
 
     def test_real_task_agent_handler_runs_through_tenant_worker_and_persists_result(self):
         from automation.task_agent_handler import TaskAgentHandler
+        from automation.specialist_worker_factory import build_tenant_task_agent_worker
         from core.task_harness import TaskBudget, TaskHarness
         from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
 
