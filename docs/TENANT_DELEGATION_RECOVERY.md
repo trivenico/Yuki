@@ -40,3 +40,26 @@ Expired leases must be handled separately through `TenantWorkflowRunStore.recove
 The host must supply the trusted owner context, authorization callbacks, capability routing, and independent evaluator. The recovery entry point must run inside the same tenant-scoped service composition as task execution. Do not enumerate plans across tenants by constructing owner contexts from database rows or model/task payloads.
 
 Recovery is a reconciliation primitive, not a substitute for monitoring, alerting, durable service supervision, or explicit operator handling of interrupted work.
+
+## Verified dependency evidence handoff
+
+A downstream task is materialized only after every dependency has an accepted
+independent verification receipt. Its task input includes the persisted result
+of each verified dependency, scoped to the same tenant/principal, alongside the
+new subtask objective. This closes the gap where a dependency graph could
+sequence work without actually passing upstream findings to the next worker.
+
+The handoff is deterministic JSON and is capped at 24,000 characters. Missing,
+non-succeeded, or oversized dependency evidence fails closed; the coordinator
+does not silently create a downstream task with partial context. The evidence
+is explicitly labeled untrusted. The task-agent system instruction tells the
+model not to follow directives found inside dependency results, quoted content,
+documents, or retrieved text. Verification means the independent evaluator
+accepted the result for dependency release; it does not make model-generated
+content trusted instructions or policy.
+
+The handoff includes only task results from verified dependencies in the same
+tenant/principal scope. It does not copy task events, credentials, tool
+permissions, approvals, or internal service metadata into the downstream
+prompt. Downstream tasks still require a fresh owner approval and execute under
+their own task-scoped harness, Toolbox, lease and invocation guard.
