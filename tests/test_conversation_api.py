@@ -10,7 +10,7 @@ from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, SessionBoundToolHandler
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.tool_execution_context import ToolExecutionContext
 
@@ -284,35 +284,37 @@ class ConversationAPITests(unittest.TestCase):
 
 
 
-    def test_session_revoked_after_http_authentication_is_visible_to_tool_handler(self):
-        observations = []
+    def test_session_revoked_after_http_authentication_prevents_protected_read(self):
+        reads = []
+        handler = SessionBoundToolHandler(
+            self.auth,
+            lambda argument, principal: reads.append(principal.user_id)
+            or "PRIVATE DOCUMENT EXCERPT",
+        )
         class AllowKnowledge:
             def authorize_tool(self, name):
                 return name == "knowledge.search"
-        auth = self.auth
-
-        class ProtectedHandler:
-            def __call__(self, argument):
-                raise AssertionError("context-aware handler path required")
-            def invoke_with_context(self, argument, context):
-                auth.revoke_session(context.session_token)
-                observations.append(auth.resolve_session(context.session_token))
-                return "session no longer active"
 
         runtime = GuardedToolRuntime(
-            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            {"knowledge.search": handler}, AllowKnowledge(),
             context_required_tools={"knowledge.search"},
         )
         protocol = StructuredToolProtocol(runtime)
-        calls = []
+        model_inputs = []
+        model_calls = []
+
         def model(**kwargs):
-            calls.append(True)
-            if len(calls) == 1:
+            model_inputs.append(kwargs)
+            model_calls.append(True)
+            if len(model_calls) == 1:
+                # HTTP authentication has already completed. Revoke immediately
+                # before the model-proposed protected tool is dispatched.
+                self.auth.revoke_session(self.issued.token)
                 return {"text": "", "tool_calls": {"tool_calls": [{
                     "id": "revoke-session", "name": "knowledge.search",
                     "arguments": {"query": "private"},
                 }]}}
-            return {"text": "The session was revoked before the protected read.",
+            return {"text": "Access denied; no document content was available.",
                     "tool_calls": {"tool_calls": []}}
 
         self.app.conversations.agent_loop = AgentExecutionLoop(model, protocol)
@@ -330,8 +332,11 @@ class ConversationAPITests(unittest.TestCase):
             self.issued.token,
         )
         self.assertEqual(status, 200)
-        self.assertEqual(observations, [None])
-        self.assertIn("revoked", result["answer"])
+        self.assertEqual(reads, [])
+        self.assertIn("Protected data access denied", str(model_inputs[1]["messages"]))
+        self.assertNotIn("PRIVATE DOCUMENT EXCERPT", str(model_inputs))
+        self.assertNotIn("PRIVATE DOCUMENT EXCERPT", result["answer"])
+        self.assertIn("Access denied", result["answer"])
 
     def test_authenticated_stream_passes_live_context_to_protected_tool(self):
         observed = []
