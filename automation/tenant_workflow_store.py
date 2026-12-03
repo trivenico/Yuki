@@ -234,6 +234,47 @@ class TenantWorkflowRunStore:
                 self._store._row(row),
             )
 
+
+    def events(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        after_sequence: int = 0,
+        limit: int = 100,
+    ):
+        """Read events only when the task's persisted tenant and owner match."""
+        from automation.task_runtime import TaskEvent
+
+        owner = self._context(owner)
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id must be non-empty text.")
+        if type(after_sequence) is not int or after_sequence < 0:
+            raise ValueError("after_sequence must be a non-negative integer.")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer from 1 to 500.")
+        with self._store._connect() as db:
+            rows = db.execute("""
+                SELECT e.* FROM task_events e
+                JOIN workflow_runs w ON w.run_id=e.task_id
+                WHERE e.task_id=? AND w.ownership_status='owned'
+                  AND w.tenant_id=? AND w.owner_principal_id=?
+                  AND e.sequence>?
+                ORDER BY e.sequence LIMIT ?
+            """, (
+                run_id, owner.tenant_id, owner.owner_principal_id,
+                after_sequence, limit,
+            )).fetchall()
+            return [
+                TaskEvent(
+                    row["event_id"], row["task_id"], row["sequence"],
+                    row["kind"], row["actor_id"],
+                    __import__("json").loads(row["payload_json"]),
+                    row["created_at"],
+                )
+                for row in rows
+            ]
+
     def list(
         self,
         *,
