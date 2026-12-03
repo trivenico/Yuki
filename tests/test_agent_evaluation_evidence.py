@@ -44,6 +44,27 @@ class AgentEvaluationEvidenceStoreTests(unittest.TestCase):
                                   "No digest.",())
         with self.assertRaisesRegex(ValueError,"requires result digest"):
             self.store.append(owner_id="alice",plan_id="plan-1",evaluation=invalid)
+    def test_replan_round_reservation_is_bounded_and_idempotent(self):
+        digest = "b" * 64
+        self.assertTrue(self.store.reserve_replan_round(
+            owner_id="alice", plan_id="plan-1", round_number=1,
+            request_digest=digest, max_rounds=2,
+        ))
+        self.assertTrue(self.store.reserve_replan_round(
+            owner_id="alice", plan_id="plan-1", round_number=1,
+            request_digest=digest, max_rounds=2,
+        ))
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            self.store.reserve_replan_round(
+                owner_id="alice", plan_id="plan-1", round_number=1,
+                request_digest="c" * 64, max_rounds=2,
+            )
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            self.store.reserve_replan_round(
+                owner_id="alice", plan_id="plan-1", round_number=3,
+                request_digest="d" * 64, max_rounds=3,
+            )
+
     def test_null_bytes_are_rejected(self):
         with self.assertRaises(ValueError):
             self.store.list_plan(owner_id="alice" + chr(0),plan_id="plan-1")
