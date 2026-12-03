@@ -18,6 +18,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         runtime = GuardedToolRuntime(
             {"echo": lambda raw: self.invocations.append(json.loads(raw)) or raw},
             AllowPolicy(),
+            legacy_tools={"echo"},
         )
         self.protocol = StructuredToolProtocol(runtime)
         self.tools = [{
