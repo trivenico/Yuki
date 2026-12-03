@@ -148,6 +148,10 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
             trusted_policy=LocalPolicy(),
             mcp_sessions=(remote,),
         )
+        self.assertEqual(
+            local.available_tool_names,
+            ("echo", "mcp.provider.read_profile"),
+        )
         definitions = local.filter_tool_definitions([
             {"type": "function", "function": {"name": "echo", "parameters": {"type": "object"}}}
         ])
