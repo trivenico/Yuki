@@ -30,7 +30,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             self.plan_store, self.task_store,
             owner=self.owner,
             service_actor_id="planner-service",
-            authorize=lambda actor, action, resource: actor == "planner-service",
+            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action == "agent:approve"),
             agent_by_capability={"research": "researcher", "writing": "writer"},
         )
         self.specs = [
@@ -78,6 +78,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         approved = self.coordinator.approve_subtask(
             plan_id=plan.plan_id,
             subtask_id="research",
+            actor_id="principal-a",
             session_id="authenticated-session",
             expected_task_version=0,
         )
@@ -122,7 +123,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         root_task = plan.subtasks[0].task_id
         self.coordinator.approve_subtask(
             plan_id=plan.plan_id, subtask_id="research",
-            session_id="session", expected_task_version=0,
+            actor_id="principal-a", session_id="session", expected_task_version=0,
         )
         claimed = self.task_store.claim_next(
             owner=self.owner, worker_id="worker-a"
@@ -137,6 +138,16 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         write = next(item for item in refreshed.subtasks if item.subtask_id == "write")
         self.assertEqual(research.status, "running")
         self.assertIsNone(write.task_id)
+
+
+    def test_service_actor_cannot_impersonate_owner_approval(self):
+        plan = self.coordinator.submit(idempotency_key="spoof-approval", subtasks=self.specs)
+        with self.assertRaises(PermissionError):
+            self.coordinator.approve_subtask(
+                plan_id=plan.plan_id, subtask_id="research",
+                actor_id="planner-service", session_id="forged-session",
+                expected_task_version=0,
+            )
 
 
 if __name__ == "__main__":
