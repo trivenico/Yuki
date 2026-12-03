@@ -31,6 +31,10 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor in {
                 "planner-service", "principal-a"
             },
+            authorize_owner_session=lambda actor, session, action, resource: (
+                actor == "principal-a" and bool(session)
+                and action in {"agent:correction:approve", "agent:revision:approve"}
+            ),
         )
         self.coordinator = TenantAgentCoordinator(
             self.plan_store, self.task_store,
