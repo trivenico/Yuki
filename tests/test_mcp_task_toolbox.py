@@ -113,7 +113,7 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
         ]})
         with self.assertRaisesRegex(MCPTaskToolboxError, "tool_call_outside_task_scope"):
             self.session.dispatch(envelope)
-        self.assertEqual(self.client.calls, [])
+        self.assertEqual(self.client.test_calls, [])
 
     def test_remote_tool_must_already_be_enabled_by_policy(self):
         with self.assertRaisesRegex(MCPTaskToolboxError, "mcp_tool_not_enabled_by_policy"):
