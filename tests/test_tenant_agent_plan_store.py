@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -134,6 +135,102 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
                     "UPDATE tenant_agent_revision_proposals SET additions_json='[]' WHERE proposal_id=?",
                     (proposal.proposal_id,),
                 )
+
+
+    def test_plan_revision_proposal_rejected_after_plan_version_changes(self):
+        self.store.authorize_owner_session = lambda actor, session, action, resource: (
+            actor == "principal-a" and bool(session)
+        )
+        plan = self.create(key="stale-revision-proposal")
+        proposal = self.store.create_plan_revision_proposal(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, expected_plan_version=plan.version,
+            additions=[{
+                "subtask_id": "followup",
+                "description": "Follow up after verified work",
+                "required_capabilities": ["research"],
+                "depends_on": [],
+                "requires_approval": True,
+            }],
+        )
+        self.store.approve_plan_revision(
+            owner=self.owner_a, actor_id="principal-a",
+            plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            session_id="owner-session",
+        )
+        bound = self.store.set_task(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="task-research", status="queued",
+            expected_version=plan.version,
+        )
+        advanced = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="running", expected_version=bound.version,
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.store.apply_approved_plan_revision(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            )
+        current = self.store.get(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
+        )
+        self.assertEqual(current.version, advanced.version)
+        self.assertEqual(len(current.subtasks), 1)
+
+    def test_concurrent_plan_revision_application_converges_idempotently(self):
+        self.store.authorize_owner_session = lambda actor, session, action, resource: (
+            actor == "principal-a" and bool(session)
+        )
+        plan = self.create(key="concurrent-revision-apply")
+        proposal = self.store.create_plan_revision_proposal(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, expected_plan_version=plan.version,
+            additions=[{
+                "subtask_id": "followup",
+                "description": "Additional bounded work",
+                "required_capabilities": ["research"],
+                "depends_on": [],
+                "requires_approval": True,
+            }],
+        )
+        self.store.approve_plan_revision(
+            owner=self.owner_a, actor_id="principal-a",
+            plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+            session_id="owner-session",
+        )
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def apply():
+            try:
+                barrier.wait(timeout=5)
+                results.append(self.store.apply_approved_plan_revision(
+                    owner=self.owner_a, actor_id="planner-service",
+                    plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=apply) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].version, results[1].version)
+        current = self.store.get(
+            owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
+        )
+        self.assertEqual(len(current.subtasks), 2)
+        self.assertEqual(
+            [item.subtask_id for item in current.subtasks].count("followup"), 1,
+        )
 
     def test_plan_revision_rejects_existing_unfinished_dependencies(self):
         plan = self.create(key="revision-unfinished-dependency")
