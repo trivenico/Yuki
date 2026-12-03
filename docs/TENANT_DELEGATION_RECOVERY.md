@@ -58,6 +58,15 @@ external effects, so the worker must inspect authoritative state and follow
 the configured idempotency/verification contract rather than blindly replaying
 actions. Retry creation does not grant tools, permissions, or approval.
 
+A task that completed but was rejected by independent evaluation is also
+eligible for an explicit retry, but only when the latest immutable receipt is
+rejected and matches the currently bound task ID and exact task version. The
+coordinator preserves that receipt, includes its ID and the retry cause in the
+new task input, and creates a distinct task identity. The rejected receipt can
+never verify the replacement: the replacement must complete and receive its
+own independent evaluation receipt. A succeeded task without a matching
+rejected receipt is not retryable.
+
 This first retry path applies to failed/interrupted task records. A task that
 completed but was rejected by the independent evaluator requires a separate
 evidence-aware retry policy; it is not silently treated as an execution
