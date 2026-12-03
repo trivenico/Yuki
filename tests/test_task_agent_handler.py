@@ -144,6 +144,73 @@ class TaskAgentHandlerTests(unittest.TestCase):
         self.assertIn("tool evidence", provider.received[1][0][-1]["content"])
         self.assertIn("untrusted evidence", provider.received[1][0][-1]["content"])
 
+
+    def test_live_lease_loss_between_model_turns_blocks_later_tool_side_effect(self):
+        task = make_task()
+        runtime = self.runtime(task)
+        invoked = []
+
+        class LeaseSwitchingProvider(FakeProvider):
+            def generate_chat(self, *, messages, tools, tool_choice):
+                if not self.received:
+                    self.received.append((messages, tools, tool_choice))
+                    return {
+                        "text": "",
+                        "tool_calls": {"tool_calls": [{
+                            "id": "call-first", "name": "echo",
+                            "arguments": {"value": "first"},
+                        }]},
+                    }
+                runtime.record = TaskRecord(
+                    **{**task.__dict__, "lease_owner": "replacement-worker"}
+                )
+                self.received.append((messages, tools, tool_choice))
+                return {
+                    "text": "",
+                    "tool_calls": {"tool_calls": [{
+                        "id": "call-second", "name": "echo",
+                        "arguments": {"value": "second"},
+                    }]},
+                }
+
+        provider = LeaseSwitchingProvider()
+        def harness_factory(record):
+            from dataclasses import replace
+            return replace(self.harness_factory(record), tool_scope=("echo",))
+
+        def toolbox_factory(harness, runtime, guard):
+            return TaskToolboxSession(
+                harness,
+                ToolboxRegistry([ToolboxEntry(
+                    "echo", lambda raw: invoked.append(raw) or "ok",
+                )]),
+                trusted_policy=type("AllowedPolicy", (), {
+                    "authorize_tool": lambda self, name: name == "echo",
+                })(),
+                invocation_guard=guard,
+            )
+
+        handler = TaskAgentHandler(
+            provider=provider,
+            harness_factory=harness_factory,
+            toolbox_factory=toolbox_factory,
+            tool_definitions=({
+                "type": "function",
+                "function": {
+                    "name": "echo",
+                    "parameters": {"type": "object", "properties": {"value": {"type": "string"}}},
+                },
+            },),
+        )
+        with self.assertRaisesRegex(RuntimeError, "model adapter request failed"):
+            handler.run_task(
+                task=task, runtime=runtime,
+                service_actor_id="worker-service", worker_id="worker-1",
+            )
+        self.assertEqual(len(invoked), 1)
+        self.assertIn('"first"', invoked[0])
+        self.assertNotIn('"second"', str(invoked))
+
     def test_rejects_harness_for_another_task(self):
         task = make_task()
         runtime = self.runtime(task)
