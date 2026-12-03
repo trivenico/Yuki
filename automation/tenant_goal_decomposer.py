@@ -80,3 +80,7 @@ class TenantGoalDecomposer:
         """Decompose, validate and submit through durable tenant-scoped idempotency."""
         specs = self._generate(goal)
         return self.coordinator.submit(idempotency_key=idempotency_key, subtasks=specs)
+
+def build_tenant_goal_decomposer(coordinator: TenantAgentCoordinator, provider, *, max_goal_chars: int = 8_000, max_response_chars: int = 24_000) -> TenantGoalDecomposer:
+    """Build a goal decomposer with an explicitly selected trusted provider."""
+    return TenantGoalDecomposer(coordinator, provider, max_goal_chars=max_goal_chars, max_response_chars=max_response_chars)
