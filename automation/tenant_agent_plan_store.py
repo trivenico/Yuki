@@ -446,6 +446,7 @@ class TenantAgentPlanStore:
     def create(
         self, *, owner: TaskOwnerContext, actor_id: str,
         idempotency_key: str, subtasks: Iterable[dict],
+        request_context_digest: str | None = None,
     ) -> TenantAgentPlan:
         owner = self._owner(owner)
         if not self._allowed(actor_id, "agent:plan", ""):
@@ -455,7 +456,16 @@ class TenantAgentPlanStore:
         key = idempotency_key.strip()
         items = self._validate_specs(subtasks)
         canonical = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        if request_context_digest is not None and (
+            not isinstance(request_context_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", request_context_digest)
+        ):
+            raise ValueError("request_context_digest must be a lowercase SHA-256 digest")
+        digest_input = canonical if request_context_digest is None else json.dumps(
+            {"subtasks": items, "request_context_digest": request_context_digest},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        digest = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
         plan_id = hashlib.sha256(
             ("yuki-tenant-plan\0" + owner.tenant_id + "\0" +
              owner.owner_principal_id + "\0" + key).encode("utf-8")
