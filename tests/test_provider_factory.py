@@ -6,6 +6,7 @@ from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.llama_cpp import LlamaCppProvider
 from providers.offline import OfflineProvider
 from core.resource_profile import ResourceProfile, build_resource_profile
 
@@ -124,6 +125,81 @@ class ProviderFactoryTests(unittest.TestCase):
              "provider_timeout_seconds": 19}, environ={}
         )
         self.assertEqual(hybrid.local_provider.timeout, 19)
+
+
+    def test_llama_cpp_provider_is_explicit_and_loopback_only(self):
+        provider = create_provider(
+            {"provider": "llama_cpp", "llama_cpp_model": "bonsai-local"},
+            environ={},
+            resource_profile_builder=partial(build_resource_profile, 8 * 1024 ** 3),
+        )
+        self.assertIsInstance(provider, LlamaCppProvider)
+        self.assertEqual(provider.base_url, "http://127.0.0.1:8080/v1")
+        for endpoint in (
+            "https://127.0.0.1:8080/v1",
+            "http://inference.example.net:8080/v1",
+            "http://127.0.0.1:8080/v1?redirect=https://example.com",
+            "http://user:pass@127.0.0.1:8080/v1",
+            "http://127.0.0.1:8080/admin",
+        ):
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ValueError):
+                    LlamaCppProvider("bonsai-local", base_url=endpoint)
+
+    def test_micro_and_unknown_profiles_block_llama_cpp_before_construction(self):
+        micro = partial(build_resource_profile, 512 * 1024 ** 2)
+        unknown = ResourceProfile("unknown", None, False, 0, 512, 1, False, "test fixture")
+        for builder in (micro, lambda: unknown):
+            with self.assertRaisesRegex(ValueError, "resource profile"):
+                create_provider(
+                    {"provider": "llama_cpp", "llama_cpp_model": "bonsai-local"},
+                    environ={}, resource_profile_builder=builder,
+                )
+
+    def test_llama_cpp_requires_explicit_model_name(self):
+        with self.assertRaisesRegex(ValueError, "llama.cpp model"):
+            create_provider(
+                {"provider": "llama_cpp"}, environ={},
+                resource_profile_builder=partial(build_resource_profile, 8 * 1024 ** 3),
+            )
+
+    def test_llama_cpp_normalizes_only_advertised_tool_proposals(self):
+        provider = LlamaCppProvider("test-model")
+        provider._request = lambda path, payload=None, limit=2_000_000: {
+            "choices": [{"message": {
+                "content": "working",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{\\"query\\": \\"status\\"}"},
+                }],
+            }, "finish_reason": "tool_calls"}]
+        }
+        response = provider.generate_chat(
+            messages=[{"role": "user", "content": "check status"}],
+            tools=[{"type": "function", "function": {
+                "name": "lookup", "description": "Look up status",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            }}],
+        )
+        self.assertEqual(response["tool_calls"]["tool_calls"][0]["name"], "lookup")
+        self.assertEqual(response["tool_calls"]["tool_calls"][0]["arguments"], {"query": "status"})
+
+    def test_llama_cpp_rejects_unadvertised_tool_proposals(self):
+        provider = LlamaCppProvider("test-model")
+        provider._request = lambda path, payload=None, limit=2_000_000: {
+            "choices": [{"message": {"content": "", "tool_calls": [{
+                "id": "call_1", "function": {"name": "shell", "arguments": "{}"}
+            }]}}]
+        }
+        with self.assertRaisesRegex(RuntimeError, "unrecognized tool"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "do it"}],
+                tools=[{"type": "function", "function": {
+                    "name": "lookup", "description": "",
+                    "parameters": {"type": "object"},
+                }}],
+            )
 
     def test_unknown_provider_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "provider must be one of"):
