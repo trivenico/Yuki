@@ -324,16 +324,21 @@ class TenantWorkflowRunStore:
         run_id: str,
         kind: str,
         actor_id: str,
+        worker_id: str,
         payload: dict[str, Any],
         expected_version: int,
     ):
-        """Append a tenant-owned event with ownership and version checks in one transaction."""
+        """Append an event only under the exact current tenant-owned worker lease."""
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
         owner = self._context(owner)
         if kind not in {"task.progress", "task.artifact"}:
             raise ValueError("tenant append_event only accepts progress or artifact events.")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if actor_id.strip() != worker_id.strip():
+            raise PermissionError("event actor must match the current worker identity.")
         if not isinstance(payload, dict):
             raise ValueError("task event payload must be an object.")
         if type(expected_version) is not int or expected_version < 0:
@@ -351,15 +356,20 @@ class TenantWorkflowRunStore:
                 raise KeyError("task not found.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("task version changed; reload before appending an event.")
-            if row["state"] in {"succeeded", "cancelled", "interrupted"}:
-                raise WorkflowTransitionError("cannot append events to a terminal task.")
-            if kind in {"task.progress", "task.artifact"} and row["state"] != "running":
-                raise WorkflowTransitionError("progress and artifacts require a running task.")
+            from datetime import datetime, timezone
+            if row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+                raise WorkflowTransitionError("only the current worker may append task events.")
+            if not row["lease_expires_at"] or row["lease_expires_at"] < datetime.now(timezone.utc).isoformat():
+                raise WorkflowConflict("expired worker lease cannot append events.")
             updated = db.execute("""
                 UPDATE workflow_runs SET updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND ownership_status='owned'
-                  AND tenant_id=? AND owner_principal_id=?
-            """, (now, run_id, expected_version, owner.tenant_id, owner.owner_principal_id))
+                WHERE run_id=? AND version=? AND state='running'
+                  AND lease_owner=? AND lease_expires_at>=?
+                  AND ownership_status='owned' AND tenant_id=? AND owner_principal_id=?
+            """, (
+                now, run_id, expected_version, worker_id.strip(), now,
+                owner.tenant_id, owner.owner_principal_id,
+            ))
             if updated.rowcount != 1:
                 raise WorkflowConflict("task changed concurrently.")
             sequence = db.execute(
@@ -388,6 +398,8 @@ class TenantWorkflowRunStore:
         owner = self._context(owner)
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
+        if actor_id.strip() != owner.owner_principal_id:
+            raise PermissionError("only the owning principal may approve this task.")
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or "\x00" in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
@@ -451,6 +463,8 @@ class TenantWorkflowRunStore:
         owner = self._context(owner)
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
+        if actor_id.strip() != owner.owner_principal_id:
+            raise PermissionError("only the owning principal may cancel this task.")
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 100 or "\x00" in reason:
             raise ValueError("reason must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
