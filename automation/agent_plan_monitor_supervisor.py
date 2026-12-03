@@ -64,6 +64,7 @@ class AgentPlanMonitorSupervisor:
         self._running = False
         self._closed = False
         self._last_cycle: PlanMonitorCycle | None = None
+        self._last_error_type: str | None = None
 
     @staticmethod
     def _validated_plans(value: object, limit: int) -> tuple[MonitoredPlan, ...]:
@@ -98,9 +99,14 @@ class AgentPlanMonitorSupervisor:
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a plan-monitor cycle is already running")
         try:
-            plans = self._validated_plans(
-                self.list_monitored_plans(), self.max_plans_per_cycle,
-            )
+            try:
+                plans = self._validated_plans(
+                    self.list_monitored_plans(), self.max_plans_per_cycle,
+                )
+            except Exception as exc:
+                with self._state_lock:
+                    self._last_error_type = type(exc).__name__
+                raise
             polled = 0
             failures: list[PlanMonitorFailure] = []
             for item in plans:
@@ -116,6 +122,9 @@ class AgentPlanMonitorSupervisor:
             report = PlanMonitorCycle(len(plans), polled, tuple(failures))
             with self._state_lock:
                 self._last_cycle = report
+                self._last_error_type = (
+                    report.failures[0].error_type if report.failures else None
+                )
             return report
         finally:
             self._cycle_lock.release()
@@ -146,18 +155,20 @@ class AgentPlanMonitorSupervisor:
             report = self._last_cycle
             running = self._running
             closed = self._closed
+            last_error_type = self._last_error_type
         return {
             "lifecycle_state": (
                 "closed" if closed else "shutdown_requested" if self._stop.is_set()
                 else "running" if running else "not_started"
             ),
             "health_state": (
-                "degraded" if report is not None and report.failures
+                "degraded" if last_error_type is not None
                 else "healthy" if running else "not_started"
             ),
             "last_cycle_plans_seen": 0 if report is None else report.plans_seen,
             "last_cycle_plans_polled": 0 if report is None else report.plans_polled,
             "last_cycle_failure_count": 0 if report is None else len(report.failures),
+            "last_error_type": last_error_type,
             "max_plans_per_cycle": self.max_plans_per_cycle,
             "poll_interval_seconds": self.poll_interval_seconds,
         }
