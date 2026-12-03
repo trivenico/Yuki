@@ -155,11 +155,18 @@ class TenantAgentCoordinator:
         *,
         plan_id: str,
         subtask_id: str,
+        actor_id: str,
         session_id: str,
         expected_task_version: int,
     ):
-        """Owner approval for one exact task version; never auto-approves."""
-        if not self._allowed("agent:approve", plan_id):
+        """Authenticated owner approval for one exact task version; never auto-approves."""
+        if actor_id != self.owner.owner_principal_id:
+            raise PermissionError("only the authenticated plan owner may approve")
+        try:
+            authorized = self.authorize(actor_id, "agent:approve", plan_id) is True
+        except Exception:
+            authorized = False
+        if not authorized:
             raise PermissionError("tenant plan approval is not authorized")
         plan = self.plan_store.get(
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
@@ -170,7 +177,7 @@ class TenantAgentCoordinator:
         return self.task_store.approve(
             owner=self.owner,
             run_id=subtask.task_id,
-            actor_id=self.owner.owner_principal_id,
+            actor_id=actor_id,
             session_id=session_id,
             expected_version=expected_task_version,
         )
