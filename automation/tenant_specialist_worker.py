@@ -28,7 +28,7 @@ class TenantSpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         authorize: Callable[[str, str, str], bool],
-        handlers: Mapping[str, Callable[[str], str]],
+        handlers: Mapping[str, Any],
         lease_seconds: int = 300,
     ) -> None:
         if not isinstance(store, TenantWorkflowRunStore):
@@ -48,8 +48,8 @@ class TenantSpecialistTaskWorker:
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
                 raise ValueError("handler IDs must be bounded identifiers.")
-            if not callable(handler):
-                raise TypeError("each specialist handler must be callable.")
+            if not callable(handler) and not callable(getattr(handler, "run_task", None)):
+                raise TypeError("each specialist handler must be callable or implement run_task(...).")
             validated[agent_id] = handler
         self.store = store
         self.owner = owner
@@ -120,7 +120,19 @@ class TenantSpecialistTaskWorker:
                 raise ValueError("unsupported specialist task definition.")
             argument = run.definition[0].get("argument", "")
             try:
-                output = handler(argument)
+                task_handler = getattr(handler, "run_task", None)
+                if callable(task_handler):
+                    authoritative_task = runtime.get(
+                        actor_id=self.service_actor_id, task_id=run.run_id
+                    )
+                    output = task_handler(
+                        task=authoritative_task,
+                        runtime=runtime,
+                        service_actor_id=self.service_actor_id,
+                        worker_id=self.worker_id,
+                    )
+                else:
+                    output = handler(argument)
             finally:
                 stop_heartbeat.set()
                 heartbeat.join()
