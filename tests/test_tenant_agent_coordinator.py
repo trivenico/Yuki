@@ -810,6 +810,64 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
 
 
+    def test_explicit_retry_creates_new_approval_gated_attempt(self):
+        plan = self.coordinator.submit(
+            idempotency_key="explicit-tenant-retry",
+            subtasks=self.specs[:1],
+        )
+        original = plan.subtasks[0]
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+            actor_id="principal-a", session_id="retry-owner-approval",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="retry-original-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=original.task_id,
+            worker_id="retry-original-worker",
+            expected_version=claimed.run.version,
+            state="failed",
+            actor_id="retry-original-worker",
+            error_code="provider_unavailable",
+        )
+        failed_plan = self.coordinator.recover_plan(plan_id=plan.plan_id)
+        failed_subtask = failed_plan.subtasks[0]
+        self.assertEqual(failed_subtask.status, "failed")
+        original_after = self.task_store.get(owner=self.owner, run_id=original.task_id)
+        self.assertEqual(original_after.run.state, "failed")
+
+        retried_plan = self.coordinator.retry_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            expected_plan_version=failed_plan.version,
+        )
+        retried = retried_plan.subtasks[0]
+        self.assertNotEqual(retried.task_id, original.task_id)
+        self.assertEqual(retried.status, "queued")
+        replacement = self.task_store.get(owner=self.owner, run_id=retried.task_id)
+        self.assertEqual(replacement.run.state, "queued")
+        self.assertTrue(replacement.run.definition[0]["requires_approval"])
+        self.assertIsNone(self.task_store.claim_next(
+            owner=self.owner, worker_id="retry-must-wait-for-new-approval",
+        ))
+        history = self.plan_store.list_retry_attempts(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].attempt_number, 2)
+        self.assertEqual(history[0].previous_task_id, original.task_id)
+        self.assertEqual(history[0].replacement_task_id, retried.task_id)
+        self.assertEqual(
+            self.task_store.get(owner=self.owner, run_id=original.task_id).run.state,
+            "failed",
+        )
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()
