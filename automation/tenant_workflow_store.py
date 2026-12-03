@@ -545,22 +545,31 @@ class TenantWorkflowRunStore:
         expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._store._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute("""
-                SELECT * FROM workflow_runs
-                WHERE ownership_status='owned' AND tenant_id=?
-                  AND owner_principal_id=? AND state='queued'
-                ORDER BY created_at, run_id LIMIT 100
-            """, (owner.tenant_id, owner.owner_principal_id)).fetchall()
-            candidate = next((
-                row for row in rows
-                if not WorkflowRunStore._requires_approval(
-                    json.loads(row["definition_json"])
-                ) or (
-                    row["approved_by"] and row["approved_at"]
-                    and row["approved_session_hash"]
-                    and row["approval_digest"] == row["request_digest"]
-                )
-            ), None)
+            # Filter approval eligibility in SQLite rather than scanning only
+            # the first 100 queued rows. Otherwise a large prefix of
+            # approval-gated tasks could starve later eligible work.
+            candidate = db.execute("""
+                SELECT candidate.* FROM workflow_runs AS candidate
+                WHERE candidate.ownership_status='owned'
+                  AND candidate.tenant_id=? AND candidate.owner_principal_id=?
+                  AND candidate.state='queued'
+                  AND (
+                    NOT EXISTS (
+                      SELECT 1 FROM json_each(candidate.definition_json) AS step
+                      WHERE COALESCE(
+                        json_extract(step.value, '$.requires_approval'), 1
+                      ) != 0
+                    )
+                    OR (
+                      candidate.approved_by IS NOT NULL
+                      AND candidate.approved_at IS NOT NULL
+                      AND candidate.approved_session_hash IS NOT NULL
+                      AND candidate.approval_digest=candidate.request_digest
+                    )
+                  )
+                ORDER BY candidate.created_at, candidate.run_id
+                LIMIT 1
+            """, (owner.tenant_id, owner.owner_principal_id)).fetchone()
             if candidate is None:
                 return None
             changed = db.execute("""
