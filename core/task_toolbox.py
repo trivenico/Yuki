@@ -60,7 +60,7 @@ class ToolboxRegistry:
 
 
 
-class CompositeTaskToolProtocol:
+class CompositeTaskToolProtocol(StructuredToolProtocol):
     """Route task-scoped local and MCP calls through their separate guards."""
     def __init__(self, local_protocol, local_tool_names, remote_sessions=()):
         if not isinstance(remote_sessions, (tuple, list)) or len(remote_sessions) > 16:
