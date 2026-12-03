@@ -141,6 +141,7 @@ class ProviderFactoryTests(unittest.TestCase):
             "http://127.0.0.1:8080/v1?redirect=https://example.com",
             "http://user:pass@127.0.0.1:8080/v1",
             "http://127.0.0.1:8080/admin",
+            "http://127.0.0.1:0/v1",
         ):
             with self.subTest(endpoint=endpoint):
                 with self.assertRaises(ValueError):
