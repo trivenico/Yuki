@@ -45,6 +45,7 @@ email = [
 yuki = "yuki_cli:main"
 yuki-db-migrate = "core.postgres_migrations:main"
 yuki-agent-plan-monitor = "automation.agent_plan_monitor_service:main"
+yuki-tenant-specialist-workers = "automation.tenant_specialist_worker_service:main"
 
 [tool.setuptools]
 py-modules = ["yuki_cli"]
