@@ -58,8 +58,10 @@ class TenantSpecialistWorkerSupervisor:
         """Poll each worker once per cycle until shutdown is requested.
 
         Worker exceptions are isolated so one tenant's provider/storage failure
-        does not stop unrelated workers. The worker itself remains responsible
-        for leaving uncertain leases untouched and for recording safe failures.
+        does not stop unrelated workers. Failed polls are backed off to avoid
+        a hot loop during persistent provider, authorization, or storage outages.
+        The worker itself remains responsible for leaving uncertain leases
+        untouched and for recording safe failures.
         """
         with self._lock:
             if self._closed:
@@ -79,6 +81,9 @@ class TenantSpecialistWorkerSupervisor:
                         with self._lock:
                             self._worker_errors += 1
                             self._last_error_type = type(exc).__name__
+                        # Shutdown interrupts the backoff; never spin on a
+                        # failing worker and consume a full CPU core.
+                        self._shutdown.wait(self.idle_sleep_seconds)
                         continue
                     if result is not None:
                         did_work = True
