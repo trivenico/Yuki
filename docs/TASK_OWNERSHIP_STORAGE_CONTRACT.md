@@ -83,6 +83,22 @@ Before enabling this contract:
 
 Migration rollout is blocked until all production insert paths supply ownership. In particular, the PostgreSQL insert guard in migration 0017 is intentionally fail-closed and will reject current runtime inserts until the adapter is updated. Do not deploy that migration independently.
 
+
+## Additional durable queue: agent runtime TaskStore
+
+The repository also contains a separate SQLite queue in `yuki_agent_runtime.py` (`TaskStore` / `agent_tasks`). It is not the same database abstraction as `WorkflowRunStore` and must not be assumed to inherit its migration or authorization changes.
+
+Before this queue is exposed to multiple tenants or connected to the same delegation/tool execution surface, it must independently enforce the same ownership contract:
+
+- Persist immutable tenant and principal ownership on every new `agent_tasks` row.
+- Scope idempotency to tenant and include a canonical request digest; the current nullable globally unique `idempotency_key` is not sufficient.
+- Scope task detail, approval, cancellation, event reads, results, and all mutations to persisted ownership.
+- Restrict `claim_next`, expired-lease recovery, and any scheduler scans to an explicit trusted tenant/workload scope.
+- Preserve ownership across retries and recovery; keep pre-migration rows explicitly unassigned and unclaimable by tenant workers.
+- Add independent migration, concurrent idempotency, cross-tenant access, legacy-row, and worker-claim tests.
+
+Do not silently treat the two SQLite queues as one shared trust boundary. Inventory their actual deployment and call sites separately. If `TaskStore` is intentionally single-tenant, that must be an explicit deployment invariant enforced by its host configuration and database isolation—not an assumption based on its current schema.
+
 ## Non-goals
 
 This contract does not implement signed workload credentials, tenant authentication, global scheduling, worker provisioning, or tool permissions. It establishes the persistence and authorization invariants those systems must consume. It does not relax task approval, sandboxing, tool policy, audit, or lease fencing.
