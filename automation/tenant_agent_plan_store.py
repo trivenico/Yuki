@@ -75,6 +75,19 @@ class TenantAgentVerificationReceipt:
     created_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class TenantAgentRetryAttempt:
+    plan_id: str
+    tenant_id: str
+    owner_principal_id: str
+    subtask_id: str
+    attempt_number: int
+    previous_task_id: str
+    replacement_task_id: str
+    authorized_by: str
+    created_at: str
+
+
 class TenantAgentPlanStore:
     """Append-safe ownership boundary for durable delegation plan metadata."""
 
@@ -135,6 +148,23 @@ class TenantAgentPlanStore:
                     UNIQUE(plan_id, subtask_id, task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS tenant_agent_retry_attempts (
+                    plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
+                    subtask_id TEXT NOT NULL,
+                    attempt_number INTEGER NOT NULL CHECK(attempt_number >= 2),
+                    previous_task_id TEXT NOT NULL,
+                    replacement_task_id TEXT NOT NULL UNIQUE,
+                    authorized_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id, attempt_number),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_retry_attempt_no_update
+                BEFORE UPDATE ON tenant_agent_retry_attempts
+                BEGIN SELECT RAISE(ABORT, 'retry attempt history is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_retry_attempt_no_delete
+                BEFORE DELETE ON tenant_agent_retry_attempts
+                BEGIN SELECT RAISE(ABORT, 'retry attempt history is immutable'); END;
                 CREATE TABLE IF NOT EXISTS tenant_agent_plan_results (
                     plan_id TEXT PRIMARY KEY REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
                     tenant_id TEXT NOT NULL,
@@ -507,6 +537,104 @@ class TenantAgentPlanStore:
                 LIMIT 1
             """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
             return self._receipt(row) if row is not None else None
+
+    def record_retry_attempt(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str, previous_task_id: str, replacement_task_id: str,
+        expected_plan_version: int,
+    ) -> TenantAgentPlan:
+        """Atomically bind an authorized fresh task and append immutable attempt history."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:retry", plan_id):
+            raise PermissionError("tenant subtask retry is not authorized")
+        for value, label in (
+            (subtask_id, "subtask_id"),
+            (previous_task_id, "previous_task_id"),
+            (replacement_task_id, "replacement_task_id"),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+                raise ValueError(f"{label} must be bounded non-empty text")
+        if previous_task_id == replacement_task_id:
+            raise ValueError("a retry must use a new task identity")
+        if type(expected_plan_version) is not int or expected_plan_version < 0:
+            raise ValueError("expected_plan_version must be non-negative")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            plan = db.execute("""
+                SELECT version FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            child = db.execute("""
+                SELECT task_id,status FROM tenant_agent_plan_subtasks
+                WHERE plan_id=? AND subtask_id=?
+            """, (plan_id, subtask_id)).fetchone()
+            if child is None:
+                raise KeyError("subtask not found")
+            # Exact replay is safe only if the same replacement is already bound.
+            if child["task_id"] == replacement_task_id and child["status"] == "queued":
+                return self._read(db, plan_id)
+            if plan["version"] != expected_plan_version:
+                raise WorkflowConflict("plan version changed")
+            if child["task_id"] != previous_task_id or child["status"] != "failed":
+                raise WorkflowConflict("only the currently bound failed attempt can be retried")
+            previous = db.execute("""
+                SELECT COALESCE(MAX(attempt_number), 1) AS attempt_number
+                FROM tenant_agent_retry_attempts
+                WHERE plan_id=? AND subtask_id=?
+            """, (plan_id, subtask_id)).fetchone()["attempt_number"]
+            attempt_number = previous + 1
+            db.execute("""
+                INSERT INTO tenant_agent_retry_attempts(
+                    plan_id,subtask_id,attempt_number,previous_task_id,
+                    replacement_task_id,authorized_by,created_at
+                ) VALUES(?,?,?,?,?,?,?)
+            """, (
+                plan_id, subtask_id, attempt_number, previous_task_id,
+                replacement_task_id, actor_id.strip(), now,
+            ))
+            changed = db.execute("""
+                UPDATE tenant_agent_plan_subtasks
+                SET task_id=?,status='queued'
+                WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'
+            """, (replacement_task_id, plan_id, subtask_id, previous_task_id))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("subtask changed while recording retry")
+            changed_plan = db.execute("""
+                UPDATE tenant_agent_plans SET version=version+1
+                WHERE plan_id=? AND version=?
+            """, (plan_id, expected_plan_version))
+            if changed_plan.rowcount != 1:
+                raise WorkflowConflict("plan changed while recording retry")
+            return self._read(db, plan_id)
+
+    def list_retry_attempts(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, subtask_id: str,
+    ) -> tuple[TenantAgentRetryAttempt, ...]:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("tenant retry history read is not authorized")
+        with self._connect() as db:
+            exists = db.execute("""
+                SELECT 1 FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if exists is None:
+                raise KeyError("plan not found")
+            rows = db.execute("""
+                SELECT * FROM tenant_agent_retry_attempts
+                WHERE plan_id=? AND subtask_id=?
+                ORDER BY attempt_number
+            """, (plan_id, subtask_id)).fetchall()
+            return tuple(TenantAgentRetryAttempt(
+                row["plan_id"], owner.tenant_id, owner.owner_principal_id,
+                row["subtask_id"], row["attempt_number"],
+                row["previous_task_id"], row["replacement_task_id"],
+                row["authorized_by"], row["created_at"],
+            ) for row in rows)
 
     def record_plan_result(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
