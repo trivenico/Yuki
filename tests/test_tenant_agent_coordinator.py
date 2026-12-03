@@ -10,6 +10,10 @@ from automation.tenant_agent_coordinator import TenantAgentCoordinator
 from automation.tenant_agent_plan_store import TenantAgentPlanStore
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
+from automation.task_agent_handler import TaskAgentHandler
+from automation.specialist_worker_factory import build_tenant_task_agent_worker
+from core.task_harness import TaskBudget, TaskHarness
+from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
 
 
 class TenantAgentCoordinatorTests(unittest.TestCase):
@@ -408,6 +412,222 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             owner=self.owner, worker_id="worker-must-wait-for-owner"
         ))
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
+
+
+    def test_full_approval_execution_verification_and_recovery_lifecycle(self):
+        """Exercise a dependent multi-step plan through real task agent workers."""
+        specs = [
+            {
+                "subtask_id": "research",
+                "description": "Gather source material",
+                "required_capabilities": ["research"],
+                "depends_on": [],
+                "requires_approval": True,
+            },
+            {
+                "subtask_id": "draft",
+                "description": "Draft the deliverable from verified research",
+                "required_capabilities": ["writing"],
+                "depends_on": ["research"],
+                "requires_approval": True,
+            },
+            {
+                "subtask_id": "synthesis",
+                "description": "Synthesize and quality-check the final deliverable",
+                "required_capabilities": ["synthesis"],
+                "depends_on": ["draft"],
+                "requires_approval": True,
+            },
+        ]
+        coordinator = TenantAgentCoordinator(
+            self.plan_store, self.task_store,
+            owner=self.owner,
+            service_actor_id="planner-service",
+            authorize=lambda actor, action, resource: (
+                actor == "planner-service"
+                or (actor == "principal-a" and action == "agent:approve")
+            ),
+            agent_by_capability={
+                "research": "researcher",
+                "writing": "writer",
+                "synthesis": "synthesizer",
+            },
+            evaluator=lambda plan, subtask, task, events: (
+                isinstance(task.result, dict)
+                and isinstance(task.result.get("output"), str)
+                and bool(task.result["output"].strip())
+                and any(event.kind == "task.completed" for event in events)
+            ),
+            evaluator_id="full-lifecycle-evaluator",
+            evaluator_version="1",
+        )
+
+        class Provider:
+            def __init__(self, role):
+                self.role = role
+
+            def generate_chat(self, *, messages, tools, tool_choice):
+                return {
+                    "text": self.role + " deliverable based on supplied task context",
+                    "tool_calls": {"tool_calls": []},
+                }
+
+        class DenyAll:
+            def authorize_tool(self, name):
+                return False
+
+        def build_handler(role):
+            def harness_factory(task):
+                return TaskHarness(
+                    task_id=task.task_id,
+                    goal=task.steps[0]["argument"],
+                    domain=role,
+                    base_harness_id="acceptance-v1",
+                    component_refs=(),
+                    tool_scope=(),
+                    verifier_ids=("independent_result_check",),
+                    budget=TaskBudget(
+                        max_model_turns=2,
+                        max_tool_calls=1,
+                        max_duration_seconds=10,
+                    ),
+                )
+
+            def toolbox_factory(harness, runtime, guard):
+                return TaskToolboxSession(
+                    harness,
+                    ToolboxRegistry([]),
+                    trusted_policy=DenyAll(),
+                    invocation_guard=guard,
+                )
+
+            return TaskAgentHandler(
+                provider=Provider(role),
+                harness_factory=harness_factory,
+                toolbox_factory=toolbox_factory,
+                tool_definitions=(),
+            )
+
+        worker = build_tenant_task_agent_worker(
+            store=self.task_store,
+            owner=self.owner,
+            worker_id="full-lifecycle-worker",
+            service_actor_id="worker-service",
+            authorize=lambda actor, action, task_id: (
+                actor == "worker-service" and action in {
+                    "task:read", "task:complete", "task:fail",
+                    "task:progress", "task:artifact", "task:lease:renew",
+                }
+            ),
+            task_agent_handlers={
+                "researcher": build_handler("research"),
+                "writer": build_handler("writing"),
+                "synthesizer": build_handler("synthesis"),
+            },
+        )
+
+        plan = coordinator.submit(
+            idempotency_key="full-agentic-lifecycle",
+            subtasks=specs,
+        )
+        self.assertEqual(
+            [item.subtask_id for item in plan.subtasks],
+            ["research", "draft", "synthesis"],
+        )
+
+        # Root task cannot run until the owner explicitly approves it.
+        research = next(item for item in plan.subtasks if item.subtask_id == "research")
+        self.assertIsNone(worker.run_once())
+        coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            session_id="owner-session-research",
+            expected_task_version=0,
+        )
+        research_result = worker.run_once()
+        self.assertEqual(research_result.state, "succeeded")
+        self.assertIn("research deliverable", research_result.result["output"])
+
+        verified, research_receipt = coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        self.assertTrue(research_receipt.accepted)
+        draft = next(item for item in verified.subtasks if item.subtask_id == "draft")
+        synthesis = next(item for item in verified.subtasks if item.subtask_id == "synthesis")
+        self.assertIsNotNone(draft.task_id)
+        self.assertIsNone(synthesis.task_id)
+
+        # Verification releases the next task, but never its approval.
+        self.assertIsNone(worker.run_once())
+        coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="draft",
+            actor_id="principal-a",
+            session_id="owner-session-draft",
+            expected_task_version=0,
+        )
+        draft_result = worker.run_once()
+        self.assertEqual(draft_result.state, "succeeded")
+        self.assertIn("writing deliverable", draft_result.result["output"])
+
+        verified, draft_receipt = coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="draft"
+        )
+        self.assertTrue(draft_receipt.accepted)
+        synthesis = next(item for item in verified.subtasks if item.subtask_id == "synthesis")
+        self.assertIsNotNone(synthesis.task_id)
+
+        # A third independently approved task performs final synthesis.
+        self.assertIsNone(worker.run_once())
+        coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="synthesis",
+            actor_id="principal-a",
+            session_id="owner-session-synthesis",
+            expected_task_version=0,
+        )
+        final_result = worker.run_once()
+        self.assertEqual(final_result.state, "succeeded")
+        self.assertIn("synthesis deliverable", final_result.result["output"])
+
+        completed_plan, final_receipt = coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="synthesis"
+        )
+        self.assertTrue(final_receipt.accepted)
+        self.assertTrue(all(item.status == "succeeded" for item in completed_plan.subtasks))
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 3)
+        self.assertEqual(
+            sum(
+                event.kind == "task.completed"
+                for task in self.task_store.list(owner=self.owner)
+                for event in self.task_store.events(owner=self.owner, run_id=task.run.run_id)
+            ),
+            3,
+        )
+
+        # Restart a fresh coordinator over the same durable stores; recovery is
+        # idempotent and does not duplicate completed work.
+        restarted = TenantAgentCoordinator(
+            self.plan_store, self.task_store,
+            owner=self.owner,
+            service_actor_id="planner-service",
+            authorize=lambda actor, action, resource: (
+                actor == "planner-service"
+                or (actor == "principal-a" and action == "agent:approve")
+            ),
+            agent_by_capability={
+                "research": "researcher",
+                "writing": "writer",
+                "synthesis": "synthesizer",
+            },
+            evaluator=coordinator.evaluator,
+            evaluator_id="full-lifecycle-evaluator",
+            evaluator_version="1",
+        )
+        recovered = restarted.recover_plan(plan_id=plan.plan_id)
+        self.assertTrue(all(item.status == "succeeded" for item in recovered.subtasks))
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 3)
 
 
 
