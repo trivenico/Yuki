@@ -751,6 +751,8 @@ class TenantWorkflowRunStore:
             raise ValueError("actor_id must be non-empty bounded text.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
+        if not callable(authorize):
+            raise TypeError("authorize must be callable.")
         now = _now()
         recovered: list[OwnedWorkflowRun] = []
         with self._store._connect() as db:
@@ -765,8 +767,6 @@ class TenantWorkflowRunStore:
             for row in rows:
                 # Recovery is a privileged service operation, not an owner action.
                 # Authorize each exact task immediately before its state mutation.
-                if not callable(authorize):
-                    raise TypeError("authorize must be callable.")
                 if authorize(actor_id.strip(), "task:lease:recover", row["run_id"]) is not True:
                     raise PermissionError("expired task recovery is not authorized.")
                 changed = db.execute("""
