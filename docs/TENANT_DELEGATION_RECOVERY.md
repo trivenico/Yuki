@@ -53,7 +53,7 @@ calls converge on the same replacement task rather than creating duplicates.
 
 The replacement preserves the approval-required task contract and must receive
 a fresh owner approval before execution. Its input includes a retry safety
-notice: a failed or interrupted attempt may already have caused partial
+notice: a failed, interrupted, or evaluator-rejected attempt may already have caused partial
 external effects, so the worker must inspect authoritative state and follow
 the configured idempotency/verification contract rather than blindly replaying
 actions. Retry creation does not grant tools, permissions, or approval.
