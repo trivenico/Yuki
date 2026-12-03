@@ -36,7 +36,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             self.plan_store, self.task_store,
             owner=self.owner,
             service_actor_id="planner-service",
-            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action == "agent:approve"),
+            authorize=lambda actor, action, resource: actor == "planner-service" or (actor == "principal-a" and action in {"agent:approve", "agent:retry"}),
             agent_by_capability={"research": "researcher", "writing": "writer"},
             evaluator=lambda plan, subtask, task, events: (
                 isinstance(task.result, dict) and task.result.get("reviewed") is True
@@ -842,6 +842,7 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         retried_plan = self.coordinator.retry_subtask(
             plan_id=plan.plan_id,
             subtask_id="research",
+            actor_id="principal-a",
             expected_plan_version=failed_plan.version,
         )
         retried = retried_plan.subtasks[0]
@@ -850,6 +851,9 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         replacement = self.task_store.get(owner=self.owner, run_id=retried.task_id)
         self.assertEqual(replacement.run.state, "queued")
         self.assertTrue(replacement.run.definition[0]["requires_approval"])
+        retry_argument = json.loads(replacement.run.definition[0]["argument"])
+        self.assertEqual(retry_argument["previous_attempt_id"], original.task_id)
+        self.assertIn("partial external side effects", retry_argument["retry_safety_notice"])
         self.assertIsNone(self.task_store.claim_next(
             owner=self.owner, worker_id="retry-must-wait-for-new-approval",
         ))
