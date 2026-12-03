@@ -152,7 +152,7 @@ The integration branch now includes `automation/tenant_workflow_store.py`:
 - An additive SQLite migration adds `ownership_status`, `tenant_id`, and `owner_principal_id` to `workflow_runs`. Existing records remain `legacy_unassigned`; no owner is inferred.
 - A database trigger prevents changes to persisted ownership fields.
 - A separate `tenant_workflow_idempotency` table provides a composite `(tenant_id, idempotency_key)` namespace and binds the digest to one run.
-- The adapter implements transactional owned creation, idempotent replay, owner-scoped get, and owner-scoped list. SQL predicates include both tenant and principal before limiting results.
+- The adapter implements transactional owned creation, idempotent replay, owner-scoped get/list, and owner-scoped event reads. SQL predicates include both tenant and principal before limiting results or returning event payloads.
 - The legacy globally unique idempotency column is populated with a deterministic opaque tenant/key digest so two tenants can use the same external key without changing the legacy table constraint. A collision with an existing legacy key fails closed.
 - Tests are in `tests/test_tenant_workflow_store.py`, covering legacy isolation, same-key cross-tenant creation, replay, payload mismatch, principal isolation, SQL-scoped reads/lists, immutability, and migration idempotence.
 
