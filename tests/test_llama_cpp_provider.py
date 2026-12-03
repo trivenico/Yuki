@@ -105,6 +105,57 @@ class LlamaCppProviderTests(unittest.TestCase):
                 tools=[], tool_choice="none",
             )
 
+
+    def test_rejects_non_function_tool_call_type(self):
+        provider = LlamaCppProvider("test-model")
+        provider._request = lambda *args, **kwargs: {"choices": [{
+            "message": {"content": "", "tool_calls": [{
+                "id": "call_bad", "type": "computer", "function": {
+                    "name": "echo", "arguments": "{}",
+                },
+            }]},
+        }]}
+        tools = [{"type": "function", "function": {
+            "name": "echo", "description": "Echo",
+            "parameters": {"type": "object", "properties": {}},
+        }}]
+        with self.assertRaisesRegex(RuntimeError, "malformed tool-call"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run"}],
+                tools=tools,
+            )
+
+    def test_rejects_extra_function_call_fields(self):
+        provider = LlamaCppProvider("test-model")
+        provider._request = lambda *args, **kwargs: {"choices": [{
+            "message": {"content": "", "tool_calls": [{
+                "id": "call_bad", "type": "function", "function": {
+                    "name": "echo", "arguments": "{}", "command": "unexpected",
+                },
+            }]},
+        }]}
+        tools = [{"type": "function", "function": {
+            "name": "echo", "description": "Echo",
+            "parameters": {"type": "object", "properties": {}},
+        }}]
+        with self.assertRaisesRegex(RuntimeError, "malformed tool-call"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run"}],
+                tools=tools,
+            )
+
+    def test_rejects_non_boolean_strict_schema_flag(self):
+        provider = LlamaCppProvider("test-model")
+        tools = [{"type": "function", "function": {
+            "name": "echo", "description": "Echo", "strict": "true",
+            "parameters": {"type": "object", "properties": {}},
+        }}]
+        with self.assertRaisesRegex(ValueError, "tool definition is invalid"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run"}],
+                tools=tools,
+            )
+
     def test_tool_proposal_round_trips_through_agent_loop_guard(self):
         class AllowEcho:
             def authorize_tool(self, name):
