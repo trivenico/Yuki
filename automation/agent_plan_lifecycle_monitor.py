@@ -82,7 +82,7 @@ class AgentPlanLifecycleMonitor:
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA busy_timeout=30000")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
         return db
@@ -123,59 +123,85 @@ class AgentPlanLifecycleMonitor:
                 ).fetchall()
             }
 
-        observed: dict[str, int] = {}
-        terminal_count = 0
-        total_events = 0
-        for subtask in plan.subtasks:
-            task_id = subtask.task_id
-            if task_id is None:
-                continue
-            cursor = cursors.get(task_id, 0)
-            read_for_task = 0
-            while read_for_task < self.max_events_per_task:
-                limit = min(self.page_size, self.max_events_per_task - read_for_task)
-                events = self.runtime.events(
-                    actor_id=owner_id, task_id=task_id,
-                    after_sequence=cursor, limit=limit,
-                )
-                if not events:
-                    break
-                for event in events:
-                    cursor = max(cursor, event.sequence)
-                    total_events += 1
-                    read_for_task += 1
-                    if event.kind in _TERMINAL_EVENTS:
-                        terminal_count += 1
-                if len(events) < limit:
-                    break
-            observed[task_id] = cursor
-
-        # Replan before committing cursors. If the process crashes here, the
-        # same terminal events are replayed and the replanner's round reservation
-        # plus coordinator idempotency key make the retry safe.
-        replan_result = None
-        if terminal_count:
-            replan_result = self.replanner.replan(
-                actor_id=owner_id, plan_id=plan_id, round_number=next_round,
-            )
-            if replan_result.followup_plan is not None:
-                next_round += 1
-
-        with closing(self._connect()) as db, db:
+        # Hold a SQLite write reservation across observation, reconciliation,
+        # and checkpointing. This serializes concurrent pollers for this monitor
+        # database, so they cannot both reserve different replan rounds from the
+        # same stale cursor. A crash rolls back this transaction; the replanner's
+        # separate durable reservation and idempotency key make replay safe.
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "UPDATE agent_lifecycle_plans SET next_round=?, updated_at=CURRENT_TIMESTAMP "
-                "WHERE owner_id=? AND plan_id=?",
-                (next_round, owner_id, plan_id),
-            )
-            for task_id, sequence in observed.items():
+            try:
                 db.execute(
-                    """INSERT INTO agent_lifecycle_cursors(owner_id, plan_id, task_id, sequence)
-                       VALUES (?, ?, ?, ?)
-                       ON CONFLICT(owner_id, plan_id, task_id)
-                       DO UPDATE SET sequence=MAX(sequence, excluded.sequence)""",
-                    (owner_id, plan_id, task_id, sequence),
+                    "INSERT OR IGNORE INTO agent_lifecycle_plans(owner_id, plan_id) VALUES (?, ?)",
+                    (owner_id, plan_id),
                 )
+                state = db.execute(
+                    "SELECT next_round FROM agent_lifecycle_plans WHERE owner_id=? AND plan_id=?",
+                    (owner_id, plan_id),
+                ).fetchone()
+                next_round = int(state["next_round"])
+                cursors = {
+                    row["task_id"]: int(row["sequence"])
+                    for row in db.execute(
+                        "SELECT task_id, sequence FROM agent_lifecycle_cursors WHERE owner_id=? AND plan_id=?",
+                        (owner_id, plan_id),
+                    ).fetchall()
+                }
+
+                observed: dict[str, int] = {}
+                terminal_count = 0
+                total_events = 0
+                for subtask in plan.subtasks:
+                    task_id = subtask.task_id
+                    if task_id is None:
+                        continue
+                    cursor = cursors.get(task_id, 0)
+                    read_for_task = 0
+                    while read_for_task < self.max_events_per_task:
+                        limit = min(self.page_size, self.max_events_per_task - read_for_task)
+                        events = self.runtime.events(
+                            actor_id=owner_id, task_id=task_id,
+                            after_sequence=cursor, limit=limit,
+                        )
+                        if not events:
+                            break
+                        for event in events:
+                            cursor = max(cursor, event.sequence)
+                            total_events += 1
+                            read_for_task += 1
+                            if event.kind in _TERMINAL_EVENTS:
+                                terminal_count += 1
+                        if len(events) < limit:
+                            break
+                    observed[task_id] = cursor
+
+                # Replan before committing cursors. If the process crashes here,
+                # SQLite releases the lock and the same terminal events are replayed.
+                replan_result = None
+                if terminal_count:
+                    replan_result = self.replanner.replan(
+                        actor_id=owner_id, plan_id=plan_id, round_number=next_round,
+                    )
+                    if replan_result.followup_plan is not None:
+                        next_round += 1
+
+                db.execute(
+                    "UPDATE agent_lifecycle_plans SET next_round=?, updated_at=CURRENT_TIMESTAMP "
+                    "WHERE owner_id=? AND plan_id=?",
+                    (next_round, owner_id, plan_id),
+                )
+                for task_id, sequence in observed.items():
+                    db.execute(
+                        """INSERT INTO agent_lifecycle_cursors(owner_id, plan_id, task_id, sequence)
+                           VALUES (?, ?, ?, ?)
+                           ON CONFLICT(owner_id, plan_id, task_id)
+                           DO UPDATE SET sequence=MAX(sequence, excluded.sequence)""",
+                        (owner_id, plan_id, task_id, sequence),
+                    )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
         return LifecyclePollResult(
             plan_id=plan_id, events_read=total_events,
             terminal_events=terminal_count, replan=replan_result,
