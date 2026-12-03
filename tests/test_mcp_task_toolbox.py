@@ -261,5 +261,45 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
         self.assertEqual(client.test_calls[0][0], "tools/call")
 
 
+    def test_live_invocation_fence_is_checked_before_each_remote_call(self):
+        checks = iter((True, False))
+        session = MCPTaskToolboxSession(
+            make_harness(), provider_id="provider", client=self.client,
+            tool_definitions=({
+                "alias": "mcp.provider.read_profile",
+                "remote_name": "read_profile",
+                "definition": schema("mcp.provider.read_profile"),
+            },),
+            invocation_guard=lambda: next(checks),
+        )
+        envelope = json.dumps({"tool_calls": [
+            {"id": "first", "name": "mcp.provider.read_profile", "arguments": {"profile_id": "1"}},
+            {"id": "second", "name": "mcp.provider.read_profile", "arguments": {"profile_id": "2"}},
+        ]})
+        with self.assertRaisesRegex(MCPTaskToolboxError, "task_invocation_fenced"):
+            session.dispatch(envelope)
+        self.assertEqual(len(self.client.test_calls), 1)
+
+    def test_invocation_guard_exception_fails_closed_before_remote_call(self):
+        def unavailable():
+            raise OSError("lease store unavailable")
+        session = MCPTaskToolboxSession(
+            make_harness(), provider_id="provider", client=self.client,
+            tool_definitions=({
+                "alias": "mcp.provider.read_profile",
+                "remote_name": "read_profile",
+                "definition": schema("mcp.provider.read_profile"),
+            },),
+            invocation_guard=unavailable,
+        )
+        envelope = json.dumps({"tool_calls": [{
+            "id": "first", "name": "mcp.provider.read_profile",
+            "arguments": {"profile_id": "1"},
+        }]})
+        with self.assertRaisesRegex(MCPTaskToolboxError, "task_invocation_fenced"):
+            session.dispatch(envelope)
+        self.assertEqual(self.client.test_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
