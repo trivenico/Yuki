@@ -51,7 +51,7 @@ class AgentEvaluationEvidenceStore:
         return db
     @staticmethod
     def _text(value, field, limit=200):
-        if not isinstance(value,str) or not value.strip() or len(value)>limit or "\\x00" in value: raise ValueError(f"{field} must be bounded non-empty text")
+        if not isinstance(value,str) or not value.strip() or len(value)>limit or "\x00" in value: raise ValueError(f"{field} must be bounded non-empty text")
         return value.strip()
     def _allowed(self, owner, action, plan):
         try: return self.authorize(owner,action,plan) is True
