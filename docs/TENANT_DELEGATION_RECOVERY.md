@@ -143,6 +143,25 @@ Whole-subtree replanning is not automatic. Each replacement remains
 approval-gated and downstream work remains blocked until fresh accepted
 verification exists.
 
+## Evidence-bound adaptive candidate generation
+
+`TenantAgentCoordinator.generate_plan_revision_proposal()` is the opt-in host
+adapter for candidate generation. It loads only succeeded subtasks with a
+matching accepted immutable verification receipt, then supplies a bounded
+snapshot of their tenant-scoped task results and receipt provenance to a
+trusted candidate-generator callback. Results are explicitly untrusted
+evidence; task events, credentials, approvals, tool access and policy objects
+are not passed to the generator.
+
+The callback must return the strict append-only subtask schema. The coordinator
+checks candidate count, capability routing, identifiers, approval requirement
+and semantic duplicates against existing subtasks and prior proposals before
+persisting through the normal revision path. Generated proposals are never
+approved or applied automatically. The owner must approve using the existing
+authenticated-session flow, and normal dispatch, task approval, toolbox, lease
+fencing and independent verification gates still apply. This callback is a
+model/planner integration seam, not a built-in model or execution engine.
+
 ## Legacy replanner boundary
 
 `BoundedAgentReplanner` currently targets the legacy
