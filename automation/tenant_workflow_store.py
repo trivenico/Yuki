@@ -332,7 +332,7 @@ class TenantWorkflowRunStore:
         owner = self._context(owner)
         if kind not in {"task.progress", "task.artifact"}:
             raise ValueError("tenant append_event only accepts progress or artifact events.")
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
         if not isinstance(payload, dict):
             raise ValueError("task event payload must be an object.")
@@ -386,9 +386,9 @@ class TenantWorkflowRunStore:
     ) -> OwnedWorkflowRun:
         """Approve one exact tenant-owned queued version and append its audit event."""
         owner = self._context(owner)
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
-        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or "\\x00" in session_id:
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or "\x00" in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
@@ -449,9 +449,9 @@ class TenantWorkflowRunStore:
     ) -> OwnedWorkflowRun:
         """Cancel one owned task and append its audit event atomically."""
         owner = self._context(owner)
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
-        if not isinstance(reason, str) or not reason.strip() or len(reason) > 100 or "\\x00" in reason:
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 100 or "\x00" in reason:
             raise ValueError("reason must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
@@ -505,5 +505,71 @@ class TenantWorkflowRunStore:
             """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
             return OwnedWorkflowRun(
                 owner.tenant_id, owner.owner_principal_id, self._store._row(cancelled)
+            )
+\n
+
+    def claim_next(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        worker_id: str,
+        lease_seconds: int = 60,
+    ) -> OwnedWorkflowRun | None:
+        """Claim the oldest eligible task for this exact tenant/principal scope."""
+        owner = self._context(owner)
+        if (
+            not isinstance(worker_id, str) or not worker_id.strip()
+            or len(worker_id) > 200 or "\x00" in worker_id
+        ):
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        from datetime import datetime, timedelta, timezone
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=? AND state='queued'
+                ORDER BY created_at, run_id LIMIT 100
+            """, (owner.tenant_id, owner.owner_principal_id)).fetchall()
+            candidate = next((
+                row for row in rows
+                if not WorkflowRunStore._requires_approval(
+                    json.loads(row["definition_json"])
+                ) or (
+                    row["approved_by"] and row["approved_at"]
+                    and row["approved_session_hash"]
+                    and row["approval_digest"] == row["request_digest"]
+                )
+            ), None)
+            if candidate is None:
+                return None
+            changed = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=?
+            """, (
+                now, worker_id.strip(), expires, candidate["run_id"],
+                candidate["version"], owner.tenant_id, owner.owner_principal_id,
+            ))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("tenant task was claimed concurrently.")
+            claimed = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (
+                candidate["run_id"], owner.tenant_id, owner.owner_principal_id,
+            )).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id,
+                self._store._row(claimed),
             )
 \n
