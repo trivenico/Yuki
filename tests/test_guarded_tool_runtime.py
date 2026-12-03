@@ -23,6 +23,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             audit=lambda action, outcome: self.events.append((action, outcome)),
             max_argument_chars=10,
             max_result_chars=5,
+            legacy_tools={"echo"},
         )
 
     def test_registered_tool_runs_and_audits_metadata(self):
@@ -33,7 +34,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
             {"echo": lambda argument: self.calls.append(argument) or argument},
-            Policy(False),
+            Policy(False), legacy_tools={"echo"},
         )
         self.assertIn("blocked", runtime.invoke("echo", "hello"))
         self.assertEqual(self.calls, [])
@@ -47,14 +48,14 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.invoke("echo", "123456789"), "12345… [truncated]")
 
     def test_tool_exception_does_not_leak_exception(self):
-        runtime = GuardedToolRuntime({"bad": lambda _: 1 / 0}, Policy())
+        runtime = GuardedToolRuntime({"bad": lambda _: 1 / 0}, Policy(), legacy_tools={"bad"})
         self.assertEqual(runtime.invoke("bad"), "The tool failed. Check the input and try again.")
 
     def test_policy_exception_denies_execution(self):
         class BrokenPolicy:
             def authorize_tool(self, name):
                 raise RuntimeError("policy failure")
-        runtime = GuardedToolRuntime({"echo": lambda _: self.calls.append("ran")}, BrokenPolicy())
+        runtime = GuardedToolRuntime({"echo": lambda _: self.calls.append("ran")}, BrokenPolicy(), legacy_tools={"echo"})
         self.assertIn("blocked", runtime.invoke("echo"))
         self.assertEqual(self.calls, [])
 
@@ -83,6 +84,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             {"echo": lambda argument: argument},
             Policy(),
             audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
+            legacy_tools={"echo"},
         )
         self.assertEqual(runtime.invoke("echo", "ok"), "ok")
 
