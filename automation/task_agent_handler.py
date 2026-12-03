@@ -126,6 +126,10 @@ class TaskAgentHandler:
             raise ValueError("task step argument must contain non-empty text.")
 
         budget = harness.budget
+        if budget.max_tokens is not None:
+            raise NotImplementedError(
+                "task agent adapter cannot enforce max_tokens until provider token accounting is integrated."
+            )
         loop = AgentExecutionLoop(
             self._provider,
             toolbox.protocol,
