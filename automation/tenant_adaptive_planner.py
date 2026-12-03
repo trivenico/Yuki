@@ -29,3 +29,20 @@ class TenantAdaptivePlanner:
         return self.coordinator.generate_plan_revision_proposal(
             plan_id=plan_id, candidate_generator=self.candidate_generator,
         )
+
+def build_tenant_adaptive_planner(
+    coordinator: TenantAgentCoordinator, provider, *,
+    max_candidates: int = 10, max_response_chars: int = 12_000,
+) -> TenantAdaptivePlanner:
+    """Compose the tenant planner with an explicitly selected provider.
+
+    The caller owns provider selection, credentials, data-residency policy and
+    provider lifecycle. No default provider or cloud fallback is selected here.
+    """
+    return TenantAdaptivePlanner(
+        coordinator,
+        TenantPlanCandidateGenerator(
+            provider, max_candidates=max_candidates,
+            max_response_chars=max_response_chars,
+        ),
+    )
