@@ -99,6 +99,17 @@ Before this queue is exposed to multiple tenants or connected to the same delega
 
 Do not silently treat the two SQLite queues as one shared trust boundary. Inventory their actual deployment and call sites separately. If `TaskStore` is intentionally single-tenant, that must be an explicit deployment invariant enforced by its host configuration and database isolation—not an assumption based on its current schema.
 
+### Current repository classification for TaskStore
+
+The current branch inspection found `TaskStore` defined in the top-level `yuki_agent_runtime.py` module and imported by `tests/test_yuki_agent_runtime.py`. The current `pyproject.toml` package configuration does not include `yuki_agent_runtime` in `py-modules` or its discovered package list, and the installed console-script list does not expose it. This is evidence that it is a legacy/test-only queue in the current packaging configuration, not proof that no external deployment imports it directly.
+
+Accordingly:
+
+- Do not silently treat `TaskStore` as the production delegation queue or merge it into `WorkflowRunStore` without a migration/use-case decision.
+- Before release, verify deployed artifacts and downstream integrations for direct imports of `yuki_agent_runtime.TaskStore`.
+- If no supported deployment uses it, formally deprecate/remove it in a separately reviewed cleanup after checking compatibility and release notes; its legacy tests alone are not a reason to enable it for new production use.
+- If a supported deployment does use it, treat it as a separate single-tenant legacy component until its own ownership migration and authorization facade are implemented. Do not expose it to the multi-tenant delegation/toolbox path.
+
 ## Non-goals
 
 This contract does not implement signed workload credentials, tenant authentication, global scheduling, worker provisioning, or tool permissions. It establishes the persistence and authorization invariants those systems must consume. It does not relax task approval, sandboxing, tool policy, audit, or lease fencing.
