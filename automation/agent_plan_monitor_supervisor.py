@@ -238,8 +238,6 @@ class AgentPlanMonitorSupervisor:
                     # A transient registry/storage failure degrades health but
                     # does not permanently terminate the long-lived service.
                     with self._state_lock:
-                        self._consecutive_failed_cycles += 1
-                        self._cycles_failed += 1
                         self._last_error_type = type(exc).__name__
                         self._current_backoff_seconds = self._backoff_delay()
                 with self._state_lock:
