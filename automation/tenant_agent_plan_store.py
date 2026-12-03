@@ -840,6 +840,12 @@ class TenantAgentPlanStore:
             if plan["version"] != proposal["expected_plan_version"]:
                 raise WorkflowConflict("plan changed after revision approval; create a fresh proposal")
             additions = tuple(json.loads(proposal["additions_json"]))
+            additions_canonical = json.dumps(
+                additions, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            if hashlib.sha256(additions_canonical.encode("utf-8")).hexdigest() != proposal["additions_digest"]:
+                raise WorkflowConflict("stored plan revision digest is invalid")
             # Revalidate against the exact current graph before any mutation.
             existing_rows = db.execute("""
                 SELECT subtask_id,description,capabilities_json,dependencies_json,
@@ -855,6 +861,13 @@ class TenantAgentPlanStore:
             merged = self._validate_specs(existing + [dict(item) for item in additions])
             if len(merged) != len(existing) + len(additions):
                 raise WorkflowConflict("revision graph validation failed")
+            existing_ids = {row["subtask_id"] for row in existing_rows}
+            successful_ids = {row["subtask_id"] for row in existing_rows if row["status"] == "succeeded"}
+            if any(
+                dep in existing_ids and dep not in successful_ids
+                for item in additions for dep in item["depends_on"]
+            ):
+                raise WorkflowConflict("revision dependency is no longer verified")
             for item in additions:
                 db.execute("""
                     INSERT INTO tenant_agent_plan_subtasks(
