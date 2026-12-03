@@ -155,7 +155,6 @@ class AgentExecutionLoop:
 
         max_turns = min(self.max_model_turns, self.harness.budget.max_model_turns) if self.harness else self.max_model_turns
         max_tool_calls = min(self.max_tool_calls, self.harness.budget.max_tool_calls) if self.harness else self.max_tool_calls
-        max_duration = min(self.max_duration_seconds, float(self.harness.budget.max_duration_seconds)) if self.harness else self.max_duration_seconds
         while turns < max_turns:
             reason = self._stop_reason(started, cancel_check)
             if reason:
