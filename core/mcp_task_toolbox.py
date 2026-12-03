@@ -43,8 +43,16 @@ class MCPTaskToolboxSession:
             r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,63}", provider_id
         ):
             raise MCPTaskToolboxError("mcp_provider_id_invalid")
-        if not callable(getattr(client, "call_tool", None)):
-            raise TypeError("client must provide call_tool(name, arguments).")
+        from core.mcp_client import MCPHTTPClient
+
+        if type(client) is not MCPHTTPClient:
+            raise TypeError("client must be the exact MCPHTTPClient type created by MCPRuntimeService.")
+        if not callable(getattr(client, "approver", None)):
+            raise TypeError("MCP client must retain its owner policy approver.")
+        if not callable(getattr(client, "_execution_audit", None)):
+            raise TypeError("MCP client must retain mandatory durable execution auditing.")
+        if not callable(getattr(client, "_access_token_provider", None)):
+            raise TypeError("MCP client must retain its OAuth token provider.")
         allowed = getattr(client, "allowed_tools", None)
         if not isinstance(allowed, (set, frozenset, tuple, list)):
             raise TypeError("client must expose its policy-derived allowed_tools.")
