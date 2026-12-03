@@ -96,6 +96,8 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             supervisor.run_cycle()
         self.assertEqual(monitor.calls, [])
+        self.assertEqual(supervisor.health_snapshot()["health_state"], "degraded")
+        self.assertEqual(supervisor.health_snapshot()["last_error_type"], "RuntimeError")
 
     def test_configuration_is_bounded(self):
         monitor = FakeMonitor()
