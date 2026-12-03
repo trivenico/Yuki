@@ -6,6 +6,7 @@ output can select tools, permissions, provider routes, or tenant identity.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
 from automation.task_runtime import TaskRecord
@@ -87,11 +88,15 @@ class TaskAgentHandler:
         def cancellation_requested() -> bool:
             try:
                 observed = runtime.get(actor_id=service_actor_id, task_id=task.task_id)
-                return (
+                if (
                     observed.state != "running"
                     or observed.lease_owner != worker_id
                     or observed.attempts != task.attempts
-                )
+                    or not isinstance(observed.lease_expires_at, str)
+                ):
+                    return True
+                expires = datetime.fromisoformat(observed.lease_expires_at)
+                return expires.tzinfo is None or expires <= datetime.now(timezone.utc)
             except Exception:
                 # The loop must stop if authoritative task state is unavailable.
                 return True
