@@ -1,0 +1,25 @@
+[Unit]
+Description=Yuki delegated-plan lifecycle monitor
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=yuki
+Group=yuki
+WorkingDirectory=/opt/yuki
+EnvironmentFile=-/etc/yuki/agent-plan-monitor.env
+ExecStart=/opt/yuki/.venv/bin/yuki-agent-plan-monitor
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/yuki
+
+[Install]
+WantedBy=multi-user.target
