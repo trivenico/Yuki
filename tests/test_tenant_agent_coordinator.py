@@ -1006,6 +1006,17 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(proposal.task_id, original.task_id)
         self.assertEqual(proposal.evidence_digest, rejected_receipt.evidence_digest)
         self.assertEqual(len(proposal.findings), 2)
+        with self.assertRaises(ValueError):
+            self.coordinator.approve_correction_proposal(
+                plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
+                actor_id="principal-a", session_id="",
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.retry_subtask(
+                plan_id=plan.plan_id, subtask_id="research",
+                actor_id="principal-a", expected_plan_version=rejected_plan.version,
+                correction_proposal_id=proposal.proposal_id,
+            )
         with self.assertRaises(PermissionError):
             self.coordinator.approve_correction_proposal(
                 plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
