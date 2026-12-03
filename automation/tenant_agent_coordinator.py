@@ -510,6 +510,16 @@ class TenantAgentCoordinator:
             additions=additions,
         )
 
+    def list_plan_revision_proposals(
+        self, *, plan_id: str,
+    ) -> tuple[TenantAgentPlanRevisionProposal, ...]:
+        """Return tenant-scoped immutable proposals for owner review."""
+        if not self._allowed("agent:read", plan_id):
+            raise PermissionError("plan revision proposal read is not authorized")
+        return self.plan_store.list_plan_revision_proposals(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id,
+        )
+
     def approve_plan_revision(
         self, *, plan_id: str, proposal_id: str, actor_id: str, session_id: str,
     ) -> TenantAgentPlanRevisionProposal:
