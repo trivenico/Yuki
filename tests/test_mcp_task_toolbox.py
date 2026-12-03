@@ -110,6 +110,22 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
                 },),
             )
 
+    def test_rejects_arbitrary_client_without_runtime_policy_and_audit_contract(self):
+        class FakeClient:
+            allowed_tools = ("read_profile",)
+            def call_tool(self, _name, _arguments):
+                return {"ok": True}
+
+        with self.assertRaisesRegex(TypeError, "exact MCPHTTPClient type"):
+            MCPTaskToolboxSession(
+                make_harness(), provider_id="provider", client=FakeClient(),
+                tool_definitions=({
+                    "alias": "mcp.provider.read_profile",
+                    "remote_name": "read_profile",
+                    "definition": schema("mcp.provider.read_profile"),
+                },),
+            )
+
     def test_alias_cannot_cross_provider_boundary(self):
         with self.assertRaisesRegex(MCPTaskToolboxError, "mcp_tool_provider_alias_mismatch"):
             MCPTaskToolboxSession(
