@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -19,6 +20,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         type(self).requests += 1
+        if type(self).mode == "slow":
+            time.sleep(1.4)
         if type(self).mode == "redirect":
             self.send_response(302)
             self.send_header("Location", "/v1/models")
@@ -75,6 +78,15 @@ class LlamaCppProviderTests(unittest.TestCase):
         _Handler.mode = "redirect"
         self.assertFalse(self.provider.is_available())
         self.assertEqual(_Handler.requests, 1)
+
+
+    def test_request_timeout_is_enforced(self):
+        _Handler.mode = "slow"
+        provider = LlamaCppProvider("test-model", base_url=self.base_url, timeout=1)
+        started = time.monotonic()
+        with self.assertRaises(RuntimeError):
+            provider.is_available()
+        self.assertLess(time.monotonic() - started, 1.35)
 
     def test_oversized_response_is_rejected(self):
         _Handler.mode = "oversize"
