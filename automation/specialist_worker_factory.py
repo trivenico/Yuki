@@ -6,7 +6,7 @@ selected agent advertises at least one stable catalog capability ID.
 """
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Callable, Mapping
 
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.capability_catalog import CAPABILITIES
@@ -82,7 +82,7 @@ def build_tenant_specialist_worker(
     owner: TaskOwnerContext,
     worker_id: str,
     service_actor_id: str,
-    authorize,
+    authorize: Callable[[str, str, str], bool],
     provider_manager,
     agent_roles: Mapping[str, str],
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
