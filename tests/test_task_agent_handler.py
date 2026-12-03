@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.task_agent_handler import TaskAgentHandler
 from core.task_harness import TaskHarness, TaskBudget
-from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
+from core.task_toolbox import TaskToolboxSession, ToolboxEntry, ToolboxRegistry
 from providers.agent_adapter import ProviderAgentAdapter
 
 
@@ -17,16 +17,17 @@ class Policy:
 
 
 class FakeProvider:
-    def __init__(self, response=None):
+    def __init__(self, response=None, responses=None):
         self.response = response or {
             "text": "completed result",
             "tool_calls": {"tool_calls": []},
         }
-        self.received = None
+        self.responses = list(responses or [])
+        self.received = []
 
     def generate_chat(self, *, messages, tools, tool_choice):
-        self.received = (messages, tools, tool_choice)
-        return self.response
+        self.received.append((messages, tools, tool_choice))
+        return self.responses.pop(0) if self.responses else self.response
 
 
 def make_task():
@@ -91,6 +92,56 @@ class TaskAgentHandlerTests(unittest.TestCase):
         self.assertEqual(provider.received[0][-1]["content"], "Research the topic")
         self.assertEqual(provider.received[1], [])
         self.assertEqual(provider.received[2], "auto")
+
+    def test_model_tool_proposal_executes_only_through_guarded_task_toolbox(self):
+        task = make_task()
+        runtime = self.runtime(task)
+        provider = FakeProvider(responses=[
+            {
+                "text": "",
+                "tool_calls": {"tool_calls": [{
+                    "id": "call-echo", "name": "echo", "arguments": {"value": "hello"},
+                }]},
+            },
+            {"text": "verified answer", "tool_calls": {"tool_calls": []}},
+        ])
+        calls = []
+
+        def toolbox_factory(harness, runtime, guard):
+            return TaskToolboxSession(
+                harness,
+                ToolboxRegistry([ToolboxEntry(
+                    "echo", lambda raw: calls.append(raw) or "tool evidence"
+                )]),
+                trusted_policy=type("AllowedPolicy", (), {
+                    "authorize_tool": lambda self, name: name == "echo"
+                })(),
+                invocation_guard=guard,
+            )
+
+        def harness_factory(record):
+            harness = self.harness_factory(record)
+            from dataclasses import replace
+            return replace(harness, tool_scope=("echo",))
+
+        handler = TaskAgentHandler(
+            provider=provider,
+            harness_factory=harness_factory,
+            toolbox_factory=toolbox_factory,
+            tool_definitions=({
+                "type": "function",
+                "function": {"name": "echo", "parameters": {"type": "object"}},
+            },),
+        )
+        output = handler.run_task(
+            task=task, runtime=runtime,
+            service_actor_id="worker-service", worker_id="worker-1",
+        )
+        self.assertEqual(output, "verified answer")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(provider.received[0][1][0]["function"]["name"], "echo")
+        self.assertIn("tool evidence", provider.received[1][0][-1]["content"])
+        self.assertIn("untrusted evidence", provider.received[1][0][-1]["content"])
 
     def test_rejects_harness_for_another_task(self):
         task = make_task()
