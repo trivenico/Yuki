@@ -133,11 +133,15 @@ gaps are:
   trusted owner context and task ID, enforces the host's `task:read` policy,
   and allows the existing `TaskInvocationGuard` to re-read tenant-owned lease
   state before each local or remote tool invocation.
-- The tenant adapter and task-bound view are not yet wired through the worker
-  supervisor, specialist worker, monitor/replanner or production host factory.
-  specialist worker, monitor/replanner or invocation guard. No claim of
-  end-to-end tenant isolation is made until all production entry points use the
-  trusted owner/workload context and adapter.
+- `automation/tenant_specialist_worker.py` now provides an explicit tenant-bound
+  worker path. It claims through `TenantWorkflowRunStore`, binds each task to
+  `TenantTaskRuntime`, and completes/fails through owner-scoped lifecycle
+  operations. It has no fallback to the legacy global queue.
+- This new worker is not yet wired into the production worker supervisor,
+  monitor/replanner or host factory. The existing `SpecialistTaskWorker`
+  remains a legacy global-queue worker and must not receive tenant-owned work.
+  No claim of end-to-end tenant isolation is made until every production entry
+  point uses the trusted owner/workload context and adapter.
 - The separate `yuki_agent_runtime.TaskStore` remains an independent legacy
   queue and must not be connected to the multi-tenant delegation path.
 
@@ -200,11 +204,12 @@ existing `TaskInvocationGuard` re-read tenant-owned lease state before a tool
 invocation. Dedicated tests cover the guard against a tenant-owned claim,
 authorization denial, task-ID isolation and cancellation.
 
-The production `SpecialistTaskWorker`, worker supervisor, monitor/replanner
-and host factory are not yet composed with this adapter or task-bound view.
-The worker claim currently uses the same tenant/principal context as the task
-owner; cross-principal tenant worker pools require a separate trusted workload
-identity and explicit scheduling policy, not a broadened query. PostgreSQL
-still needs a matching runtime adapter and lifecycle implementation. Do not
-connect real Toolbox/MCP execution or enable multi-tenant production traffic
-until these integration and parity gates pass.
+The new `TenantSpecialistTaskWorker` has integration tests for tenant queue
+isolation, approval gating, completion receipts, and redacted handler failures.
+It is not yet wired into the production worker supervisor, monitor/replanner
+or host factory. Its current queue is intentionally limited to the same
+tenant/principal context as the task owner; cross-principal tenant worker pools
+require a separate trusted workload identity and explicit scheduling policy,
+not a broadened query. PostgreSQL still needs a matching runtime adapter and
+lifecycle implementation. Do not connect real Toolbox/MCP execution or enable
+multi-tenant production traffic until these integration and parity gates pass.
