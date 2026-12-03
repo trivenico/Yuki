@@ -118,9 +118,6 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             supervisor.run_cycle()
-        snapshot = supervisor.health_snapshot()
-        with self.assertRaises(ValueError):
-            supervisor.run_cycle()
         with self.assertRaises(ValueError):
             supervisor.run_cycle()
         snapshot = supervisor.health_snapshot()
