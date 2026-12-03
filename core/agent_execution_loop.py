@@ -246,6 +246,12 @@ class AgentExecutionLoop:
             except (TypeError, ValueError) as exc:
                 raise AgentExecutionError("model returned an invalid structured tool-call envelope.") from exc
 
+            if self.harness is not None and any(
+                call.name not in self.harness.tool_scope for call in parsed
+            ):
+                self._event("agent.tool_scope_denied", count=len(parsed))
+                raise AgentExecutionError("model proposed a tool outside the task harness scope.")
+
             if not parsed:
                 if not text.strip():
                     raise AgentExecutionError("model returned neither a final answer nor tool calls.")
