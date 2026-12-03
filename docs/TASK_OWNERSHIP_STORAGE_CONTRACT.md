@@ -136,3 +136,10 @@ The current code does not yet satisfy the contract above. This section records t
 ### Required integration gate
 
 Before claiming multi-tenant readiness, implement and test the SQLite migration plus all storage methods, and separately provide a PostgreSQL adapter whose SQL enforces the same predicates and idempotency semantics. Exercise both against existing databases, including legacy rows. Keep 0017 deployment blocked until every production insert path is ownership-aware. A schema-only test or a facade authorization test is insufficient.
+
+
+## Trusted resolver primitive added on integration branch
+
+The branch now includes `automation/task_ownership.py` with an immutable `TaskOwnerContext(tenant_id, owner_principal_id)` and `resolve_task_owner_context(request_context, resolver=...)`. It accepts identity only from an injected trusted host callback, requires the exact context type, validates canonical bounded identifiers, and fails closed on missing context or resolver errors. Unit coverage is in `tests/test_task_ownership.py`.
+
+This is intentionally only the identity-boundary primitive. It does not change `WorkflowRunStore`, add ownership columns, scope SQL, implement tenant idempotency, or make worker claims tenant-safe. The runtime remains non-tenant-isolated until the complete storage migration and every lifecycle call path satisfy this contract. Do not enable multi-tenant worker or Toolbox execution based on this primitive alone.
