@@ -513,8 +513,10 @@ class TenantAgentCoordinator:
             if not isinstance(item, dict) or "required_capabilities" not in item:
                 raise ValueError("revision item must declare required capabilities")
             capabilities = item["required_capabilities"]
-            if not isinstance(capabilities, (list, tuple)) or not capabilities:
-                raise ValueError("revision item requires at least one capability")
+            if (not isinstance(capabilities, (list, tuple)) or not capabilities
+                or len(capabilities) > 32
+                or any(not isinstance(capability, str) for capability in capabilities)):
+                raise ValueError("revision item requires bounded string capabilities")
             routes = {self.agent_by_capability.get(capability) for capability in capabilities}
             if None in routes or len(routes) != 1:
                 raise ValueError("revision item has no single registered specialist route")
