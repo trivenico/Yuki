@@ -76,6 +76,22 @@ class TenantAgentVerificationReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class TenantAgentCorrectionProposal:
+    proposal_id: str
+    tenant_id: str
+    owner_principal_id: str
+    plan_id: str
+    subtask_id: str
+    task_id: str
+    task_version: int
+    evaluator_id: str
+    evaluator_version: str
+    evidence_digest: str
+    findings: tuple[str, ...]
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class TenantAgentRetryAttempt:
     plan_id: str
     tenant_id: str
@@ -152,6 +168,40 @@ class TenantAgentPlanStore:
                     UNIQUE(plan_id, subtask_id, task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS tenant_agent_correction_proposals (
+                    proposal_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
+                    subtask_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    task_version INTEGER NOT NULL CHECK(task_version >= 0),
+                    evaluator_id TEXT NOT NULL,
+                    evaluator_version TEXT NOT NULL,
+                    evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64),
+                    findings_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_proposal_no_update
+                BEFORE UPDATE ON tenant_agent_correction_proposals
+                BEGIN SELECT RAISE(ABORT, 'correction proposals are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_proposal_no_delete
+                BEFORE DELETE ON tenant_agent_correction_proposals
+                BEGIN SELECT RAISE(ABORT, 'correction proposals are immutable'); END;
+                CREATE TABLE IF NOT EXISTS tenant_agent_correction_approvals (
+                    proposal_id TEXT PRIMARY KEY REFERENCES tenant_agent_correction_proposals(proposal_id),
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    approved_by TEXT NOT NULL,
+                    approved_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_approval_no_update
+                BEFORE UPDATE ON tenant_agent_correction_approvals
+                BEGIN SELECT RAISE(ABORT, 'correction approvals are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_approval_no_delete
+                BEFORE DELETE ON tenant_agent_correction_approvals
+                BEGIN SELECT RAISE(ABORT, 'correction approvals are immutable'); END;
                 CREATE TABLE IF NOT EXISTS tenant_agent_retry_attempts (
                     plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id) ON DELETE CASCADE,
                     subtask_id TEXT NOT NULL,
@@ -559,6 +609,145 @@ class TenantAgentPlanStore:
                 LIMIT 1
             """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
             return self._receipt(row) if row is not None else None
+
+    def record_correction_proposal(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        subtask_id: str, task_id: str, task_version: int,
+        evaluator_id: str, evaluator_version: str, evidence_digest: str,
+        findings: Iterable[str],
+    ) -> TenantAgentCorrectionProposal:
+        """Persist bounded evaluator findings against one exact rejected receipt."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:verify", plan_id):
+            raise PermissionError("correction proposal creation is not authorized")
+        if type(task_version) is not int or task_version < 0:
+            raise ValueError("task_version must be non-negative")
+        for value, label, maximum in (
+            (subtask_id, "subtask_id", 128),
+            (task_id, "task_id", 200),
+            (evaluator_id, "evaluator_id", 200),
+            (evaluator_version, "evaluator_version", 100),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > maximum or "\x00" in value:
+                raise ValueError(f"{label} is invalid")
+        if not isinstance(evidence_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_digest):
+            raise ValueError("evidence_digest must be a SHA-256 digest")
+        if isinstance(findings, (str, bytes)):
+            raise ValueError("findings must be a bounded sequence of strings")
+        normalized = tuple(item.strip() for item in findings) if isinstance(findings, (list, tuple)) else ()
+        if not 1 <= len(normalized) <= 5 or any(
+            not isinstance(item, str) or not item or len(item) > 1_000 or "\x00" in item
+            for item in normalized
+        ):
+            raise ValueError("correction findings must contain 1–5 bounded non-empty strings")
+        findings_json = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(findings_json.encode("utf-8")) > 4_000:
+            raise ValueError("correction findings exceed the serialized size limit")
+        proposal_id = hashlib.sha256(json.dumps([
+            owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id,
+            task_id, task_version, evaluator_id.strip(), evaluator_version.strip(),
+            evidence_digest, normalized,
+        ], ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            receipt = db.execute("""
+                SELECT accepted FROM tenant_agent_verification_receipts
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=?
+                  AND subtask_id=? AND task_id=? AND task_version=?
+                  AND evaluator_id=? AND evaluator_version=? AND evidence_digest=?
+            """, (
+                owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id,
+                task_id, task_version, evaluator_id.strip(), evaluator_version.strip(),
+                evidence_digest,
+            )).fetchone()
+            if receipt is None or receipt["accepted"] != 0:
+                raise WorkflowConflict("correction findings require an exact rejected verification receipt")
+            db.execute("""
+                INSERT OR IGNORE INTO tenant_agent_correction_proposals(
+                    proposal_id,tenant_id,owner_principal_id,plan_id,subtask_id,
+                    task_id,task_version,evaluator_id,evaluator_version,
+                    evidence_digest,findings_json,created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (
+                proposal_id, owner.tenant_id, owner.owner_principal_id, plan_id,
+                subtask_id, task_id, task_version, evaluator_id.strip(),
+                evaluator_version.strip(), evidence_digest, findings_json, now,
+            ))
+            row = db.execute(
+                "SELECT * FROM tenant_agent_correction_proposals WHERE proposal_id=?",
+                (proposal_id,),
+            ).fetchone()
+            return self._correction_proposal(row)
+
+    @staticmethod
+    def _correction_proposal(row) -> TenantAgentCorrectionProposal:
+        return TenantAgentCorrectionProposal(
+            row["proposal_id"], row["tenant_id"], row["owner_principal_id"],
+            row["plan_id"], row["subtask_id"], row["task_id"], row["task_version"],
+            row["evaluator_id"], row["evaluator_version"], row["evidence_digest"],
+            tuple(json.loads(row["findings_json"])), row["created_at"],
+        )
+
+    def get_correction_proposal(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        proposal_id: str,
+    ) -> TenantAgentCorrectionProposal:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("correction proposal read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT * FROM tenant_agent_correction_proposals
+                WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("correction proposal not found")
+            return self._correction_proposal(row)
+
+    def approve_correction_proposal(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        proposal_id: str,
+    ) -> TenantAgentCorrectionProposal:
+        owner = self._owner(owner)
+        if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:correction:approve", plan_id):
+            raise PermissionError("only the authorized plan owner may approve evaluator corrections")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            proposal = db.execute("""
+                SELECT * FROM tenant_agent_correction_proposals
+                WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if proposal is None:
+                raise KeyError("correction proposal not found")
+            db.execute("""
+                INSERT OR IGNORE INTO tenant_agent_correction_approvals(
+                    proposal_id,tenant_id,owner_principal_id,approved_by,approved_at
+                ) VALUES(?,?,?,?,?)
+            """, (proposal_id, owner.tenant_id, owner.owner_principal_id, actor_id, now))
+            return self._correction_proposal(proposal)
+
+    def get_approved_correction_proposal(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        proposal_id: str,
+    ) -> TenantAgentCorrectionProposal:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("approved correction read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT p.* FROM tenant_agent_correction_proposals p
+                JOIN tenant_agent_correction_approvals a ON a.proposal_id=p.proposal_id
+                WHERE p.proposal_id=? AND p.plan_id=? AND p.tenant_id=?
+                  AND p.owner_principal_id=? AND a.tenant_id=? AND a.owner_principal_id=?
+            """, (
+                proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id,
+                owner.tenant_id, owner.owner_principal_id,
+            )).fetchone()
+            if row is None:
+                raise PermissionError("correction proposal has not been owner-approved")
+            return self._correction_proposal(row)
 
     def record_retry_attempt(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
