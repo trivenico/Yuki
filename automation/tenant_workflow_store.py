@@ -17,6 +17,7 @@ from typing import Any
 from automation.task_ownership import TaskOwnerContext
 from automation.workflow_store import (
     WorkflowConflict,
+    WorkflowTransitionError,
     WorkflowRun,
     WorkflowRunStore,
     _MAX_DEFINITION_BYTES,
@@ -329,8 +330,8 @@ class TenantWorkflowRunStore:
         """Append a tenant-owned event with ownership and version checks in one transaction."""
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
         owner = self._context(owner)
-        if kind not in _EVENT_KINDS:
-            raise ValueError("Unknown task event kind.")
+        if kind not in {"task.progress", "task.artifact"}:
+            raise ValueError("tenant append_event only accepts progress or artifact events.")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
         if not isinstance(payload, dict):
@@ -434,5 +435,75 @@ class TenantWorkflowRunStore:
             """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
             return OwnedWorkflowRun(
                 owner.tenant_id, owner.owner_principal_id, self._store._row(updated_row)
+            )
+\n
+
+    def cancel(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        actor_id: str,
+        expected_version: int,
+        reason: str = "cancelled",
+    ) -> OwnedWorkflowRun:
+        """Cancel one owned task and append its audit event atomically."""
+        owner = self._context(owner)
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 100 or "\\x00" in reason:
+            raise ValueError("reason must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        now = _now()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before cancelling.")
+            if "cancelled" not in {
+                "queued": {"running", "cancelled"},
+                "running": {"waiting_approval", "succeeded", "failed", "cancelled", "interrupted"},
+                "waiting_approval": {"queued", "cancelled"},
+                "failed": {"queued", "cancelled"},
+                "succeeded": set(), "cancelled": set(), "interrupted": set(),
+            }.get(row["state"], set()):
+                raise WorkflowTransitionError("task cannot be cancelled from its current state.")
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='cancelled', error_code='cancelled',
+                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                WHERE run_id=? AND version=? AND state=?
+                  AND ownership_status='owned' AND tenant_id=? AND owner_principal_id=?
+            """, (
+                now, run_id, expected_version, row["state"],
+                owner.tenant_id, owner.owner_principal_id,
+            ))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("task changed concurrently.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (run_id,),
+            ).fetchone()[0]
+            payload_json = _bounded_json(
+                {"state_version": expected_version + 1, "reason": reason.strip()},
+                8 * 1024, "event payload",
+            )
+            db.execute("""
+                INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                VALUES (?, ?, 'task.cancelled', ?, ?, ?)
+            """, (run_id, sequence, actor_id.strip(), payload_json, now))
+            cancelled = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id, self._store._row(cancelled)
             )
 \n
