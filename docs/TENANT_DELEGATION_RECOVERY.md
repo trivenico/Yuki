@@ -173,6 +173,30 @@ execute tools. An empty/no-candidate response is surfaced as a generation error
 rather than creating an empty revision.
 
 
+## Tenant delegation recovery supervisor
+
+`automation.tenant_delegation_supervisor.TenantDelegationSupervisor`
+provides a bounded host-owned polling loop over a trusted plan-ID registry.
+Construct it with the exact tenant-bound coordinator and an operator-supplied
+`list_plan_ids` callback that returns only plans visible to that coordinator.
+Each cycle snapshots at most the configured plan count, rejects duplicate or
+malformed IDs, and calls `coordinator.recover_plan` once per plan. Individual
+plan failures are isolated so later plans still receive a recovery attempt;
+registry failures fail the cycle closed. Exponential backoff is capped.
+
+The supervisor does not start threads during construction. The host owns
+process/thread lifecycle and calls `run_until_shutdown` in its managed service
+context, then `request_shutdown` and joins its thread. The loop never claims
+tasks, approves work, retries failed tasks, or replays side effects. Existing
+workers remain responsible for execution; expired task leases require the
+separately authorized tenant lease-recovery operation. Failed plans are
+reported for owner/operator action, not silently retried.
+
+The registry callback is trusted code, not model/task input. Its database or
+configuration source must enforce the same tenant/principal boundary as the
+coordinator. Observer callbacks are best-effort telemetry and must remain
+quick; exceptions are suppressed and never affect recovery decisions.
+
 ## Natural-language goal decomposition
 
 `automation.tenant_goal_decomposer.build_tenant_goal_decomposer(coordinator, provider)`
