@@ -1,0 +1,150 @@
+"""Tests for tenant-owned delegation plan metadata isolation."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.task_ownership import TaskOwnerContext
+from automation.tenant_agent_plan_store import TenantAgentPlanStore, TenantAgentPlanError
+from automation.workflow_store import WorkflowConflict
+
+
+class TenantAgentPlanStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.owner_a = TaskOwnerContext("tenant-a", "principal-a")
+        self.owner_b = TaskOwnerContext("tenant-b", "principal-b")
+        self.store = TenantAgentPlanStore(
+            Path(self.tmp.name) / "plans.sqlite3",
+            authorize=lambda actor, action, resource: actor in {
+                "principal-a", "principal-b", "planner-service"
+            },
+        )
+        self.specs = [{
+            "subtask_id": "research",
+            "description": "Collect source evidence",
+            "required_capabilities": ["research"],
+            "depends_on": [],
+            "requires_approval": True,
+        }]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def create(self, owner=None, key="same-key"):
+        return self.store.create(
+            owner=owner or self.owner_a,
+            actor_id="planner-service",
+            idempotency_key=key,
+            subtasks=self.specs,
+        )
+
+    def test_same_idempotency_key_isolated_by_tenant_and_principal(self):
+        a = self.create(self.owner_a)
+        b = self.create(self.owner_b)
+        self.assertNotEqual(a.plan_id, b.plan_id)
+        self.assertEqual(a.subtasks[0].subtask_id, b.subtasks[0].subtask_id)
+        self.assertEqual(self.store.get(
+            owner=self.owner_a, actor_id="principal-a", plan_id=a.plan_id
+        ).tenant_id, "tenant-a")
+        with self.assertRaises(KeyError):
+            self.store.get(owner=self.owner_b, actor_id="principal-b", plan_id=a.plan_id)
+
+    def test_idempotent_replay_and_payload_conflict(self):
+        first = self.create()
+        replay = self.create()
+        self.assertEqual(first.plan_id, replay.plan_id)
+        changed = [{
+            **self.specs[0],
+            "description": "Different source evidence",
+        }]
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                owner=self.owner_a, actor_id="planner-service",
+                idempotency_key="same-key", subtasks=changed,
+            )
+
+    def test_tenant_plan_requires_explicit_approval(self):
+        unsafe = [{**self.specs[0], "requires_approval": False}]
+        with self.assertRaises(TenantAgentPlanError):
+            self.store.create(
+                owner=self.owner_a, actor_id="planner-service",
+                idempotency_key="no-approval", subtasks=unsafe,
+            )
+
+    def test_dependency_graph_rejects_cycles_and_unknown_ids(self):
+        cyclic = [
+            {**self.specs[0], "depends_on": ["write"]},
+            {
+                "subtask_id": "write", "description": "Write report",
+                "required_capabilities": ["writing"],
+                "depends_on": ["research"], "requires_approval": True,
+            },
+        ]
+        with self.assertRaises(TenantAgentPlanError):
+            self.store.create(
+                owner=self.owner_a, actor_id="planner-service",
+                idempotency_key="cycle", subtasks=cyclic,
+            )
+        unknown = [{**self.specs[0], "depends_on": ["missing"]}]
+        with self.assertRaises(TenantAgentPlanError):
+            self.store.create(
+                owner=self.owner_a, actor_id="planner-service",
+                idempotency_key="unknown", subtasks=unknown,
+            )
+
+    def test_task_binding_and_status_updates_are_versioned(self):
+        plan = self.create()
+        bound = self.store.set_task(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            task_id="owned-task-1", status="queued",
+            expected_version=plan.version,
+        )
+        self.assertEqual(bound.version, plan.version + 1)
+        self.assertEqual(bound.subtasks[0].task_id, "owned-task-1")
+        with self.assertRaises(WorkflowConflict):
+            self.store.set_task(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+                task_id="owned-task-2", status="queued",
+                expected_version=plan.version,
+            )
+        completed = self.store.update_status(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+            status="succeeded", expected_version=bound.version,
+        )
+        self.assertEqual(completed.version, bound.version + 1)
+        with self.assertRaises(WorkflowConflict):
+            self.store.set_task(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+                task_id="owned-task-1", status="running",
+                expected_version=completed.version,
+            )
+
+    def test_authorization_fails_closed(self):
+        denied = TenantAgentPlanStore(
+            Path(self.tmp.name) / "denied.sqlite3",
+            authorize=lambda *_: False,
+        )
+        with self.assertRaises(PermissionError):
+            denied.create(
+                owner=self.owner_a, actor_id="principal-a",
+                idempotency_key="denied", subtasks=self.specs,
+            )
+
+    def test_invalid_owner_type_is_rejected(self):
+        with self.assertRaises(TypeError):
+            self.store.create(
+                owner={"tenant_id": "tenant-a"},
+                actor_id="planner-service",
+                idempotency_key="forged",
+                subtasks=self.specs,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
