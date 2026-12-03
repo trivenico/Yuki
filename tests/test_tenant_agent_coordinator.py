@@ -210,6 +210,22 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
             next(item for item in rejected.subtasks if item.subtask_id == "write").task_id
         )
 
+        # A replay may produce a different in-memory evaluator answer, but
+        # the immutable receipt for this evaluator version and evidence is
+        # authoritative. A changed answer must not release dependent work.
+        self.coordinator.evaluator = lambda *args: True
+        replayed, replay_receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research"
+        )
+        self.assertFalse(replay_receipt.accepted)
+        self.assertEqual(
+            next(item for item in replayed.subtasks if item.subtask_id == "research").status,
+            "failed",
+        )
+        self.assertIsNone(
+            next(item for item in replayed.subtasks if item.subtask_id == "write").task_id
+        )
+
     def test_service_actor_cannot_impersonate_owner_approval(self):
         plan = self.coordinator.submit(idempotency_key="spoof-approval", subtasks=self.specs)
         with self.assertRaises(PermissionError):
