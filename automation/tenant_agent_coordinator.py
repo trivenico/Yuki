@@ -18,6 +18,7 @@ from automation.tenant_agent_plan_store import (
     TenantAgentPlanStore,
     TenantPlanSubtask,
     TenantAgentCorrectionProposal,
+    TenantAgentPlanRevisionProposal,
 )
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict
@@ -493,6 +494,58 @@ class TenantAgentCoordinator:
                 findings=correction_findings,
             )
         return verified_plan, receipt
+
+    def propose_plan_revision(
+        self, *, plan_id: str, expected_plan_version: int,
+        additions: tuple[dict, ...] | list[dict],
+    ) -> TenantAgentPlanRevisionProposal:
+        """Persist a bounded append-only graph extension for owner review."""
+        if not self._allowed("agent:revise", plan_id):
+            raise PermissionError("adaptive plan revision is not authorized")
+        return self.plan_store.create_plan_revision_proposal(
+            owner=self.owner,
+            actor_id=self.service_actor_id,
+            plan_id=plan_id,
+            expected_plan_version=expected_plan_version,
+            additions=additions,
+        )
+
+    def approve_plan_revision(
+        self, *, plan_id: str, proposal_id: str, actor_id: str, session_id: str,
+    ) -> TenantAgentPlanRevisionProposal:
+        """Require owner identity, action authorization, and trusted session proof."""
+        if actor_id != self.owner.owner_principal_id:
+            raise PermissionError("only the authenticated plan owner may approve a revision")
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256 or "\x00" in session_id:
+            raise ValueError("authenticated session_id is required")
+        try:
+            authorized = (
+                self.authorize(actor_id, "agent:revision:approve", plan_id) is True
+                and self.authorize_owner_session is not None
+                and self.authorize_owner_session(
+                    actor_id, session_id, "agent:revision:approve", plan_id
+                ) is True
+            )
+        except Exception as exc:
+            raise PermissionError("plan revision approval is not authorized") from exc
+        if not authorized:
+            raise PermissionError("plan revision approval is not authorized")
+        return self.plan_store.approve_plan_revision(
+            owner=self.owner, actor_id=actor_id, plan_id=plan_id,
+            proposal_id=proposal_id, session_id=session_id,
+        )
+
+    def apply_plan_revision(
+        self, *, plan_id: str, proposal_id: str,
+    ) -> TenantAgentPlan:
+        """Apply an approved append-only revision and materialize its ready roots."""
+        if not self._allowed("agent:dispatch", plan_id):
+            raise PermissionError("approved plan revision dispatch is not authorized")
+        self.plan_store.apply_approved_plan_revision(
+            owner=self.owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, proposal_id=proposal_id,
+        )
+        return self.materialize_ready(plan_id=plan_id)
 
     def approve_correction_proposal(
         self, *, plan_id: str, proposal_id: str, actor_id: str, session_id: str,
