@@ -552,7 +552,7 @@ class TenantAgentPlanStore:
             (previous_task_id, "previous_task_id"),
             (replacement_task_id, "replacement_task_id"),
         ):
-            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
                 raise ValueError(f"{label} must be bounded non-empty text")
         if previous_task_id == replacement_task_id:
             raise ValueError("a retry must use a new task identity")
