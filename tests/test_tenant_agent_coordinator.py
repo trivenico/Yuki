@@ -112,6 +112,10 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(len(proposal.additions), 1)
         self.assertEqual(
+            self.coordinator.list_plan_revision_proposals(plan_id=plan.plan_id)[0].proposal_id,
+            proposal.proposal_id,
+        )
+        self.assertEqual(
             len(self.plan_store.get(
                 owner=self.owner, actor_id="planner-service", plan_id=plan.plan_id
             ).subtasks),
