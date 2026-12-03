@@ -54,6 +54,7 @@ class AgentPlanMonitorSupervisor:
         poll_interval_seconds: float = 2.0,
         max_plans_per_cycle: int = 100,
         observe: Callable[[PlanMonitorEvent], None] | None = None,
+        max_backoff_seconds: float = 60.0,
     ) -> None:
         if not callable(getattr(monitor, "poll", None)):
             raise TypeError("monitor must expose a callable poll method")
@@ -69,10 +70,17 @@ class AgentPlanMonitorSupervisor:
             raise ValueError("max_plans_per_cycle must be between 1 and 1000")
         if observe is not None and not callable(observe):
             raise TypeError("observe must be callable when configured")
+        if (
+            isinstance(max_backoff_seconds, bool)
+            or not isinstance(max_backoff_seconds, (int, float))
+            or not poll_interval_seconds <= max_backoff_seconds <= 3600
+        ):
+            raise ValueError("max_backoff_seconds must be between poll interval and 3600")
         self.monitor = monitor
         self.list_monitored_plans = list_monitored_plans
         self.observe = observe
         self.poll_interval_seconds = float(poll_interval_seconds)
+        self.max_backoff_seconds = float(max_backoff_seconds)
         self.max_plans_per_cycle = max_plans_per_cycle
         self._stop = Event()
         self._cycle_lock = Lock()
@@ -89,6 +97,9 @@ class AgentPlanMonitorSupervisor:
         self._plan_failures_total = 0
         self._observer_failures_total = 0
         self._last_cycle_duration_seconds = 0.0
+        self._consecutive_failed_cycles = 0
+        self._current_backoff_seconds = self.poll_interval_seconds
+        self._has_successful_cycle = False
 
     @staticmethod
     def _validated_plans(value: object, limit: int) -> tuple[MonitoredPlan, ...]:
@@ -175,8 +186,12 @@ class AgentPlanMonitorSupervisor:
                 self._plan_failures_total += len(failures)
                 if failures:
                     self._cycles_failed += 1
+                    self._consecutive_failed_cycles += 1
                 else:
                     self._cycles_completed += 1
+                    self._consecutive_failed_cycles = 0
+                    self._has_successful_cycle = True
+                self._current_backoff_seconds = self._backoff_delay()
                 self._last_error_type = (
                     report.failures[0].error_type if report.failures else None
                 )
@@ -189,8 +204,19 @@ class AgentPlanMonitorSupervisor:
             with self._state_lock:
                 self._last_cycle_duration_seconds = max(0.0, monotonic() - started)
             self._cycle_lock.release()
+    def _backoff_delay(self) -> float:
+        """Return capped exponential delay based on consecutive failed cycles."""
+        if self._consecutive_failed_cycles <= 0:
+            return self.poll_interval_seconds
+        delay = self.poll_interval_seconds
+        for _ in range(self._consecutive_failed_cycles - 1):
+            delay = min(self.max_backoff_seconds, delay * 2.0)
+            if delay >= self.max_backoff_seconds:
+                break
+        return min(delay, self.max_backoff_seconds)
+
     def run_until_shutdown(self) -> None:
-        """Run on the host-owned service thread until request_shutdown is called."""
+        """Run on the host-owned service thread with bounded failure backoff."""
         with self._state_lock:
             if self._closed:
                 raise RuntimeError("plan-monitor supervisor is closed")
@@ -200,13 +226,25 @@ class AgentPlanMonitorSupervisor:
         try:
             while not self._stop.is_set():
                 try:
-                    self.run_cycle()
+                    report = self.run_cycle()
+                    # Per-plan failures are also service failures for backoff.
+                    if report.failures:
+                        with self._state_lock:
+                            self._current_backoff_seconds = self._backoff_delay()
+                    else:
+                        with self._state_lock:
+                            self._current_backoff_seconds = self.poll_interval_seconds
                 except Exception as exc:
-                    # A transient registry/storage failure must degrade health,
-                    # not permanently terminate the long-lived host service.
+                    # A transient registry/storage failure degrades health but
+                    # does not permanently terminate the long-lived service.
                     with self._state_lock:
+                        self._consecutive_failed_cycles += 1
+                        self._cycles_failed += 1
                         self._last_error_type = type(exc).__name__
-                self._stop.wait(self.poll_interval_seconds)
+                        self._current_backoff_seconds = self._backoff_delay()
+                with self._state_lock:
+                    delay = self._current_backoff_seconds
+                self._stop.wait(delay)
         finally:
             with self._state_lock:
                 self._running = False
@@ -231,6 +269,10 @@ class AgentPlanMonitorSupervisor:
                 "degraded" if last_error_type is not None
                 else "healthy" if running else "stopped" if closed else "not_started"
             ),
+            "readiness_state": (
+                "ready" if running and self._has_successful_cycle and last_error_type is None
+                else "not_ready"
+            ),
             "last_cycle_plans_seen": 0 if report is None else report.plans_seen,
             "last_cycle_plans_polled": 0 if report is None else report.plans_polled,
             "last_cycle_failure_count": 0 if report is None else len(report.failures),
@@ -245,6 +287,9 @@ class AgentPlanMonitorSupervisor:
             "last_cycle_duration_seconds": self._last_cycle_duration_seconds,
             "max_plans_per_cycle": self.max_plans_per_cycle,
             "poll_interval_seconds": self.poll_interval_seconds,
+            "max_backoff_seconds": self.max_backoff_seconds,
+            "consecutive_failed_cycles": self._consecutive_failed_cycles,
+            "current_backoff_seconds": self._current_backoff_seconds,
         }
 
     def close(self) -> None:
