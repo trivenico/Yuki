@@ -702,6 +702,12 @@ class TenantAgentPlanStore:
                 raise KeyError("plan not found")
             if plan["version"] != expected_plan_version:
                 raise WorkflowConflict("plan version changed before revision proposal")
+            finalized = db.execute("""
+                SELECT 1 FROM tenant_agent_plan_results
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if finalized is not None:
+                raise WorkflowConflict("a finalized plan cannot be revised")
             existing_rows = db.execute("""
                 SELECT subtask_id,description,capabilities_json,dependencies_json,
                        requires_approval,status,task_id
@@ -854,6 +860,12 @@ class TenantAgentPlanStore:
                 raise KeyError("plan not found")
             if plan["version"] != proposal["expected_plan_version"]:
                 raise WorkflowConflict("plan changed after revision approval; create a fresh proposal")
+            finalized = db.execute("""
+                SELECT 1 FROM tenant_agent_plan_results
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if finalized is not None:
+                raise WorkflowConflict("a finalized plan cannot be revised")
             additions = tuple(json.loads(proposal["additions_json"]))
             additions_canonical = json.dumps(
                 additions, ensure_ascii=False, sort_keys=True,
