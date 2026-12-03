@@ -129,10 +129,10 @@ gaps are:
   primitives, including approval, cancellation, claim, lease renewal,
   completion/failure, progress/artifact receipts and expired-lease recovery.
 - `automation/tenant_task_runtime.py` now provides a per-task
-  `TaskRuntime`-compatible read view backed by the tenant adapter. It binds one
-  trusted owner context and task ID, enforces the host's `task:read` policy,
-  and allows the existing `TaskInvocationGuard` to re-read tenant-owned lease
-  state before each local or remote tool invocation.
+  `TaskRuntime`-compatible facade backed by the tenant adapter. It binds one
+  trusted owner context, task ID and worker ID; authorizes task reads, progress,
+  lease renewal, completion and failure; and allows `TaskInvocationGuard` to
+  re-read tenant-owned lease state before each local or remote tool invocation.
 - `automation/tenant_specialist_worker.py` now provides an explicit tenant-bound
   worker path. It claims through `TenantWorkflowRunStore`, binds each task to
   `TenantTaskRuntime`, and completes/fails through owner-scoped lifecycle
@@ -206,6 +206,7 @@ authorization denial, task-ID isolation and cancellation.
 
 The new `TenantSpecialistTaskWorker` has integration tests for tenant queue
 isolation, approval gating, completion receipts, and redacted handler failures.
+The runtime facade also has tests for progress, lease renewal and completion.
 It is not yet wired into the production worker supervisor, monitor/replanner
 or host factory. Its current queue is intentionally limited to the same
 tenant/principal context as the task owner; cross-principal tenant worker pools
