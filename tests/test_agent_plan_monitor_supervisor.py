@@ -189,5 +189,53 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
             self.assertFalse(hasattr(event, "plan_id"))
 
 
+    def test_bounded_exponential_backoff_caps_after_repeated_failures(self):
+        supervisor = AgentPlanMonitorSupervisor(
+            FakeMonitor(),
+            lambda: (_ for _ in ()).throw(RuntimeError("registry outage")),
+            poll_interval_seconds=0.1,
+            max_backoff_seconds=0.25,
+        )
+        for expected in (0.1, 0.2, 0.25, 0.25):
+            with self.assertRaises(RuntimeError):
+                supervisor.run_cycle()
+            # run_cycle is the deterministic unit boundary; service-loop
+            # exception handling advances the consecutive-failure counter.
+            supervisor._consecutive_failed_cycles += 1
+            self.assertAlmostEqual(supervisor._backoff_delay(), expected, places=2)
+        self.assertEqual(supervisor.max_backoff_seconds, 0.25)
+
+    def test_backoff_configuration_must_be_bounded_and_not_below_poll_interval(self):
+        with self.assertRaises(ValueError):
+            AgentPlanMonitorSupervisor(
+                FakeMonitor(), lambda: [], poll_interval_seconds=1,
+                max_backoff_seconds=0.5,
+            )
+        with self.assertRaises(ValueError):
+            AgentPlanMonitorSupervisor(
+                FakeMonitor(), lambda: [], poll_interval_seconds=1,
+                max_backoff_seconds=3601,
+            )
+
+    def test_readiness_requires_a_successful_cycle_while_service_is_running(self):
+        completed = Event()
+        def observe(event):
+            if event.event_type == "cycle_completed":
+                completed.set()
+
+        supervisor = AgentPlanMonitorSupervisor(
+            FakeMonitor(), lambda: [], poll_interval_seconds=0.1, observe=observe,
+        )
+        self.assertEqual(supervisor.health_snapshot()["readiness_state"], "not_ready")
+        thread = Thread(target=supervisor.run_until_shutdown)
+        thread.start()
+        self.assertTrue(completed.wait(timeout=2))
+        self.assertEqual(supervisor.health_snapshot()["readiness_state"], "ready")
+        supervisor.request_shutdown()
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(supervisor.health_snapshot()["readiness_state"], "not_ready")
+
+
 if __name__ == "__main__":
     unittest.main()
