@@ -259,6 +259,18 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
             expected_plan_version=completed.version,
         )
         self.assertEqual(persisted.result_digest, replay.result_digest)
+        with self.assertRaises(WorkflowConflict):
+            self.store.create_plan_revision_proposal(
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, expected_plan_version=completed.version,
+                additions=[{
+                    "subtask_id": "post-finalization",
+                    "description": "This must not alter a finalized plan",
+                    "required_capabilities": ["research"],
+                    "depends_on": ["research"],
+                    "requires_approval": True,
+                }],
+            )
         self.assertEqual(
             self.store.get_plan_result(
                 owner=self.owner_a, actor_id="principal-a", plan_id=plan.plan_id
