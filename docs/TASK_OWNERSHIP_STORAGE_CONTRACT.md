@@ -242,4 +242,11 @@ cross-principal tenant worker pools require a separate trusted workload
 identity and explicit scheduling policy, not a broadened query. PostgreSQL
 still needs a matching runtime adapter and lifecycle implementation. Do not
 connect real Toolbox/MCP execution or enable multi-tenant production traffic
-until these integration and parity gates pass.
+until these integration and parity gates pass. `TaskToolboxSession` now accepts
+an optional host-supplied live invocation guard and composes it with both the
+task harness scope and trusted tool policy. The guard is rechecked before each
+local side effect; when MCP sessions are attached, they must carry the identical
+guard instance so the local and remote task-tool paths share the same live lease
+fence. This is an integration primitive with regression coverage, not approval
+to enable real tools before the worker execution adapter and deployment gates
+are complete.
