@@ -106,7 +106,7 @@ class LlamaCppProvider:
             if not isinstance(item, dict) or set(item) != {"role", "content"}:
                 raise ValueError("Each message must contain only role and content.")
             role, content = item["role"], item["content"]
-            if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+            if not isinstance(role, str) or role not in {"system", "user", "assistant"} or not isinstance(content, str):
                 raise ValueError("Message role or content is invalid.")
             total_chars += len(content)
             if total_chars > 100_000:
@@ -114,7 +114,7 @@ class LlamaCppProvider:
             normalized_messages.append({"role": role, "content": content})
         if not isinstance(tools, list) or len(tools) > 32:
             raise ValueError("tools must be a list containing at most 32 definitions.")
-        if tool_choice not in {"auto", "none", "required"}:
+        if not isinstance(tool_choice, str) or tool_choice not in {"auto", "none", "required"}:
             raise ValueError("tool_choice must be auto, none, or required.")
         names, normalized_tools = set(), []
         for item in tools:
@@ -167,7 +167,7 @@ class LlamaCppProvider:
             except (AttributeError, TypeError, KeyError, json.JSONDecodeError) as exc:
                 raise RuntimeError("llama.cpp returned malformed tool-call data.") from exc
             if (not isinstance(call_id, str) or not call_id or len(call_id) > 64
-                    or call_id in seen_ids or name not in names or not isinstance(arguments, dict)):
+                    or call_id in seen_ids or not isinstance(name, str) or name not in names or not isinstance(arguments, dict)):
                 raise RuntimeError("llama.cpp returned an unrecognized tool call.")
             seen_ids.add(call_id)
             normalized_calls.append({"id": call_id, "name": name, "arguments": arguments})
