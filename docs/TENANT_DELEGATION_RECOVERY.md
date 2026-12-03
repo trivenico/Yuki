@@ -63,3 +63,26 @@ tenant/principal scope. It does not copy task events, credentials, tool
 permissions, approvals, or internal service metadata into the downstream
 prompt. Downstream tasks still require a fresh owner approval and execute under
 their own task-scoped harness, Toolbox, lease and invocation guard.
+
+## Durable plan-level final result
+
+After every required subtask has reached `succeeded` through an accepted
+independent verification receipt, the coordinator can call
+`finalize_plan(plan_id=...)`. It re-reads every tenant-scoped task record and
+requires the task to remain succeeded at exactly the version recorded by its
+accepted receipt. Missing tasks, failed/incomplete subtasks, stale task
+versions, or missing accepted receipts prevent finalization.
+
+The persisted result is a deterministic JSON manifest containing each
+subtask's task result plus task ID/version, evaluator ID/version, and evidence
+digest. It is bounded to 100 KB, tenant/principal scoped, and immutable once
+written. Repeating an identical finalization returns the original result;
+attempting to replace it with a different aggregate fails closed. A plan cannot
+be marked complete merely because a worker reports success.
+
+The final synthesis subtask remains responsible for producing the user-facing
+synthesis. The aggregate manifest preserves that output alongside the verified
+intermediate work and its provenance; it does not silently invent a narrative
+or claim that structured aggregation is generative synthesis. Recovery
+automatically persists the manifest when all stages are already verified,
+closing the crash window between final verification and result persistence.
