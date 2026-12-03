@@ -7,7 +7,7 @@ Handlers remain text-only and side-effect-free.
 from __future__ import annotations
 
 import threading
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from automation.specialist_result import SpecialistResult
 from automation.specialist_worker import _AGENT_ID, _MAX_OUTPUT_CHARS, SpecialistTaskWorker
