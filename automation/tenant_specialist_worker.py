@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 from automation.specialist_result import SpecialistResult
 from automation.specialist_worker import _AGENT_ID, _MAX_OUTPUT_CHARS, SpecialistTaskWorker
 from automation.task_ownership import TaskOwnerContext
-from automation.task_runtime import TaskRecord, TaskRuntime
+from automation.task_runtime import TaskRecord
 from automation.tenant_task_runtime import TenantTaskRuntime
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 
