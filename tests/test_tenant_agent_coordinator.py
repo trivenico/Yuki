@@ -13,8 +13,7 @@ from automation.tenant_agent_plan_store import TenantAgentPlanStore
 from automation.tenant_workflow_store import TenantWorkflowRunStore
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 from automation.task_agent_handler import TaskAgentHandler
-from automation.tenant_adaptive_planner import TenantAdaptivePlanner
-from automation.tenant_plan_candidate_generator import TenantPlanCandidateGenerator
+from automation.tenant_adaptive_planner import build_tenant_adaptive_planner
 from automation.specialist_worker_factory import build_tenant_task_agent_worker
 from core.task_harness import TaskBudget, TaskHarness
 from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
@@ -113,8 +112,8 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
                 captured["tools"] = tools
                 captured["tool_choice"] = tool_choice
                 return {"text": json.dumps([candidate]), "tool_calls": {"tool_calls": []}}
-        planner = TenantAdaptivePlanner(
-            self.coordinator, TenantPlanCandidateGenerator(CandidateProvider()),
+        planner = build_tenant_adaptive_planner(
+            self.coordinator, CandidateProvider(),
         )
         proposal = planner.propose(plan_id=plan.plan_id)
         self.assertEqual(proposal.expected_plan_version, verified.version)
