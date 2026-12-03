@@ -6,6 +6,7 @@ Handlers remain text-only and side-effect-free.
 """
 from __future__ import annotations
 
+import threading
 from typing import Callable, Mapping
 
 from automation.specialist_result import SpecialistResult
@@ -79,11 +80,52 @@ class TenantSpecialistTaskWorker:
                 expected_version=run.version, worker_id=self.worker_id,
                 error_code="unknown_specialist",
             )
+        # Keep the lease alive while a provider-backed handler is running.
+        # The heartbeat and final completion share a version lock so a renewal
+        # cannot race the terminal compare-and-swap.
+        stop_heartbeat = threading.Event()
+        lease_lock = threading.Lock()
+        lease_version = [run.version]
+        heartbeat_errors: list[str] = []
+        heartbeat_interval = max(0.1, self.lease_seconds / 3.0)
+
+        def renew_while_running() -> None:
+            while not stop_heartbeat.wait(heartbeat_interval):
+                with lease_lock:
+                    if stop_heartbeat.is_set():
+                        return
+                    try:
+                        renewed = runtime.renew_lease(
+                            actor_id=self.service_actor_id,
+                            task_id=run.run_id,
+                            worker_id=self.worker_id,
+                            expected_version=lease_version[0],
+                            lease_seconds=self.lease_seconds,
+                        )
+                    except Exception as exc:
+                        # Keep only the exception type; never persist provider,
+                        # authorization, or storage error details in task data.
+                        heartbeat_errors.append(type(exc).__name__)
+                        return
+                    lease_version[0] = renewed.version
+
+        heartbeat = threading.Thread(
+            target=renew_while_running,
+            name=f"yuki-tenant-lease-{run.run_id[:12]}",
+            daemon=True,
+        )
+        heartbeat.start()
         try:
             if len(run.definition) != 1 or run.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = run.definition[0].get("argument", "")
-            output = handler(argument)
+            try:
+                output = handler(argument)
+            finally:
+                stop_heartbeat.set()
+                heartbeat.join()
+            if heartbeat_errors:
+                raise RuntimeError("task lease heartbeat was lost.")
             current = runtime.get(actor_id=self.service_actor_id, task_id=run.run_id)
             if current.state == "cancelled":
                 return current
@@ -100,6 +142,12 @@ class TenantSpecialistTaskWorker:
                 result=envelope,
             )
         except Exception:
+            stop_heartbeat.set()
+            heartbeat.join()
+            # A lost heartbeat means lease authority is uncertain. Leave the
+            # task for explicit expiry recovery; do not terminally mutate it.
+            if heartbeat_errors:
+                raise RuntimeError("task lease heartbeat was lost.")
             # Do not turn lease loss, cancellation, or owner isolation failures
             # into a global retry. Only fail while this exact lease remains live.
             current = runtime.get(actor_id=self.service_actor_id, task_id=run.run_id)
