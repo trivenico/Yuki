@@ -202,7 +202,7 @@ class TaskAgentHandlerTests(unittest.TestCase):
                 },
             },),
         )
-        with self.assertRaisesRegex(RuntimeError, "model adapter request failed"):
+        with self.assertRaisesRegex(RuntimeError, "bounded agent execution did not complete successfully"):
             handler.run_task(
                 task=task, runtime=runtime,
                 service_actor_id="worker-service", worker_id="worker-1",
