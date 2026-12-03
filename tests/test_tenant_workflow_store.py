@@ -483,5 +483,73 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
             self.tenant_store.list(owner={"tenant_id": "tenant-a"}, limit=10)
 
 
+    def test_concurrent_expired_lease_recovery_fences_stale_worker(self):
+        created = self.create(self.owner_a, key="parallel-expired-recovery")
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-stale", lease_seconds=30,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", created.run.run_id),
+            )
+
+        rendezvous = threading.Barrier(2)
+        outcomes = []
+        errors = []
+
+        def recover(label):
+            try:
+                rendezvous.wait(timeout=5)
+                result = self.tenant_store.recover_expired(
+                    owner=self.owner_a,
+                    actor_id=f"recovery-{label}",
+                    authorize=lambda actor, action, task_id: (
+                        action == "task:lease:recover"
+                        and task_id == created.run.run_id
+                    ),
+                )
+                outcomes.append(result)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=recover, args=("a",)),
+            threading.Thread(target=recover, args=("b",)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(sum(len(batch) for batch in outcomes), 1)
+
+        recovered = self.tenant_store.get(
+            owner=self.owner_a, run_id=created.run.run_id,
+        )
+        self.assertEqual(recovered.run.state, "interrupted")
+        self.assertIsNone(recovered.run.lease_owner)
+        self.assertEqual(recovered.run.attempts, 1)
+
+        # The worker holding the pre-recovery lease cannot commit a late result.
+        with self.assertRaises((WorkflowConflict, WorkflowTransitionError)):
+            self.tenant_store.finish(
+                owner=self.owner_a,
+                run_id=created.run.run_id,
+                worker_id="worker-stale",
+                expected_version=claimed.run.version,
+                state="succeeded",
+                actor_id="worker-stale",
+                result={"output": "late result"},
+            )
+        after_stale_finish = self.tenant_store.get(
+            owner=self.owner_a, run_id=created.run.run_id,
+        )
+        self.assertEqual(after_stale_finish.run.state, "interrupted")
+        self.assertIsNone(after_stale_finish.run.result)
+
+
 if __name__ == "__main__":
     unittest.main()
