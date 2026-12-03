@@ -475,7 +475,7 @@ class TenantAgentCoordinator:
             owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id,
             subtask_id=subtask_id, task_id=task.run_id, task_version=task.version,
             evaluator_id=self.evaluator_id, evaluator_version=self.evaluator_version,
-            evidence_digest=evidence_digest, accepted=decision,
+            evidence_digest=evidence_digest, accepted=accepted,
             expected_plan_version=plan.version,
         )
         if receipt.accepted is True:
