@@ -280,6 +280,14 @@ class TenantAgentCoordinator:
             retry_cause = "evaluator_rejection"
         else:
             raise WorkflowConflict("the bound task is not eligible for explicit retry")
+        retry_history = self.plan_store.list_retry_attempts(
+            owner=self.owner,
+            actor_id=self.service_actor_id,
+            plan_id=plan_id,
+            subtask_id=subtask_id,
+        )
+        if len(retry_history) >= self.plan_store.max_retry_attempts:
+            raise WorkflowConflict("tenant subtask retry budget is exhausted")
         # Preserve the original task and its event history. A deterministic key
         # makes a crash after task creation but before plan binding recoverable.
         retry_digest = hashlib.sha256(
