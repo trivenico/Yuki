@@ -103,6 +103,19 @@ class TaskInvocationGuardTests(unittest.TestCase):
         guard._runtime.get = lambda **_kwargs: (_ for _ in ()).throw(OSError("db unavailable"))
         self.assertIs(guard(), False)
 
+    def test_falsey_callable_cancellation_probe_is_not_discarded(self):
+        class FalseyCancellationProbe:
+            def __bool__(self):
+                return False
+
+            def __call__(self):
+                return True
+
+        guard, _ = self.make_guard(
+            cancellation_requested=FalseyCancellationProbe()
+        )
+        self.assertIs(guard(), False)
+
     def test_indeterminate_cancellation_state_fails_closed(self):
         for callback in (
             lambda: None,
