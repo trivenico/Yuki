@@ -7,7 +7,9 @@ import hashlib, json, re, sqlite3
 from pathlib import Path
 from typing import Callable
 from core.sqlite_file_security import prepare_private_sqlite_path
-from automation.agent_plan_evaluator import SubtaskEvaluation
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from automation.agent_plan_evaluator import SubtaskEvaluation
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 @dataclass(frozen=True, slots=True)
@@ -64,7 +66,8 @@ class AgentEvaluationEvidenceStore:
     def append(self, *, owner_id: str, plan_id: str, evaluation: SubtaskEvaluation) -> VerificationReceipt:
         owner=self._text(owner_id,"owner_id"); plan=self._text(plan_id,"plan_id",128)
         if not self._allowed(owner,"agent:evidence:write",plan): raise PermissionError("verification evidence write denied")
-        if not isinstance(evaluation,SubtaskEvaluation): raise TypeError("evaluation must be SubtaskEvaluation")
+        required = ("subtask_id","task_id","task_version","outcome","verifier_id","result_digest","reason","evidence")
+        if any(not hasattr(evaluation, name) for name in required): raise TypeError("evaluation does not satisfy the verification receipt contract")
         sub=self._text(evaluation.subtask_id,"subtask_id",128); task=self._text(evaluation.task_id,"task_id",128)
         verifier=self._text(evaluation.verifier_id,"verifier_id",128); reason=self._text(evaluation.reason,"reason",1000)
         if type(evaluation.task_version) is not int or evaluation.task_version<0: raise ValueError("invalid task version")
