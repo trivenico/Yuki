@@ -47,7 +47,9 @@ class TaskInvocationGuard:
     def __call__(self) -> bool:
         """Return literal True only while the original claim is live and uncancelled."""
         try:
-            if self._cancelled() is True:
+            # Only an explicit literal False proves cancellation is absent.
+            # None, truthy/falsy lookalikes, and callback failures fail closed.
+            if self._cancelled() is not False:
                 return False
             record = self._runtime.get(actor_id=self._actor, task_id=self.task_id)
             if (
