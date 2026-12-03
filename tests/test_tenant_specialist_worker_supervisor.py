@@ -5,6 +5,9 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
+
+import automation.tenant_specialist_worker_supervisor as supervisor_module
 from pathlib import Path
 
 from automation.task_ownership import TaskOwnerContext
@@ -146,6 +149,30 @@ class TenantSpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(self.store.get(owner=self.owner_a, run_id=task_a.run.run_id).run.state, "succeeded")
         self.assertEqual(self.store.get(owner=self.owner_b, run_id=task_b.run.run_id).run.state, "succeeded")
+        supervisor.close()
+
+    def test_partial_thread_start_failure_stops_already_started_workers(self):
+        real_thread = threading.Thread
+        starts = {"count": 0}
+
+        class FailingSecondThread(real_thread):
+            def start(self):
+                starts["count"] += 1
+                if starts["count"] == 2:
+                    raise RuntimeError("simulated thread startup failure")
+                return super().start()
+
+        supervisor = TenantSpecialistWorkerSupervisor(
+            [self.worker(self.owner_a, "worker-a"),
+             self.worker(self.owner_b, "worker-b")],
+            idle_sleep_seconds=0.01,
+        )
+        with patch.object(supervisor_module, "Thread", FailingSecondThread):
+            with self.assertRaisesRegex(RuntimeError, "startup failure"):
+                supervisor.run_until_shutdown()
+        self.assertTrue(supervisor.health_snapshot()["shutdown_requested"])
+        self.assertFalse(supervisor.health_snapshot()["running"])
+        self.assertTrue(all(not thread.is_alive() for thread in supervisor._threads.values()))
         supervisor.close()
 
     def test_repeated_worker_failure_is_backed_off(self):
