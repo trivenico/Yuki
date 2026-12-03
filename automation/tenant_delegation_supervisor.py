@@ -32,7 +32,7 @@ class TenantDelegationSupervisor:
         self, coordinator: TenantAgentCoordinator,
         list_plan_ids: Callable[[], Iterable[str]], *,
         poll_interval_seconds: float = 5.0,
-        max_plans_per_cycle: int = 50,
+        max_plans_per_cycle: int = 100,
         max_backoff_seconds: float = 300.0,
         observer: Callable[[str, dict], None] | None = None,
     ):
