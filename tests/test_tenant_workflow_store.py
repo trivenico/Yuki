@@ -95,12 +95,11 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
 
     def test_event_reads_are_scoped_to_persisted_owner(self):
         created = self.create(self.owner_a)
-        self.tenant_store.append_event(
+        self.tenant_store.approve(
             owner=self.owner_a,
             run_id=created.run.run_id,
-            kind="task.progress",
-            actor_id="worker-a",
-            payload={"message": "private"},
+            actor_id="principal-a",
+            session_id="session-a",
             expected_version=created.run.version,
         )
         own_events = self.tenant_store.events(
@@ -110,7 +109,7 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
             owner=self.owner_a2, run_id=created.run.run_id,
         )
         self.assertEqual(len(own_events), 1)
-        self.assertEqual(own_events[0].payload["message"], "private")
+        self.assertEqual(own_events[0].kind, "task.approved")
         self.assertEqual(foreign_events, [])
 
     def test_tenant_approval_is_scoped_and_audited(self):
