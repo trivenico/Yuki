@@ -112,6 +112,7 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(monitor.calls, [("owner", "p1")])
         self.assertEqual(supervisor.health_snapshot()["lifecycle_state"], "closed")
+        self.assertEqual(supervisor.health_snapshot()["health_state"], "stopped")
 
     def test_service_loop_recovers_from_transient_registry_failure(self):
         recovered = Event()
