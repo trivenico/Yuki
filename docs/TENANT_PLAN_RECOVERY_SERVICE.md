@@ -54,3 +54,24 @@ untrusted task content.
 
 This composition is opt-in. It does not start a background thread at import or
 construction time; the existing service process owns lifecycle and shutdown.
+
+## Aggregate operational telemetry
+
+The supervisor exposes cumulative counters in `health_snapshot()`:
+
+- cycles started, completed, and failed;
+- subscriptions seen, successful polls, and per-plan failures;
+- observer failures; and
+- duration of the most recent cycle.
+
+An optional trusted `observe(PlanMonitorEvent)` callback receives only
+low-cardinality aggregate events (`cycle_started`, `registry_failed`,
+`plan_failed`, and `cycle_completed`). Events deliberately omit tenant IDs,
+principal IDs, plan IDs, task payloads, result text, and exception messages.
+Only exception class names are exposed. Telemetry callback exceptions are
+isolated and counted; they do not change recovery decisions.
+
+The operator callback must be fast, non-blocking, and must not call back into
+the supervisor. If durable audit records are required, the host should enqueue
+these aggregate events into its own bounded audit pipeline. A telemetry outage
+must never trigger a retry, approval, task dispatch, or lease recovery.
