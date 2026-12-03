@@ -34,11 +34,13 @@ class MCPTaskToolboxSession:
     tool name; the client itself must already be created by MCPRuntimeService.
     """
 
-    def __init__(self, harness, *, provider_id: str, client, tool_definitions):
+    def __init__(self, harness, *, provider_id: str, client, tool_definitions, invocation_guard=None):
         from core.task_harness import TaskHarness
 
         if not isinstance(harness, TaskHarness):
             raise TypeError("harness must be a TaskHarness.")
+        if invocation_guard is not None and not callable(invocation_guard):
+            raise TypeError("invocation_guard must be callable when provided.")
         if not isinstance(provider_id, str) or not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,63}", provider_id
         ):
@@ -95,6 +97,7 @@ class MCPTaskToolboxSession:
         self.harness = harness
         self.provider_id = provider_id
         self._client = client
+        self._invocation_guard = invocation_guard
         self._aliases = aliases
         self.available_tool_names = tuple(sorted(visible))
         self._definitions = tuple(
@@ -126,6 +129,15 @@ class MCPTaskToolboxSession:
 
         results = []
         for call, remote_name in selected:
+            # This host-owned fence is evaluated immediately before every remote
+            # side effect. It complements, and never replaces, MCP owner policy.
+            if self._invocation_guard is not None:
+                try:
+                    permitted = self._invocation_guard() is True
+                except Exception:
+                    permitted = False
+                if not permitted:
+                    raise MCPTaskToolboxError("task_invocation_fenced")
             try:
                 result = self._client.call_tool(remote_name, dict(call.arguments))
                 encoded = json.dumps(
