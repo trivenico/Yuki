@@ -1,0 +1,240 @@
+"""Tenant-scoped SQLite workflow persistence primitives.
+
+This adapter is deliberately separate from the legacy global WorkflowRunStore
+API. It migrates historical rows to an unassigned state and exposes only
+owner-scoped create/get/list operations. It does not yet provide worker claims
+or lifecycle mutations; those remain disabled for this adapter until they can
+be implemented with identical SQL ownership predicates.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import secrets
+from typing import Any
+
+from automation.task_ownership import TaskOwnerContext
+from automation.workflow_store import (
+    WorkflowConflict,
+    WorkflowRun,
+    WorkflowRunStore,
+    _MAX_DEFINITION_BYTES,
+    _MAX_KEY_CHARS,
+    _MAX_NAME_CHARS,
+    _bounded_json,
+    _now,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedWorkflowRun:
+    """A workflow record returned only after matching persisted ownership."""
+
+    tenant_id: str
+    owner_principal_id: str
+    run: WorkflowRun
+
+
+class TenantWorkflowRunStore:
+    """Fail-closed tenant-owned create/read/list adapter over the SQLite journal.
+
+    Do not pass model-produced ownership. The caller must supply a context
+    returned by the trusted host resolver. This adapter intentionally has no
+    claim, approval, transition, retry, or event methods yet.
+    """
+
+    def __init__(self, store: WorkflowRunStore):
+        if not isinstance(store, WorkflowRunStore):
+            raise TypeError("store must be a WorkflowRunStore.")
+        self._store = store
+        self._migrate()
+
+    def _migrate(self) -> None:
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")
+            }
+            if "ownership_status" not in columns:
+                db.execute(
+                    "ALTER TABLE workflow_runs ADD COLUMN ownership_status "
+                    "TEXT NOT NULL DEFAULT 'legacy_unassigned' "
+                    "CHECK (ownership_status IN ('owned', 'legacy_unassigned'))"
+                )
+            if "tenant_id" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN tenant_id TEXT")
+            if "owner_principal_id" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN owner_principal_id TEXT")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS tenant_workflow_idempotency (
+                    tenant_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    run_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY (tenant_id, idempotency_key),
+                    FOREIGN KEY(run_id) REFERENCES workflow_runs(run_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_workflow_ownership_immutable
+                BEFORE UPDATE OF ownership_status, tenant_id, owner_principal_id
+                ON workflow_runs
+                WHEN OLD.ownership_status IS NOT NEW.ownership_status
+                  OR OLD.tenant_id IS NOT NEW.tenant_id
+                  OR OLD.owner_principal_id IS NOT NEW.owner_principal_id
+                BEGIN
+                    SELECT RAISE(ABORT, 'workflow ownership is immutable');
+                END
+            """)
+            # Never silently upgrade old rows based on actor IDs or workflow data.
+            db.execute("""
+                UPDATE workflow_runs
+                SET ownership_status='legacy_unassigned', tenant_id=NULL,
+                    owner_principal_id=NULL
+                WHERE ownership_status IS NULL
+                   OR ownership_status NOT IN ('owned', 'legacy_unassigned')
+            """)
+
+    @staticmethod
+    def _context(context: TaskOwnerContext) -> TaskOwnerContext:
+        if type(context) is not TaskOwnerContext:
+            raise TypeError("trusted TaskOwnerContext is required.")
+        return context
+
+    @staticmethod
+    def _internal_key(tenant_id: str, idempotency_key: str) -> str:
+        tenant_digest = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
+        key_digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        # Fits the legacy 200-character key limit and prevents cross-tenant
+        # collisions in its historical global UNIQUE constraint.
+        return f"tenant:{tenant_digest}:{key_digest}"
+
+    def create(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        idempotency_key: str,
+        workflow_name: str,
+        definition: list[dict[str, Any]],
+    ) -> OwnedWorkflowRun:
+        owner = self._context(owner)
+        if (
+            not isinstance(idempotency_key, str)
+            or not idempotency_key.strip()
+            or len(idempotency_key) > _MAX_KEY_CHARS
+            or "\x00" in idempotency_key
+        ):
+            raise ValueError("idempotency_key must be non-empty bounded text.")
+        key = idempotency_key.strip()
+        name = WorkflowRunStore._validate_name(workflow_name)
+        canonical = WorkflowRunStore._validate_definition(definition)
+        definition_json = _bounded_json(canonical, _MAX_DEFINITION_BYTES, "definition")
+        digest = hashlib.sha256(
+            (name + "\n" + definition_json).encode("utf-8")
+        ).hexdigest()
+        internal_key = self._internal_key(owner.tenant_id, key)
+        now = _now()
+
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""
+                SELECT w.*, i.request_digest AS tenant_request_digest
+                FROM tenant_workflow_idempotency i
+                JOIN workflow_runs w ON w.run_id=i.run_id
+                WHERE i.tenant_id=? AND i.idempotency_key=?
+            """, (owner.tenant_id, key)).fetchone()
+            if existing is not None:
+                if existing["tenant_request_digest"] != digest:
+                    raise WorkflowConflict(
+                        "idempotency key was already used for a different workflow."
+                    )
+                if existing["owner_principal_id"] != owner.owner_principal_id:
+                    raise PermissionError("task is owned by another principal.")
+                return OwnedWorkflowRun(
+                    owner.tenant_id, owner.owner_principal_id,
+                    self._store._row(existing),
+                )
+
+            run_id = secrets.token_urlsafe(18)
+            db.execute("""
+                INSERT INTO workflow_runs (
+                    run_id, idempotency_key, request_digest, workflow_name,
+                    definition_json, state, created_at, updated_at,
+                    ownership_status, tenant_id, owner_principal_id
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, 'owned', ?, ?)
+            """, (
+                run_id, internal_key, digest, name, definition_json, now, now,
+                owner.tenant_id, owner.owner_principal_id,
+            ))
+            db.execute("""
+                INSERT INTO tenant_workflow_idempotency (
+                    tenant_id, idempotency_key, request_digest, run_id
+                ) VALUES (?, ?, ?, ?)
+            """, (owner.tenant_id, key, digest, run_id))
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id,
+                self._store._row(row),
+            )
+
+    def get(
+        self, *, owner: TaskOwnerContext, run_id: str,
+    ) -> OwnedWorkflowRun | None:
+        owner = self._context(owner)
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id must be non-empty text.")
+        with self._store._connect() as db:
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                return None
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id,
+                self._store._row(row),
+            )
+
+    def list(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        state: str | None = None,
+        limit: int = 50,
+    ) -> list[OwnedWorkflowRun]:
+        owner = self._context(owner)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        if state is not None and state not in {
+            "queued", "running", "waiting_approval", "succeeded",
+            "failed", "cancelled", "interrupted",
+        }:
+            raise ValueError("Unknown workflow state.")
+        with self._store._connect() as db:
+            if state is None:
+                rows = db.execute("""
+                    SELECT * FROM workflow_runs
+                    WHERE ownership_status='owned' AND tenant_id=?
+                      AND owner_principal_id=?
+                    ORDER BY created_at DESC, run_id DESC LIMIT ?
+                """, (owner.tenant_id, owner.owner_principal_id, limit)).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT * FROM workflow_runs
+                    WHERE ownership_status='owned' AND tenant_id=?
+                      AND owner_principal_id=? AND state=?
+                    ORDER BY created_at DESC, run_id DESC LIMIT ?
+                """, (
+                    owner.tenant_id, owner.owner_principal_id, state, limit,
+                )).fetchall()
+            return [
+                OwnedWorkflowRun(
+                    owner.tenant_id, owner.owner_principal_id,
+                    self._store._row(row),
+                )
+                for row in rows
+            ]
