@@ -8,6 +8,7 @@ Adaptive updates are limited to explicitly approved, non-security components.
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
@@ -161,10 +162,7 @@ class TaskHarness:
             if name in self.tool_scope:
                 # Copy the envelope to prevent callers from mutating the source
                 # definitions through the returned collection.
-                filtered.append({
-                    key: ({**value} if isinstance(value, dict) else value)
-                    for key, value in definition.items()
-                })
+                filtered.append(deepcopy(definition))
         return tuple(filtered)
 
 
