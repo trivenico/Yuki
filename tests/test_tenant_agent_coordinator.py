@@ -918,11 +918,29 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(latest.receipt_id, rejected_receipt.receipt_id)
         self.assertFalse(latest.accepted)
 
+        with self.assertRaises(ValueError):
+            self.coordinator.retry_subtask(
+                plan_id=plan.plan_id,
+                subtask_id="research",
+                actor_id="principal-a",
+                expected_plan_version=rejected_plan.version,
+                revised_objective="invalid\\x00objective",
+            )
+        with self.assertRaises(ValueError):
+            self.coordinator.retry_subtask(
+                plan_id=plan.plan_id,
+                subtask_id="research",
+                actor_id="principal-a",
+                expected_plan_version=rejected_plan.version,
+                revised_objective="x" * 8_001,
+            )
+        revised_objective = "Re-run the research and include at least three independently checked sources."
         retried_plan = self.coordinator.retry_subtask(
             plan_id=plan.plan_id,
             subtask_id="research",
             actor_id="principal-a",
             expected_plan_version=rejected_plan.version,
+            revised_objective=revised_objective,
         )
         replacement_id = retried_plan.subtasks[0].task_id
         self.assertNotEqual(replacement_id, original.task_id)
@@ -931,6 +949,9 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertTrue(replacement.run.definition[0]["requires_approval"])
         retry_input = json.loads(replacement.run.definition[0]["argument"])
         self.assertEqual(retry_input["retry_cause"], "evaluator_rejection")
+        self.assertEqual(retry_input["objective"], revised_objective)
+        self.assertEqual(retry_input["original_objective"], "research objective")
+        self.assertEqual(retry_input["revision_source"], "authenticated_owner")
         self.assertEqual(
             retry_input["previous_rejected_receipt_id"],
             rejected_receipt.receipt_id,
