@@ -229,10 +229,12 @@ the host's `task:lease:renew` authorization; heartbeat failure prevents
 completion/failure mutation and leaves the task for explicit lease-expiry
 recovery.
 The runtime facade also has tests for progress, lease renewal and completion.
-It is not yet wired into the production worker supervisor, monitor/replanner
-or host factory. Its current queue is intentionally limited to the same
-tenant/principal context as the task owner; cross-principal tenant worker pools
-require a separate trusted workload identity and explicit scheduling policy,
-not a broadened query. PostgreSQL still needs a matching runtime adapter and
-lifecycle implementation. Do not connect real Toolbox/MCP execution or enable
-multi-tenant production traffic until these integration and parity gates pass.
+It is now supported by the dedicated tenant supervisor and opt-in process
+entry point, but no trusted deployment factory is supplied by the repository
+and it is not integrated with the plan monitor/replanner. Its current queue is
+intentionally limited to the same tenant/principal context as the task owner;
+cross-principal tenant worker pools require a separate trusted workload
+identity and explicit scheduling policy, not a broadened query. PostgreSQL
+still needs a matching runtime adapter and lifecycle implementation. Do not
+connect real Toolbox/MCP execution or enable multi-tenant production traffic
+until these integration and parity gates pass.
