@@ -156,6 +156,19 @@ class TenantWorkflowRunStore:
                     self._store._row(existing),
                 )
 
+            # The underlying legacy table still has a global UNIQUE key.
+            # Detect the vanishingly unlikely hash-key collision with a
+            # legacy/manual row and fail closed rather than leaking its record
+            # or returning an opaque sqlite IntegrityError.
+            occupied = db.execute(
+                "SELECT 1 FROM workflow_runs WHERE idempotency_key=?",
+                (internal_key,),
+            ).fetchone()
+            if occupied is not None:
+                raise WorkflowConflict(
+                    "tenant idempotency namespace conflicts with an existing legacy key."
+                )
+
             run_id = secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
