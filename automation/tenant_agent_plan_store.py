@@ -124,17 +124,21 @@ class TenantAgentPlanStore:
         database_path: str | Path,
         *,
         authorize: Callable[[str, str, str], bool],
+        authorize_owner_session: Callable[[str, str, str, str], bool] | None = None,
         max_subtasks: int = 20,
         max_retry_attempts: int = 3,
     ) -> None:
         if not callable(authorize):
             raise TypeError("trusted authorization callback is required")
+        if authorize_owner_session is not None and not callable(authorize_owner_session):
+            raise TypeError("authorize_owner_session must be callable when configured")
         if type(max_subtasks) is not int or not 1 <= max_subtasks <= 20:
             raise ValueError("max_subtasks must be between 1 and 20")
         if type(max_retry_attempts) is not int or not 0 <= max_retry_attempts <= 10:
             raise ValueError("max_retry_attempts must be between 0 and 10")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
+        self.authorize_owner_session = authorize_owner_session
         self.max_subtasks = max_subtasks
         self.max_retry_attempts = max_retry_attempts
         with self._connect() as db:
@@ -778,6 +782,17 @@ class TenantAgentPlanStore:
             raise ValueError("authenticated session_id is required")
         if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:revision:approve", plan_id):
             raise PermissionError("only the authorized plan owner may approve a plan revision")
+        try:
+            session_authorized = (
+                self.authorize_owner_session is not None
+                and self.authorize_owner_session(
+                    actor_id, session_id, "agent:revision:approve", plan_id
+                ) is True
+            )
+        except Exception:
+            session_authorized = False
+        if not session_authorized:
+            raise PermissionError("trusted owner-session authorization is required")
         session_digest = hashlib.sha256(session_id.strip().encode("utf-8")).hexdigest()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1032,6 +1047,17 @@ class TenantAgentPlanStore:
             raise ValueError("authenticated session_id is required")
         if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:correction:approve", plan_id):
             raise PermissionError("only the authorized plan owner may approve evaluator corrections")
+        try:
+            session_authorized = (
+                self.authorize_owner_session is not None
+                and self.authorize_owner_session(
+                    actor_id, session_id, "agent:correction:approve", plan_id
+                ) is True
+            )
+        except Exception:
+            session_authorized = False
+        if not session_authorized:
+            raise PermissionError("trusted owner-session authorization is required")
         session_digest = hashlib.sha256(session_id.strip().encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
