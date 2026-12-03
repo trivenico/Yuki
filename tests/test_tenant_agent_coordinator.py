@@ -1009,11 +1009,11 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.coordinator.approve_correction_proposal(
                 plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
-                actor_id="unrelated-principal",
+                actor_id="unrelated-principal", session_id="unrelated-session",
             )
         approved_proposal = self.coordinator.approve_correction_proposal(
             plan_id=plan.plan_id, proposal_id=proposal.proposal_id,
-            actor_id="principal-a",
+            actor_id="principal-a", session_id="owner-correction-session",
         )
         self.assertEqual(approved_proposal.proposal_id, proposal.proposal_id)
 
