@@ -103,6 +103,16 @@ class TaskInvocationGuardTests(unittest.TestCase):
         guard._runtime.get = lambda **_kwargs: (_ for _ in ()).throw(OSError("db unavailable"))
         self.assertIs(guard(), False)
 
+    def test_indeterminate_cancellation_state_fails_closed(self):
+        for callback in (
+            lambda: None,
+            lambda: 0,
+            lambda: "false",
+            lambda: (_ for _ in ()).throw(RuntimeError("cancel source unavailable")),
+        ):
+            guard, _ = self.make_guard(cancellation_requested=callback)
+            self.assertIs(guard(), False)
+
     def test_policy_rechecks_fence_for_each_tool_authorization(self):
         guard, _ = self.make_guard()
         policy = TaskInvocationPolicy(guard, TrustedPolicy())
