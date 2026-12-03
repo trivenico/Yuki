@@ -304,3 +304,33 @@ intermediate work and its provenance; it does not silently invent a narrative
 or claim that structured aggregation is generative synthesis. Recovery
 automatically persists the manifest when all stages are already verified,
 closing the crash window between final verification and result persistence.
+
+
+## Managed delegation supervisor service
+
+Install Yuki into a dedicated virtual environment and install the package before
+enabling the example unit at
+`deploy/systemd/yuki-tenant-delegation-supervisor.service.example`. Copy it
+to the host's systemd unit directory, review the paths and service account, then
+configure `/etc/yuki/tenant-delegation-supervisor.env` with
+`YUKI_TENANT_DELEGATION_SUPERVISOR_FACTORY=trusted_module:create_supervisor`.
+The factory module must be installed in the service environment and must build
+the coordinator, tenant owner context, evaluator, durable stores, and bounded
+plan registry from trusted operator configuration. Never derive these values
+from task/model payloads or place credentials in the unit file.
+
+The `yuki-tenant-delegation-supervisor` entry point validates the
+`module:callable` factory syntax, installs SIGINT/SIGTERM shutdown handling,
+constructs the exact supervisor type, and runs its host-owned loop in the
+service process. The process manager owns restart policy and process isolation.
+The supervisor itself does not spawn threads, claim tasks, grant approvals,
+retry work, or replay external side effects. Configure database backup,
+provider timeouts, log/telemetry collection, and tenant-scoped authorization
+at the factory boundary before production enablement.
+
+The example unit uses a dedicated unprivileged account, restrictive filesystem
+and kernel protections, a private temporary directory, no Linux capabilities,
+and a private state directory. Review writable paths against the actual
+database/socket locations; do not broaden them merely to make startup succeed.
+The service has not been deployed or exercised on a production host by this
+change.
