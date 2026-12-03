@@ -118,6 +118,19 @@ class WorkflowRunStore:
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
+            # Ownership metadata is part of the base schema so legacy APIs can
+            # safely fence tenant-owned rows even when the tenant adapter has
+            # not been initialized in this process.
+            if "ownership_status" not in columns:
+                db.execute(
+                    "ALTER TABLE workflow_runs ADD COLUMN ownership_status "
+                    "TEXT NOT NULL DEFAULT 'legacy_unassigned' "
+                    "CHECK (ownership_status IN ('owned', 'legacy_unassigned'))"
+                )
+            if "tenant_id" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN tenant_id TEXT")
+            if "owner_principal_id" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN owner_principal_id TEXT")
             for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
@@ -227,7 +240,7 @@ class WorkflowRunStore:
             # the same key return the same run instead of leaking IntegrityError.
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT * FROM workflow_runs WHERE idempotency_key=?", (key,)
+                "SELECT * FROM workflow_runs WHERE idempotency_key=? AND ownership_status='legacy_unassigned'", (key,)
             ).fetchone()
             if existing:
                 if existing["request_digest"] != digest:
@@ -241,7 +254,7 @@ class WorkflowRunStore:
                 ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (run_id, key, digest, name, definition_json, now, now))
             return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone())
 
     @staticmethod
@@ -260,7 +273,7 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
@@ -271,12 +284,12 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND state='queued'
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
             """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone())
 
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
@@ -293,7 +306,7 @@ class WorkflowRunStore:
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
+                "SELECT * FROM workflow_runs WHERE state='queued' AND ownership_status='legacy_unassigned' "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
             row = next((
@@ -311,12 +324,12 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
                     lease_expires_at=?
-                WHERE run_id=? AND version=? AND state='queued'
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
             claimed = db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (row["run_id"],)
             ).fetchone()
             return self._row(claimed)
 
@@ -337,7 +350,7 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -349,13 +362,13 @@ class WorkflowRunStore:
                 raise WorkflowConflict("expired workflow lease cannot be renewed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND state='running'
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'
                     AND lease_owner=? AND lease_expires_at>=?
             """, (lease_expires, now, run_id, expected_version, worker_id, now))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow lease changed concurrently or expired.")
             renewed = db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone()
             return self._row(renewed)
 
@@ -363,7 +376,7 @@ class WorkflowRunStore:
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("run_id must be non-empty text.")
         with self._connect() as db:
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)).fetchone()
             return self._row(row) if row else None
 
     def list_runs(self, *, state: str | None = None, limit: int = 50) -> list[WorkflowRun]:
@@ -374,11 +387,11 @@ class WorkflowRunStore:
         with self._connect() as db:
             if state is None:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs ORDER BY created_at DESC LIMIT ?", (limit,)
+                    "SELECT * FROM workflow_runs WHERE ownership_status='legacy_unassigned' ORDER BY created_at DESC LIMIT ?", (limit,)
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state=? ORDER BY created_at DESC LIMIT ?",
+                    "SELECT * FROM workflow_runs WHERE state=? AND ownership_status='legacy_unassigned' ORDER BY created_at DESC LIMIT ?",
                     (state, limit),
                 ).fetchall()
             return [self._row(row) for row in rows]
@@ -402,14 +415,14 @@ class WorkflowRunStore:
         with self._connect() as db:
             if after is None:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "SELECT * FROM workflow_runs WHERE state='queued' AND ownership_status='legacy_unassigned' "
                     "AND approved_session_hash=? AND approved_by IS NOT NULL "
                     "ORDER BY created_at, run_id LIMIT ?",
                     (session_hash, limit),
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "SELECT * FROM workflow_runs WHERE state='queued' AND ownership_status='legacy_unassigned' "
                     "AND approved_session_hash=? AND approved_by IS NOT NULL "
                     "AND (created_at>? OR (created_at=? AND run_id>?)) "
                     "ORDER BY created_at, run_id LIMIT ?",
@@ -450,7 +463,7 @@ class WorkflowRunStore:
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
         with self._connect() as db:
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             current = self._row(row)
@@ -470,7 +483,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, attempts=?, lease_owner=?,
                     lease_expires_at=?
-                WHERE run_id=? AND version=?
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned'
             """, (
                 to_state, result_json, error_code, now, attempts, lease_owner,
                 lease_expires, run_id, expected_version
@@ -478,7 +491,7 @@ class WorkflowRunStore:
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone())
 
     def mark_expired_running_as_interrupted(self, *, now: datetime | None = None, limit: int = 50) -> list[WorkflowRun]:
@@ -501,11 +514,11 @@ class WorkflowRunStore:
                 updated = db.execute("""
                     UPDATE workflow_runs SET state='interrupted', error_code='lease_expired',
                         updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
-                    WHERE run_id=? AND version=? AND state='running'
+                    WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'
                 """, (cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
                     changed_row = db.execute(
-                        "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+                        "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (row["run_id"],)
                     ).fetchone()
                     changed.append(self._row(changed_row))
         return changed
@@ -525,7 +538,7 @@ class WorkflowRunStore:
         if not isinstance(payload, dict):
             raise ValueError("task event payload must be an object.")
         payload_json = _bounded_json(payload, 8 * 1024, "task event payload")
-        row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (task_id,)).fetchone()
+        row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (task_id,)).fetchone()
         if row is None:
             raise KeyError("task not found.")
         if row["version"] != expected_version:
@@ -545,7 +558,7 @@ class WorkflowRunStore:
             if prior_terminal:
                 raise WorkflowTransitionError("terminal event has already been recorded.")
         updated = db.execute(
-            "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=?",
+            "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned'",
             (now, task_id, expected_version),
         )
         if updated.rowcount != 1:
@@ -576,7 +589,7 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
@@ -587,7 +600,7 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND state='queued'
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='queued' AND ownership_status='legacy_unassigned'
             """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
@@ -597,7 +610,7 @@ class WorkflowRunStore:
                 expected_version=expected_version + 1, now=now,
             )
             return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone())
 
     def recover_expired_with_events(
@@ -614,7 +627,7 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
+                "SELECT * FROM workflow_runs WHERE state='running' AND ownership_status='legacy_unassigned' "
                 "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
                 "ORDER BY lease_expires_at LIMIT ?",
                 (now, limit),
@@ -623,7 +636,7 @@ class WorkflowRunStore:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
                     "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL "
-                    "WHERE run_id=? AND version=? AND state='running'",
+                    "WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned' AND state='running' AND ownership_status='legacy_unassigned'",
                     (now, row["run_id"], row["version"]),
                 )
                 if updated.rowcount != 1:
@@ -635,7 +648,7 @@ class WorkflowRunStore:
                     expected_version=row["version"] + 1, now=now,
                 )
                 changed_row = db.execute(
-                    "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (row["run_id"],)
                 ).fetchone()
                 changed.append(self._row(changed_row))
         return changed
@@ -669,7 +682,7 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             current = self._row(row)
@@ -684,7 +697,7 @@ class WorkflowRunStore:
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
-                WHERE run_id=? AND version=?
+                WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned'
             """, (to_state, result_json, error_code, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
@@ -693,7 +706,7 @@ class WorkflowRunStore:
                 payload=event_payload, expected_version=expected_version + 1, now=now,
             )
             return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                "SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (run_id,)
             ).fetchone())
 
     def append_task_event(
@@ -714,7 +727,7 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (task_id,)).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=? AND ownership_status='legacy_unassigned'", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found.")
             if row["version"] != expected_version:
@@ -736,7 +749,7 @@ class WorkflowRunStore:
                 if prior_terminal:
                     raise WorkflowTransitionError("terminal event has already been recorded.")
             updated = db.execute(
-                "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=?",
+                "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=? AND ownership_status='legacy_unassigned'",
                 (now, task_id, expected_version),
             )
             if updated.rowcount != 1:
