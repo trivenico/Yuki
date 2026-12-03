@@ -250,3 +250,31 @@ guard instance so the local and remote task-tool paths share the same live lease
 fence. This is an integration primitive with regression coverage, not approval
 to enable real tools before the worker execution adapter and deployment gates
 are complete.
+
+
+## Explicit tenant task-agent execution adapter (opt-in)
+
+The integration branch now includes `automation/task_agent_handler.py`. A
+trusted host can register a `TaskAgentHandler` for a specialist ID and build
+the worker through `build_tenant_task_agent_worker()`. The tenant worker
+recognizes this explicit `run_task(...)` contract while preserving the existing
+text-only callable handler path.
+
+For each claimed task, the adapter:
+- re-reads the authoritative task through the task-bound `TenantTaskRuntime`;
+- validates the exact task ID, running state, worker lease owner and attempt;
+- creates a live `TaskInvocationGuard` tied to that claim;
+- requires the trusted Toolbox factory to return a `TaskToolboxSession` sharing
+  both the exact task harness and exact guard instance;
+- adapts the configured provider through `ProviderAgentAdapter` and executes
+  only through the bounded `AgentExecutionLoop`;
+- checks cancellation/lease state between model turns and again before
+  accepting the final result.
+
+The task definition can supply the goal text, but it cannot select the harness,
+tool registry, trusted tool policy, provider, tenant, or permissions. Those are
+all supplied by the trusted worker factory. The adapter fails closed if a
+configured token budget cannot yet be enforced by the provider loop. Existing
+text-only handlers remain the default; real-tool execution is not enabled by
+the service configuration until deployment-specific host factories, durable
+audit, sandboxing, and CI gates are verified.
