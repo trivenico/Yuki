@@ -96,6 +96,20 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         finally:
             self.coordinator.recover_plan = original
 
+    def test_coordinator_exposes_tenant_scoped_registry_for_supervisor(self):
+        plan = self.coordinator.submit(
+            idempotency_key="supervisor-registry",
+            subtasks=self.specs[:1],
+        )
+        self.assertEqual(self.coordinator.list_plan_ids(), (plan.plan_id,))
+        other_owner = TaskOwnerContext("tenant-b", "principal-b")
+        self.assertNotIn(
+            plan.plan_id,
+            tuple(item.plan_id for item in self.plan_store.list_plans(
+                owner=other_owner, actor_id="planner-service",
+            )),
+        )
+
     def test_delegation_supervisor_rejects_unbounded_or_duplicate_registry(self):
         supervisor = TenantDelegationSupervisor(
             self.coordinator, lambda: ["same", "same"],
