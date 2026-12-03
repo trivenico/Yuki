@@ -229,10 +229,21 @@ class TenantAgentCoordinator:
         """Compatibility alias for the initially dependency-ready root tasks."""
         return self.materialize_ready(plan_id=plan_id)
 
-    def retry_subtask(self, *, plan_id: str, subtask_id: str, expected_plan_version: int) -> TenantAgentPlan:
-        """Create a fresh approval-gated task for a failed subtask under explicit retry authority."""
+    def retry_subtask(
+        self, *, plan_id: str, subtask_id: str, actor_id: str,
+        expected_plan_version: int,
+    ) -> TenantAgentPlan:
+        """Create a fresh task only after both service policy and owner retry authorization."""
+        if actor_id != self.owner.owner_principal_id:
+            raise PermissionError("only the authenticated plan owner may authorize a retry")
         if not self._allowed("agent:retry", plan_id):
-            raise PermissionError("tenant subtask retry is not authorized")
+            raise PermissionError("tenant retry service is not authorized")
+        try:
+            owner_authorized = self.authorize(actor_id, "agent:retry", plan_id) is True
+        except Exception:
+            owner_authorized = False
+        if not owner_authorized:
+            raise PermissionError("plan owner has not authorized this retry")
         if type(expected_plan_version) is not int or expected_plan_version < 0:
             raise ValueError("expected_plan_version must be non-negative")
         plan = self.plan_store.get(
@@ -252,15 +263,30 @@ class TenantAgentCoordinator:
             (plan_id + "\\0" + subtask_id + "\\0" + previous.run.run_id
              + "\\0" + str(previous.run.version)).encode("utf-8")
         ).hexdigest()
+        retry_definition = [dict(step) for step in previous.run.definition]
+        if len(retry_definition) != 1 or retry_definition[0].get("action") != "emit":
+            raise WorkflowConflict("retry requires the supported single-step task contract")
+        original_argument = retry_definition[0].get("argument")
+        retry_definition[0]["argument"] = json.dumps({
+            "objective": original_argument,
+            "retry_safety_notice": (
+                "This is a new attempt after a prior failed or interrupted attempt. "
+                "The previous attempt may have completed partial external side effects. "
+                "Inspect authoritative state before repeating any action; use the "
+                "configured idempotency and verification contracts. Do not assume "
+                "that failure means no side effect occurred."
+            ),
+            "previous_attempt_id": previous.run.run_id,
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         replacement = self.task_store.create(
             owner=self.owner,
             idempotency_key=f"tenant-agent-retry:{retry_digest}",
             workflow_name=previous.run.workflow_name,
-            definition=previous.run.definition,
+            definition=retry_definition,
         )
         return self.plan_store.record_retry_attempt(
             owner=self.owner,
-            actor_id=self.service_actor_id,
+            actor_id=actor_id,
             plan_id=plan_id,
             subtask_id=subtask_id,
             previous_task_id=previous.run.run_id,
