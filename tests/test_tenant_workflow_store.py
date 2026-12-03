@@ -134,6 +134,28 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         events = self.tenant_store.events(owner=self.owner_a, run_id=created.run.run_id)
         self.assertEqual([event.kind for event in events], ["task.approved"])
 
+    def test_tenant_cancel_is_scoped_and_audited(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(KeyError):
+            self.tenant_store.cancel(
+                owner=self.owner_b,
+                run_id=created.run.run_id,
+                actor_id="principal-a",
+                expected_version=created.run.version,
+            )
+        cancelled = self.tenant_store.cancel(
+            owner=self.owner_a,
+            run_id=created.run.run_id,
+            actor_id="principal-a",
+            expected_version=created.run.version,
+            reason="owner_requested",
+        )
+        self.assertEqual(cancelled.run.state, "cancelled")
+        self.assertEqual(cancelled.run.version, created.run.version + 1)
+        events = self.tenant_store.events(owner=self.owner_a, run_id=created.run.run_id)
+        self.assertEqual([event.kind for event in events], ["task.cancelled"])
+        self.assertEqual(events[0].payload["reason"], "owner_requested")
+
     def test_tenant_event_write_rejects_foreign_owner(self):
         created = self.create(self.owner_a)
         with self.assertRaises(KeyError):
