@@ -491,6 +491,23 @@ class TenantAgentPlanStore:
             ).fetchone()
             return self._read(db, plan_id), self._receipt(row)
 
+    def get_accepted_verification_receipt(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, subtask_id: str,
+    ) -> TenantAgentVerificationReceipt | None:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("tenant verification receipt read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT * FROM tenant_agent_verification_receipts
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=?
+                  AND subtask_id=? AND accepted=1
+                ORDER BY task_version DESC, created_at DESC
+                LIMIT 1
+            """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
+            return self._receipt(row) if row is not None else None
+
     def record_plan_result(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
         result: dict, expected_plan_version: int,
