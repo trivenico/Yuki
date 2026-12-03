@@ -188,7 +188,10 @@ The integration branch now includes the following owner-scoped operations in
 - Progress/artifact event writes require the current worker lease and bind the
   event actor to that worker identity.
 - Expired-lease recovery is scoped to the exact tenant/principal and atomically
-  records an interruption receipt. It never replays work.
+  records an interruption receipt. It never replays work. The operation also
+  requires a trusted host authorizer and checks the service actor's
+  `task:lease:recover` permission against each exact task immediately before
+  mutation; a caller-supplied actor string alone is not authority.
 - Legacy global `WorkflowRunStore` claim/read/mutation paths are fenced to
   `legacy_unassigned` rows, so they cannot claim or mutate tenant-owned rows.
 
