@@ -14,7 +14,10 @@ from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
 )
+from automation.task_ownership import TaskOwnerContext
 from automation.task_runtime import TaskRuntime
+from automation.tenant_specialist_worker import TenantSpecialistTaskWorker
+from automation.tenant_workflow_store import TenantWorkflowRunStore
 
 _SUPPORTED_CATALOG_IDS = frozenset(item.capability_id for item in CAPABILITIES)
 
@@ -69,4 +72,45 @@ def build_registered_specialist_worker(
         worker_id=worker_id,
         service_actor_id=service_actor_id,
         handlers=handlers,
+    )
+
+
+
+def build_tenant_specialist_worker(
+    *,
+    store: TenantWorkflowRunStore,
+    owner: TaskOwnerContext,
+    worker_id: str,
+    service_actor_id: str,
+    authorize,
+    provider_manager,
+    agent_roles: Mapping[str, str],
+    provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
+    allow_cloud: bool = False,
+    lease_seconds: int = 300,
+) -> TenantSpecialistTaskWorker:
+    """Build a tenant-bound worker from trusted host-supplied owner and role config.
+
+    The owner context must come from the trusted host resolver, never a task,
+    prompt, or model-produced field. This builder does not start the worker,
+    grant permissions, approve tasks, or enable cross-principal scheduling.
+    """
+    if not isinstance(store, TenantWorkflowRunStore):
+        raise TypeError("store must be a TenantWorkflowRunStore.")
+    if type(owner) is not TaskOwnerContext:
+        raise TypeError("trusted TaskOwnerContext is required.")
+    handlers = build_handlers_from_provider_manager(
+        provider_manager,
+        agent_roles,
+        provider_preferences=provider_preferences,
+        allow_cloud=allow_cloud,
+    )
+    return TenantSpecialistTaskWorker(
+        store,
+        owner=owner,
+        worker_id=worker_id,
+        service_actor_id=service_actor_id,
+        authorize=authorize,
+        handlers=handlers,
+        lease_seconds=lease_seconds,
     )
