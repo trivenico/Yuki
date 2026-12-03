@@ -97,14 +97,18 @@ class TenantAgentPlanStore:
         *,
         authorize: Callable[[str, str, str], bool],
         max_subtasks: int = 20,
+        max_retry_attempts: int = 3,
     ) -> None:
         if not callable(authorize):
             raise TypeError("trusted authorization callback is required")
         if type(max_subtasks) is not int or not 1 <= max_subtasks <= 20:
             raise ValueError("max_subtasks must be between 1 and 20")
+        if type(max_retry_attempts) is not int or not 0 <= max_retry_attempts <= 10:
+            raise ValueError("max_retry_attempts must be between 0 and 10")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
         self.max_subtasks = max_subtasks
+        self.max_retry_attempts = max_retry_attempts
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -603,6 +607,9 @@ class TenantAgentPlanStore:
                 FROM tenant_agent_retry_attempts
                 WHERE plan_id=? AND subtask_id=?
             """, (plan_id, subtask_id)).fetchone()["attempt_number"]
+            retries_used = previous - 1
+            if retries_used >= self.max_retry_attempts:
+                raise WorkflowConflict("tenant subtask retry budget is exhausted")
             attempt_number = previous + 1
             db.execute("""
                 INSERT INTO tenant_agent_retry_attempts(
