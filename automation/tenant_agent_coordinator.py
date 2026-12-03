@@ -317,3 +317,40 @@ class TenantAgentCoordinator:
                 owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
             )
         return plan
+
+    def recover_plan(self, *, plan_id: str) -> TenantAgentPlan:
+        """Reconcile one tenant-owned plan after restart without replaying work.
+
+        Recovery re-reads authoritative task state, evaluates succeeded tasks
+        whose plan metadata has not yet received a verification receipt, and
+        rematerializes dependency-ready tasks using their deterministic
+        tenant-scoped idempotency keys. It never claims, approves, retries, or
+        re-executes a task. Expired leases remain the responsibility of the
+        separately authorized tenant task-recovery operation.
+        """
+        if not self._allowed("agent:reconcile", plan_id):
+            raise PermissionError("tenant plan recovery is not authorized")
+
+        plan = self.refresh_task_states(plan_id=plan_id)
+        # Plans are capped by TenantAgentPlanStore at 20 subtasks. Re-read the
+        # plan before each decision because verification advances its version
+        # and may materialize dependent tasks.
+        for subtask_id in tuple(item.subtask_id for item in plan.subtasks):
+            plan = self.plan_store.get(
+                owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
+            )
+            subtask = next(item for item in plan.subtasks if item.subtask_id == subtask_id)
+            if subtask.task_id is None or subtask.status != "running":
+                continue
+            owned = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
+            if owned is None:
+                raise KeyError("bound tenant task not found during recovery")
+            if owned.run.state == "succeeded":
+                # The independent evaluator and immutable receipt decide
+                # whether dependencies may be released. verify_subtask checks
+                # that the evidence remains unchanged around evaluation.
+                self.verify_subtask(plan_id=plan_id, subtask_id=subtask_id)
+
+        # This also closes the crash window after an accepted receipt committed
+        # but before dependent task materialization completed.
+        return self.materialize_ready(plan_id=plan_id)
