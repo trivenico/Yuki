@@ -119,6 +119,13 @@ verified dependency states before inserting new pending nodes and bumping the
 plan version. Replaying an applied proposal is idempotent. A stale proposal
 must be recreated against the latest plan version.
 
+Proposal accumulation is bounded per plan by the trusted store configuration
+`max_revision_proposals` (default 20, allowed range 1–100). The limit is
+checked inside the same SQLite write transaction as proposal insertion, so
+concurrent callers cannot exceed it. Exact idempotent replay of an existing
+proposal remains available after the budget is full. Operators should size this
+limit together with the plan's subtask and retry budgets to bound durable state.
+
 After application, normal dependency materialization creates tasks only when
 their dependencies have accepted verification. New tasks still require fresh
 owner approval and run through their own task-scoped harness, Toolbox, lease,
@@ -132,6 +139,18 @@ separate lifecycle design with explicit handling for in-flight side effects.
 Whole-subtree replanning is not automatic. Each replacement remains
 approval-gated and downstream work remains blocked until fresh accepted
 verification exists.
+
+## Legacy replanner boundary
+
+`BoundedAgentReplanner` currently targets the legacy
+`SpecialistAgentCoordinator`, `AgentEvaluationEvidenceStore`, and
+`TaskRuntime` contracts. It is not a tenant coordinator adapter and must not
+be given tenant task identifiers or used to read tenant evidence. Tenant-owned
+adaptive changes must use `TenantAgentCoordinator` and
+`TenantAgentPlanStore`, whose owner context and authorization are bound at
+construction. A future model-driven candidate generator may be shared only as
+a pure, bounded proposal component; evidence retrieval, persistence, approval,
+and dispatch must remain in the tenant-owned path.
 
 ## Deployment requirements
 
