@@ -315,3 +315,124 @@ class TenantWorkflowRunStore:
                 )
                 for row in rows
             ]
+
+    def append_event(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        kind: str,
+        actor_id: str,
+        payload: dict[str, Any],
+        expected_version: int,
+    ):
+        """Append a tenant-owned event with ownership and version checks in one transaction."""
+        from automation.task_runtime import TaskEvent, _EVENT_KINDS
+        owner = self._context(owner)
+        if kind not in _EVENT_KINDS:
+            raise ValueError("Unknown task event kind.")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if not isinstance(payload, dict):
+            raise ValueError("task event payload must be an object.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        payload_json = _bounded_json(payload, 8 * 1024, "task event payload")
+        now = _now()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed; reload before appending an event.")
+            if row["state"] in {"succeeded", "cancelled", "interrupted"}:
+                raise WorkflowTransitionError("cannot append events to a terminal task.")
+            if kind in {"task.progress", "task.artifact"} and row["state"] != "running":
+                raise WorkflowTransitionError("progress and artifacts require a running task.")
+            updated = db.execute("""
+                UPDATE workflow_runs SET updated_at=?, version=version+1
+                WHERE run_id=? AND version=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (now, run_id, expected_version, owner.tenant_id, owner.owner_principal_id))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("task changed concurrently.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (run_id,),
+            ).fetchone()[0]
+            cursor = db.execute("""
+                INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (run_id, sequence, kind, actor_id.strip(), payload_json, now))
+            return TaskEvent(
+                cursor.lastrowid, run_id, sequence, kind, actor_id.strip(),
+                json.loads(payload_json), now,
+            )
+
+    def approve(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        actor_id: str,
+        session_id: str,
+        expected_version: int,
+    ) -> OwnedWorkflowRun:
+        """Approve one exact tenant-owned queued version and append its audit event."""
+        owner = self._context(owner)
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or "\\x00" in session_id:
+            raise ValueError("session_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        now = _now()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("workflow run version changed; reload before approving.")
+            if row["state"] != "queued":
+                raise WorkflowTransitionError("only queued workflows can be approved.")
+            updated = db.execute("""
+                UPDATE workflow_runs SET approved_by=?, approved_at=?,
+                    approval_digest=request_digest, approved_session_hash=?,
+                    updated_at=?, version=version+1
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND ownership_status='owned' AND tenant_id=? AND owner_principal_id=?
+            """, (
+                actor_id.strip(), now, session_hash, now, run_id, expected_version,
+                owner.tenant_id, owner.owner_principal_id,
+            ))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("workflow run changed concurrently.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (run_id,),
+            ).fetchone()[0]
+            payload_json = _bounded_json({"state_version": expected_version + 1}, 8 * 1024, "event payload")
+            db.execute("""
+                INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                VALUES (?, ?, 'task.approved', ?, ?, ?)
+            """, (run_id, sequence, actor_id.strip(), payload_json, now))
+            updated_row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id, self._store._row(updated_row)
+            )
+\n
