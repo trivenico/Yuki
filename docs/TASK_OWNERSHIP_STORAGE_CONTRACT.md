@@ -128,7 +128,13 @@ gaps are:
 - `TenantWorkflowRunStore` implements owner-scoped persistence and lifecycle
   primitives, including approval, cancellation, claim, lease renewal,
   completion/failure, progress/artifact receipts and expired-lease recovery.
-- These methods are not yet wired through `TaskRuntime`, the worker supervisor,
+- `automation/tenant_task_runtime.py` now provides a per-task
+  `TaskRuntime`-compatible read view backed by the tenant adapter. It binds one
+  trusted owner context and task ID, enforces the host's `task:read` policy,
+  and allows the existing `TaskInvocationGuard` to re-read tenant-owned lease
+  state before each local or remote tool invocation.
+- The tenant adapter and task-bound view are not yet wired through the worker
+  supervisor, specialist worker, monitor/replanner or production host factory.
   specialist worker, monitor/replanner or invocation guard. No claim of
   end-to-end tenant isolation is made until all production entry points use the
   trusted owner/workload context and adapter.
