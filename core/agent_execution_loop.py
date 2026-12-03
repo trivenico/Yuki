@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_harness import TaskHarness
 
 
 class AgentExecutionError(RuntimeError):
@@ -49,7 +50,10 @@ class AgentExecutionLoop:
         cancellation_requested: Callable[[], bool] | None = None,
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        harness: TaskHarness | None = None,
     ):
+        if harness is not None and not isinstance(harness, TaskHarness):
+            raise TypeError("harness must be a TaskHarness when provided.")
         if not callable(model):
             raise TypeError("model must be callable.")
         if not isinstance(tool_protocol, StructuredToolProtocol):
@@ -73,6 +77,7 @@ class AgentExecutionLoop:
             raise TypeError("clock must be callable.")
         if stream_model is not None and not callable(stream_model):
             raise TypeError("stream_model must be callable.")
+        self.harness = harness
         self.model = model
         self.stream_model = stream_model
         self.tool_protocol = tool_protocol
@@ -94,7 +99,8 @@ class AgentExecutionLoop:
         cancel_check = cancellation_requested or self.cancellation_requested
         if cancel_check():
             return "cancelled"
-        if self.clock() - started >= self.max_duration_seconds:
+        duration_limit = min(self.max_duration_seconds, float(self.harness.budget.max_duration_seconds)) if self.harness else self.max_duration_seconds
+        if self.clock() - started >= duration_limit:
             return "limit_reached"
         return None
 
@@ -119,6 +125,8 @@ class AgentExecutionLoop:
             raise ValueError("system_text must be text of at most 10000 characters.")
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        if self.harness is not None:
+            tools = self.harness.filter_tool_definitions(tools)
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
@@ -145,7 +153,10 @@ class AgentExecutionLoop:
         calls_total = 0
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
-        while turns < self.max_model_turns:
+        max_turns = min(self.max_model_turns, self.harness.budget.max_model_turns) if self.harness else self.max_model_turns
+        max_tool_calls = min(self.max_tool_calls, self.harness.budget.max_tool_calls) if self.harness else self.max_tool_calls
+        max_duration = min(self.max_duration_seconds, float(self.harness.budget.max_duration_seconds)) if self.harness else self.max_duration_seconds
+        while turns < max_turns:
             reason = self._stop_reason(started, cancel_check)
             if reason:
                 self._event("agent.stopped", reason=reason, model_turns=turns, tool_calls=calls_total)
@@ -242,7 +253,7 @@ class AgentExecutionLoop:
                 return AgentExecutionResult("completed", text.strip(), turns, calls_total,
                                             max(0.0, self.clock() - started))
 
-            if calls_total + len(parsed) > self.max_tool_calls:
+            if calls_total + len(parsed) > max_tool_calls:
                 self._event("agent.stopped", reason="limit_reached", limit="tool_calls",
                             model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult("limit_reached", "", turns, calls_total,
