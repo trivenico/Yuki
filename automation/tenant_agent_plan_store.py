@@ -76,6 +76,18 @@ class TenantAgentVerificationReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class TenantAgentPlanRevisionProposal:
+    proposal_id: str
+    plan_id: str
+    tenant_id: str
+    owner_principal_id: str
+    expected_plan_version: int
+    additions: tuple[dict, ...]
+    additions_digest: str
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class TenantAgentCorrectionProposal:
     proposal_id: str
     tenant_id: str
@@ -168,6 +180,50 @@ class TenantAgentPlanStore:
                     UNIQUE(plan_id, subtask_id, task_id, task_version, evaluator_id, evaluator_version, evidence_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES tenant_agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS tenant_agent_revision_proposals (
+                    proposal_id TEXT PRIMARY KEY,
+                    plan_id TEXT NOT NULL REFERENCES tenant_agent_plans(plan_id),
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    expected_plan_version INTEGER NOT NULL CHECK(expected_plan_version >= 0),
+                    additions_json TEXT NOT NULL,
+                    additions_digest TEXT NOT NULL CHECK(length(additions_digest)=64),
+                    created_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_proposal_no_update
+                BEFORE UPDATE ON tenant_agent_revision_proposals
+                BEGIN SELECT RAISE(ABORT, 'plan revision proposals are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_proposal_no_delete
+                BEFORE DELETE ON tenant_agent_revision_proposals
+                BEGIN SELECT RAISE(ABORT, 'plan revision proposals are immutable'); END;
+                CREATE TABLE IF NOT EXISTS tenant_agent_revision_approvals (
+                    proposal_id TEXT PRIMARY KEY REFERENCES tenant_agent_revision_proposals(proposal_id),
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    approved_by TEXT NOT NULL,
+                    session_digest TEXT NOT NULL,
+                    approved_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_approval_no_update
+                BEFORE UPDATE ON tenant_agent_revision_approvals
+                BEGIN SELECT RAISE(ABORT, 'plan revision approvals are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_approval_no_delete
+                BEFORE DELETE ON tenant_agent_revision_approvals
+                BEGIN SELECT RAISE(ABORT, 'plan revision approvals are immutable'); END;
+                CREATE TABLE IF NOT EXISTS tenant_agent_revision_applications (
+                    proposal_id TEXT PRIMARY KEY REFERENCES tenant_agent_revision_proposals(proposal_id),
+                    plan_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    applied_plan_version INTEGER NOT NULL,
+                    applied_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_application_no_update
+                BEFORE UPDATE ON tenant_agent_revision_applications
+                BEGIN SELECT RAISE(ABORT, 'plan revision applications are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_revision_application_no_delete
+                BEFORE DELETE ON tenant_agent_revision_applications
+                BEGIN SELECT RAISE(ABORT, 'plan revision applications are immutable'); END;
                 CREATE TABLE IF NOT EXISTS tenant_agent_correction_proposals (
                     proposal_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -612,6 +668,214 @@ class TenantAgentPlanStore:
                 LIMIT 1
             """, (owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id)).fetchone()
             return self._receipt(row) if row is not None else None
+
+    def create_plan_revision_proposal(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        expected_plan_version: int, additions: Iterable[dict],
+    ) -> TenantAgentPlanRevisionProposal:
+        """Propose append-only DAG additions without mutating the active plan."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:revise", plan_id):
+            raise PermissionError("plan revision proposal is not authorized")
+        if type(expected_plan_version) is not int or expected_plan_version < 0:
+            raise ValueError("expected_plan_version must be non-negative")
+        new_items = self._validate_specs(additions)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            plan = db.execute("""
+                SELECT version FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != expected_plan_version:
+                raise WorkflowConflict("plan version changed before revision proposal")
+            existing_rows = db.execute("""
+                SELECT subtask_id,description,capabilities_json,dependencies_json,
+                       requires_approval,status,task_id
+                FROM tenant_agent_plan_subtasks WHERE plan_id=?
+            """, (plan_id,)).fetchall()
+            existing = [{
+                "subtask_id": row["subtask_id"],
+                "description": row["description"],
+                "required_capabilities": json.loads(row["capabilities_json"]),
+                "depends_on": json.loads(row["dependencies_json"]),
+                "requires_approval": row["requires_approval"] == 1,
+            } for row in existing_rows]
+            existing_ids = {row["subtask_id"] for row in existing_rows}
+            if existing_ids.intersection(item["subtask_id"] for item in new_items):
+                raise WorkflowConflict("revision cannot replace or reuse an existing subtask identity")
+            successful_ids = {row["subtask_id"] for row in existing_rows if row["status"] == "succeeded"}
+            for item in new_items:
+                if any(dep in existing_ids and dep not in successful_ids for dep in item["depends_on"]):
+                    raise WorkflowConflict("new work may depend only on already-succeeded existing subtasks")
+            merged = self._validate_specs(existing + [dict(item) for item in new_items])
+            merged_by_id = {item["subtask_id"]: item for item in merged}
+            if any(merged_by_id[item["subtask_id"]] != item for item in existing):
+                raise WorkflowConflict("revision must preserve every existing subtask unchanged")
+            additions_json = json.dumps(
+                new_items, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            digest = hashlib.sha256(additions_json.encode("utf-8")).hexdigest()
+            proposal_id = hashlib.sha256(json.dumps([
+                owner.tenant_id, owner.owner_principal_id, plan_id,
+                expected_plan_version, digest,
+            ], separators=(",", ":")).encode("utf-8")).hexdigest()
+            db.execute("""
+                INSERT OR IGNORE INTO tenant_agent_revision_proposals(
+                    proposal_id,plan_id,tenant_id,owner_principal_id,
+                    expected_plan_version,additions_json,additions_digest,created_at
+                ) VALUES(?,?,?,?,?,?,?,?)
+            """, (
+                proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id,
+                expected_plan_version, additions_json, digest, now,
+            ))
+            row = db.execute(
+                "SELECT * FROM tenant_agent_revision_proposals WHERE proposal_id=?",
+                (proposal_id,),
+            ).fetchone()
+            if row["additions_json"] != additions_json:
+                raise WorkflowConflict("revision proposal identity conflicts with stored payload")
+            return self._plan_revision_proposal(row)
+
+    @staticmethod
+    def _plan_revision_proposal(row) -> TenantAgentPlanRevisionProposal:
+        return TenantAgentPlanRevisionProposal(
+            row["proposal_id"], row["plan_id"], row["tenant_id"],
+            row["owner_principal_id"], row["expected_plan_version"],
+            tuple(json.loads(row["additions_json"])), row["additions_digest"],
+            row["created_at"],
+        )
+
+    def list_plan_revision_proposals(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+    ) -> tuple[TenantAgentPlanRevisionProposal, ...]:
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("plan revision read is not authorized")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT * FROM tenant_agent_revision_proposals
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+                ORDER BY created_at,proposal_id
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchall()
+            return tuple(self._plan_revision_proposal(row) for row in rows)
+
+    def approve_plan_revision(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        proposal_id: str, session_id: str,
+    ) -> TenantAgentPlanRevisionProposal:
+        owner = self._owner(owner)
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256 or "\x00" in session_id:
+            raise ValueError("authenticated session_id is required")
+        if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:revision:approve", plan_id):
+            raise PermissionError("only the authorized plan owner may approve a plan revision")
+        session_digest = hashlib.sha256(session_id.strip().encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM tenant_agent_revision_proposals
+                WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("plan revision proposal not found")
+            db.execute("""
+                INSERT OR IGNORE INTO tenant_agent_revision_approvals(
+                    proposal_id,tenant_id,owner_principal_id,approved_by,session_digest,approved_at
+                ) VALUES(?,?,?,?,?,?)
+            """, (
+                proposal_id, owner.tenant_id, owner.owner_principal_id,
+                actor_id, session_digest, datetime.now(timezone.utc).isoformat(),
+            ))
+            approval = db.execute("""
+                SELECT session_digest FROM tenant_agent_revision_approvals WHERE proposal_id=?
+            """, (proposal_id,)).fetchone()
+            if approval["session_digest"] != session_digest:
+                raise WorkflowConflict("revision proposal was already approved from a different session")
+            return self._plan_revision_proposal(row)
+
+    def apply_approved_plan_revision(
+        self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
+        proposal_id: str,
+    ) -> TenantAgentPlan:
+        """Atomically append owner-approved nodes; never mutate existing nodes."""
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:dispatch", plan_id):
+            raise PermissionError("approved plan revision application is not authorized")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            applied = db.execute("""
+                SELECT * FROM tenant_agent_revision_applications
+                WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if applied is not None:
+                return self._read(db, plan_id)
+            proposal = db.execute("""
+                SELECT * FROM tenant_agent_revision_proposals
+                WHERE proposal_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if proposal is None:
+                raise KeyError("plan revision proposal not found")
+            approval = db.execute("""
+                SELECT 1 FROM tenant_agent_revision_approvals
+                WHERE proposal_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (proposal_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if approval is None:
+                raise PermissionError("plan revision requires owner approval")
+            plan = db.execute("""
+                SELECT version FROM tenant_agent_plans
+                WHERE plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if plan is None:
+                raise KeyError("plan not found")
+            if plan["version"] != proposal["expected_plan_version"]:
+                raise WorkflowConflict("plan changed after revision approval; create a fresh proposal")
+            additions = tuple(json.loads(proposal["additions_json"]))
+            # Revalidate against the exact current graph before any mutation.
+            existing_rows = db.execute("""
+                SELECT subtask_id,description,capabilities_json,dependencies_json,
+                       requires_approval,status
+                FROM tenant_agent_plan_subtasks WHERE plan_id=?
+            """, (plan_id,)).fetchall()
+            existing = [{
+                "subtask_id": row["subtask_id"], "description": row["description"],
+                "required_capabilities": json.loads(row["capabilities_json"]),
+                "depends_on": json.loads(row["dependencies_json"]),
+                "requires_approval": row["requires_approval"] == 1,
+            } for row in existing_rows]
+            merged = self._validate_specs(existing + [dict(item) for item in additions])
+            if len(merged) != len(existing) + len(additions):
+                raise WorkflowConflict("revision graph validation failed")
+            for item in additions:
+                db.execute("""
+                    INSERT INTO tenant_agent_plan_subtasks(
+                        plan_id,subtask_id,description,capabilities_json,
+                        dependencies_json,requires_approval,task_id,status
+                    ) VALUES(?,?,?,?,?,?,NULL,'pending')
+                """, (
+                    plan_id, item["subtask_id"], item["description"],
+                    json.dumps(item["required_capabilities"], separators=(",", ":")),
+                    json.dumps(item["depends_on"], separators=(",", ":")), 1,
+                ))
+            bumped = db.execute("""
+                UPDATE tenant_agent_plans SET version=version+1
+                WHERE plan_id=? AND version=?
+            """, (plan_id, proposal["expected_plan_version"]))
+            if bumped.rowcount != 1:
+                raise WorkflowConflict("plan changed while applying approved revision")
+            new_version = proposal["expected_plan_version"] + 1
+            db.execute("""
+                INSERT INTO tenant_agent_revision_applications(
+                    proposal_id,plan_id,tenant_id,owner_principal_id,applied_plan_version,applied_at
+                ) VALUES(?,?,?,?,?,?)
+            """, (
+                proposal_id, plan_id, owner.tenant_id, owner.owner_principal_id,
+                new_version, now,
+            ))
+            return self._read(db, plan_id)
 
     def record_correction_proposal(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
