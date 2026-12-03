@@ -69,3 +69,34 @@ The focused supervisor tests cover bounded registry snapshots, malformed and
 duplicate subscriptions, per-plan failure isolation, shutdown during a poll, and
 configuration limits. Full CI and cross-platform validation are still required
 on the exact branch head before merge or production deployment.
+
+## Dedicated service process
+
+Yuki exposes the operator-configured service command:
+
+```bash
+yuki-agent-plan-monitor
+```
+
+Set `YUKI_AGENT_PLAN_MONITOR_FACTORY` in the service environment to a trusted
+`module:callable` factory. The factory is application deployment code and must
+construct the monitor, durable subscription store, and supervisor using the
+deployment's configured storage paths and authorization services. It must return
+an `AgentPlanMonitorSupervisor`. The service loader validates the import syntax
+and returned type; it never imports a name from task or model output.
+
+The process handles SIGINT/SIGTERM by requesting graceful supervisor shutdown.
+Transient registry/cycle exceptions mark health degraded and are retried after
+the configured polling interval. Per-plan failures are isolated in cycle reports.
+The host process manager should restart the service after an unexpected process
+exit and monitor its process health separately from the in-process health snapshot.
+
+A hardened systemd example is provided at
+`deploy/systemd/yuki-agent-plan-monitor.service.example`. Adapt the service
+account, installation path, environment file, and writable state directory to
+the deployment. Keep the factory's SQLite files under the configured writable
+state directory; do not grant the service broad filesystem or Docker access.
+
+The monitor service is independent of worker execution. It must not share worker
+credentials or call the worker supervisor. Follow-up plans still require the
+normal authenticated human approval flow before dispatch.
