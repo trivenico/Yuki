@@ -6,7 +6,7 @@ For local tools, wrap the existing trusted policy with `TaskInvocationPolicy` an
 
 For MCP tools, pass the same guard as `MCPTaskToolboxSession(invocation_guard=...)`. The MCP adapter evaluates it immediately before every remote invocation. MCPHTTPClient remains responsible for owner approval, policy revision fencing, OAuth, and durable audit.
 
-The guard requires the service actor to have `task:read` access to the exact task. A runtime read failure, malformed/naive lease timestamp, cancellation callback failure, cancellation, lease expiry, task transition, owner change, or claim-attempt change denies the invocation. Do not derive the guard identity from model output or task arguments.
+The guard requires the service actor to have `task:read` access to the exact task. `TaskRecord` does not carry an owner/tenant field; the host's `TaskRuntime` authorization callback must therefore enforce the intended owner/tenant boundary for this service actor and task ID before returning the record. Bind the harness and guard to the authenticated task owner in trusted host code, never from model output or task arguments. A runtime read failure, malformed/naive lease timestamp, cancellation callback failure, cancellation, lease expiry, task transition, or claim-attempt change denies the invocation.
 
 Example host composition:
 
