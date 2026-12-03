@@ -1,10 +1,10 @@
 """Tenant-scoped SQLite workflow persistence primitives.
 
 This adapter is deliberately separate from the legacy global WorkflowRunStore
-API. It migrates historical rows to an unassigned state and exposes only
-owner-scoped create/get/list operations. It does not yet provide worker claims
-or lifecycle mutations; those remain disabled for this adapter until they can
-be implemented with identical SQL ownership predicates.
+API. It migrates historical rows to an unassigned state and exposes owner-scoped
+create/read/list, approval, cancellation, and progress/artifact event writes.
+Worker claims, lease management, retries, and recovery remain disabled until
+they can be implemented with identical SQL ownership predicates.
 """
 from __future__ import annotations
 
@@ -40,8 +40,8 @@ class TenantWorkflowRunStore:
     """Fail-closed tenant-owned create/read/list adapter over the SQLite journal.
 
     Do not pass model-produced ownership. The caller must supply a context
-    returned by the trusted host resolver. This adapter intentionally has no
-    claim, approval, transition, retry, or event methods yet.
+    returned by the trusted host resolver. Worker claims, lease management,
+    retries, and recovery are intentionally not implemented here yet.
     """
 
     def __init__(self, store: WorkflowRunStore):
