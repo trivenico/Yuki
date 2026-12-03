@@ -879,6 +879,79 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
 
 
+    def test_concurrent_retry_requests_converge_on_one_replacement(self):
+        plan = self.coordinator.submit(
+            idempotency_key="concurrent-tenant-retry",
+            subtasks=self.specs[:1],
+        )
+        original = plan.subtasks[0]
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            session_id="concurrent-retry-original-approval",
+            expected_task_version=0,
+        )
+        claimed = self.task_store.claim_next(
+            owner=self.owner, worker_id="concurrent-retry-original-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=original.task_id,
+            worker_id="concurrent-retry-original-worker",
+            expected_version=claimed.run.version,
+            state="failed",
+            actor_id="concurrent-retry-original-worker",
+            error_code="provider_unavailable",
+        )
+        failed_plan = self.coordinator.recover_plan(plan_id=plan.plan_id)
+
+        original_create = self.task_store.create
+        create_barrier = threading.Barrier(2)
+
+        def synchronized_create(**kwargs):
+            if str(kwargs.get("idempotency_key", "")).startswith("tenant-agent-retry:"):
+                create_barrier.wait(timeout=5)
+            return original_create(**kwargs)
+
+        self.task_store.create = synchronized_create
+        results = []
+        errors = []
+
+        def retry():
+            try:
+                results.append(self.coordinator.retry_subtask(
+                    plan_id=plan.plan_id,
+                    subtask_id="research",
+                    actor_id="principal-a",
+                    expected_plan_version=failed_plan.version,
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=retry) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+        self.task_store.create = original_create
+
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        replacement_ids = {result.subtasks[0].task_id for result in results}
+        self.assertEqual(len(replacement_ids), 1)
+        history = self.plan_store.list_retry_attempts(
+            owner=self.owner,
+            actor_id="planner-service",
+            plan_id=plan.plan_id,
+            subtask_id="research",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].replacement_task_id, next(iter(replacement_ids)))
+        self.assertEqual(len(self.task_store.list(owner=self.owner)), 2)
+
+
     def test_evaluator_rejection_can_only_retry_with_fresh_task_and_receipt(self):
         plan = self.coordinator.submit(
             idempotency_key="evaluator-rejection-retry",
