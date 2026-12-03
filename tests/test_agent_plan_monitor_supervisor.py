@@ -113,6 +113,29 @@ class AgentPlanMonitorSupervisorTests(unittest.TestCase):
         self.assertEqual(monitor.calls, [("owner", "p1")])
         self.assertEqual(supervisor.health_snapshot()["lifecycle_state"], "closed")
 
+    def test_service_loop_recovers_from_transient_registry_failure(self):
+        recovered = Event()
+        calls = {"count": 0}
+
+        def registry():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("temporary registry outage")
+            recovered.set()
+            return []
+
+        supervisor = AgentPlanMonitorSupervisor(
+            FakeMonitor(), registry, poll_interval_seconds=0.1,
+        )
+        thread = Thread(target=supervisor.run_until_shutdown)
+        thread.start()
+        self.assertTrue(recovered.wait(timeout=3))
+        supervisor.request_shutdown()
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertGreaterEqual(calls["count"], 2)
+        self.assertEqual(supervisor.health_snapshot()["lifecycle_state"], "closed")
+
     def test_registry_failure_fails_cycle_closed(self):
         monitor = FakeMonitor()
         supervisor = AgentPlanMonitorSupervisor(
