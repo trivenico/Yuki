@@ -15,6 +15,7 @@ from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 from automation.task_agent_handler import TaskAgentHandler
 from automation.tenant_adaptive_planner import build_tenant_adaptive_planner
 from automation.tenant_goal_decomposer import build_tenant_goal_decomposer, TenantGoalDecompositionError
+from automation.tenant_delegation_supervisor import TenantDelegationSupervisor
 from automation.specialist_worker_factory import build_tenant_task_agent_worker
 from core.task_harness import TaskBudget, TaskHarness
 from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
@@ -74,6 +75,59 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_delegation_supervisor_bounds_registry_and_recovers_each_plan(self):
+        recovered = []
+        original = self.coordinator.recover_plan
+        self.coordinator.recover_plan = lambda *, plan_id: recovered.append(plan_id)
+        try:
+            supervisor = TenantDelegationSupervisor(
+                self.coordinator, lambda: ["plan-a", "plan-b"],
+                poll_interval_seconds=0.1, max_backoff_seconds=1.0,
+            )
+            self.assertEqual(supervisor.health_snapshot().state, "not_started")
+            result = supervisor.run_cycle()
+            self.assertEqual(result, {"status": "completed", "processed": 2, "failed": 0})
+            self.assertEqual(recovered, ["plan-a", "plan-b"])
+            self.assertEqual(supervisor.health_snapshot().cycles, 1)
+            supervisor.request_shutdown()
+            self.assertEqual(supervisor.health_snapshot().state, "stopped")
+            self.assertEqual(supervisor.run_cycle()["status"], "stopped")
+        finally:
+            self.coordinator.recover_plan = original
+
+    def test_delegation_supervisor_rejects_unbounded_or_duplicate_registry(self):
+        supervisor = TenantDelegationSupervisor(
+            self.coordinator, lambda: ["same", "same"],
+            poll_interval_seconds=0.1, max_plans_per_cycle=2,
+            max_backoff_seconds=1.0,
+        )
+        with self.assertRaises(ValueError):
+            supervisor.run_cycle()
+        snapshot = supervisor.health_snapshot()
+        self.assertEqual(snapshot.last_error_type, "ValueError")
+        self.assertEqual(snapshot.consecutive_failures, 1)
+        self.assertGreater(snapshot.next_delay_seconds, 0.1)
+
+    def test_delegation_supervisor_isolates_plan_failures_and_continues(self):
+        recovered = []
+        original = self.coordinator.recover_plan
+        def recover(*, plan_id):
+            recovered.append(plan_id)
+            if plan_id == "broken":
+                raise RuntimeError("sensitive detail")
+        self.coordinator.recover_plan = recover
+        try:
+            supervisor = TenantDelegationSupervisor(
+                self.coordinator, lambda: ["broken", "healthy"],
+                poll_interval_seconds=0.1, max_backoff_seconds=1.0,
+            )
+            result = supervisor.run_cycle()
+            self.assertEqual(result, {"status": "degraded", "processed": 1, "failed": 1})
+            self.assertEqual(recovered, ["broken", "healthy"])
+            self.assertEqual(supervisor.health_snapshot().last_error_type, "PlanRecoveryError")
+        finally:
+            self.coordinator.recover_plan = original
 
     def test_natural_language_goal_decomposition_submits_idempotent_approval_gated_dag(self):
         specs = [
