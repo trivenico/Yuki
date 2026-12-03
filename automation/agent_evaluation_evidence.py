@@ -45,6 +45,10 @@ class AgentEvaluationEvidenceStore:
                 created_at TEXT NOT NULL, PRIMARY KEY(owner_id,receipt_id),
                 UNIQUE(owner_id,plan_id,subtask_id,task_id,task_version,verifier_id))""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_receipts_plan ON agent_verification_receipts(owner_id,plan_id,created_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS agent_replan_rounds (
+                owner_id TEXT NOT NULL, plan_id TEXT NOT NULL, round_number INTEGER NOT NULL,
+                request_digest TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(owner_id,plan_id,round_number))""")
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
         db = sqlite3.connect(self.database_path, timeout=5, isolation_level=None)
@@ -102,6 +106,34 @@ class AgentEvaluationEvidenceStore:
         digest=cls._digest(payload)
         if digest!=row["receipt_digest"]: raise RuntimeError("verification receipt integrity failure")
         return VerificationReceipt(row["owner_id"],row["plan_id"],row["subtask_id"],row["task_id"],row["task_version"],row["outcome"],row["verifier_id"],row["result_digest"],row["reason"],evidence,row["receipt_id"],digest,row["created_at"])
+
+    def reserve_replan_round(self, *, owner_id: str, plan_id: str, round_number: int,
+                             request_digest: str, max_rounds: int) -> bool:
+        """Durably reserve a bounded replan round; identical retries are idempotent."""
+        owner=self._text(owner_id,"owner_id"); plan=self._text(plan_id,"plan_id",128)
+        if not self._allowed(owner,"agent:evidence:write",plan):
+            raise PermissionError("replan reservation denied")
+        if type(round_number) is not int or not 1 <= round_number <= max_rounds <= 20:
+            raise ValueError("replan round exceeds the configured limit")
+        if not isinstance(request_digest,str) or not re.fullmatch(r"[a-f0-9]{64}",request_digest):
+            raise ValueError("request_digest must be a SHA-256 digest")
+        now=datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing=db.execute("SELECT request_digest FROM agent_replan_rounds WHERE owner_id=? AND plan_id=? AND round_number=?",
+                                (owner,plan,round_number)).fetchone()
+            if existing:
+                if existing["request_digest"] != request_digest:
+                    raise ValueError("replan round conflicts with a different request")
+                return True
+            count=db.execute("SELECT COUNT(*) n FROM agent_replan_rounds WHERE owner_id=? AND plan_id=?",
+                             (owner,plan)).fetchone()["n"]
+            if count >= max_rounds or round_number != count + 1:
+                raise ValueError("replan round limit or sequence exceeded")
+            db.execute("INSERT INTO agent_replan_rounds VALUES(?,?,?,?,?)",
+                       (owner,plan,round_number,request_digest,now))
+        return True
+
     def list_plan(self, *, owner_id: str, plan_id: str) -> tuple[VerificationReceipt,...]:
         owner=self._text(owner_id,"owner_id"); plan=self._text(plan_id,"plan_id",128)
         if not self._allowed(owner,"agent:evidence:read",plan): raise PermissionError("verification evidence read denied")
