@@ -102,6 +102,52 @@ class TenantSpecialistWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(health["health_state"], "degraded")
         supervisor.close()
 
+    def test_workers_execute_concurrently_without_cross_tenant_sharing(self):
+        task_a = self.enqueue(self.owner_a, "parallel-a")
+        task_b = self.enqueue(self.owner_b, "parallel-b")
+        started = {"a": threading.Event(), "b": threading.Event()}
+        release = threading.Event()
+
+        def handler_for(key):
+            def handle(text):
+                started[key].set()
+                if not release.wait(2):
+                    raise TimeoutError("parallel test release timed out")
+                return "result:" + text
+            return handle
+
+        worker_a = TenantSpecialistTaskWorker(
+            self.store, owner=self.owner_a, worker_id="worker-a",
+            service_actor_id="worker-service", authorize=self.authorize,
+            handlers={"research": handler_for("a")},
+        )
+        worker_b = TenantSpecialistTaskWorker(
+            self.store, owner=self.owner_b, worker_id="worker-b",
+            service_actor_id="worker-service", authorize=self.authorize,
+            handlers={"research": handler_for("b")},
+        )
+        supervisor = TenantSpecialistWorkerSupervisor(
+            [worker_a, worker_b], idle_sleep_seconds=0.01,
+        )
+        thread = threading.Thread(target=supervisor.run_until_shutdown)
+        thread.start()
+        both_started = started["a"].wait(2) and started["b"].wait(2)
+        release.set()
+        self.assertTrue(both_started, "both tenant workers should enter handlers concurrently")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            a = self.store.get(owner=self.owner_a, run_id=task_a.run.run_id)
+            b = self.store.get(owner=self.owner_b, run_id=task_b.run.run_id)
+            if a.run.state == "succeeded" and b.run.state == "succeeded":
+                break
+            time.sleep(0.01)
+        supervisor.request_shutdown()
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.store.get(owner=self.owner_a, run_id=task_a.run.run_id).run.state, "succeeded")
+        self.assertEqual(self.store.get(owner=self.owner_b, run_id=task_b.run.run_id).run.state, "succeeded")
+        supervisor.close()
+
     def test_repeated_worker_failure_is_backed_off(self):
         worker = self.worker(self.owner_a, "worker-a")
         attempts = []
