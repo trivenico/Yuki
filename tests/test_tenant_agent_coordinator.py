@@ -955,6 +955,44 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0].previous_task_id, original.task_id)
         self.assertEqual(history[0].replacement_task_id, replacement_id)
+        self.assertIsNone(self.plan_store.get_accepted_verification_receipt(
+            owner=self.owner, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        ))
+
+        self.coordinator.approve_subtask(
+            plan_id=plan.plan_id,
+            subtask_id="research",
+            actor_id="principal-a",
+            session_id="fresh-retry-approval",
+            expected_task_version=0,
+        )
+        retry_claim = self.task_store.claim_next(
+            owner=self.owner, worker_id="fresh-retry-worker",
+        )
+        self.task_store.finish(
+            owner=self.owner,
+            run_id=replacement_id,
+            worker_id="fresh-retry-worker",
+            expected_version=retry_claim.run.version,
+            state="succeeded",
+            actor_id="fresh-retry-worker",
+            result={"reviewed": True, "output": "corrected evidence"},
+        )
+        accepted_plan, accepted_receipt = self.coordinator.verify_subtask(
+            plan_id=plan.plan_id, subtask_id="research",
+        )
+        self.assertTrue(accepted_receipt.accepted)
+        self.assertEqual(accepted_receipt.task_id, replacement_id)
+        self.assertEqual(accepted_plan.subtasks[0].status, "succeeded")
+        self.assertNotEqual(accepted_receipt.receipt_id, rejected_receipt.receipt_id)
+        self.assertEqual(
+            self.plan_store.get_latest_verification_receipt(
+                owner=self.owner, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
+            ).receipt_id,
+            accepted_receipt.receipt_id,
+        )
 
 
 
