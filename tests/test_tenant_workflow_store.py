@@ -123,6 +123,21 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
                     )
                 """)
 
+    def test_database_rejects_noncanonical_owned_identity(self):
+        with self.store._connect() as db:
+            with self.assertRaises(Exception):
+                db.execute("""
+                    INSERT INTO workflow_runs (
+                        run_id, idempotency_key, request_digest, workflow_name,
+                        definition_json, state, created_at, updated_at,
+                        ownership_status, tenant_id, owner_principal_id
+                    ) VALUES (
+                        'whitespace-owned-row', 'whitespace-key', 'digest', 'forged',
+                        '[]', 'queued', '2026-01-01T00:00:00+00:00',
+                        '2026-01-01T00:00:00+00:00', 'owned', 'tenant-a', ' '
+                    )
+                """)
+
     def test_invalid_owner_type_fails_closed(self):
         with self.assertRaises(TypeError):
             self.tenant_store.list(owner={"tenant_id": "tenant-a"}, limit=10)
