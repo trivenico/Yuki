@@ -12,8 +12,25 @@ layers:
 
 ## Host composition contract
 
-The host must implement `list_monitored_plans` against its durable subscription
-registry. The callback must:
+Yuki provides `AgentPlanMonitorSubscriptionStore` as the durable opt-in
+registry. Owners call `subscribe(owner_id, plan_id)` and
+`unsubscribe(owner_id, plan_id)` through an authenticated host surface. The
+owner authorizer uses separate `agent:lifecycle:subscribe` and
+`agent:lifecycle:unsubscribe` actions. The monitor service reads active
+subscriptions through `list_for_monitor(service_actor_id, limit)`, which
+requires the separate `agent:lifecycle:subscriptions:read` service permission.
+The host may also supply an equivalent registry adapter. Wire the supervisor
+reader as a bounded call to that store, for example:
+
+```python
+list_monitored_plans = lambda: subscriptions.list_for_monitor(
+    service_actor_id="yuki-monitor-service",
+    limit=100,
+)
+supervisor = AgentPlanMonitorSupervisor(monitor, list_monitored_plans)
+```
+
+The host registry reader must:
 
 - Return only plans the service is explicitly authorized to monitor.
 - Enforce owner/tenant isolation before returning any entry.
@@ -21,8 +38,10 @@ registry. The callback must:
 - Avoid accepting owner IDs or plan IDs from task/model output as authorization.
 - Remove or disable subscriptions when monitoring consent or access is revoked.
 
-The supervisor validates the returned shape, identifiers, duplicate entries, and
-cycle bounds. The monitor independently authorizes every owner/plan poll and the
+The subscription store validates owner/plan identifiers, persists opt-in
+state, and enforces service-level enumeration authorization. Unsubscribed plans
+are omitted from subsequent reads. The supervisor validates returned record
+shape, identifiers, duplicate entries, and cycle bounds. The monitor independently authorizes every owner/plan poll and the
 underlying coordinator/runtime independently authorize reads. Registry callback
 errors fail the cycle closed. Individual plan failures are isolated and reported
 only by bounded identifiers and exception type, not raw exception messages.
