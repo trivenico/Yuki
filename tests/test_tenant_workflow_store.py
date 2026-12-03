@@ -112,6 +112,25 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(own_events[0].kind, "task.approved")
         self.assertEqual(foreign_events, [])
 
+    def test_claim_skips_more_than_one_hundred_unapproved_tasks(self):
+        gated_definition = [{
+            "name": "report", "action": "emit", "argument": "gated",
+            "requires_approval": True,
+        }]
+        for index in range(105):
+            self.create(
+                self.owner_a, key=f"gated-{index}",
+                definition=gated_definition,
+            )
+        eligible = self.create(
+            self.owner_a, key="eligible-after-gated-prefix",
+            definition=self.definition,
+        )
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a",
+        )
+        self.assertEqual(claimed.run.run_id, eligible.run.run_id)
+
     def test_worker_claim_is_scoped_to_exact_tenant_and_principal(self):
         created = self.create(self.owner_a)
         self.assertIsNone(
