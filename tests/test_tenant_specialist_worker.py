@@ -97,6 +97,68 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(observed["service_actor_id"], "worker-service")
         self.assertEqual(observed["worker_id"], "worker-a")
 
+    def test_real_task_agent_handler_runs_through_tenant_worker_and_persists_result(self):
+        from automation.task_agent_handler import TaskAgentHandler
+        from core.task_harness import TaskBudget, TaskHarness
+        from core.task_toolbox import TaskToolboxSession, ToolboxRegistry
+
+        created = self.enqueue(self.owner, "real-agent-loop-in-worker")
+
+        class Provider:
+            def generate_chat(self, *, messages, tools, tool_choice):
+                return {"text": "integrated agent result", "tool_calls": {"tool_calls": []}}
+
+        class DenyAll:
+            def authorize_tool(self, name):
+                return False
+
+        def make_harness(task):
+            return TaskHarness(
+                task_id=task.task_id,
+                goal="research this",
+                domain="research",
+                base_harness_id="integration-test-v1",
+                component_refs=(),
+                tool_scope=(),
+                verifier_ids=("result_check",),
+                budget=TaskBudget(
+                    max_model_turns=2,
+                    max_tool_calls=1,
+                    max_duration_seconds=10,
+                ),
+            )
+
+        def make_toolbox(harness, runtime, guard):
+            return TaskToolboxSession(
+                harness,
+                ToolboxRegistry([]),
+                trusted_policy=DenyAll(),
+                invocation_guard=guard,
+            )
+
+        agent = TaskAgentHandler(
+            provider=Provider(),
+            harness_factory=make_harness,
+            toolbox_factory=make_toolbox,
+            tool_definitions=(),
+        )
+        worker = build_tenant_task_agent_worker(
+            store=self.store,
+            owner=self.owner,
+            worker_id="worker-agent-loop",
+            service_actor_id="worker-service",
+            authorize=self.authorize,
+            task_agent_handlers={"research": agent},
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, created.run.run_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "integrated agent result")
+        self.assertEqual(result.result["specialist"], "research")
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(events[-1].kind, "task.completed")
+        self.assertIsNone(self.store.get(owner=self.other, run_id=created.run.run_id))
+
     def test_task_aware_handler_cancellation_returns_cancelled_receipt(self):
         created = self.enqueue(self.owner, "task-aware-cancel")
 
