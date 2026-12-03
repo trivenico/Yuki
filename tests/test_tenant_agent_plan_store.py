@@ -549,52 +549,64 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
 
 
     def test_retry_budget_is_enforced_inside_store_transaction(self):
-        plan = self.create(key="retry-budget")
-        bound = self.store.set_task(
+        limited = TenantAgentPlanStore(
+            Path(self.tmp.name) / "retry-budget.sqlite3",
+            authorize=lambda actor, action, resource: actor == "planner-service",
+            max_retry_attempts=0,
+        )
+        plan = limited.create(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="retry-budget", subtasks=self.specs,
+        )
+        bound = limited.set_task(
             owner=self.owner_a, actor_id="planner-service",
             plan_id=plan.plan_id, subtask_id="research",
             task_id="budget-original", status="queued",
             expected_version=plan.version,
         )
-        running = self.store.update_status(
+        running = limited.update_status(
             owner=self.owner_a, actor_id="planner-service",
             plan_id=plan.plan_id, subtask_id="research",
             status="running", expected_version=bound.version,
         )
-        failed = self.store.update_status(
+        failed = limited.update_status(
             owner=self.owner_a, actor_id="planner-service",
             plan_id=plan.plan_id, subtask_id="research",
             status="failed", expected_version=running.version,
         )
-        limited = TenantAgentPlanStore(
-            self.store.database_path,
-            authorize=lambda actor, action, resource: actor == "planner-service",
-            max_retry_attempts=0,
-        )
         self.assertEqual(limited.max_retry_attempts, 0)
         with self.assertRaises(WorkflowConflict):
             limited.record_retry_attempt(
-                owner=self.owner_a,
-                actor_id="planner-service",
-                plan_id=plan.plan_id,
-                subtask_id="research",
+                owner=self.owner_a, actor_id="planner-service",
+                plan_id=plan.plan_id, subtask_id="research",
                 previous_task_id="budget-original",
                 replacement_task_id="budget-replacement",
                 expected_plan_version=failed.version,
             )
-        self.assertEqual(
-            limited.list_retry_attempts(
-                owner=self.owner_a, actor_id="planner-service",
-                plan_id=plan.plan_id, subtask_id="research",
-            ),
-            (),
-        )
+        self.assertEqual(limited.list_retry_attempts(
+            owner=self.owner_a, actor_id="planner-service",
+            plan_id=plan.plan_id, subtask_id="research",
+        ), ())
         unchanged = limited.get(
             owner=self.owner_a, actor_id="planner-service", plan_id=plan.plan_id,
         )
         self.assertEqual(unchanged.subtasks[0].task_id, "budget-original")
         self.assertEqual(unchanged.subtasks[0].status, "failed")
 
+    def test_retry_and_subtask_budgets_are_immutable_across_store_instances(self):
+        path = Path(self.tmp.name) / "persisted-budgets.sqlite3"
+        TenantAgentPlanStore(
+            path, authorize=lambda actor, action, resource: True,
+            max_subtasks=10, max_retry_attempts=2, max_revision_proposals=5,
+        )
+        for kwargs in (
+            {"max_subtasks": 11, "max_retry_attempts": 2, "max_revision_proposals": 5},
+            {"max_subtasks": 10, "max_retry_attempts": 3, "max_revision_proposals": 5},
+        ):
+            with self.assertRaises(ValueError):
+                TenantAgentPlanStore(
+                    path, authorize=lambda actor, action, resource: True, **kwargs,
+                )
 
 if __name__ == "__main__":
     unittest.main()
