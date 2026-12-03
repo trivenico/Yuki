@@ -137,13 +137,16 @@ gaps are:
   worker path. It claims through `TenantWorkflowRunStore`, binds each task to
   `TenantTaskRuntime`, and completes/fails through owner-scoped lifecycle
   operations. It has no fallback to the legacy global queue.
-- `automation/tenant_specialist_worker_supervisor.py` now provides a
-  bounded lifecycle loop for explicitly constructed tenant workers. Each worker
-  retains its own trusted owner context; duplicate worker IDs are rejected;
-  worker exceptions are isolated; shutdown stops new claims and lets an
-  in-flight synchronous handler unwind. This supervisor does not provision
-  worker sessions, provide cross-principal scheduling, or perform expired-lease
-  recovery. Recovery remains a separately authorized host operation.
+- `automation/tenant_specialist_worker_supervisor.py` now runs one isolated
+  host thread per explicitly constructed tenant worker (bounded to 64 workers).
+  Each worker retains its own trusted owner context; duplicate worker IDs are
+  rejected; failures and backoff are isolated per worker; shutdown stops new
+  claims and joins in-flight synchronous handlers before reporting closure.
+  A blocked handler intentionally leaves shutdown pending rather than allowing
+  the service to claim it stopped while lease renewals or task mutations may
+  still be active. This supervisor does not provision worker sessions, provide
+  cross-principal scheduling, or perform expired-lease recovery. Recovery
+  remains a separately authorized host operation.
 - `automation/tenant_specialist_worker_service.py` provides an opt-in
   operator-configured process entry point and the
   `yuki-tenant-specialist-workers` console command. Its
