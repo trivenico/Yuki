@@ -170,6 +170,20 @@ class HarnessComponentStore:
             raise KeyError("harness component artifact not found")
         return self._artifact(row)
 
+    def resolve_ref(self, *, owner_id: str, component_ref) -> HarnessComponentArtifact:
+        """Resolve a TaskHarness component ref only when name/version/digest all match."""
+        from core.task_harness import HarnessComponentRef
+
+        if not isinstance(component_ref, HarnessComponentRef):
+            raise TypeError("component_ref must be a HarnessComponentRef")
+        artifact = self.get_by_digest(
+            owner_id=owner_id, component_name=component_ref.name,
+            digest=component_ref.digest,
+        )
+        if artifact.version != component_ref.version:
+            raise ValueError("component reference version does not match stored artifact")
+        return artifact
+
     def list_versions(self, *, owner_id: str, component_name: str) -> tuple[HarnessComponentArtifact, ...]:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
             raise ValueError("owner_id must be non-empty bounded text")
