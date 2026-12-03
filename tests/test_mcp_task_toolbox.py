@@ -2,6 +2,7 @@ import json
 import unittest
 
 from core.mcp_client import MCPHTTPClient
+from core.agent_execution_loop import AgentExecutionLoop
 from core.mcp_task_toolbox import MCPTaskToolboxError, MCPTaskToolboxSession
 from core.task_harness import HarnessComponentRef, TaskHarness
 from core.task_toolbox import TaskToolboxSession, ToolboxEntry, ToolboxRegistry
@@ -213,6 +214,51 @@ class MCPTaskToolboxSessionTests(unittest.TestCase):
             session.filter_tool_definitions()[0]["function"]["description"],
             "Host-reviewed read-only profile lookup.",
         )
+
+
+    def test_composite_toolbox_runs_through_agent_execution_loop(self):
+        harness = make_composite_harness()
+        client = policy_bound_client()
+        remote = MCPTaskToolboxSession(
+            harness,
+            provider_id="provider",
+            client=client,
+            tool_definitions=({
+                "alias": "mcp.provider.read_profile",
+                "remote_name": "read_profile",
+                "definition": schema("mcp.provider.read_profile"),
+            },),
+        )
+        local_calls = []
+        toolbox = TaskToolboxSession(
+            harness,
+            ToolboxRegistry([ToolboxEntry("echo", lambda raw: local_calls.append(raw) or "local-ok")]),
+            trusted_policy=LocalPolicy(),
+            mcp_sessions=(remote,),
+        )
+        responses = iter((
+            {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "local", "name": "echo", "arguments": {"v": 1}},
+                {"id": "remote", "name": "mcp.provider.read_profile", "arguments": {"profile_id": "p1"}},
+            ]}},
+            {"text": "delegated tools completed", "tool_calls": {"tool_calls": []}},
+        ))
+        loop = AgentExecutionLoop(
+            lambda **_kwargs: next(responses),
+            toolbox.protocol,
+            harness=harness,
+        )
+        result = loop.run(
+            "Read profile and echo a value.",
+            tools=toolbox.filter_tool_definitions([
+                {"type": "function", "function": {"name": "echo", "parameters": {"type": "object"}}}
+            ]),
+        )
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "delegated tools completed")
+        self.assertEqual(result.tool_calls, 2)
+        self.assertEqual(len(local_calls), 1)
+        self.assertEqual(client.test_calls[0][0], "tools/call")
 
 
 if __name__ == "__main__":
