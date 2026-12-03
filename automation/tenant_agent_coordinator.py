@@ -229,6 +229,45 @@ class TenantAgentCoordinator:
         """Compatibility alias for the initially dependency-ready root tasks."""
         return self.materialize_ready(plan_id=plan_id)
 
+    def retry_subtask(self, *, plan_id: str, subtask_id: str, expected_plan_version: int) -> TenantAgentPlan:
+        """Create a fresh approval-gated task for a failed subtask under explicit retry authority."""
+        if not self._allowed("agent:retry", plan_id):
+            raise PermissionError("tenant subtask retry is not authorized")
+        if type(expected_plan_version) is not int or expected_plan_version < 0:
+            raise ValueError("expected_plan_version must be non-negative")
+        plan = self.plan_store.get(
+            owner=self.owner, actor_id=self.service_actor_id, plan_id=plan_id
+        )
+        if plan.version != expected_plan_version:
+            raise WorkflowConflict("plan version changed before retry")
+        subtask = next((item for item in plan.subtasks if item.subtask_id == subtask_id), None)
+        if subtask is None or subtask.task_id is None or subtask.status != "failed":
+            raise WorkflowConflict("only a failed materialized subtask can be retried")
+        previous = self.task_store.get(owner=self.owner, run_id=subtask.task_id)
+        if previous is None or previous.run.state not in {"failed", "interrupted"}:
+            raise WorkflowConflict("the bound task is not eligible for explicit retry")
+        # Preserve the original task and its event history. A deterministic key
+        # makes a crash after task creation but before plan binding recoverable.
+        retry_digest = hashlib.sha256(
+            (plan_id + "\\0" + subtask_id + "\\0" + previous.run.run_id
+             + "\\0" + str(previous.run.version)).encode("utf-8")
+        ).hexdigest()
+        replacement = self.task_store.create(
+            owner=self.owner,
+            idempotency_key=f"tenant-agent-retry:{retry_digest}",
+            workflow_name=previous.run.workflow_name,
+            definition=previous.run.definition,
+        )
+        return self.plan_store.record_retry_attempt(
+            owner=self.owner,
+            actor_id=self.service_actor_id,
+            plan_id=plan_id,
+            subtask_id=subtask_id,
+            previous_task_id=previous.run.run_id,
+            replacement_task_id=replacement.run.run_id,
+            expected_plan_version=expected_plan_version,
+        )
+
     def verify_subtask(self, *, plan_id: str, subtask_id: str):
         """Evaluate a completed task and persist a receipt bound to its evidence."""
         if self.evaluator is None or self.evaluator_id is None or self.evaluator_version is None:
