@@ -128,6 +128,14 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
                     "requires_approval": False,
                 }],
             )
+        with self.assertRaises(ValueError):
+            self.coordinator.generate_plan_revision_proposal(
+                plan_id=plan.plan_id, candidate_generator=lambda context: [{
+                    **candidate, "subtask_id": "candidate-unroutable",
+                    "description": "Perform an unregistered security audit",
+                    "required_capabilities": ["security-audit"],
+                }],
+            )
 
     def test_adaptive_revision_appends_only_after_owner_session_approval(self):
         plan = self.coordinator.submit(
