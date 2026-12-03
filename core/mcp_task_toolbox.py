@@ -18,7 +18,7 @@ from core.structured_tool_protocol import (
 )
 
 _ALIAS = re.compile(r"^mcp\.[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,63}\.[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
-_MAX_RESULT_BYTES = 16_000
+_MAX_RESULT_BYTES = 4_000
 
 
 class MCPTaskToolboxError(ValueError):
@@ -96,6 +96,13 @@ class MCPTaskToolboxSession:
     def filter_tool_definitions(self, _definitions=None):
         """Return only trusted MCP schemas whose aliases are in task scope."""
         return tuple(deepcopy(item) for item in self._definitions)
+
+    @staticmethod
+    def format_results(results: tuple[StructuredToolResult, ...]) -> str:
+        """Use the same bounded untrusted-evidence envelope as local tools."""
+        from core.structured_tool_protocol import StructuredToolProtocol
+
+        return StructuredToolProtocol.format_results(results)
 
     def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
         """Validate the whole proposal before invoking any remote side effect."""
