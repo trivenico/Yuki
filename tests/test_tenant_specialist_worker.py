@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -108,6 +109,22 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
         events = self.store.events(owner=self.owner, run_id=created.run.run_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
         self.assertNotIn("task.completed", [event.kind for event in events])
+
+    def test_heartbeat_keeps_long_running_handler_lease_alive(self):
+        created = self.enqueue(self.owner, "long-running-handler")
+        def slow_handler(_):
+            time.sleep(1.25)
+            return "completed after original lease window"
+        worker = TenantSpecialistTaskWorker(
+            self.store, owner=self.owner, worker_id="worker-a",
+            service_actor_id="worker-service", authorize=self.authorize,
+            handlers={"research": slow_handler}, lease_seconds=1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, created.run.run_id)
+        self.assertEqual(result.state, "succeeded")
+        events = self.store.events(owner=self.owner, run_id=created.run.run_id)
+        self.assertEqual(events[-1].kind, "task.completed")
 
     def test_handler_failure_is_redacted_and_scoped(self):
         created = self.enqueue(self.owner, "handler-failure")
