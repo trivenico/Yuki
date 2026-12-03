@@ -1,8 +1,11 @@
 import unittest
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 from core.task_invocation_guard import TaskInvocationGuard, TaskInvocationPolicy
 
 
@@ -31,6 +34,52 @@ class TaskInvocationGuardTests(unittest.TestCase):
         }
         args.update(overrides)
         return TaskInvocationGuard(**args), record
+
+    def test_uses_real_task_runtime_claim_record_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            allowed_task_ids = set()
+
+            def authorize(actor_id, action, task_id):
+                if actor_id != "yuki-service":
+                    return False
+                if action == "task:create":
+                    return True
+                return action == "task:read" and task_id in allowed_task_ids
+
+            runtime = TaskRuntime(
+                WorkflowRunStore(str(Path(directory) / "tasks.sqlite3")),
+                authorize=authorize,
+            )
+            created = runtime.enqueue(
+                actor_id="yuki-service",
+                idempotency_key="guard-contract-test",
+                name="agent-worker-1-task",
+                steps=[{
+                    "name": "emit",
+                    "action": "emit",
+                    "argument": "bounded task input",
+                    "requires_approval": False,
+                }],
+            )
+            allowed_task_ids.add(created.task_id)
+            claimed = runtime.store.claim_next(worker_id="worker-1")
+            self.assertIsNotNone(claimed)
+            guard = TaskInvocationGuard(
+                runtime,
+                service_actor_id="yuki-service",
+                task_id=claimed.run_id,
+                worker_id="worker-1",
+                expected_attempts=claimed.attempts,
+            )
+            self.assertIs(guard(), True)
+            denied = TaskInvocationGuard(
+                runtime,
+                service_actor_id="unauthorized-service",
+                task_id=claimed.run_id,
+                worker_id="worker-1",
+                expected_attempts=claimed.attempts,
+            )
+            self.assertIs(denied(), False)
 
     def test_allows_only_original_live_claim(self):
         guard, _ = self.make_guard()
