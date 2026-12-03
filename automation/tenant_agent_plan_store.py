@@ -196,7 +196,7 @@ class TenantAgentPlanStore:
                     tenant_id TEXT NOT NULL,
                     owner_principal_id TEXT NOT NULL,
                     approved_by TEXT NOT NULL,
-                    session_id TEXT NOT NULL,
+                    session_digest TEXT NOT NULL,
                     approved_at TEXT NOT NULL
                 );
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_agent_correction_approval_no_update
@@ -749,6 +749,7 @@ class TenantAgentPlanStore:
             raise ValueError("authenticated session_id is required")
         if actor_id != owner.owner_principal_id or not self._allowed(actor_id, "agent:correction:approve", plan_id):
             raise PermissionError("only the authorized plan owner may approve evaluator corrections")
+        session_digest = hashlib.sha256(session_id.strip().encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -760,9 +761,9 @@ class TenantAgentPlanStore:
                 raise KeyError("correction proposal not found")
             db.execute("""
                 INSERT OR IGNORE INTO tenant_agent_correction_approvals(
-                    proposal_id,tenant_id,owner_principal_id,approved_by,session_id,approved_at
+                    proposal_id,tenant_id,owner_principal_id,approved_by,session_digest,approved_at
                 ) VALUES(?,?,?,?,?,?)
-            """, (proposal_id, owner.tenant_id, owner.owner_principal_id, actor_id, session_id.strip(), now))
+            """, (proposal_id, owner.tenant_id, owner.owner_principal_id, actor_id, session_digest, now))
             return self._correction_proposal(proposal)
 
     def get_approved_correction_proposal(
