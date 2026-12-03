@@ -59,6 +59,54 @@ class ToolboxRegistry:
         return tuple(sorted(self._entries))
 
 
+
+class CompositeTaskToolProtocol:
+    """Route task-scoped local and MCP calls through their separate guards."""
+    def __init__(self, local_protocol, local_tool_names, remote_sessions=()):
+        if not isinstance(remote_sessions, (tuple, list)) or len(remote_sessions) > 16:
+            raise ValueError("remote_sessions must be a bounded sequence.")
+        self._local = local_protocol
+        self._local_names = frozenset(local_tool_names)
+        self._remote_by_name = {}
+        for session in remote_sessions:
+            if not callable(getattr(session, "dispatch", None)):
+                raise TypeError("remote session must provide dispatch.")
+            if not callable(getattr(session, "filter_tool_definitions", None)):
+                raise TypeError("remote session must provide filter_tool_definitions.")
+            for name in session.available_tool_names:
+                if name in self._local_names or name in self._remote_by_name:
+                    raise ValueError("duplicate task Toolbox tool name.")
+                self._remote_by_name[name] = session
+
+    @staticmethod
+    def _envelope(call):
+        import json
+        return json.dumps({"tool_calls": [{
+            "id": call.call_id, "name": call.name, "arguments": dict(call.arguments)
+        }]}, ensure_ascii=False, separators=(",", ":"))
+
+    def dispatch(self, response):
+        from core.structured_tool_protocol import parse_tool_calls, ToolProtocolError
+        calls = parse_tool_calls(response)
+        for call in calls:
+            if call.name not in self._local_names and call.name not in self._remote_by_name:
+                raise ToolProtocolError("tool call is not registered in this task Toolbox.")
+        results = []
+        for call in calls:
+            envelope = self._envelope(call)
+            if call.name in self._local_names:
+                result = self._local.dispatch(envelope)[0]
+            else:
+                result = self._remote_by_name[call.name].dispatch(envelope)[0]
+            results.append(result)
+        return tuple(results)
+
+    @staticmethod
+    def format_results(results):
+        from core.structured_tool_protocol import StructuredToolProtocol
+        return StructuredToolProtocol.format_results(results)
+
+
 class TaskToolboxSession:
     """A task-scoped local tool protocol that cannot expand trusted permissions."""
 
@@ -71,6 +119,7 @@ class TaskToolboxSession:
         audit: Callable[[str, str], None] | None = None,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
+        mcp_sessions=(),
     ):
         if not isinstance(harness, TaskHarness):
             raise TypeError("harness must be a TaskHarness.")
@@ -89,13 +138,32 @@ class TaskToolboxSession:
             max_argument_chars=max_argument_chars,
             max_result_chars=max_result_chars,
         )
-        self.protocol = StructuredToolProtocol(self.runtime)
+        if not isinstance(mcp_sessions, (tuple, list)):
+            raise TypeError("mcp_sessions must be a tuple or list.")
+        self._mcp_sessions = tuple(mcp_sessions)
+        for session in self._mcp_sessions:
+            if getattr(session, "harness", None) != harness:
+                raise ValueError("remote MCP session must use the same task harness.")
+        local_protocol = StructuredToolProtocol(self.runtime)
+        self.protocol = (
+            CompositeTaskToolProtocol(local_protocol, self.available_tool_names, self._mcp_sessions)
+            if self._mcp_sessions else local_protocol
+        )
 
     def filter_tool_definitions(self, definitions):
         """Return schemas for registered tools within the harness's task scope."""
         allowed = frozenset(self.available_tool_names)
         scoped = self.harness.filter_tool_definitions(definitions)
-        return tuple(
+        local = tuple(
             item for item in scoped
             if item["function"]["name"] in allowed
         )
+        remote = tuple(
+            definition
+            for session in self._mcp_sessions
+            for definition in session.filter_tool_definitions()
+        )
+        names = [item["function"]["name"] for item in local + remote]
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate task Toolbox tool schema.")
+        return local + remote
