@@ -839,6 +839,13 @@ class TenantAgentCoordinatorTests(unittest.TestCase):
         original_after = self.task_store.get(owner=self.owner, run_id=original.task_id)
         self.assertEqual(original_after.run.state, "failed")
 
+        with self.assertRaises(PermissionError):
+            self.coordinator.retry_subtask(
+                plan_id=plan.plan_id,
+                subtask_id="research",
+                actor_id="unrelated-principal",
+                expected_plan_version=failed_plan.version,
+            )
         retried_plan = self.coordinator.retry_subtask(
             plan_id=plan.plan_id,
             subtask_id="research",
