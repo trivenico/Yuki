@@ -218,6 +218,44 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
         events = self.tenant_store.events(owner=self.owner_a, run_id=created.run.run_id)
         self.assertEqual([event.kind for event in events], ["task.approved"])
 
+    def test_progress_event_requires_current_worker_lease(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(WorkflowTransitionError):
+            self.tenant_store.append_event(
+                owner=self.owner_a, run_id=created.run.run_id,
+                kind="task.progress", actor_id="worker-a", worker_id="worker-a",
+                payload={"message": "not claimed"}, expected_version=created.run.version,
+            )
+        claimed = self.tenant_store.claim_next(
+            owner=self.owner_a, worker_id="worker-a",
+        )
+        event = self.tenant_store.append_event(
+            owner=self.owner_a, run_id=created.run.run_id,
+            kind="task.progress", actor_id="worker-a", worker_id="worker-a",
+            payload={"message": "working"}, expected_version=claimed.run.version,
+        )
+        self.assertEqual(event.kind, "task.progress")
+        with self.assertRaises(PermissionError):
+            self.tenant_store.append_event(
+                owner=self.owner_a, run_id=created.run.run_id,
+                kind="task.artifact", actor_id="forged-actor", worker_id="worker-a",
+                payload={"reference": "artifact"}, expected_version=claimed.run.version + 1,
+            )
+
+    def test_owner_cannot_impersonate_another_principal_for_approval_or_cancel(self):
+        created = self.create(self.owner_a)
+        with self.assertRaises(PermissionError):
+            self.tenant_store.approve(
+                owner=self.owner_a, run_id=created.run.run_id,
+                actor_id="admin-impersonation", session_id="session",
+                expected_version=created.run.version,
+            )
+        with self.assertRaises(PermissionError):
+            self.tenant_store.cancel(
+                owner=self.owner_a, run_id=created.run.run_id,
+                actor_id="admin-impersonation", expected_version=created.run.version,
+            )
+
     def test_tenant_cancel_is_scoped_and_audited(self):
         created = self.create(self.owner_a)
         with self.assertRaises(KeyError):
@@ -248,6 +286,7 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
                 run_id=created.run.run_id,
                 kind="task.progress",
                 actor_id="foreign-worker",
+                worker_id="foreign-worker",
                 payload={"message": "no"},
                 expected_version=created.run.version,
             )
