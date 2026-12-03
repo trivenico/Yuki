@@ -208,7 +208,12 @@ invocation. Dedicated tests cover the guard against a tenant-owned claim,
 authorization denial, task-ID isolation and cancellation.
 
 The new `TenantSpecialistTaskWorker` has integration tests for tenant queue
-isolation, approval gating, completion receipts, and redacted handler failures.
+isolation, approval gating, completion receipts, redacted handler failures,
+cancellation during execution, and lease renewal during a handler that runs
+longer than its initial lease. It renews through the task-bound runtime using
+the host's `task:lease:renew` authorization; heartbeat failure prevents
+completion/failure mutation and leaves the task for explicit lease-expiry
+recovery.
 The runtime facade also has tests for progress, lease renewal and completion.
 It is not yet wired into the production worker supervisor, monitor/replanner
 or host factory. Its current queue is intentionally limited to the same
