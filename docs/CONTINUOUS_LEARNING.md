@@ -51,6 +51,8 @@ Consent flags must come from an explicit user-controlled setting or action. Do n
 
 ## Current implementation status
 
+The experience ledger exposes content-free outcome aggregates by task category. `learning.insight_engine.analyze_experience_summary` applies minimum-sample and failure-rate thresholds to identify recurring weak categories and returns deterministic recommendations; partial outcomes are excluded from the failure denominator. These are advisory insights only and cannot create or activate skills, code or models.
+
 The experience ledger is now optionally connected to `TaskRuntime` through explicit dependency injection. Hosts must supply both an `ExperienceStore` and a `learning_consent(actor_id)` callback returning exactly `(allow_local_learning: bool, allow_model_training: bool)`. Successful and failed task transitions record only the bounded category/outcome/strategy signal; task definitions, results, prompts, transcripts and artifacts are never copied. Missing, malformed or failing consent checks fail closed. Ledger write failures do not reverse an already committed task transition. The integration is opt-in and is not yet wired to a user-facing settings screen or enabled by default.
 
 This is not continuous model training. The ledger does not schedule background training, create fine-tuning datasets or launch LoRA/QLoRA jobs. Existing dataset validation and model-evaluation modules remain separate foundations. A production host must still expose owner-controlled consent, review/export/delete controls, and a supervised worker before describing Yuki as continuously self-training.
