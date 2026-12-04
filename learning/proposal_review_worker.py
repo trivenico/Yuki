@@ -94,9 +94,12 @@ class ProposalReviewWorker:
 
     def execute_approved(self, *, actor_id: str, plan_id: str, packet_id: str) -> ProposalReviewExecution:
         """Advance the plan, execute only its approved tasks, and validate completed outputs."""
-        plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
         if not isinstance(packet_id, str) or len(packet_id) != 27 or not packet_id.startswith("review-"):
             raise ProposalReviewExecutionError("review packet ID is invalid")
+        self._packet(packet_id)
+        plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
+        if plan.idempotency_key != "proposal-review:" + packet_id:
+            raise ProposalReviewExecutionError("agent plan is not bound to this review packet")
         subtask_roles = {item.subtask_id: _ROLE_BY_SUBTASK.get(item.subtask_id) for item in plan.subtasks}
         if len(plan.subtasks) != 4 or set(subtask_roles) != set(_ROLE_BY_SUBTASK) or any(
             role is None for role in subtask_roles.values()
