@@ -82,3 +82,28 @@ def test_aes_gcm_requires_bounded_aad_and_valid_key_reference():
         service.encrypt(record_id="event-4", plaintext=b"data", aad=b"x" * 4097)
     with pytest.raises(ValueError, match="key_ref"):
         service.destroy(key_ref="invalid key reference")
+
+
+def test_aes_gcm_service_integrates_with_encrypted_tenant_memory_store(tmp_path):
+    from automation.encrypted_tenant_agent_memory import EncryptedTenantAgentMemoryStore
+    from automation.task_ownership import TaskOwnerContext
+
+    vault = FakePerRecordVault()
+    service = AESGCMEnvelopeKeyService(vault)
+    store = EncryptedTenantAgentMemoryStore(
+        tmp_path / "aes-memory.sqlite", key_service=service,
+        authorize=lambda *args: True,
+        owner=TaskOwnerContext("tenant-a", "owner-a"),
+    )
+    event = store.append_event(
+        actor_id="worker", task_id="task-a", event_type="note",
+        content="AES-GCM protected task evidence",
+    )
+    assert store.read_event(actor_id="reader", event_id=event.event_id).content == (
+        "AES-GCM protected task evidence"
+    )
+    receipt = store.erase_task(actor_id="owner", task_id="task-a")
+    assert receipt.status == "complete"
+    assert len(vault.destroyed) == 1
+    with pytest.raises(Exception):
+        store.read_event(actor_id="reader", event_id=event.event_id)
