@@ -233,6 +233,38 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             "denied",
         )
 
+    def test_search_fails_closed_when_authenticated_actor_changes_during_source_read(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        original_verify = self.repo._verify_source
+
+        def change_actor_during_read(*args, **kwargs):
+            verified = original_verify(*args, **kwargs)
+            self.repo._authorize = lambda token, workspace, source, action, revision: (
+                SimpleNamespace(
+                    actor_id="user-b", workspace_id=workspace, resource_id=source,
+                    action=action, policy_revision=revision,
+                )
+            )
+            return verified
+
+        self.repo._verify_source = change_actor_during_read
+        with self.assertRaisesRegex(
+            KnowledgeGenerationError, "authorization_context_changed_during_source_read"
+        ):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha"
+            )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+            ).fetchone()[0],
+            "denied",
+        )
+
     def test_search_denies_revoked_read_grant_before_returning_text(self):
         candidate = self.stage()
         self.repo.activate_generation(
