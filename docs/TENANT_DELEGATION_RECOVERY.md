@@ -604,9 +604,33 @@ If local AES-GCM encryption fails after key creation and the vault also fails to
 
 `automation.encrypted_memory_key_cleanup.EncryptedMemoryKeyCleanupQueue` provides a private SQLite, tenant/principal-scoped reconciliation queue. It deduplicates by a SHA-256 digest of the opaque key reference, binds each reference to its originating task, stores bounded reason/detail codes (never provider exception text), and records immutable claim/failure/completion attempts. Leases are compare-and-set fenced; an expired lease can be reclaimed because the vault destroy contract is idempotent. Failed revocations return to pending with bounded exponential backoff.
 
-The typed store exception now carries both `key_ref` and `task_id`. Both event append and summary persistence preserve adapter cleanup failures and expose the same typed incident; callers must enqueue either path. The trusted host must immediately persist it using `queue.enqueue_incident(actor_id=..., error=..., reason=...)`. Only after this succeeds may the host treat the incident as durably recorded. If queue persistence itself fails, the host must fail the enclosing operation and alert through an independent durable operational channel; the key reference must not be discarded.
+The typed store exception now carries both `key_ref` and `task_id`. Both event append and summary persistence preserve adapter cleanup failures. The store accepts an optional trusted `cleanup_incident_handler`; when configured, it automatically submits the typed incident and marks it durably enqueued only after the queue confirms persistence. If the queue callback fails or returns no confirmation, the store raises `EncryptedMemoryCleanupQueueUnavailable` while preserving the opaque key reference and task ID. The host must alert through an independent durable operational channel; it must never discard the reference.
 
-`EncryptedMemoryKeyCleanupWorker.run_once()` claims one item, calls only the injected key service's idempotent `destroy`, and writes a completion receipt or bounded retry failure. It does not load arbitrary task payloads, execute tools, or widen tenant scope. Deploy it as a separately supervised host service with a finite vault timeout, least-privilege credentials, queue backup/restore controls, and alerting for old pending items. The queue/worker are primitives; no production host service is enabled automatically.
+Trusted host composition:
+
+```python
+from automation.encrypted_memory_key_cleanup import (
+    EncryptedMemoryKeyCleanupQueue,
+    EncryptedMemoryKeyCleanupWorker,
+    build_cleanup_incident_handler,
+)
+from automation.encrypted_tenant_agent_memory import EncryptedTenantAgentMemoryStore
+
+owner = authenticated_owner_context  # resolved by trusted auth middleware
+queue = EncryptedMemoryKeyCleanupQueue(
+    cleanup_db_path, owner=owner, authorize=cleanup_authorize
+)
+incident_handler = build_cleanup_incident_handler(
+    queue=queue, actor_id="memory-host-service"
+)
+memory = EncryptedTenantAgentMemoryStore(
+    memory_db_path, key_service=real_key_service,
+    authorize=memory_authorize, owner=owner,
+    cleanup_incident_handler=incident_handler,
+)
+```
+
+`EncryptedMemoryKeyCleanupWorker.run_once()` claims one item, calls only the injected key service's idempotent `destroy`, and writes a completion receipt or bounded retry failure. It does not load arbitrary task payloads, execute tools, or widen tenant scope. Run it separately using `automation.encrypted_memory_cleanup_service` and the trusted operator factory environment variable `YUKI_ENCRYPTED_MEMORY_CLEANUP_WORKER_FACTORY=module:callable`. The factory must bind a tenant-specific queue, the matching least-privilege vault credentials, service actor, and worker identity. Configure finite vault timeouts, durable queue backups, independent alerting, and a restart policy. The service is an executable supervisor entry point, but no production tenant factory or real KMS adapter is deployed by this change.
 
 
 The adapter imports `cryptography` lazily; install the existing `production-storage` extra to run its AES-GCM tests. The test vault is intentionally in-memory and non-production. No AWS KMS, GCP KMS, Azure Key Vault, HSM, or other real key-vault integration is configured by this change. The host must inject a reviewed provider implementation before encrypted memory is enabled for production data.
