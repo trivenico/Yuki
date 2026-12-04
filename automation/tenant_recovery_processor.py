@@ -37,7 +37,7 @@ class TenantRecoveryDecisionProcessor:
         *,
         service_actor_id: str,
         authorize: Callable[[str, str, str], bool],
-        retry_subtask: Callable[[TenantOwnerContext, TenantRecoveryDecision], object],
+        retry_subtask: Callable[[TaskOwnerContext, TenantRecoveryDecision], object],
         recover_lease: Callable[[TenantOwnerContext, TenantRecoveryDecision], object],
     ) -> None:
         if not isinstance(journal, TenantRecoveryDecisionJournal):
