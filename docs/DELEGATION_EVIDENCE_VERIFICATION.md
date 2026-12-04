@@ -105,8 +105,13 @@ before registry routing. The parser enforces an exact schema, bounded text and
 collections, valid task identifiers and dependency graph, and rejects unknown
 fields such as caller-supplied owners or task IDs. It forcibly marks every
 subtask as approval-required even if a model proposes a lower setting. This is
-structural validation only: it does not generate a plan, infer authorization,
-or invoke a model.
+The provider-backed `generate_mission_draft` adapter now asks the configured
+text provider for strict JSON with no tools exposed, parses the result through
+this same boundary, and replaces every model-supplied permission set using an
+injected host-owned permission policy. Provider output is capped; malformed
+JSON and invalid policy output fail closed. This adapter is currently a library
+boundary: it is not yet wired to the chat/API or cockpit, does not persist
+proposals, and does not establish which host permission policy should be used.
 
 Before persistence, the authenticated proposal API asks the coordinator for
 a read-only routing preview. The coordinator refreshes its specialist registry
