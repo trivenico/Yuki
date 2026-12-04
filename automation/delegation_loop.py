@@ -72,8 +72,17 @@ class DelegationLoop:
                 return DelegationLoopResult(plan, iteration, completed, "completed")
             if self._awaiting_approval(plan):
                 return DelegationLoopResult(plan, iteration, completed, "awaiting_approval")
+            # Scope this drain to this plan's exact workflow names. A shared
+            # worker must never consume another plan's queued specialist tasks.
+            scoped_names = tuple(sorted(
+                "agent-" + item.agent_id + "-" + item.subtask_id
+                for item in plan.subtasks
+            ))
+            if not scoped_names:
+                return DelegationLoopResult(plan, iteration, completed, "no_progress")
             records = self.worker.run_concurrently(
                 max_workers=max_workers, max_tasks=max_tasks,
+                allowed_workflow_names=scoped_names,
             )
             completed += sum(1 for record in records if getattr(record, "state", None) == "succeeded")
             refreshed = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
