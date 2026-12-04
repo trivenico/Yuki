@@ -227,3 +227,22 @@ def test_bounded_batch_adapter_rejects_duplicate_or_oversized_registry(tmp_path)
     )
     with pytest.raises(TenantRecoveryJournalError, match="bound"):
         oversized(1)
+
+
+def test_batch_processor_can_bind_directly_to_tenant_journal(tmp_path):
+    owner, _, journal, processor, calls, _ = _build(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="recovery-service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    batch = TenantRecoveryDecisionBatchProcessor.from_journal(
+        processor, journal=journal, owner=owner,
+    )
+    assert batch(10) == 1
+    assert calls == [("retry", "task-1")]
+    assert batch(10) == 0
