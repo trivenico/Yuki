@@ -52,6 +52,13 @@ class ExperienceStoreTests(unittest.TestCase):
         with self.assertRaises(ExperienceStoreError):
             self.store._validate_text("password=secret123", "lesson", 100)
 
+    def test_consent_flags_require_real_booleans(self):
+        with self.assertRaises(ExperienceStoreError):
+            self.store.record(
+                task_type="coding", outcome="success", strategy_id="safe",
+                allow_local_learning=True, allow_model_training=1,
+            )
+
     def test_delete_all_clears_records(self):
         self.store.record(
             task_type="writing", outcome="partial", strategy_id="draft_review",
