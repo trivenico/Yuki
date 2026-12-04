@@ -20,6 +20,10 @@ from core.conversation_store import (
     ConversationNotFound,
     ConversationError,
 )
+from dataclasses import asdict
+from learning.control_plane import LearningControlPlane
+from learning.improvement_proposals import ImprovementProposalStore
+from learning.proposal_review import ProposalReviewEngine
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -36,6 +40,9 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        learning_control: LearningControlPlane | None = None,
+        improvement_proposals: ImprovementProposalStore | None = None,
+        proposal_reviews: ProposalReviewEngine | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -52,6 +59,20 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
+        if any(item is not None for item in learning_dependencies) and not all(
+            item is not None for item in learning_dependencies
+        ):
+            raise ValueError("learning control, proposal store and review engine must be configured together")
+        if learning_control is not None and not isinstance(learning_control, LearningControlPlane):
+            raise TypeError("learning_control must be a LearningControlPlane")
+        if improvement_proposals is not None and not isinstance(improvement_proposals, ImprovementProposalStore):
+            raise TypeError("improvement_proposals must be an ImprovementProposalStore")
+        if proposal_reviews is not None and not isinstance(proposal_reviews, ProposalReviewEngine):
+            raise TypeError("proposal_reviews must be a ProposalReviewEngine")
+        self.learning_control = learning_control
+        self.improvement_proposals = improvement_proposals
+        self.proposal_reviews = proposal_reviews
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -92,6 +113,42 @@ class YukiConversationAPI:
             user, _ = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if method == "GET" and path == "/v1/learning/control":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.learning_control is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                status = await asyncio.to_thread(self.learning_control.status, actor_id=user.user_id)
+                return await self._respond(send, 200, status)
+
+            if method == "GET" and path == "/v1/learning/proposals":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.improvement_proposals is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                proposals = await asyncio.to_thread(self._list_learning_proposals)
+                return await self._respond(send, 200, {"proposals": proposals})
+
+            if method == "GET" and path == "/v1/learning/reviews":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.proposal_reviews is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                packets = await asyncio.to_thread(self.proposal_reviews.list_packets, limit=100)
+                return await self._respond(send, 200, {"reviews": [asdict(packet) for packet in packets]})
+
+            if method == "POST" and path in {"/v1/learning/pause", "/v1/learning/resume"}:
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.learning_control is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                action = self.learning_control.pause if path.endswith("/pause") else self.learning_control.resume
+                status = await asyncio.to_thread(action, actor_id=user.user_id)
+                return await self._respond(send, 200, status)
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
@@ -262,6 +319,12 @@ class YukiConversationAPI:
         except Exception:
             # Never leak credentials, provider output, SQL, or internal traces.
             return await self._respond(send, 500, {"error": "internal_error"})
+
+    def _list_learning_proposals(self):
+        """Return bounded proposal summaries without raw experience records."""
+        pending = self.improvement_proposals.list_proposals(status="proposed", limit=100)
+        dismissed = self.improvement_proposals.list_proposals(status="dismissed", limit=100)
+        return [asdict(item) for item in pending + dismissed]
 
     async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
         """Run synchronous generation off-loop and emit bounded SSE events."""
