@@ -69,13 +69,17 @@ class ConversationAPITests(unittest.TestCase):
 
     def test_task_dashboard_requires_auth_and_returns_only_redacted_summaries(self):
         store = WorkflowRunStore(str(Path(self.tempdir.name) / "tasks.sqlite"))
-        tasks = TaskRuntime(store, authorize=lambda actor, action, task_id: actor == self.user.user_id and action == "task:list")
+        tasks = TaskRuntime(store, authorize=lambda actor, action, task_id: actor == self.user.user_id and action in {"task:list", "task:create"})
+        tasks.enqueue(actor_id=self.user.user_id, idempotency_key="api-task-1", name="research-brief", steps=[{"name": "collect", "action": "emit", "argument": "private detail"}])
         self.app.task_runtime = tasks
         status, data, _ = self.request("GET", "/v1/tasks")
         self.assertEqual(status, 401)
         status, data, _ = self.request("GET", "/v1/tasks", token=self.issued.token)
         self.assertEqual(status, 200)
-        self.assertEqual(data, {"tasks": []})
+        self.assertEqual(len(data["tasks"]), 1)
+        self.assertEqual(data["tasks"][0]["name"], "research-brief")
+        self.assertNotIn("steps", data["tasks"][0])
+        self.assertNotIn("result", data["tasks"][0])
         tasks.authorize = lambda actor, action, task_id: False
         status, data, _ = self.request("GET", "/v1/tasks", token=self.issued.token)
         self.assertEqual(status, 403)
