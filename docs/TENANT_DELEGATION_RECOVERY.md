@@ -351,3 +351,32 @@ produce a retry candidate, and that candidate still requires owner approval.
 Expired leases always require the separate lease-recovery authorization.
 Unknown states and unclassified failures route to manual review. No decision
 from this module is permission to replay external side effects.
+
+
+## Durable recovery decision journal
+
+`automation.tenant_recovery_journal.TenantRecoveryDecisionJournal` stores
+tenant/principal-scoped recovery assessments and authenticated owner decisions
+as immutable SQLite records. The host must inject an authoritative
+`load_snapshot(owner, plan_id, subtask_id)` callback. Its exact bounded schema
+contains the task ID, task and plan versions, normalized task state, approval
+state, lease-expiry state, and a SHA-256 evidence digest. The journal derives
+the recovery classification from that snapshot rather than trusting
+model-supplied state or evidence.
+
+A proposal is idempotently bound to tenant, principal, plan, subtask, exact
+task/plan versions, evidence digest, action, and reason. Owner decisions are
+separate append-only events requiring both action authorization and a
+trusted authenticated-session callback. Only the owner principal may approve
+or reject; only a SHA-256 session digest is stored. Repeated decisions are
+rejected, and an owner decision is refused if the authoritative snapshot has
+changed since proposal creation.
+
+This journal is intentionally not an action queue or executor. An
+`owner_approved` event records consent for the exact proposal; it does not
+dispatch a task, recover a lease, or invoke retry. A trusted service must
+re-read current state and call the existing separately authorized coordinator
+or task-store operation. Lease recovery still requires
+`task:lease:recover`; retries still require the existing owner-approved
+retry flow and a fresh task identity. No external side effect is replayed by
+the journal. Both proposal and event tables reject updates and deletes.
