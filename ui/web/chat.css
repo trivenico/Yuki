@@ -61,3 +61,6 @@
 .mission-task span[data-state="failed"]{color:#ff9d9d}
 .mission-task span[data-state="inconclusive"],.mission-task span[data-state="unverified"]{color:#e3c28a}
 @media(max-width:720px){.mission-panel{padding:6px 14px;max-height:27vh}.mission-list{grid-template-columns:1fr}.mission-caption{font-size:9px}}
+
+.proposal-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);margin-top:10px;padding-top:8px}.proposal-heading .section-label{margin:5px 0}
+@media(max-width:720px){.proposal-heading{align-items:flex-start;flex-direction:column;gap:2px}}
