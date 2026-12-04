@@ -253,6 +253,22 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
                 return await self._respond(send, 201, {"proposal": asdict(proposal)})
 
+            mission_proposal_match = re.fullmatch(r"/v1/mission-proposals/([a-f0-9]{32})", path)
+            if mission_proposal_match and method == "GET":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.mission_proposals.get,
+                        owner_id=user.user_id,
+                        proposal_id=mission_proposal_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"proposal": asdict(proposal)})
+
             if method == "GET" and path == "/v1/mission-proposals":
                 if self.mission_proposals is None:
                     return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
