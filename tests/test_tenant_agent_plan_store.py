@@ -636,3 +636,38 @@ if __name__ == "__main__":
             idempotency_key="not-created",
             request_context_digest=goal_digest,
         ))
+
+
+    def test_goal_idempotency_lookup_is_stable_for_unsorted_subtask_input(self):
+        goal_digest = hashlib.sha256(b"multi-step objective").hexdigest()
+        specs = [
+            {
+                "subtask_id": "z-final",
+                "description": "Prepare final output",
+                "required_capabilities": ["writing"],
+                "depends_on": ["a-research"],
+                "requires_approval": True,
+            },
+            {
+                "subtask_id": "a-research",
+                "description": "Gather source material",
+                "required_capabilities": ["research"],
+                "depends_on": [],
+                "requires_approval": True,
+            },
+        ]
+        first = self.store.create(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="unordered-goal", subtasks=specs,
+            request_context_digest=goal_digest,
+        )
+        replay = self.store.get_by_idempotency_key(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="unordered-goal",
+            request_context_digest=goal_digest,
+        )
+        self.assertEqual(replay.plan_id, first.plan_id)
+        self.assertEqual(
+            [item.subtask_id for item in replay.subtasks],
+            ["a-research", "z-final"],
+        )
