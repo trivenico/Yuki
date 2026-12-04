@@ -343,3 +343,64 @@ def test_tenant_worker_factory_rejects_memory_without_cleanup_queue(tmp_path):
             toolbox_factory=lambda harness, runtime, guard: None,
             tool_definitions=(),
         )
+
+
+
+class _NoToolsPolicy:
+    def authorize_tool(self, name):
+        return False
+
+
+def test_encrypted_memory_agent_executes_through_real_tenant_worker_claim(tmp_path):
+    legacy = WorkflowRunStore(str(tmp_path / "tasks.sqlite3"))
+    store = TenantWorkflowRunStore(legacy)
+    owner = TaskOwnerContext("tenant-a", "principal-a")
+    created = store.create(
+        owner=owner,
+        idempotency_key="integrated-memory-worker",
+        workflow_name="agent-research-job",
+        definition=[{
+            "name": "report", "action": "emit",
+            "argument": "Research the assigned topic", "requires_approval": False,
+        }],
+    )
+    queue = EncryptedMemoryKeyCleanupQueue(
+        tmp_path / "cleanup.sqlite", owner=owner, authorize=lambda *args: True,
+    )
+    memory = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=_MemoryVault(),
+        authorize=lambda *args: True, owner=owner,
+        cleanup_incident_handler=build_cleanup_incident_handler(
+            queue=queue, actor_id="cleanup-service",
+        ),
+    )
+    provider = _ChatProvider()
+    worker = build_tenant_encrypted_memory_agent_worker(
+        store=store, owner=owner, worker_id="worker-a",
+        service_actor_id="worker-service", authorize=lambda *args: True,
+        agent_id="research", provider=provider,
+        encrypted_memory_store=memory,
+        harness_factory=lambda task: TaskHarness(
+            task_id=task.task_id,
+            goal="Research the assigned topic",
+            domain="research",
+            base_harness_id="trusted-research-v1",
+            component_refs=(),
+            tool_scope=(),
+            verifier_ids=("result_check",),
+            budget=TaskBudget(max_model_turns=2, max_tool_calls=2, max_duration_seconds=10),
+        ),
+        toolbox_factory=lambda harness, runtime, guard: TaskToolboxSession(
+            harness, ToolboxRegistry([]), trusted_policy=_NoToolsPolicy(),
+            invocation_guard=guard,
+        ),
+        tool_definitions=(),
+    )
+    result = worker.run_once()
+    assert result is not None
+    assert result.state == "succeeded"
+    assert result.result["output"] == "result"
+    assert provider.received
+    assert "Research the assigned topic" in provider.received[0][0][-1]["content"]
+    assert "untrusted retrieved memory evidence" in provider.received[0][0][-1]["content"]
+    assert store.get(owner=owner, run_id=created.run.run_id).run.state == "succeeded"
