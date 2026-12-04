@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
+from automation.task_runtime import TaskRuntime
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -78,6 +79,7 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    task_runtime: TaskRuntime | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -113,6 +115,8 @@ def build_conversation_runtime(
         raise TypeError("mcp_runtime must be an MCPRuntimeService")
     if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
         raise TypeError("evaluation_service must be an EvaluationService")
+    if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
+        raise TypeError("task_runtime must be a TaskRuntime")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -133,6 +137,7 @@ def build_conversation_runtime(
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
+            task_runtime=task_runtime,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)

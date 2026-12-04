@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from automation.task_runtime import TaskRuntime
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -36,6 +37,7 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        task_runtime: TaskRuntime | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -52,6 +54,9 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
+            raise TypeError("task_runtime must be a TaskRuntime or None")
+        self.task_runtime = task_runtime
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -152,6 +157,22 @@ class YukiConversationAPI:
                     return await self._respond(send, 200, {"providers": safe})
                 except Exception:
                     return await self._respond(send, 500, {"error": "provider_catalog_unavailable"})
+
+            if method == "GET" and path == "/v1/tasks":
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_dashboard_unavailable"})
+                try:
+                    summaries = await asyncio.to_thread(
+                        self.task_runtime.list_task_summaries, actor_id=user.user_id, limit=50,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_listing_forbidden"})
+                safe = [{
+                    "task_id": item.task_id, "name": item.name, "state": item.state,
+                    "version": item.version, "attempts": item.attempts,
+                    "created_at": item.created_at, "updated_at": item.updated_at,
+                } for item in summaries]
+                return await self._respond(send, 200, {"tasks": safe})
 
             if method == "GET" and path == "/v1/conversations":
                 items = await asyncio.to_thread(

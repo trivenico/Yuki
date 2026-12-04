@@ -14,6 +14,8 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 
 
 class _NoApprovals:
@@ -29,6 +31,21 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_mounts_optional_task_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda actor, action, task_id: action == "task:list",
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), task_runtime=tasks,
+            )
+            self.assertIs(runtime.app.task_runtime, tasks)
+            runtime.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
