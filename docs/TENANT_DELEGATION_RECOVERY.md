@@ -600,6 +600,15 @@ The vault must not implement per-record revocation by deleting only a database p
 
 If local AES-GCM encryption fails after key creation and the vault also fails to revoke that key, the adapter raises `EnvelopeKeyCleanupError` carrying only the opaque `key_ref`. The host must route this identifier to a durable, access-controlled key-reconciliation/incident queue; it must not silently discard the cleanup failure or log plaintext/DEK material. This exception is distinct from a normal encryption failure because the key may remain active. The memory store now preserves this as `EncryptedMemoryCleanupRequired` rather than wrapping it as a generic persistence error. It also raises the same typed exception if a later persistence rollback requires DEK destruction and that revocation fails. The host must enqueue the opaque reference durably before acknowledging the failed write; automated queue processing remains a separate host integration task.
 
+#### Durable cleanup queue and worker
+
+`automation.encrypted_memory_key_cleanup.EncryptedMemoryKeyCleanupQueue` provides a private SQLite, tenant/principal-scoped reconciliation queue. It deduplicates by a SHA-256 digest of the opaque key reference, binds each reference to its originating task, stores bounded reason/detail codes (never provider exception text), and records immutable claim/failure/completion attempts. Leases are compare-and-set fenced; an expired lease can be reclaimed because the vault destroy contract is idempotent. Failed revocations return to pending with bounded exponential backoff.
+
+The typed store exception now carries both `key_ref` and `task_id`. The trusted host must immediately persist it using `queue.enqueue_incident(actor_id=..., error=..., reason=...)`. Only after this succeeds may the host treat the incident as durably recorded. If queue persistence itself fails, the host must fail the enclosing operation and alert through an independent durable operational channel; the key reference must not be discarded.
+
+`EncryptedMemoryKeyCleanupWorker.run_once()` claims one item, calls only the injected key service's idempotent `destroy`, and writes a completion receipt or bounded retry failure. It does not load arbitrary task payloads, execute tools, or widen tenant scope. Deploy it as a separately supervised host service with a finite vault timeout, least-privilege credentials, queue backup/restore controls, and alerting for old pending items. The queue/worker are primitives; no production host service is enabled automatically.
+
+
 The adapter imports `cryptography` lazily; install the existing `production-storage` extra to run its AES-GCM tests. The test vault is intentionally in-memory and non-production. No AWS KMS, GCP KMS, Azure Key Vault, HSM, or other real key-vault integration is configured by this change. The host must inject a reviewed provider implementation before encrypted memory is enabled for production data.
 
 
