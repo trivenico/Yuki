@@ -78,6 +78,8 @@ class TenantRecoveryDecisionProcessor:
             expected_state = {"failed", "interrupted"}
             action = self.retry_subtask
         elif decision.action == RecoveryAction.REQUEST_AUTHORIZED_LEASE_RECOVERY.value:
+            if not decision.requires_owner_approval or not self._has_owner_approval(owner, plan_id, decision_id):
+                raise PermissionError("owner approval is required for this lease recovery decision")
             if not decision.requires_lease_recovery_authorization:
                 raise TenantRecoveryJournalError("lease recovery proposal lacks its authorization requirement")
             if not self._allowed("task:lease:recover", decision.task_id):
@@ -95,6 +97,10 @@ class TenantRecoveryDecisionProcessor:
             or snapshot["evidence_digest"] != decision.evidence_digest
             or snapshot["task_state"] != decision.task_state
             or snapshot["task_state"] not in expected_state
+            or (
+                decision.action == RecoveryAction.REQUEST_AUTHORIZED_LEASE_RECOVERY.value
+                and snapshot["lease_expired"] is not True
+            )
         ):
             raise TenantRecoveryJournalError("recovery decision is stale; reassess before processing")
         try:
