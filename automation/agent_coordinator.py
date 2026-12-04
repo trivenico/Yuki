@@ -420,13 +420,65 @@ class SpecialistAgentCoordinator:
             # Deterministic least-overprovisioned match, then stable ID tie-break.
             return sorted(candidates, key=lambda a: (len(a.capabilities - needed), a.agent_id))[0]
 
+    @staticmethod
+    def _matches_existing_request(db: sqlite3.Connection, plan_id: str, items: tuple[SubtaskSpec, ...]) -> bool:
+        """Compare caller intent to persisted plan without re-routing existing work."""
+        rows = db.execute(
+            "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
+            (plan_id,),
+        ).fetchall()
+        if len(rows) != len(items):
+            return False
+        expected = {
+            item.subtask_id: {
+                "description": item.description.strip(),
+                "capabilities": sorted(item.required_capabilities),
+                "permissions": sorted(item.required_permissions),
+                "dependencies": sorted(item.depends_on),
+                "requires_approval": item.requires_approval,
+                "acceptance_criteria": [asdict(c) for c in item.acceptance_criteria],
+            }
+            for item in items
+        }
+        for row in rows:
+            value = expected.get(row["subtask_id"])
+            if value is None:
+                return False
+            try:
+                actual = {
+                    "description": row["description"],
+                    "capabilities": json.loads(row["capabilities_json"]),
+                    "permissions": json.loads(row["permissions_json"]),
+                    "dependencies": json.loads(row["dependencies_json"]),
+                    "requires_approval": bool(row["requires_approval"]),
+                    "acceptance_criteria": json.loads(row["acceptance_criteria_json"]),
+                }
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return False
+            if actual != value:
+                return False
+        return True
+
     def submit(self, *, actor_id: str, idempotency_key: str, subtasks: Iterable[SubtaskSpec]) -> AgentPlan:
         if not self._allowed(actor_id, "agent:plan", ""):
             raise PermissionError("agent planning is not authorized.")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200 or "\x00" in idempotency_key:
             raise ValueError("idempotency_key must be non-empty bounded text.")
         items = self._validate_subtasks(subtasks, self.max_subtasks)
-        # Use one registry snapshot for the whole plan to avoid mixed-version routing.
+        key = idempotency_key.strip()
+        # Replays return the original durable assignment even if an operator has
+        # since changed the specialist registry. Compare intent before re-routing.
+        with self._connect() as db:
+            existing = db.execute(
+                "SELECT plan_id, owner_id FROM agent_plans WHERE idempotency_key=?", (key,)
+            ).fetchone()
+            if existing is not None:
+                if existing["owner_id"] != actor_id.strip():
+                    raise PermissionError("agent plan belongs to a different owner.")
+                if not self._matches_existing_request(db, existing["plan_id"], items):
+                    raise WorkflowConflict("idempotency key was already used for a different agent plan.")
+                return self._read_plan(db, existing["plan_id"])
+        # Use one registry snapshot for each new plan to avoid mixed-version routing.
         self._refresh_agent_registry()
         assignments = {item.subtask_id: self._route(item) for item in items}
         canonical = [
@@ -450,7 +502,7 @@ class SpecialistAgentCoordinator:
             if existing:
                 if existing["owner_id"] != actor_id.strip():
                     raise PermissionError("agent plan belongs to a different owner.")
-                if existing["request_digest"] != digest:
+                if not self._matches_existing_request(db, existing["plan_id"], items):
                     raise WorkflowConflict("idempotency key was already used for a different agent plan.")
                 return self._read_plan(db, existing["plan_id"])
             db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, owner_id, request_digest, created_at) VALUES (?, ?, ?, ?, ?)",
