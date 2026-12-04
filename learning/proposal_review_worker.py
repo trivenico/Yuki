@@ -166,6 +166,8 @@ class ProposalReviewWorker:
         packet = self._packet(packet_id)
         recorded_roles = {item.reviewer_role for item in packet.reviews}
         for task_id, task in task_records.items():
+            if packet.status == "blocked":
+                break
             route = task_to_role.get(task_id)
             if route is None or task.state != "succeeded" or not isinstance(task.result, dict):
                 continue
