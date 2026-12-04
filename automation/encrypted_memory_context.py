@@ -31,7 +31,7 @@ def build_encrypted_memory_context_factory(
     def memory_context(task: TaskRecord, runtime: TenantTaskRuntime, service_actor_id: str) -> str:
         if type(task) is not TaskRecord or not isinstance(runtime, TenantTaskRuntime):
             raise TypeError("authoritative task and tenant task runtime are required")
-        if runtime._owner is not owner or runtime._task_id != task.task_id:
+        if runtime.owner_context is not owner or runtime.bound_task_id != task.task_id:
             raise PermissionError("memory context runtime owner or task binding mismatch")
         if not isinstance(service_actor_id, str) or not service_actor_id.strip():
             raise ValueError("service actor ID is required")
