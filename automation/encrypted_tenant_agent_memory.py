@@ -203,7 +203,7 @@ class EncryptedTenantAgentMemoryStore:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
                     """SELECT 1 FROM encrypted_memory_erasures
-                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, 'owner-erasure')
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, '~owner-erasure~')
                     AND status='pending' LIMIT 1""",
                     (self.owner.tenant_id, self.owner.principal_id, task_id),
                 ).fetchone()
@@ -317,7 +317,7 @@ class EncryptedTenantAgentMemoryStore:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
                     """SELECT 1 FROM encrypted_memory_erasures
-                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, 'owner-erasure')
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, '~owner-erasure~')
                     AND status='pending' LIMIT 1""",
                     (self.owner.tenant_id, self.owner.principal_id, task_id),
                 ).fetchone()
@@ -522,7 +522,7 @@ class EncryptedTenantAgentMemoryStore:
         destruction begins. Failures leave the entire owner scope inaccessible
         and the pending erasure resumable.
         """
-        scope_id = "owner-erasure"
+        scope_id = "~owner-erasure~"
         if not self._allowed(actor_id, "memory:erase_owner", scope_id):
             raise PermissionError("owner-wide encrypted memory erasure is not authorized")
         now = datetime.now(timezone.utc).isoformat()
@@ -616,7 +616,7 @@ class EncryptedTenantAgentMemoryStore:
             db.execute("BEGIN IMMEDIATE")
             owner_erasure = db.execute(
                 """SELECT 1 FROM encrypted_memory_erasures
-                WHERE tenant_id=? AND owner_principal_id=? AND task_id='owner-erasure'
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id='~owner-erasure~'
                 AND status='pending' LIMIT 1""",
                 (self.owner.tenant_id, self.owner.principal_id),
             ).fetchone()
