@@ -610,3 +610,29 @@ class TenantAgentPlanStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_lookup_by_idempotency_key_verifies_original_goal_digest(self):
+        goal_digest = hashlib.sha256(b"prepare a launch plan").hexdigest()
+        first = self.store.create(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="goal-request-1", subtasks=self.specs,
+            request_context_digest=goal_digest,
+        )
+        replay = self.store.get_by_idempotency_key(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="goal-request-1",
+            request_context_digest=goal_digest,
+        )
+        self.assertEqual(replay.plan_id, first.plan_id)
+        with self.assertRaises(WorkflowConflict):
+            self.store.get_by_idempotency_key(
+                owner=self.owner_a, actor_id="planner-service",
+                idempotency_key="goal-request-1",
+                request_context_digest=hashlib.sha256(b"different goal").hexdigest(),
+            )
+        self.assertIsNone(self.store.get_by_idempotency_key(
+            owner=self.owner_a, actor_id="planner-service",
+            idempotency_key="not-created",
+            request_context_digest=goal_digest,
+        ))
