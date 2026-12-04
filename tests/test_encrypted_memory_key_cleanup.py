@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 import pytest
 
-from automation.task_ownership import TaskOwnerContext
+from automation.task_ownership import TaskOwnerContext\nfrom automation.encrypted_tenant_agent_memory import EncryptedMemoryCleanupRequired
 from automation.encrypted_memory_key_cleanup import (
     EncryptedMemoryKeyCleanupQueue, EncryptedMemoryKeyCleanupWorker,
     KeyCleanupQueueError,
@@ -86,3 +86,14 @@ def test_cleanup_worker_reclaims_expired_lease_and_destroy_is_idempotent(tmp_pat
     assert worker.run_once() is False
     queue.complete(actor_id="service",item_id=second.item_id,worker_id="worker-b")
     assert queue.list_items(actor_id="auditor")[0].status=="completed"
+
+
+
+def test_cleanup_queue_accepts_only_typed_task_bound_incidents(tmp_path):
+    queue=make_queue(tmp_path/"cleanup.sqlite")
+    error=EncryptedMemoryCleanupRequired("orphan-key","task-7")
+    item=queue.enqueue_incident(actor_id="host",error=error,reason="append_rollback")
+    assert item.task_id=="task-7" and item.key_ref=="orphan-key"
+    with pytest.raises(KeyCleanupQueueError,match="task-bound"):
+        queue.enqueue_incident(actor_id="host",
+            error=EncryptedMemoryCleanupRequired("missing-task"),reason="append_rollback")
