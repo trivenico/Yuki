@@ -553,3 +553,62 @@ class TenantWorkflowRunStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_exact_expired_lease_recovery_only_mutates_requested_task(self):
+        first = self.create(self.owner_a, key="exact-recover-first")
+        second = self.create(self.owner_a, key="exact-recover-second")
+        claimed_first = self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-first")
+        claimed_second = self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-second")
+        with self.store._connect() as db:
+            for run_id in (first.run.run_id, second.run.run_id):
+                db.execute(
+                    "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                    ("2000-01-01T00:00:00+00:00", run_id),
+                )
+        authorized = []
+        recovered = self.tenant_store.recover_expired_task(
+            owner=self.owner_a,
+            run_id=first.run.run_id,
+            actor_id="recovery-service",
+            authorize=lambda actor, action, task_id: authorized.append((action, task_id)) or True,
+        )
+        self.assertEqual(recovered.run.run_id, first.run.run_id)
+        self.assertEqual(recovered.run.state, "interrupted")
+        self.assertEqual(
+            authorized,
+            [("task:lease:recover", first.run.run_id)],
+        )
+        still_running = self.tenant_store.get(owner=self.owner_a, run_id=second.run.run_id)
+        self.assertEqual(still_running.run.state, "running")
+        self.assertEqual(still_running.run.lease_owner, "worker-second")
+
+    def test_exact_expired_lease_recovery_rejects_wrong_owner_and_denial(self):
+        created = self.create(self.owner_a, key="exact-recover-denied")
+        self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", created.run.run_id),
+            )
+        with self.assertRaises(KeyError):
+            self.tenant_store.recover_expired_task(
+                owner=self.owner_b, run_id=created.run.run_id,
+                actor_id="recovery", authorize=lambda *args: True,
+            )
+        with self.assertRaises(PermissionError):
+            self.tenant_store.recover_expired_task(
+                owner=self.owner_a, run_id=created.run.run_id,
+                actor_id="recovery", authorize=lambda *args: False,
+            )
+        still_running = self.tenant_store.get(owner=self.owner_a, run_id=created.run.run_id)
+        self.assertEqual(still_running.run.state, "running")
+
+    def test_exact_expired_lease_recovery_rejects_live_lease(self):
+        created = self.create(self.owner_a, key="exact-recover-live")
+        self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        with self.assertRaises(WorkflowConflict):
+            self.tenant_store.recover_expired_task(
+                owner=self.owner_a, run_id=created.run.run_id,
+                actor_id="recovery", authorize=lambda *args: True,
+            )
