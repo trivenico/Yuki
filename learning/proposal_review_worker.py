@@ -15,6 +15,7 @@ from automation.specialist_worker import (
 )
 from automation.task_runtime import TaskRecord, TaskRuntime
 from learning.proposal_review import ProposalReviewEngine, ReviewPacket
+from learning.control_plane import LearningControlPlane
 
 _ROLE_BY_SUBTASK = {
     "review_security": "security",
@@ -98,13 +99,16 @@ class ProposalReviewWorker:
     def __init__(self, runtime: TaskRuntime, coordinator: SpecialistAgentCoordinator,
                  reviews: ProposalReviewEngine, *, worker_id: str, service_actor_id: str,
                  handlers: Mapping[str, Callable[[str], str]],
-                 reviewer_identity: Callable[[str, str, str], str]):
+                 reviewer_identity: Callable[[str, str, str], str],
+                 learning_control: LearningControlPlane):
         if not isinstance(runtime, TaskRuntime) or not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("runtime and coordinator are required")
         if not isinstance(reviews, ProposalReviewEngine):
             raise TypeError("reviews must be a ProposalReviewEngine")
         if not callable(reviewer_identity):
             raise TypeError("trusted reviewer_identity callback is required")
+        if not isinstance(learning_control, LearningControlPlane):
+            raise TypeError("a durable LearningControlPlane is required")
         self.runtime = runtime
         self.coordinator = coordinator
         self.reviews = reviews
@@ -112,12 +116,15 @@ class ProposalReviewWorker:
         self.service_actor_id = service_actor_id
         self.handlers = dict(handlers)
         self.reviewer_identity = reviewer_identity
+        self.learning_control = learning_control
 
     def execute_approved(self, *, actor_id: str, plan_id: str, packet_id: str) -> ProposalReviewExecution:
         """Advance the plan, execute only its approved tasks, and validate completed outputs."""
         if not isinstance(packet_id, str) or len(packet_id) != 27 or not packet_id.startswith("review-"):
             raise ProposalReviewExecutionError("review packet ID is invalid")
         self._packet(packet_id)
+        if self.learning_control.is_paused():
+            raise ProposalReviewExecutionError("learning execution is paused or its control state is unavailable")
         plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
         if plan.idempotency_key != "proposal-review:" + packet_id:
             raise ProposalReviewExecutionError("agent plan is not bound to this review packet")
