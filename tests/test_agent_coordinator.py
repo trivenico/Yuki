@@ -268,6 +268,45 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("a", "A", ("unknown-capability",)),
             ])
 
+    def test_acceptance_criteria_are_validated_persisted_and_restored(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        expected = hashlib.sha256(b"approved artifact").hexdigest()
+        criterion = EvidenceCriterion("artifact", "evidence-1", expected)
+        plan = self.coordinator.submit(actor_id="alice", idempotency_key="criteria-persist", subtasks=[
+            SubtaskSpec("write", "Write approved artifact", ("write",), acceptance_criteria=(criterion,)),
+        ])
+        self.assertEqual(plan.subtasks[0].acceptance_criteria, (criterion,))
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        restored = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(restored.subtasks[0].acceptance_criteria, (criterion,))
+
+        with self.assertRaises(WorkflowConflict):
+            restarted.submit(actor_id="alice", idempotency_key="criteria-persist", subtasks=[
+                SubtaskSpec("write", "Write approved artifact", ("write",)),
+            ])
+
+    def test_acceptance_criteria_reject_invalid_and_duplicate_contracts(self):
+        from automation.delegation_verifier import EvidenceCriterion
+
+        digest = "a" * 64
+        invalid = (
+            EvidenceCriterion("bad id!", "evidence", digest),
+            EvidenceCriterion("duplicate", "evidence-a", digest),
+            EvidenceCriterion("duplicate", "evidence-b", digest),
+        )
+        for index, criterion in enumerate(invalid):
+            with self.subTest(index=index):
+                with self.assertRaises(AgentPlanError):
+                    self.coordinator.submit(
+                        actor_id="alice", idempotency_key=f"bad-criteria-{index}",
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                    )
+
     def test_idempotency_and_payload_conflict(self):
         items = [SubtaskSpec("a", "A", ("research",))]
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
