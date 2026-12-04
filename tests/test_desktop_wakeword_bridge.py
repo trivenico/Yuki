@@ -4,7 +4,7 @@ import time
 import unittest
 
 from voice.desktop_wakeword import DesktopWakeWordBridge
-from voice.wakeword_session import WakeWordSession
+from voice.wakeword_session import WakeWordError, WakeWordSession
 
 
 class _Audio:
@@ -111,7 +111,7 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
 
     def test_start_requires_explicit_enable_and_close_is_terminal(self):
         bridge, source, detector, wakes, states, errors = self._build()
-        with self.assertRaises(Exception):
+        with self.assertRaises(WakeWordError):
             bridge.start()
         bridge.close()
         self.assertTrue(self._wait(source.closed.is_set))
