@@ -503,6 +503,53 @@ class TenantAgentPlanStore:
                       int(item["requires_approval"])))
             return self._read(db, plan_id)
 
+    def get_by_idempotency_key(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        idempotency_key: str, request_context_digest: str,
+    ) -> TenantAgentPlan | None:
+        """Return an existing plan only when its original request digest matches.
+
+        This supports safe retries of provider-backed goal decomposition: the
+        caller can recover the durable plan before invoking a nondeterministic
+        model a second time.
+        """
+        owner = self._owner(owner)
+        if not self._allowed(actor_id, "agent:plan", ""):
+            raise PermissionError("tenant plan lookup is not authorized")
+        if (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or len(idempotency_key) > 200 or "\\x00" in idempotency_key
+        ):
+            raise ValueError("idempotency_key must be bounded non-empty text")
+        if not isinstance(request_context_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", request_context_digest
+        ):
+            raise ValueError("request_context_digest must be a lowercase SHA-256 digest")
+        key = idempotency_key.strip()
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT * FROM tenant_agent_plans
+                WHERE tenant_id=? AND owner_principal_id=? AND idempotency_key=?
+            """, (owner.tenant_id, owner.owner_principal_id, key)).fetchone()
+            if row is None:
+                return None
+            plan = self._read(db, row["plan_id"])
+            items = self._validate_specs([{
+                "subtask_id": item.subtask_id,
+                "description": item.description,
+                "required_capabilities": list(item.required_capabilities),
+                "depends_on": list(item.depends_on),
+                "requires_approval": item.requires_approval,
+            } for item in plan.subtasks])
+            digest_input = json.dumps(
+                {"subtasks": items, "request_context_digest": request_context_digest},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            )
+            expected_digest = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
+            if row["request_digest"] != expected_digest:
+                raise WorkflowConflict("tenant plan idempotency key conflicts with another request")
+            return plan
+
     def list_plans(
         self, *, owner: TaskOwnerContext, actor_id: str, limit: int = 100,
     ) -> tuple[TenantAgentPlan, ...]:
