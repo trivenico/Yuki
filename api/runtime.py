@@ -28,6 +28,7 @@ from learning.control_plane import LearningControlPlane
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.mission_proposals import MissionProposalStore
 
 
 class ConversationRuntime:
@@ -86,6 +87,7 @@ def build_conversation_runtime(
     improvement_proposals: ImprovementProposalStore | None = None,
     proposal_reviews: ProposalReviewEngine | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
+    mission_proposals: MissionProposalStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -123,6 +125,8 @@ def build_conversation_runtime(
         raise TypeError("evaluation_service must be an EvaluationService")
     if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
         raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+    if mission_proposals is not None and not isinstance(mission_proposals, MissionProposalStore):
+        raise TypeError("mission_proposals must be a MissionProposalStore")
     learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
     if any(item is not None for item in learning_dependencies) and not all(
         item is not None for item in learning_dependencies
@@ -158,6 +162,7 @@ def build_conversation_runtime(
             improvement_proposals=improvement_proposals,
             proposal_reviews=proposal_reviews,
             agent_coordinator=agent_coordinator,
+            mission_proposals=mission_proposals,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
