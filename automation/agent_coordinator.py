@@ -585,6 +585,16 @@ class SpecialistAgentCoordinator:
                 if dep_task.state != "succeeded":
                     waiting = True
                     break
+                if dep["acceptance_criteria_json"] != "[]":
+                    verification_status = self._verification_status(plan_id, dep_id)
+                    if verification_status == "failed":
+                        blocked = True
+                        break
+                    if verification_status != "verified":
+                        # A dependent task cannot consume work whose declared
+                        # evidence contract has not been independently verified.
+                        waiting = True
+                        break
                 dependency_states.append(dep_task.state)
                 if isinstance(dep_task.result, dict):
                     output = dep_task.result.get("output")
@@ -710,6 +720,14 @@ class SpecialistAgentCoordinator:
             self._set_subtask(plan_id, row["subtask_id"], status=state)
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
+
+    def _verification_status(self, plan_id: str, subtask_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT status FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
+            ).fetchone()
+        return None if row is None else row["status"]
 
     def _verify_completed_subtask(self, actor_id: str, plan_id: str, row: dict, task: TaskRecord) -> None:
         """Verify only journaled artifacts after authoritative task success."""
