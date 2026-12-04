@@ -260,15 +260,23 @@ class SpecialistTaskWorker:
             not isinstance(allowed_workflow_names, tuple)
             or not 1 <= len(allowed_workflow_names) <= 100
             or any(not isinstance(name, str) or not name.strip() or len(name) > 100
-                   or "\\x00" in name for name in allowed_workflow_names)
+                   or "\x00" in name for name in allowed_workflow_names)
             or len(set(allowed_workflow_names)) != len(allowed_workflow_names)
         ):
             raise ValueError("allowed_workflow_names must be a unique bounded tuple")
-        effective_workflow_names = (
-            allowed_workflow_names
-            if allowed_workflow_names is not None
-            else self.allowed_workflow_names
-        )
+        if allowed_workflow_names is not None and self.allowed_workflow_names is not None:
+            effective_workflow_names = tuple(
+                name for name in allowed_workflow_names
+                if name in self.allowed_workflow_names
+            )
+            if not effective_workflow_names:
+                return ()
+        else:
+            effective_workflow_names = (
+                allowed_workflow_names
+                if allowed_workflow_names is not None
+                else self.allowed_workflow_names
+            )
         pool_token = uuid4().hex[:12]
         suffix = f".pool-{pool_token}-{max_workers - 1}"
         if len(self.worker_id) + len(suffix) > 200:
