@@ -182,3 +182,74 @@ def test_encrypted_recall_and_context_are_bounded_and_untrusted(tmp_path):
     assert "different task" not in context
     with pytest.raises(EncryptedMemoryError, match="limit"):
         store.recall(actor_id="reader", query="deployment", limit=21)
+
+
+def test_owner_wide_erasure_fences_and_removes_all_tasks_and_summaries(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    first = store.append_event(
+        actor_id="worker", task_id="task-1", event_type="note", content="first private note",
+    )
+    second = store.append_event(
+        actor_id="worker", task_id="task-2", event_type="note", content="second private note",
+    )
+    summary = store.create_summary(
+        actor_id="summarizer", task_id="task-1", content="derived private note",
+        source_event_ids=(first.event_id,),
+    )
+    receipt = store.erase_owner_memory(actor_id="owner")
+    assert receipt.status == "complete"
+    assert receipt.erased_records == 3
+    assert len(kms.destroyed) == 3
+    for event_id in (first.event_id, second.event_id):
+        with pytest.raises(EncryptedMemoryError):
+            store.read_event(actor_id="reader", event_id=event_id)
+    with pytest.raises(EncryptedMemoryError):
+        store.read_summary(actor_id="reader", summary_id=summary.summary_id)
+
+
+def test_owner_wide_erasure_failure_fences_every_task_and_resumes(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    first = store.append_event(
+        actor_id="worker", task_id="task-1", event_type="note", content="one",
+    )
+    second = store.append_event(
+        actor_id="worker", task_id="task-2", event_type="note", content="two",
+    )
+    kms.fail_destroy = True
+    with pytest.raises(EncryptedMemoryError, match="owner-wide erasure is pending"):
+        store.erase_owner_memory(actor_id="owner")
+    for event_id in (first.event_id, second.event_id):
+        with pytest.raises(EncryptedMemoryError):
+            store.read_event(actor_id="reader", event_id=event_id)
+    with pytest.raises(EncryptedMemoryError, match="fenced"):
+        store.append_event(
+            actor_id="worker", task_id="task-new", event_type="note", content="blocked",
+        )
+    kms.fail_destroy = False
+    receipt = store.erase_owner_memory(actor_id="owner")
+    assert receipt.status == "complete"
+    assert receipt.erased_records == 2
+
+
+def test_owner_wide_erasure_is_tenant_owner_scoped(tmp_path):
+    from automation.task_ownership import TaskOwnerContext
+
+    path = tmp_path / "shared-memory.sqlite"
+    kms = FakeEnvelopeKeyService()
+    owner_a = _store(path, kms)
+    owner_b = EncryptedTenantAgentMemoryStore(
+        path, key_service=kms, authorize=lambda *args: True,
+        owner=TaskOwnerContext("tenant-b", "owner-b"),
+    )
+    event_a = owner_a.append_event(
+        actor_id="worker", task_id="task-1", event_type="note", content="tenant a",
+    )
+    event_b = owner_b.append_event(
+        actor_id="worker", task_id="task-1", event_type="note", content="tenant b",
+    )
+    owner_a.erase_owner_memory(actor_id="owner-a")
+    with pytest.raises(EncryptedMemoryError):
+        owner_a.read_event(actor_id="reader", event_id=event_a.event_id)
+    assert owner_b.read_event(actor_id="reader", event_id=event_b.event_id).content == "tenant b"
