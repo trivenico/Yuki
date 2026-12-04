@@ -156,6 +156,29 @@ class ProposalReviewWorkerTests(unittest.TestCase):
         self.assertEqual(architecture.verdict, "concerns")
         self.assertEqual(architecture.findings, ("compatibility_risk",))
 
+
+    def test_blocking_review_stops_further_review_submissions(self):
+        self.approve_all()
+        handlers = {
+            "agent_security": lambda _: '{"verdict":"block","findings":["privacy_risk"]}',
+            "agent_architecture": lambda _: '{"verdict":"pass","findings":["none"]}',
+            "agent_testing": lambda _: '{"verdict":"pass","findings":["none"]}',
+            "agent_evaluation": lambda _: '{"verdict":"pass","findings":["none"]}',
+        }
+        worker = ProposalReviewWorker(
+            self.runtime, self.coordinator, self.review,
+            worker_id="blocking-review-worker", service_actor_id="worker-service",
+            handlers=handlers,
+            reviewer_identity=lambda agent, role, packet: "reviewer-" + role,
+            learning_control=self.learning_control,
+        )
+        result = worker.execute_approved(
+            actor_id="owner", plan_id=self.dispatch.plan.plan_id, packet_id=self.packet.packet_id,
+        )
+        self.assertEqual(result.packet.status, "blocked")
+        self.assertEqual(len(result.packet.reviews), 1)
+        self.assertEqual(result.packet.reviews[0].verdict, "block")
+
     def test_completed_tasks_are_reconciled_after_interrupted_review_persistence(self):
         from automation.specialist_worker import SpecialistTaskWorker
         plan = self.coordinator.advance(actor_id="owner", plan_id=self.dispatch.plan.plan_id)
