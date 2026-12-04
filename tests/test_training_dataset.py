@@ -15,6 +15,7 @@ def row(record_id="r1", group="g1", **overrides):
         "provenance": "owner_authored",
         "consent_status": "approved",
         "license_id": "owner-authored",
+        "license_status": "approved",
         "privacy_classification": "sanitized",
         "redaction_status": "complete",
         "review_status": "approved",
@@ -47,6 +48,7 @@ class TrainingDatasetTests(unittest.TestCase):
             {"consent_status": "pending"},
             {"provenance": "unknown"},
             {"license_id": "unverified"},
+            {"license_status": "pending"},
         ):
             with self.subTest(overrides=overrides):
                 with self.assertRaises(TrainingDatasetError):
