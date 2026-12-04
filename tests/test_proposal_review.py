@@ -15,7 +15,7 @@ class ProposalReviewEngineTests(unittest.TestCase):
         self.proposals = ImprovementProposalStore(root / "proposals.json")
         self.engine = ProposalReviewEngine(
             root / "reviews.json", self.proposals,
-            authorize=lambda reviewer_id, role, packet_id: reviewer_id == role or reviewer_id == role + "-agent",
+            authorize=lambda reviewer_id, role, packet_id: reviewer_id in {role, role + "-agent", "one", "two"},
         )
         self.proposal = self.proposals.generate({
             "contains_conversation_content": False,
@@ -84,6 +84,12 @@ class ProposalReviewEngineTests(unittest.TestCase):
         self.assertIn("permission_scope", brief["criteria"])
         self.assertNotIn("tools", brief)
         self.assertNotIn("permissions", brief)
+
+    def test_untrusted_reviewer_identity_is_rejected(self):
+        packet = self.engine.create_packet(self.proposal.proposal_id)
+        with self.assertRaises(ProposalReviewError):
+            self.engine.submit_review(packet.packet_id, reviewer_role="security",
+                                      reviewer_id="spoofed-user", verdict="pass", findings=("none",))
 
     def test_unknown_proposal_and_invalid_findings_fail_closed(self):
         with self.assertRaises(ProposalReviewError):
