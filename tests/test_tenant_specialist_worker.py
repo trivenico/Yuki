@@ -415,4 +415,5 @@ def test_encrypted_memory_agent_executes_through_real_tenant_worker_claim(tmp_pa
     assert provider.received
     assert "Research the assigned topic" in provider.received[0][0][-1]["content"]
     assert "untrusted retrieved memory evidence" in provider.received[0][0][-1]["content"]
+    assert "Previous research note" in provider.received[0][0][-1]["content"]
     assert store.get(owner=owner, run_id=created.run.run_id).run.state == "succeeded"
