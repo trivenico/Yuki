@@ -46,7 +46,7 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
             setup.execute(
                 "INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                 ("source-a", "scope-a", "owner-a", "workspace-a", "docs/a.txt",
-                 "device:inode", "active", "now", "now"),
+                 "device:inode", "pending", "now", "now"),
             )
             setup.execute(
                 "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
