@@ -16,7 +16,9 @@ import sqlite3
 from threading import RLock
 from typing import Callable, Iterable
 
-from automation.delegation_verifier import EvidenceCriterion
+from automation.delegation_verifier import (
+    CriterionResult, DelegationEvidenceVerifier, EvidenceCriterion, VerificationReport,
+)
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.workflow_engine import WorkflowEngine
 from automation.workflow_store import WorkflowConflict
@@ -64,6 +66,8 @@ class PlannedSubtask:
     task_id: str | None
     status: str
     acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
+    verification_status: str = "unverified"
+    verification_report: VerificationReport | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,7 @@ class SpecialistAgentCoordinator:
         *,
         authorize: Callable[[str, str, str], bool],
         max_subtasks: int = _MAX_SUBTASKS,
+        evidence_resolver: Callable[[str], bytes] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -98,6 +103,9 @@ class SpecialistAgentCoordinator:
         self.database_path = str(Path(database_path).expanduser())
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.authorize = authorize
+        if evidence_resolver is not None and not callable(evidence_resolver):
+            raise TypeError("evidence_resolver must be callable or None.")
+        self.evidence_resolver = evidence_resolver
         self.max_subtasks = max_subtasks
         self._agent_lock = RLock()
         agent_map: dict[str, SpecialistAgent] = {}
@@ -145,6 +153,17 @@ class SpecialistAgentCoordinator:
             if "acceptance_criteria_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN acceptance_criteria_json TEXT NOT NULL DEFAULT "[]"')
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_verifications (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('verified','failed','inconclusive')),
+                    report_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
                     agent_id TEXT PRIMARY KEY,
@@ -633,6 +652,8 @@ class SpecialistAgentCoordinator:
                 state = task.state
             if state != row["status"]:
                 self._set_subtask(plan_id, row["subtask_id"], status=state)
+            if task.state == "succeeded" and row["acceptance_criteria_json"] != "[]":
+                self._verify_completed_subtask(actor_id, plan_id, row, task)
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
@@ -690,6 +711,61 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def _verify_completed_subtask(self, actor_id: str, plan_id: str, row: dict, task: TaskRecord) -> None:
+        """Verify only journaled artifacts after authoritative task success."""
+        criteria = tuple(EvidenceCriterion(**item) for item in json.loads(row["acceptance_criteria_json"]))
+        if not criteria:
+            return
+        if self.evidence_resolver is None:
+            report = VerificationReport(
+                "inconclusive",
+                tuple(CriterionResult(c.criterion_id, "inconclusive", c.evidence_ref, None,
+                                      "verifier_unavailable") for c in criteria),
+            )
+        else:
+            events = self.runtime.events(actor_id=actor_id, task_id=task.task_id, limit=100)
+            approved_refs = {
+                event.payload.get("reference")
+                for event in events
+                if event.kind == "task.artifact"
+                and isinstance(event.payload, dict)
+                and isinstance(event.payload.get("reference"), str)
+            }
+            def resolve_approved(reference: str) -> bytes:
+                if reference not in approved_refs:
+                    raise KeyError("evidence reference was not recorded by this task.")
+                return self.evidence_resolver(reference)
+            report = DelegationEvidenceVerifier(resolve_approved).verify(criteria)
+        serialized = {
+            "status": report.status,
+            "criteria": [asdict(item) for item in report.criteria],
+        }
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO agent_subtask_verifications(
+                    plan_id, subtask_id, status, report_json, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(plan_id, subtask_id) DO UPDATE SET
+                    status=excluded.status, report_json=excluded.report_json,
+                    created_at=excluded.created_at""",
+                (plan_id, row["subtask_id"], report.status,
+                 json.dumps(serialized, sort_keys=True), datetime.now(timezone.utc).isoformat()),
+            )
+
+    @staticmethod
+    def _read_verification_report(db: sqlite3.Connection, plan_id: str, subtask_id: str) -> VerificationReport | None:
+        row = db.execute(
+            "SELECT report_json FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+            (plan_id, subtask_id),
+        ).fetchone()
+        if row is None:
+            return None
+        payload = json.loads(row["report_json"])
+        return VerificationReport(
+            payload["status"],
+            tuple(CriterionResult(**item) for item in payload["criteria"]),
+        )
+
     def _set_subtask(self, plan_id: str, subtask_id: str, *, status: str, task_id: str | None = None) -> None:
         with self._connect() as db:
             if task_id is None:
@@ -727,6 +803,15 @@ class SpecialistAgentCoordinator:
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
                 acceptance_criteria=tuple(EvidenceCriterion(**item) for item in json.loads(s["acceptance_criteria_json"])),
+                verification_status=(
+                    db.execute(
+                        "SELECT status FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+                        (plan_id, s["subtask_id"]),
+                    ).fetchone() or {"status": "unverified"}
+                )["status"],
+                verification_report=SpecialistAgentCoordinator._read_verification_report(
+                    db, plan_id, s["subtask_id"],
+                ),
             ) for s in subtasks),
         )
 
