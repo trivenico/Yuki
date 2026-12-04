@@ -503,8 +503,8 @@ class EncryptedTenantAgentMemoryStore:
         lines = [header_text]
         used = len(header_text)
         for record in records:
-            header = (f"\\n[{record['record_type']} id={record['id']} "
-                      f"digest={record['content_digest']} trust=untrusted_evidence]\\n")
+            header = (f"\n[{record['record_type']} id={record['id']} "
+                      f"digest={record['content_digest']} trust=untrusted_evidence]\n")
             remaining = max_chars - used - len(header) - 1
             if remaining <= 0:
                 break
