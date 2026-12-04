@@ -133,7 +133,7 @@ class TenantRecoveryDecisionJournal:
                     status TEXT NOT NULL CHECK(status IN ('started','succeeded','failed')),
                     started_at TEXT NOT NULL,
                     finished_at TEXT,
-                    outcome_digest TEXT,
+                    outcome_digest TEXT CHECK(outcome_digest IS NULL OR length(outcome_digest)=64),
                     error_type TEXT,
                     CHECK(
                         (status='started' AND finished_at IS NULL AND outcome_digest IS NULL AND error_type IS NULL)
