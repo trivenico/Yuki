@@ -236,6 +236,48 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             self.assertNotIn("PRIVATE EXCERPT", result)
 
 
+    def test_session_bound_handler_discards_content_after_authorization_changes_and_reverts(self):
+        from core.auth import BuiltInAuthService
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            admin = auth.bootstrap_admin("secure-admin", "a-secure-test-password")
+            issued = auth.authenticate("secure-admin", "a-secure-test-password")
+            initial_version = issued.user.authorization_version
+
+            def reader(argument, principal):
+                self.assertEqual(principal.authorization_version, initial_version)
+                # Keep the bearer session active, change the role, then restore
+                # it. A role-only before/after comparison would miss this race.
+                with auth._connect() as db:
+                    db.execute(
+                        "UPDATE auth_users SET role='user' WHERE user_id=?",
+                        (admin.user_id,),
+                    )
+                with auth._connect() as db:
+                    db.execute(
+                        "UPDATE auth_users SET role='admin' WHERE user_id=?",
+                        (admin.user_id,),
+                    )
+                current = auth.resolve_session(issued.token)
+                self.assertIsNotNone(current)
+                self.assertEqual(current.user_id, admin.user_id)
+                self.assertEqual(current.role, "admin")
+                self.assertGreater(current.authorization_version, initial_version)
+                return "PRIVATE RESULT MUST NOT ESCAPE"
+
+            handler = SessionBoundToolHandler(auth, reader)
+            context = ToolExecutionContext(
+                actor_id=admin.user_id, session_token=issued.token,
+                request_id="authorization-change-revert-race",
+            )
+            result = handler.invoke_with_context("{}", context)
+            self.assertEqual(result, "Protected data access denied.")
+            self.assertNotIn("PRIVATE RESULT", result)
+
+
 
 if __name__ == "__main__":
     unittest.main()
