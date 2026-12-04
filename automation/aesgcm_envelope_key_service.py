@@ -7,8 +7,8 @@ does not persist DEKs or implement a cloud KMS client.
 from __future__ import annotations
 
 import re
+import secrets
 from typing import Protocol
-from uuid import uuid4
 
 
 _KEY_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,511}$")
@@ -80,7 +80,7 @@ class AESGCMEnvelopeKeyService:
             raise ValueError("key vault returned an invalid key reference")
         try:
             key = self._validate_key(key)
-            nonce = __import__("secrets").token_bytes(self.NONCE_BYTES)
+            nonce = secrets.token_bytes(self.NONCE_BYTES)
             encrypted = AESGCM(key).encrypt(nonce, plaintext, aad)
             return nonce + encrypted, key_ref
         except Exception:
