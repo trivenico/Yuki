@@ -449,7 +449,7 @@ class TenantWorkflowRunStore:
             return OwnedWorkflowRun(
                 owner.tenant_id, owner.owner_principal_id, self._store._row(updated_row)
             )
-\n
+
 
     def cancel(
         self,
@@ -521,7 +521,7 @@ class TenantWorkflowRunStore:
             return OwnedWorkflowRun(
                 owner.tenant_id, owner.owner_principal_id, self._store._row(cancelled)
             )
-\n
+
 
     def claim_next(
         self,
@@ -596,7 +596,7 @@ class TenantWorkflowRunStore:
                 owner.tenant_id, owner.owner_principal_id,
                 self._store._row(claimed),
             )
-\n
+
 
     def renew_lease(
         self,
@@ -735,7 +735,7 @@ class TenantWorkflowRunStore:
             return OwnedWorkflowRun(
                 owner.tenant_id, owner.owner_principal_id, self._store._row(finished)
             )
-\n
+
 
     def recover_expired(
         self,
@@ -805,7 +805,7 @@ class TenantWorkflowRunStore:
                     owner.tenant_id, owner.owner_principal_id, self._store._row(updated)
                 ))
         return recovered
-\n
+
 
     def recover_expired_task(
         self,
