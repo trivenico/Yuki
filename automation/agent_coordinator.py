@@ -492,6 +492,30 @@ class SpecialistAgentCoordinator:
                 return False
         return True
 
+    def preview_assignments(
+        self, *, actor_id: str, subtasks: Iterable[SubtaskSpec],
+    ) -> tuple[dict, ...]:
+        """Validate a proposed mission against one fresh, enabled registry snapshot.
+
+        This is read-only: it creates no plan or TaskRuntime task and dispatches
+        no specialist. Approval must repeat this validation against live policy.
+        """
+        if not self._allowed(actor_id, "agent:plan", ""):
+            raise PermissionError("agent planning is not authorized.")
+        items = self._validate_subtasks(subtasks, self.max_subtasks)
+        self._refresh_agent_registry()
+        assignments = []
+        for item in items:
+            agent = self._route(item)
+            assignments.append({
+                "subtask_id": item.subtask_id,
+                "agent_id": agent.agent_id,
+                "agent_name": agent.name,
+                "capabilities": tuple(sorted(set(item.required_capabilities))),
+                "approval_required": item.requires_approval,
+            })
+        return tuple(assignments)
+
     def submit(self, *, actor_id: str, idempotency_key: str, subtasks: Iterable[SubtaskSpec]) -> AgentPlan:
         if not self._allowed(actor_id, "agent:plan", ""):
             raise PermissionError("agent planning is not authorized.")
