@@ -203,8 +203,8 @@ class EncryptedTenantAgentMemoryStore:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
                     """SELECT 1 FROM encrypted_memory_erasures
-                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND status='pending'
-                    LIMIT 1""",
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, 'owner-erasure')
+                    AND status='pending' LIMIT 1""",
                     (self.owner.tenant_id, self.owner.principal_id, task_id),
                 ).fetchone()
                 if pending is not None:
@@ -317,8 +317,8 @@ class EncryptedTenantAgentMemoryStore:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
                     """SELECT 1 FROM encrypted_memory_erasures
-                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND status='pending'
-                    LIMIT 1""",
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id IN (?, 'owner-erasure')
+                    AND status='pending' LIMIT 1""",
                     (self.owner.tenant_id, self.owner.principal_id, task_id),
                 ).fetchone()
                 if pending is not None:
@@ -514,6 +514,105 @@ class EncryptedTenantAgentMemoryStore:
             if len(chunk) < len(record["text"]):
                 break
         return "".join(lines)
+
+    def erase_owner_memory(self, *, actor_id: str) -> ErasureReceipt:
+        """Cryptographically erase every memory record for this tenant owner.
+
+        All records are fenced in one SQLite transaction before external key
+        destruction begins. Failures leave the entire owner scope inaccessible
+        and the pending erasure resumable.
+        """
+        scope_id = "owner-erasure"
+        if not self._allowed(actor_id, "memory:erase_owner", scope_id):
+            raise PermissionError("owner-wide encrypted memory erasure is not authorized")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            owner_erasure = db.execute(
+                """SELECT 1 FROM encrypted_memory_erasures
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id='owner-erasure'
+                AND status='pending' LIMIT 1""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            ).fetchone()
+            if owner_erasure is not None:
+                raise EncryptedMemoryError("owner-wide erasure is in progress")
+            existing = db.execute(
+                """SELECT * FROM encrypted_memory_erasures
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=?
+                AND status='pending' ORDER BY created_at LIMIT 1""",
+                (self.owner.tenant_id, self.owner.principal_id, scope_id),
+            ).fetchone()
+            if existing is None:
+                erasure_id = uuid4().hex
+                db.execute(
+                    """INSERT INTO encrypted_memory_erasures
+                    (erasure_id,tenant_id,owner_principal_id,task_id,status,created_at)
+                    VALUES(?,?,?,?, 'pending', ?)""",
+                    (erasure_id, self.owner.tenant_id, self.owner.principal_id, scope_id, now),
+                )
+            else:
+                erasure_id = existing["erasure_id"]
+            db.execute(
+                """UPDATE encrypted_memory_events SET state='erasing'
+                WHERE tenant_id=? AND owner_principal_id=? AND state='active'""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            db.execute(
+                """UPDATE encrypted_memory_summaries SET state='erasing'
+                WHERE tenant_id=? AND owner_principal_id=? AND state='active'""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            rows = db.execute(
+                """SELECT record_id AS event_id,key_ref FROM encrypted_memory_key_refs
+                WHERE tenant_id=? AND owner_principal_id=?""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            ).fetchall()
+            legacy_rows = db.execute(
+                """SELECT event_id,key_ref FROM encrypted_memory_events
+                WHERE tenant_id=? AND owner_principal_id=? AND state='erasing'
+                AND event_id NOT IN (SELECT record_id FROM encrypted_memory_key_refs)""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            ).fetchall()
+            rows = list(rows) + list(legacy_rows)
+        for row in rows:
+            try:
+                self.key_service.destroy(key_ref=row["key_ref"])
+            except Exception as exc:
+                raise EncryptedMemoryError(
+                    "owner-wide erasure is pending; key destruction must be retried"
+                ) from exc
+        completed_at = datetime.now(timezone.utc).isoformat()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """DELETE FROM encrypted_memory_summary_sources
+                WHERE tenant_id=? AND owner_principal_id=?""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            db.execute(
+                """DELETE FROM encrypted_memory_summaries
+                WHERE tenant_id=? AND owner_principal_id=? AND state='erasing'""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            db.execute(
+                """DELETE FROM encrypted_memory_events
+                WHERE tenant_id=? AND owner_principal_id=? AND state='erasing'""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            db.execute(
+                """DELETE FROM encrypted_memory_key_refs
+                WHERE tenant_id=? AND owner_principal_id=?""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            )
+            db.execute(
+                """UPDATE encrypted_memory_erasures
+                SET status='complete',erased_records=?,completed_at=?
+                WHERE erasure_id=? AND tenant_id=? AND owner_principal_id=?
+                AND task_id=? AND status='pending'""",
+                (len(rows), completed_at, erasure_id, self.owner.tenant_id,
+                 self.owner.principal_id, scope_id),
+            )
+        return ErasureReceipt(erasure_id, scope_id, "complete", len(rows), now)
 
     def erase_task(self, *, actor_id: str, task_id: str) -> ErasureReceipt:
         """Erase all task event DEKs; interrupted operations remain inaccessible and resumable."""
