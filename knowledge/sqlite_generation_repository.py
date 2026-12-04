@@ -568,6 +568,7 @@ class KnowledgeGenerationRepository:
             ).fetchall()
             verified_generations: set[str] = set()
             audit_targets: dict[str, str] = {}
+            authorization_snapshots: dict[str, tuple[str, str]] = {}
             for row in candidates:
                 source_id = row["source_id"]
                 if source_id not in audit_targets:
@@ -576,6 +577,7 @@ class KnowledgeGenerationRepository:
                         token, workspace, source_id, "knowledge:read"
                     )
                     audit_targets[source_id] = actor
+                    authorization_snapshots[source_id] = (actor, revision)
                     if not self._local_authorized(
                         actor, workspace, source_id, "knowledge:read", revision
                     ):
@@ -616,6 +618,8 @@ class KnowledgeGenerationRepository:
                     actor, revision = self._authorization(
                         token, workspace, source_id, "knowledge:read"
                     )
+                    if authorization_snapshots[source_id] != (actor, revision):
+                        raise KnowledgeGenerationError("authorization_context_changed_during_source_read")
                     if not self._local_authorized(
                         actor, workspace, source_id, "knowledge:read", revision
                     ):
