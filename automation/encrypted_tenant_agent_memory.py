@@ -12,7 +12,7 @@ import hashlib
 import re
 import sqlite3
 from pathlib import Path
-from typing import Protocol
+from typing import Iterable, Protocol
 from uuid import uuid4
 
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -287,7 +287,7 @@ class EncryptedTenantAgentMemoryStore:
             )
 
     def create_summary(self, *, actor_id: str, task_id: str, content: str,
-                       source_event_ids) -> EncryptedMemorySummary:
+                       source_event_ids: Iterable[str]) -> EncryptedMemorySummary:
         """Persist an encrypted summary tied only to active events in this task."""
         task_id = self._id(task_id, "task_id")
         if not isinstance(content, str) or not content.strip() or len(content) > self.MAX_CONTENT_CHARS or "\x00" in content:
