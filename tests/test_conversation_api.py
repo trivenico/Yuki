@@ -15,6 +15,9 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from learning.control_plane import LearningControlPlane
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 
 
 class _NoApprovals:
@@ -86,6 +89,50 @@ class ConversationAPITests(unittest.TestCase):
             response_headers = dict(messages[0]["headers"])
             return status, data, response_headers
         return asyncio.run(run())
+
+    def test_authenticated_agent_plan_endpoint_returns_owner_scoped_verification_activity(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "research")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:submit", "agent:read"}
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/" + plan.plan_id, token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["plan"]["plan_id"], plan.plan_id)
+        self.assertEqual(data["plan"]["subtasks"][0]["subtask_id"], "collect")
+        self.assertEqual(data["plan"]["subtasks"][0]["verification_status"], "unverified")
+        self.assertIsNone(data["plan"]["subtasks"][0]["verification_report"])
+
+        self.auth.create_account("regular-user", "a-secure-user-password")
+        regular = self.auth.authenticate("regular-user", "a-secure-user-password")
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/" + plan.plan_id, token=regular.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "agent_plan_forbidden")
+
+    def test_agent_plan_endpoint_reports_unconfigured_host(self):
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/12345678-1234-1234-1234-123456789012",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "agent_coordination_unavailable")
 
     def test_learning_control_center_lists_safe_proposal_and_review_summaries(self):
         status, control, _ = self.request("GET", "/v1/learning/control", token=self.issued.token)
