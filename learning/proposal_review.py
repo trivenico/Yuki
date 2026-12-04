@@ -99,21 +99,26 @@ class ProposalReviewEngine:
             raise ProposalReviewError("review packet is malformed") from exc
         if (not isinstance(packet.packet_id, str) or len(packet.packet_id) != 27
                 or not packet.packet_id.startswith("review-")
-                or not isinstance(packet.proposal_id, str) or len(packet.proposal_id) != 27
+                or not isinstance(packet.proposal_id, str) or len(packet.proposal_id) != 28
                 or not packet.proposal_id.startswith("insight-")
                 or not isinstance(packet.proposal_digest, str) or len(packet.proposal_digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in packet.proposal_digest)
+                or not isinstance(packet.required_reviewers, tuple)
                 or packet.required_reviewers != tuple(_REVIEWERS)
+                or not isinstance(packet.status, str)
                 or packet.status not in {"pending", "reviewed", "blocked"}
                 or len(packet.reviews) > _MAX_REVIEWS_PER_PACKET):
             raise ProposalReviewError("review packet failed validation")
         seen = set()
         for review in packet.reviews:
-            if (review.reviewer_role not in _REVIEWERS or review.reviewer_role in seen
+            if (not isinstance(review.reviewer_role, str) or review.reviewer_role not in _REVIEWERS
+                    or review.reviewer_role in seen
                     or not isinstance(review.reviewer_id, str) or not review.reviewer_id.strip()
-                    or len(review.reviewer_id) > 200 or review.verdict not in _VERDICTS
-                    or not review.findings or len(review.findings) > 8
-                    or any(item not in _FINDINGS for item in review.findings)
+                    or len(review.reviewer_id) > 200
+                    or not isinstance(review.verdict, str) or review.verdict not in _VERDICTS
+                    or not isinstance(review.findings, tuple) or not review.findings
+                    or len(review.findings) > 8
+                    or any(not isinstance(item, str) or item not in _FINDINGS for item in review.findings)
                     or (review.verdict == "pass" and review.findings != ("none",))
                     or (review.verdict != "pass" and "none" in review.findings)):
                 raise ProposalReviewError("specialist review failed validation")
@@ -159,13 +164,15 @@ class ProposalReviewEngine:
     def submit_review(self, packet_id: str, *, reviewer_role: str, reviewer_id: str,
                       verdict: str, findings: tuple[str, ...]) -> ReviewPacket:
         """Record one role-scoped opinion; reviewer identity cannot self-approve changes."""
-        if reviewer_role not in _REVIEWERS:
+        if not isinstance(reviewer_role, str) or reviewer_role not in _REVIEWERS:
             raise ProposalReviewError("reviewer role is not allow-listed")
         if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 200:
             raise ProposalReviewError("reviewer identity is required")
-        if verdict not in _VERDICTS or not isinstance(findings, tuple) or not 1 <= len(findings) <= 8:
+        if not isinstance(verdict, str) or verdict not in _VERDICTS or not isinstance(findings, tuple) or not 1 <= len(findings) <= 8:
             raise ProposalReviewError("verdict or structured findings are invalid")
-        if len(set(findings)) != len(findings) or any(item not in _FINDINGS for item in findings):
+        if any(not isinstance(item, str) or item not in _FINDINGS for item in findings):
+            raise ProposalReviewError("findings must be unique allow-listed values")
+        if len(set(findings)) != len(findings):
             raise ProposalReviewError("findings must be unique allow-listed values")
         if (verdict == "pass" and findings != ("none",)) or (verdict != "pass" and "none" in findings):
             raise ProposalReviewError("verdict and findings are inconsistent")
