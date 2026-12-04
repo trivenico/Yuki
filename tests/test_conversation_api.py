@@ -49,7 +49,7 @@ class ConversationAPITests(unittest.TestCase):
         self.learning_control = LearningControlPlane(
             root / "learning-control.json",
             authorize=lambda actor, action: actor == self.user.user_id and action in {
-                "learning:read", "learning:pause", "learning:resume",
+                "learning:read", "learning:pause", "learning:resume", "learning:dismiss",
             },
         )
         self.app = YukiConversationAPI(
@@ -147,6 +147,15 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "learning_control_forbidden")
+        for method, path, payload in (
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/proposals/" + self.proposals.list_proposals()[0].proposal_id + "/dismiss",
+             {"confirm": True}),
+        ):
+            status, data, _ = self.request(method, path, payload, self.issued.token)
+            self.assertEqual(status, 403)
+            self.assertEqual(data["error"], "learning_control_forbidden")
 
     def test_learning_endpoints_report_unconfigured_host(self):
         self.app.learning_control = None
