@@ -189,3 +189,13 @@ JARVIS remains the user-facing executive coordinator. It creates a durable plan 
 The loop never approves a task, grants a permission, creates credentials, or activates an artifact. Specialists receive only their assigned task and bounded dependency outputs; those outputs remain untrusted data. Parallel execution is capped per invocation. JARVIS reports the plan state and asks the owner to approve blocked work rather than bypassing the approval gate.
 
 The delegation loop is an orchestration primitive, not a continuously running daemon. A host must explicitly invoke it, supply an authorized coordinator and configured worker, and provide operational scheduling, monitoring, cancellation, and resource budgets.
+
+## Product learning from Stonic AI
+
+Yuki's JARVIS experience should combine one persistent assistant identity with an observable execution lifecycle. Stonic's public product and release notes highlight useful interaction patterns: explicit push-to-talk, compact desktop presence, shared memory across voice/chat, visible computer-agent progress with a Stop action, personalized daily picks and remote continuity. These are generic product patterns, not a reason to copy proprietary implementation or assets.
+
+Yuki's stronger differentiator is durable, owner-controlled delegation. The executive JARVIS layer should create typed plans and acceptance criteria; the coordinator routes least-privilege subtasks; specialists return structured results and evidence; a separate verifier checks postconditions; JARVIS reconciles, retries within bounded budgets, escalates and reports. A worker's succeeded state is not by itself proof that the user's goal was achieved.
+
+The end-to-end control contract is: Intent → Plan → Authorize → Act → Observe → Verify → Report. The current delegation loop is a bounded orchestration primitive, not yet a universal planner, verifier, continuously running daemon or desktop computer-use engine. Product acceptance must distinguish these implemented foundations from future integrations.
+
+Proactive briefings should be opt-in and based on user-selected interests, approved memory summaries and cited public sources. They must not depend on ambient microphone, camera, screen or location monitoring. Remote continuity must use paired, revocable device credentials and must not expose local execution services directly to a network.
