@@ -583,3 +583,19 @@ handler = TaskAgentHandler(
 ```
 
 The store's authorization callback must independently enforce `memory:read` for the service actor and task resource. The adapter's identity checks are defense in depth, not a substitute for the host authorization policy. Do not pass a plaintext memory store to this adapter.
+
+
+### AES-GCM envelope key-service adapter
+
+`automation.aesgcm_envelope_key_service.AESGCMEnvelopeKeyService` now implements the encrypted-memory `EnvelopeKeyService` contract using AES-256-GCM. It generates a fresh 96-bit nonce per encryption, authenticates the caller-supplied tenant/principal/task/record AAD, stores the nonce alongside the authenticated ciphertext, and delegates per-record DEK lifecycle to an injected host `PerRecordKeyVault`.
+
+The adapter is deliberately **not** a cloud KMS implementation. A production vault must:
+- atomically create a globally unique, independently revocable key reference and return exactly 32 bytes of DEK material;
+- return a key only while that exact record key remains active;
+- irreversibly revoke the exact key on `destroy_key`, with idempotent retry semantics;
+- enforce finite network/operation timeouts, authenticated service identity, audit logging, rate limits, and least privilege;
+- ensure backups, replicas, snapshots, and key-service recovery cannot restore a destroyed per-record key.
+
+The vault must not implement per-record revocation by deleting only a database pointer to a DEK still recoverable from a shared KEK or backup. If `create_key` can create a key and then fail without returning its key reference, it must provide an explicit recovery/cleanup mechanism; otherwise an orphaned key could remain. The memory store and adapter cannot solve that provider-level failure mode.
+
+The adapter imports `cryptography` lazily; install the existing `production-storage` extra to run its AES-GCM tests. The test vault is intentionally in-memory and non-production. No AWS KMS, GCP KMS, Azure Key Vault, HSM, or other real key-vault integration is configured by this change. The host must inject a reviewed provider implementation before encrypted memory is enabled for production data.
