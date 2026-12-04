@@ -83,3 +83,20 @@ def test_authorization_fails_closed_and_is_tenant_scoped(tmp_path):
     with pytest.raises(PermissionError):
         store.append_event(actor_id="worker", task_id="task-1",
                            event_type="note", content="blocked")
+
+
+def test_pending_erasure_fences_new_writes(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    event = store.append_event(actor_id="worker", task_id="task-1",
+                               event_type="note", content="existing content")
+    kms.fail_destroy = True
+    with pytest.raises(EncryptedMemoryError, match="pending"):
+        store.erase_task(actor_id="owner", task_id="task-1")
+    with pytest.raises(EncryptedMemoryError, match="fenced"):
+        store.append_event(actor_id="worker", task_id="task-1",
+                           event_type="note", content="must not reappear")
+    kms.fail_destroy = False
+    receipt = store.erase_task(actor_id="owner", task_id="task-1")
+    assert receipt.erased_records == 1
+    assert event.event_id not in [row.event_id for row in ()]
