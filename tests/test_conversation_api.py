@@ -469,6 +469,32 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["proposals"][0]["proposal_id"], proposal["proposal_id"])
 
+    def test_mission_proposal_api_rejects_unavailable_specialist_capability(self):
+        root = Path(self.tempdir.name)
+        self.app.mission_proposals = MissionProposalStore(
+            str(root / "mission-proposals-unavailable.sqlite"),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        payload = {
+            "idempotency_key": "api-proposal-unavailable",
+            "objective": "Perform an unsupported operation",
+            "summary": "The requested capability is not registered",
+            "subtasks": [{
+                "subtask_id": "unsupported", "description": "Do an unsupported operation",
+                "required_capabilities": ["admin_shell"], "required_permissions": [],
+                "depends_on": [], "requires_approval": True,
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_mission_proposal"})
+        self.assertEqual(self.app.mission_proposals.list_for_owner(
+            owner_id=self.user.user_id
+        ), ())
+
     def test_mission_proposal_api_rejects_untrusted_or_extra_fields(self):
         root = Path(self.tempdir.name)
         self.app.mission_proposals = MissionProposalStore(
