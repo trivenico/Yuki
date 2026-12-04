@@ -24,6 +24,7 @@ from dataclasses import asdict
 from learning.control_plane import LearningControlPlane
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
+from automation.agent_coordinator import SpecialistAgentCoordinator
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -43,6 +44,7 @@ class YukiConversationAPI:
         learning_control: LearningControlPlane | None = None,
         improvement_proposals: ImprovementProposalStore | None = None,
         proposal_reviews: ProposalReviewEngine | None = None,
+        agent_coordinator: SpecialistAgentCoordinator | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -72,6 +74,9 @@ class YukiConversationAPI:
             raise TypeError("proposal_reviews must be a ProposalReviewEngine")
         self.learning_control = learning_control
         self.improvement_proposals = improvement_proposals
+        if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+        self.agent_coordinator = agent_coordinator
         self.proposal_reviews = proposal_reviews
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
@@ -190,6 +195,21 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            agent_plan_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})", path)
+            if agent_plan_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    plan = await asyncio.to_thread(
+                        self.agent_coordinator.get_plan,
+                        actor_id=user.user_id, plan_id=agent_plan_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                return await self._respond(send, 200, {"plan": asdict(plan)})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
