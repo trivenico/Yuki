@@ -268,6 +268,23 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("a", "A", ("unknown-capability",)),
             ])
 
+    def test_idempotent_replay_preserves_original_assignment_after_agent_disabled(self):
+        items = [SubtaskSpec(
+            "collect", "Collect public evidence", ("research",),
+            required_permissions=("web:read",),
+        )]
+        first = self.coordinator.submit(
+            actor_id="alice", idempotency_key="replay-after-disable", subtasks=items,
+        )
+        self.coordinator.set_agent_enabled(
+            actor_id="alice", agent_id="research", enabled=False,
+        )
+        replay = self.coordinator.submit(
+            actor_id="alice", idempotency_key="replay-after-disable", subtasks=items,
+        )
+        self.assertEqual(replay.plan_id, first.plan_id)
+        self.assertEqual(replay.subtasks[0].agent_id, first.subtasks[0].agent_id)
+
     def test_acceptance_criteria_are_validated_persisted_and_restored(self):
         import hashlib
         from automation.delegation_verifier import EvidenceCriterion
