@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_coordinator import AgentPlanError, SubtaskSpec
+from automation.delegation_verifier import EvidenceCriterion
 from automation.mission_proposals import MissionProposalStore
 from automation.workflow_store import WorkflowConflict
 
@@ -84,7 +85,7 @@ class MissionProposalStoreTests(unittest.TestCase):
                 objective="Evidence", summary="Model supplied evidence is not trusted",
                 subtasks=(SubtaskSpec(
                     "a", "Task A", ("research",),
-                    acceptance_criteria=(),
+                    acceptance_criteria=(EvidenceCriterion("check", "untrusted-ref", "a" * 64),),
                 ),),
             )
 
