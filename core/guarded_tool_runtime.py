@@ -177,6 +177,8 @@ class SessionBoundToolHandler:
         if (
             current is None
             or current.user_id != context.actor_id
+            or type(getattr(current, "authorization_version", None)) is not int
+            or getattr(current, "authorization_version", None) < 1
             or getattr(current, "authorization_version", None) != authorization_version
         ):
             return "Protected data access denied."
