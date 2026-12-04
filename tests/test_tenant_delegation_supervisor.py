@@ -65,3 +65,40 @@ def test_shutdown_prevents_new_cycle(monkeypatch):
     assert supervisor.run_cycle()["status"] == "stopped"
     assert calls == []
     assert supervisor.health_snapshot().state == "stopped"
+
+
+
+def test_cycle_processes_bounded_recovery_decisions_and_reports_health(monkeypatch):
+    coordinator = _coordinator(monkeypatch, lambda *, plan_id: None)
+    limits = []
+    supervisor = TenantDelegationSupervisor(
+        coordinator,
+        lambda: ["plan-1"],
+        process_recovery_decisions=lambda limit: limits.append(limit) or limit,
+        max_recovery_decisions_per_cycle=3,
+    )
+    result = supervisor.run_cycle()
+    assert result == {"status": "completed", "processed": 1, "failed": 0}
+    assert limits == [3]
+    assert supervisor.health_snapshot().recovery_decisions_processed == 3
+
+
+def test_invalid_recovery_processor_count_degrades_cycle(monkeypatch):
+    coordinator = _coordinator(monkeypatch, lambda *, plan_id: None)
+    supervisor = TenantDelegationSupervisor(
+        coordinator,
+        lambda: ["plan-1"],
+        process_recovery_decisions=lambda limit: limit + 1,
+        max_recovery_decisions_per_cycle=2,
+    )
+    result = supervisor.run_cycle()
+    assert result == {"status": "degraded", "processed": 1, "failed": 1}
+    assert supervisor.health_snapshot().recovery_decisions_processed == 0
+
+
+def test_recovery_processor_must_be_trusted_callable_and_bound_is_validated(monkeypatch):
+    coordinator = _coordinator(monkeypatch, lambda *, plan_id: None)
+    with pytest.raises(TypeError):
+        TenantDelegationSupervisor(coordinator, lambda: [], process_recovery_decisions=object())
+    with pytest.raises(ValueError):
+        TenantDelegationSupervisor(coordinator, lambda: [], max_recovery_decisions_per_cycle=0)
