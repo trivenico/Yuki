@@ -131,6 +131,13 @@ class AgentExecutionLoop:
             raise ValueError("tools must contain at most 32 definitions.")
         if self.harness is not None:
             tools = self.harness.filter_tool_definitions(tools)
+        exposed_tool_names = {
+            function.get("name")
+            for definition in tools
+            if isinstance(definition, Mapping)
+            and isinstance((function := definition.get("function")), Mapping)
+            and isinstance(function.get("name"), str)
+        }
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
@@ -249,6 +256,9 @@ class AgentExecutionLoop:
             except (TypeError, ValueError) as exc:
                 raise AgentExecutionError("model returned an invalid structured tool-call envelope.") from exc
 
+            if any(call.name not in exposed_tool_names for call in parsed):
+                self._event("agent.tool_scope_denied", count=len(parsed), reason="not_exposed")
+                raise AgentExecutionError("model proposed a tool not exposed for this request.")
             if self.harness is not None and any(
                 call.name not in self.harness.tool_scope for call in parsed
             ):
