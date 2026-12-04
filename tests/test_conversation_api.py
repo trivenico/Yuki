@@ -99,6 +99,15 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(reviews["reviews"][0]["packet_id"], self.packet.packet_id)
 
+    def test_admin_can_dismiss_proposal_with_explicit_confirmation(self):
+        proposal = self.proposals.list_proposals()[0]
+        path = "/v1/learning/proposals/" + proposal.proposal_id + "/dismiss"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        status, data, _ = self.request("POST", path, {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposal"]["status"], "dismissed")
+
     def test_learning_pause_and_resume_require_explicit_admin_confirmation(self):
         status, data, _ = self.request("POST", "/v1/learning/resume", {}, self.issued.token)
         self.assertEqual(status, 400)
