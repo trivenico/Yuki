@@ -65,6 +65,13 @@
           <div><span class="status-dot"></span><span id="connection-label">Connected</span></div>
           <span id="provider-label" class="provider-label">Checking model…</span><label class="provider-control" for="provider-select">Model <select id="provider-select" aria-label="Active Yuki model provider" hidden></select></label><span class="topbar-brand">YUKI AI</span>
         </header>
+        <section id="mission-panel" class="mission-panel" aria-labelledby="mission-heading">
+          <div class="mission-heading">
+            <div><span id="mission-heading" class="section-label">MISSION ACTIVITY</span><p class="mission-caption">Specialist execution and independently checked evidence</p></div>
+            <button id="refresh-missions" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="mission-list" class="mission-list" aria-live="polite"><p class="mission-empty">Loading missions…</p></div>
+        </section>
         <div id="messages" class="messages" aria-live="polite">
           <div class="welcome">
             <div class="brand-mark">雪</div>
