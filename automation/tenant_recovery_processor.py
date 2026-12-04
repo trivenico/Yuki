@@ -182,6 +182,29 @@ class TenantRecoveryDecisionBatchProcessor:
         self.owner = owner
         self.list_pending = list_pending
 
+    @classmethod
+    def from_journal(
+        cls,
+        processor: TenantRecoveryDecisionProcessor,
+        *,
+        journal: TenantRecoveryDecisionJournal,
+        owner: TaskOwnerContext,
+    ) -> "TenantRecoveryDecisionBatchProcessor":
+        """Bind the batch adapter directly to the journal's scoped ready query."""
+        if type(journal) is not TenantRecoveryDecisionJournal:
+            raise TypeError("journal must be a TenantRecoveryDecisionJournal")
+        if processor.journal is not journal:
+            raise ValueError("processor and registry must share the exact journal")
+        return cls(
+            processor,
+            owner=owner,
+            list_pending=lambda context, limit: journal.list_ready_for_processing(
+                owner=context,
+                actor_id=processor.service_actor_id,
+                limit=limit,
+            ),
+        )
+
     def __call__(self, limit: int) -> int:
         """Process a bounded snapshot of (plan_id, decision_id) registry entries."""
         if type(limit) is not int or not 1 <= limit <= 100:
