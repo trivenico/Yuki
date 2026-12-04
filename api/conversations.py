@@ -119,7 +119,10 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "administrator_required"})
                 if self.learning_control is None:
                     return await self._respond(send, 503, {"error": "learning_control_unavailable"})
-                status = await asyncio.to_thread(self.learning_control.status, actor_id=user.user_id)
+                try:
+                    status = await asyncio.to_thread(self.learning_control.status, actor_id=user.user_id)
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
             if method == "GET" and path == "/v1/learning/proposals":
@@ -147,7 +150,10 @@ class YukiConversationAPI:
                 if payload != {"confirm": True}:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 action = self.learning_control.pause if path.endswith("/pause") else self.learning_control.resume
-                status = await asyncio.to_thread(action, actor_id=user.user_id)
+                try:
+                    status = await asyncio.to_thread(action, actor_id=user.user_id)
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
             if method == "GET" and path == "/v1/auth/me":
