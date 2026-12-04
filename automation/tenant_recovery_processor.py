@@ -155,3 +155,66 @@ class TenantRecoveryDecisionProcessor:
         return any(event.event_type == "owner_approved" for event in events) and not any(
             event.event_type == "owner_rejected" for event in events
         )
+
+
+class TenantRecoveryDecisionBatchProcessor:
+    """Trusted bounded-registry adapter suitable for supervisor injection.
+
+    The registry callback is operator-owned and must return only decisions
+    scoped to the captured owner. Task/model payloads never select registry
+    entries, callback names, or identities.
+    """
+
+    def __init__(
+        self,
+        processor: TenantRecoveryDecisionProcessor,
+        *,
+        owner: TaskOwnerContext,
+        list_pending: Callable[[TaskOwnerContext, int], object],
+    ) -> None:
+        if not isinstance(processor, TenantRecoveryDecisionProcessor):
+            raise TypeError("processor must be a TenantRecoveryDecisionProcessor")
+        if type(owner) is not TaskOwnerContext:
+            raise TypeError("owner must be a trusted TaskOwnerContext")
+        if not callable(list_pending):
+            raise TypeError("list_pending must be a trusted callable")
+        self.processor = processor
+        self.owner = owner
+        self.list_pending = list_pending
+
+    def __call__(self, limit: int) -> int:
+        """Process a bounded snapshot of (plan_id, decision_id) registry entries."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        entries = self.list_pending(self.owner, limit)
+        if not isinstance(entries, (tuple, list)) or len(entries) > limit:
+            raise TenantRecoveryJournalError("recovery registry exceeded its configured bound")
+        normalized = []
+        seen = set()
+        for entry in entries:
+            if (
+                not isinstance(entry, (tuple, list)) or len(entry) != 2
+                or any(not isinstance(value, str) or not value.strip() or len(value) > 128
+                       or "\\x00" in value for value in entry)
+            ):
+                raise TenantRecoveryJournalError("recovery registry entry is malformed")
+            item = (entry[0], entry[1])
+            if item in seen:
+                raise TenantRecoveryJournalError("recovery registry contains duplicate decisions")
+            seen.add(item)
+            normalized.append(item)
+        processed = 0
+        failures = 0
+        for plan_id, decision_id in normalized:
+            try:
+                self.processor.process(
+                    owner=self.owner, plan_id=plan_id, decision_id=decision_id,
+                )
+                processed += 1
+            except Exception:
+                failures += 1
+        if failures:
+            raise TenantRecoveryJournalError(
+                f"{failures} recovery decisions failed or require reconciliation"
+            )
+        return processed
