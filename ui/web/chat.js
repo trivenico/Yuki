@@ -17,7 +17,7 @@
   const showLogin = () => { $("login-view").hidden = false; $("chat-view").hidden = true; };
   const showChat = () => { $("login-view").hidden = true; $("chat-view").hidden = false; };
   const signOut = (notify = true) => {
-    state.token = null; state.user = null; state.active = null; state.version = 0;
+    state.token = null; state.user = null; state.active = null; state.version = 0; state.providers = []; state.integrations = []; state.conversations = []; renderCockpit();
     sessionStorage.removeItem("yuki_token"); showLogin();
     if (notify) toast("You have signed out.");
   };
@@ -36,7 +36,7 @@
     const integrations = $("cockpit-integrations");
     const conversations = $("cockpit-conversations");
     if (!model) return;
-    model.textContent = selected ? ((selected.label || selected.name) + (selected.ready ? " · Ready" : " · Setup needed")) : "Unavailable";
+    model.textContent = selected ? ((selected.label || selected.name) + (selected.ready ? " · Configured" : " · Setup needed")) : "Unavailable";
     modelDetail.textContent = selected ? (selected.configured_model || "No model configured") : "No active provider reported";
     integrations.textContent = String(state.integrations.length);
     conversations.textContent = String(state.conversations.length);
