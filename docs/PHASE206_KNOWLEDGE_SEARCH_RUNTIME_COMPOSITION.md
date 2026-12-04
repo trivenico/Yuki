@@ -53,6 +53,10 @@ When the Knowledge Core v4 authorization tables are the authoritative membership
 
 This removes the need to duplicate the grant query and audit insert in host glue. It does not decide workspace selection, filesystem roots, mount topology, or parser trust, and it does not replace live session resolution. The host must still bind `resolve_session` to its authoritative authentication service and must expose a workspace only after its own request-scoped capability policy permits it.
 
+## Source-read policy race behavior
+
+The POSIX source verifier resolves the current policy revision immediately before and after each read and requires both values to match. If a workspace policy changes during the read, verification fails closed and the caller must retry as a fresh operation under the new policy. A successful authorization under a different second revision is not treated as continuity of the original read.
+
 ## Not yet a production deployment
 
 The helper composes the protected handler into the existing guarded protocol, but the embedding application still owns construction of the authoritative database connections, grant/audit callbacks, per-workspace reader factory, parser verifier, workspace resolver, per-user schema exposure and provider model. No default filesystem root, database, membership policy, parser, or workspace is inferred by this integration. Exact-head CI and host-specific integration tests are required before enabling the tool in a deployed application.
