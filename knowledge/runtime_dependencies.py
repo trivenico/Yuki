@@ -46,6 +46,8 @@ def build_knowledge_core_read_dependencies(
     """
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("connection must be a sqlite3.Connection")
+    if connection.in_transaction:
+        raise RuntimeError("Knowledge Core connection must be idle during composition")
     callbacks = {
         "resolve_session": resolve_session,
         "membership_check": membership_check,
@@ -60,6 +62,8 @@ def build_knowledge_core_read_dependencies(
         raise ValueError("trusted mount topology must be explicitly attested by the host")
     if isinstance(max_source_bytes, bool) or not isinstance(max_source_bytes, int):
         raise TypeError("max_source_bytes must be an integer")
+    if not 1 <= max_source_bytes <= 16 * 1024 * 1024:
+        raise ValueError("max_source_bytes must be between 1 and 16777216")
 
     authorizer = FreshWorkspaceAuthorizer(
         resolve_session=resolve_session,
