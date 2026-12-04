@@ -8,6 +8,7 @@ from typing import Callable
 from core.json_file_store import atomic_write_json, file_lock
 
 _SCHEMA_VERSION = 1
+_MAX_CONTROL_BYTES = 64_000
 
 
 class LearningControlError(ValueError):
@@ -25,6 +26,8 @@ class LearningControlPlane:
 
     def _read_unlocked(self) -> dict:
         try:
+            if self.path.stat().st_size > _MAX_CONTROL_BYTES:
+                raise LearningControlError("learning control state exceeds its size limit")
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {"schema_version": _SCHEMA_VERSION, "paused": True, "updated_by": None}
