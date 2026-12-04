@@ -392,3 +392,24 @@ def test_cleanup_handler_must_share_exact_owner_context(tmp_path):
             authorize=lambda *args: True, owner=owner,
             cleanup_incident_handler=handler,
         )
+
+
+
+def test_cleanup_handler_must_return_matching_durable_receipt(tmp_path):
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    kms = FakeEnvelopeKeyService()
+    store = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=kms,
+        authorize=lambda *args: True, owner=owner,
+        cleanup_incident_handler=lambda incident: object(),
+    )
+
+    def fail_encrypt(*, record_id, plaintext, aad):
+        error = RuntimeError("cleanup failed")
+        error.key_ref = "orphaned-key"
+        raise error
+
+    kms.encrypt = fail_encrypt
+    with pytest.raises(EncryptedMemoryCleanupQueueUnavailable):
+        store.append_event(actor_id="worker", task_id="task-receipt",
+                           event_type="note", content="sensitive")
