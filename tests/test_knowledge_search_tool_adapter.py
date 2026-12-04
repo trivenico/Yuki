@@ -169,3 +169,69 @@ def test_rejects_session_revocation_during_search():
 
     tool, _, _ = build(auth=auth, repository=RevokingRepository())
     assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
+
+
+def test_application_composition_registers_knowledge_search_as_context_required():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+
+    class Policy:
+        def authorize_tool(self, name):
+            return name == "knowledge.search"
+
+    protocol, schema = build_knowledge_search_protocol(
+        {},
+        Policy(),
+        Auth(),
+        Repository(),
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(),
+        legacy_tools=set(),
+    )
+    assert schema is KNOWLEDGE_SEARCH_TOOL
+    results = protocol.dispatch(
+        json.dumps({"tool_calls": [{
+            "id": "call-1",
+            "name": "knowledge.search",
+            "arguments": {"query": "roadmap"},
+        }]}),
+        execution_context=context(),
+    )
+    assert json.loads(results[0].output) == [{"text": "approved"}]
+
+
+def test_application_composition_requires_explicit_classification_of_existing_tools():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    with pytest.raises(ValueError, match="classified"):
+        build_knowledge_search_protocol(
+            {"existing.tool": lambda argument: argument},
+            Policy(),
+            Auth(),
+            Repository(),
+            workspace_resolver=lambda principal: "workspace-trusted",
+            context_required_tools=set(),
+            legacy_tools=set(),
+        )
+
+
+def test_application_composition_does_not_allow_knowledge_search_as_legacy():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    with pytest.raises(ValueError, match="both context-required and legacy"):
+        build_knowledge_search_protocol(
+            {},
+            Policy(),
+            Auth(),
+            Repository(),
+            workspace_resolver=lambda principal: "workspace-trusted",
+            context_required_tools=set(),
+            legacy_tools={"knowledge.search"},
+        )
