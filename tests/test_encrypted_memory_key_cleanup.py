@@ -50,6 +50,11 @@ def test_cleanup_queue_durable_retry_and_immutable_receipt(tmp_path):
     with sqlite3.connect(path) as db:
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE memory_key_cleanup_attempts SET detail_code='tampered'")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("UPDATE memory_key_cleanup_items SET task_id='other-task' WHERE item_id=?",
+                       (item.item_id,))
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("DELETE FROM memory_key_cleanup_items WHERE item_id=?", (item.item_id,))
 
 
 def test_cleanup_queue_idempotent_enqueue_and_scope_binding(tmp_path):
