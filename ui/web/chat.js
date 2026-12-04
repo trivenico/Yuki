@@ -227,6 +227,71 @@
     if (!(data.messages || []).length) showWelcome();
     $("messages").scrollTop = $("messages").scrollHeight;
   };
+  const loadMissionActivity = async () => {
+    const panel = $("mission-panel");
+    if (!panel) return;
+    const list = $("mission-list");
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/agent-plans");
+      const plans = Array.isArray(data.plans) ? data.plans : [];
+      if (!plans.length) {
+        const empty = document.createElement("p");
+        empty.className = "mission-empty";
+        empty.textContent = "No specialist missions yet. Missions appear here when JARVIS delegates work.";
+        list.append(empty);
+        return;
+      }
+      plans.forEach((plan) => {
+        const card = document.createElement("article");
+        card.className = "mission-card";
+        const heading = document.createElement("div");
+        heading.className = "mission-card-heading";
+        const title = document.createElement("strong");
+        title.textContent = "Mission " + plan.plan_id.slice(0, 8);
+        const completed = (plan.subtasks || []).filter((task) => task.status === "succeeded").length;
+        const total = (plan.subtasks || []).length;
+        const count = document.createElement("span");
+        count.textContent = completed + " / " + total + " execution complete";
+        heading.append(title, count);
+        card.append(heading);
+        (plan.subtasks || []).forEach((task) => {
+          const row = document.createElement("div");
+          row.className = "mission-task";
+          const name = document.createElement("strong");
+          name.textContent = task.subtask_id + " · " + task.agent_id;
+          const execution = document.createElement("span");
+          execution.textContent = "Execution: " + task.status;
+          const verification = document.createElement("span");
+          verification.textContent = "Evidence: " + (task.verification_status || "unverified");
+          verification.dataset.state = task.verification_status || "unverified";
+          const criteria = document.createElement("span");
+          const criterionCount = (task.acceptance_criteria || []).length;
+          const historyCount = (task.verification_history || []).length;
+          criteria.textContent = criterionCount ? criterionCount + " acceptance criteria · " +
+            historyCount + " verification records" : "No acceptance criteria · not independently verified";
+          row.append(name, execution, verification, criteria);
+          const report = task.verification_report;
+          if (report && Array.isArray(report.criteria)) {
+            report.criteria.forEach((item) => {
+              const evidence = document.createElement("small");
+              evidence.textContent = item.criterion_id + ": " + item.status + " · " + item.reason;
+              row.append(evidence);
+            });
+          }
+          card.append(row);
+        });
+        list.append(card);
+      });
+    } catch (error) {
+      const unavailable = document.createElement("p");
+      unavailable.className = "mission-empty";
+      unavailable.textContent = error.message === "agent_coordination_unavailable" ?
+        "Mission coordination is not configured on this Yuki host." : "Mission activity unavailable: " + error.message;
+      list.append(unavailable);
+    }
+  };
+
   const loadLearningControl = async () => {
     const panel = $("learning-panel");
     if (!panel || !state.user || state.user.role !== "admin") { if (panel) panel.hidden = true; return; }
@@ -375,7 +440,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await loadMissionActivity(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -403,6 +468,7 @@
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-learning").addEventListener("click", () => loadLearningControl());
+  $("refresh-missions").addEventListener("click", () => loadMissionActivity());
   $("pause-learning").addEventListener("click", () => setLearningPaused(true));
   $("resume-learning").addEventListener("click", () => setLearningPaused(false));
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
