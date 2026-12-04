@@ -41,3 +41,7 @@ cancellation and approval waits cannot be reported as verified completion.
 ## Durable plan ownership
 
 Specialist plans are bound to the actor that created them. Read, dispatch, cancellation, and idempotent replay all verify the persisted owner in addition to the host authorization callback. Legacy rows created before owner metadata existed are marked unowned and fail closed; the migration does not guess an owner from task names or ambient runtime state.
+
+## Trusted plan acceptance criteria
+
+Each durable specialist subtask may now carry up to twenty typed exact-artifact criteria. Criteria are validated before persistence, included in the canonical idempotency digest, stored in SQLite, and restored on plan reads/restarts. Changing or removing a criterion while reusing an idempotency key is therefore a payload conflict. Older rows migrate to an empty criteria list and remain explicitly unverified. This schema change does not yet execute verification or claim semantic goal completion; the independent evidence resolver and report persistence are still integration work.
