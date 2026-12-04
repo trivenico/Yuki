@@ -246,3 +246,11 @@ def test_batch_processor_can_bind_directly_to_tenant_journal(tmp_path):
     assert batch(10) == 1
     assert calls == [("retry", "task-1")]
     assert batch(10) == 0
+
+
+def test_recovery_processor_owner_annotations_resolve():
+    from typing import get_type_hints
+
+    annotations = get_type_hints(TenantRecoveryDecisionProcessor.__init__)
+    assert annotations["retry_subtask"].__args__[0].__args__[0] is TaskOwnerContext
+    assert annotations["recover_lease"].__args__[0].__args__[0] is TaskOwnerContext
