@@ -155,6 +155,7 @@ class ProposalReviewWorker:
             self.runtime, worker_id=self.worker_id, service_actor_id=self.service_actor_id,
             handlers={agent_id: self.handlers[agent_id] for agent_id in by_agent},
             allowed_workflow_names=tuple(sorted(allowed_names)),
+            claim_allowed=lambda: not self.learning_control.is_paused(),
         )
         worker.run_concurrently(max_workers=min(4, len(allowed_names)), max_tasks=len(allowed_names))
         # Re-read tasks so a crash after completion but before review persistence
