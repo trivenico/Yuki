@@ -125,6 +125,20 @@ class ConversationAPITests(unittest.TestCase):
                 self.assertEqual(status, 403)
                 self.assertEqual(data["error"], "administrator_required")
 
+    def test_learning_control_policy_denial_is_forbidden_not_internal_error(self):
+        self.app.learning_control = LearningControlPlane(
+            Path(self.tempdir.name) / "denied-learning-control.json",
+            authorize=lambda actor, action: False,
+        )
+        status, data, _ = self.request("GET", "/v1/learning/control", token=self.issued.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "learning_control_forbidden")
+        status, data, _ = self.request(
+            "POST", "/v1/learning/pause", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "learning_control_forbidden")
+
     def test_learning_endpoints_report_unconfigured_host(self):
         self.app.learning_control = None
         self.app.improvement_proposals = None
