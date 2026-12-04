@@ -4,6 +4,7 @@ import hashlib
 import json
 from typing import Any, Mapping
 from automation.tenant_agent_coordinator import TenantAgentCoordinator
+from automation.tenant_goal_reservations import TenantGoalReservationStore, GoalSubmissionInProgress
 
 class TenantGoalDecompositionError(ValueError):
     """Raised when a natural-language goal cannot be safely decomposed."""
@@ -16,19 +17,23 @@ class TenantGoalDecomposer:
 
     The provider has no tools. The coordinator remains the only persistence and
     dispatch authority; every generated task remains owner-approval gated.
+    An optional durable reservation store serializes first-time planner calls.
     """
 
-    def __init__(self, coordinator: TenantAgentCoordinator, provider: Any, *, max_goal_chars: int = 8_000, max_response_chars: int = 24_000):
+    def __init__(self, coordinator: TenantAgentCoordinator, provider: Any, *, reservation_store: TenantGoalReservationStore | None = None, max_goal_chars: int = 8_000, max_response_chars: int = 24_000):
         if type(coordinator) is not TenantAgentCoordinator:
             raise TypeError("a trusted TenantAgentCoordinator is required")
         if provider is None or not callable(getattr(provider, "generate_chat", None)):
             raise TypeError("provider must implement generate_chat")
+        if reservation_store is not None and type(reservation_store) is not TenantGoalReservationStore:
+            raise TypeError("reservation_store must be a trusted TenantGoalReservationStore")
         if type(max_goal_chars) is not int or not 1 <= max_goal_chars <= 8_000:
             raise ValueError("max_goal_chars must be between 1 and 8000")
         if type(max_response_chars) is not int or not 256 <= max_response_chars <= 48_000:
             raise ValueError("max_response_chars must be between 256 and 48000")
         self.coordinator = coordinator
         self.provider = provider
+        self.reservation_store = reservation_store
         self.max_goal_chars = max_goal_chars
         self.max_response_chars = max_response_chars
 
@@ -80,7 +85,7 @@ class TenantGoalDecomposer:
         return specs
 
     def submit_goal(self, *, goal: str, idempotency_key: str):
-        """Decompose, validate and submit through durable tenant-scoped idempotency."""
+        """Decompose and submit through tenant-scoped idempotency and reservation."""
         if not isinstance(goal, str):
             raise TenantGoalDecompositionError("goal must be bounded non-empty text")
         normalized_goal = goal.strip()
@@ -97,13 +102,50 @@ class TenantGoalDecomposer:
         )
         if existing is not None:
             return self.coordinator.materialize_ready(plan_id=existing.plan_id)
-        specs = self._generate(normalized_goal)
-        return self.coordinator.submit(
-            idempotency_key=idempotency_key,
-            subtasks=specs,
-            request_context_digest=goal_digest,
-        )
 
-def build_tenant_goal_decomposer(coordinator: TenantAgentCoordinator, provider, *, max_goal_chars: int = 8_000, max_response_chars: int = 24_000) -> TenantGoalDecomposer:
-    """Build a goal decomposer with an explicitly selected trusted provider."""
-    return TenantGoalDecomposer(coordinator, provider, max_goal_chars=max_goal_chars, max_response_chars=max_response_chars)
+        reservation = None
+        if self.reservation_store is not None:
+            reservation = self.reservation_store.reserve(
+                owner=self.coordinator.owner,
+                actor_id=self.coordinator.service_actor_id,
+                idempotency_key=idempotency_key,
+                goal_digest=goal_digest,
+            )
+            if not reservation.acquired:
+                if reservation.plan_id:
+                    return self.coordinator.materialize_ready(plan_id=reservation.plan_id)
+                raise GoalSubmissionInProgress("goal submission is already in progress")
+
+        try:
+            specs = self._generate(normalized_goal)
+            plan = self.coordinator.submit(
+                idempotency_key=idempotency_key,
+                subtasks=specs,
+                request_context_digest=goal_digest,
+            )
+            if reservation is not None and reservation.token is not None:
+                self.reservation_store.complete(
+                    owner=self.coordinator.owner,
+                    actor_id=self.coordinator.service_actor_id,
+                    idempotency_key=idempotency_key,
+                    token=reservation.token,
+                    plan_id=plan.plan_id,
+                )
+            return plan
+        except Exception:
+            if reservation is not None and reservation.token is not None:
+                try:
+                    self.reservation_store.release(
+                        owner=self.coordinator.owner,
+                        actor_id=self.coordinator.service_actor_id,
+                        idempotency_key=idempotency_key,
+                        token=reservation.token,
+                    )
+                except Exception:
+                    # A completed or stale reservation must not mask the original failure.
+                    pass
+            raise
+
+def build_tenant_goal_decomposer(coordinator: TenantAgentCoordinator, provider, *, reservation_store: TenantGoalReservationStore | None = None, max_goal_chars: int = 8_000, max_response_chars: int = 24_000) -> TenantGoalDecomposer:
+    """Build a goal decomposer with an explicitly selected provider."""
+    return TenantGoalDecomposer(coordinator, provider, reservation_store=reservation_store, max_goal_chars=max_goal_chars, max_response_chars=max_response_chars)
