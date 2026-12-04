@@ -67,6 +67,16 @@ class EncryptedMemoryKeyCleanupQueue:
                 );
                 CREATE INDEX IF NOT EXISTS idx_memory_key_cleanup_ready
                 ON memory_key_cleanup_items(tenant_id,owner_principal_id,status,next_attempt_at);
+                CREATE TRIGGER IF NOT EXISTS memory_cleanup_item_identity_immutable
+                BEFORE UPDATE OF item_id,tenant_id,owner_principal_id,task_id,key_ref,
+                                 key_ref_digest,reason,created_at
+                ON memory_key_cleanup_items BEGIN
+                    SELECT RAISE(ABORT,'cleanup item identity is immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS memory_cleanup_items_no_delete
+                BEFORE DELETE ON memory_key_cleanup_items BEGIN
+                    SELECT RAISE(ABORT,'cleanup items are retained for audit');
+                END;
                 CREATE TABLE IF NOT EXISTS memory_key_cleanup_attempts (
                     attempt_id TEXT PRIMARY KEY,
                     item_id TEXT NOT NULL REFERENCES memory_key_cleanup_items(item_id),
