@@ -6,7 +6,7 @@ not capture speech, transcribe, call an agent, or authorize any tool.
 """
 from __future__ import annotations
 
-from threading import Lock, Thread, current_thread, get_ident
+from threading import Lock, Thread, current_thread
 from typing import Callable
 
 from voice.wakeword_session import WakeWordError, WakeWordSession
