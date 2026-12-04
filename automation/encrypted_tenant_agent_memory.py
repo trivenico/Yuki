@@ -33,6 +33,11 @@ class EncryptedMemoryCleanupRequired(EncryptedMemoryError):
         super().__init__("encrypted memory key cleanup requires reconciliation")
         self.key_ref = key_ref
         self.task_id = task_id
+        self.durably_enqueued = False
+
+
+class EncryptedMemoryCleanupQueueUnavailable(EncryptedMemoryCleanupRequired):
+    """A cleanup incident exists but could not be durably queued by the host."""
 
 
 class EnvelopeKeyService(Protocol):
@@ -87,7 +92,8 @@ class EncryptedTenantAgentMemoryStore:
     MAX_CONTENT_CHARS = 12_000
 
     def __init__(self, database_path: str | Path, *, key_service: EnvelopeKeyService,
-                 authorize, owner: TaskOwnerContext) -> None:
+                 authorize, owner: TaskOwnerContext,
+                 cleanup_incident_handler=None) -> None:
         if not all(callable(getattr(key_service, name, None))
                    for name in ("encrypt", "decrypt", "destroy")):
             raise TypeError("a trusted envelope key service is required")
@@ -178,6 +184,18 @@ class EncryptedTenantAgentMemoryStore:
             raise EncryptedMemoryError(f"{field} is invalid")
         return value
 
+    def _raise_cleanup_required(self, key_ref: str, task_id: str, cause: Exception):
+        incident = EncryptedMemoryCleanupRequired(key_ref, task_id)
+        if self.cleanup_incident_handler is not None:
+            try:
+                result = self.cleanup_incident_handler(incident)
+                if result is None:
+                    raise RuntimeError("cleanup handler did not confirm durable enqueue")
+                incident.durably_enqueued = True
+            except Exception as enqueue_error:
+                raise EncryptedMemoryCleanupQueueUnavailable(key_ref, task_id) from enqueue_error
+        raise incident from cause
+
     def _allowed(self, actor_id: str, action: str, resource: str) -> bool:
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
             return False
@@ -256,14 +274,14 @@ class EncryptedTenantAgentMemoryStore:
             failed_key_ref = getattr(exc, "key_ref", None)
             if (isinstance(failed_key_ref, str) and failed_key_ref.strip()
                     and len(failed_key_ref) <= 512):
-                raise EncryptedMemoryCleanupRequired(failed_key_ref, task_id) from exc
+                self._raise_cleanup_required(failed_key_ref, task_id, exc)
             # The database transaction has rolled back. Revoke any DEK created
             # before an insert/commit failure; never suppress failed revocation.
             if key_ref_owned and isinstance(key_ref, str) and key_ref.strip():
                 try:
                     self.key_service.destroy(key_ref=key_ref)
                 except Exception as cleanup_error:
-                    raise EncryptedMemoryCleanupRequired(key_ref, task_id) from cleanup_error
+                    self._raise_cleanup_required(key_ref, task_id, cleanup_error)
             if isinstance(exc, EncryptedMemoryError):
                 raise
             raise EncryptedMemoryError("encrypted memory persistence failed") from exc
