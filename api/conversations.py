@@ -205,6 +205,8 @@ class YukiConversationAPI:
             if method == "POST" and path == "/v1/mission-proposals":
                 if self.mission_proposals is None:
                     return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
                 payload = await self._body(receive)
                 required = {"idempotency_key", "objective", "summary", "subtasks"}
                 if set(payload) != required or not isinstance(payload.get("subtasks"), list):
@@ -231,6 +233,10 @@ class YukiConversationAPI:
                             depends_on=tuple(item["depends_on"]),
                             requires_approval=item["requires_approval"],
                         ))
+                    await asyncio.to_thread(
+                        self.agent_coordinator.preview_assignments,
+                        actor_id=user.user_id, subtasks=tuple(parsed),
+                    )
                     proposal = await asyncio.to_thread(
                         self.mission_proposals.create,
                         owner_id=user.user_id,
