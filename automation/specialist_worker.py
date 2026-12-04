@@ -62,6 +62,34 @@ _SPECIALIST_INSTRUCTIONS = {
         "weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
         "No prose, markdown fences, extra keys, tools, or unsupported claims."
     ),
+    "proposal_security": (
+        "Review security, privacy and permission boundaries. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_architecture": (
+        "Review architecture, boundaries and compatibility. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_testing": (
+        "Review test coverage, regressions and failure handling. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_evaluation": (
+        "Review measurable evaluation criteria, evidence quality and rollback readiness. Return exactly one "
+        "JSON object with keys verdict and findings. verdict is pass, concerns, or block. findings is a unique "
+        "array using only: none, missing_evidence, scope_too_broad, privacy_risk, permission_risk, "
+        "compatibility_risk, insufficient_tests, weak_evaluation, rollback_gap, operational_risk. "
+        "Use [\"none\"] only with pass. No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
 }
 
 
