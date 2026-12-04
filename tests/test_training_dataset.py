@@ -29,7 +29,8 @@ def row(record_id="r1", group="g1", **overrides):
 
 
 def payload(*rows):
-    return b"\n".join(json.dumps(item).encode("utf-8") for item in rows)
+    return b"
+".join(json.dumps(item).encode("utf-8") for item in rows)
 
 
 class TrainingDatasetTests(unittest.TestCase):
@@ -64,7 +65,23 @@ class TrainingDatasetTests(unittest.TestCase):
                 with self.assertRaises(TrainingDatasetError):
                     validate_training_jsonl(payload(row(**overrides)))
 
-    def test_rejects_unsupported_fields_and_invalid_categories(self):\n        value = row()\n        value["unreviewed_source_note"] = "unknown fields must not be silently discarded"\n        with self.assertRaises(TrainingDatasetError):\n            validate_training_jsonl(payload(value))\n        with self.assertRaises(TrainingDatasetError):\n            validate_training_jsonl(payload(row(category="Security Review")))\n\n    def test_rejects_additional_common_secret_formats(self):\n        for secret in ("github_pat_" + "a" * 32, "sk-" + "b" * 32, "AIza" + "c" * 35):\n            value = row()\n            value["messages"][0]["content"] = "credential: " + secret\n            with self.subTest(secret_type=secret[:8]):\n                with self.assertRaises(TrainingDatasetError):\n                    validate_training_jsonl(payload(value))\n\n    def test_rejects_credentials(self):
+    def test_rejects_unsupported_fields_and_invalid_categories(self):
+        value = row()
+        value["unreviewed_source_note"] = "unknown fields must not be silently discarded"
+        with self.assertRaises(TrainingDatasetError):
+            validate_training_jsonl(payload(value))
+        with self.assertRaises(TrainingDatasetError):
+            validate_training_jsonl(payload(row(category="Security Review")))
+
+    def test_rejects_additional_common_secret_formats(self):
+        for secret in ("github_pat_" + "a" * 32, "sk-" + "b" * 32, "AIza" + "c" * 35):
+            value = row()
+            value["messages"][0]["content"] = "credential: " + secret
+            with self.subTest(secret_type=secret[:8]):
+                with self.assertRaises(TrainingDatasetError):
+                    validate_training_jsonl(payload(value))
+
+    def test_rejects_credentials(self):
         value = row()
         value["messages"][0]["content"] = "Use api_key=sk_live_123456789012"
         with self.assertRaises(TrainingDatasetError):
@@ -82,7 +99,8 @@ class TrainingDatasetTests(unittest.TestCase):
         with self.assertRaises(TrainingDatasetError):
             validate_training_jsonl(payload(value))
         with self.assertRaises(TrainingDatasetError):
-            validate_training_jsonl(b"\n  ")
+            validate_training_jsonl(b"
+  ")
 
     def test_metadata_changes_change_manifest_hash(self):
         first = validate_training_jsonl(payload(row()))
