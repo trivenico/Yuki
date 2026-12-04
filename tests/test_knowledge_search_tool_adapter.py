@@ -235,3 +235,27 @@ def test_application_composition_does_not_allow_knowledge_search_as_legacy():
             context_required_tools=set(),
             legacy_tools={"knowledge.search"},
         )
+
+
+def test_fails_closed_when_initial_live_session_lookup_raises():
+    class UnavailableAuth(Auth):
+        def resolve_session(self, token):
+            raise RuntimeError("auth database unavailable")
+
+    tool, _, repository = build(auth=UnavailableAuth())
+    assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
+    assert repository.calls == []
+
+
+def test_fails_closed_when_final_live_session_lookup_raises():
+    class FailingSecondLookup(Auth):
+        def resolve_session(self, token):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("auth database unavailable")
+            return self.principal
+
+    auth = FailingSecondLookup()
+    tool, _, repository = build(auth=auth)
+    assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
+    assert len(repository.calls) == 1
