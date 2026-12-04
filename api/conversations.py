@@ -24,7 +24,9 @@ from dataclasses import asdict
 from learning.control_plane import LearningControlPlane
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
-from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordinator, SubtaskSpec
+from automation.mission_proposals import MissionProposalStore
+from automation.workflow_store import WorkflowConflict
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -45,6 +47,7 @@ class YukiConversationAPI:
         improvement_proposals: ImprovementProposalStore | None = None,
         proposal_reviews: ProposalReviewEngine | None = None,
         agent_coordinator: SpecialistAgentCoordinator | None = None,
+        mission_proposals: MissionProposalStore | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -77,6 +80,9 @@ class YukiConversationAPI:
         if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
             raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
         self.agent_coordinator = agent_coordinator
+        if mission_proposals is not None and not isinstance(mission_proposals, MissionProposalStore):
+            raise TypeError("mission_proposals must be a MissionProposalStore")
+        self.mission_proposals = mission_proposals
         self.proposal_reviews = proposal_reviews
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
@@ -195,6 +201,63 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            if method == "POST" and path == "/v1/mission-proposals":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                payload = await self._body(receive)
+                required = {"idempotency_key", "objective", "summary", "subtasks"}
+                if set(payload) != required or not isinstance(payload.get("subtasks"), list):
+                    return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
+                parsed = []
+                try:
+                    if not 1 <= len(payload["subtasks"]) <= 20:
+                        raise ValueError("subtasks must contain 1 to 20 items")
+                    for item in payload["subtasks"]:
+                        if not isinstance(item, dict) or set(item) != {
+                            "subtask_id", "description", "required_capabilities",
+                            "required_permissions", "depends_on", "requires_approval",
+                        }:
+                            raise ValueError("invalid subtask schema")
+                        if not all(isinstance(item[key], list) for key in (
+                            "required_capabilities", "required_permissions", "depends_on"
+                        )):
+                            raise ValueError("subtask collections must be arrays")
+                        parsed.append(SubtaskSpec(
+                            subtask_id=item["subtask_id"],
+                            description=item["description"],
+                            required_capabilities=tuple(item["required_capabilities"]),
+                            required_permissions=tuple(item["required_permissions"]),
+                            depends_on=tuple(item["depends_on"]),
+                            requires_approval=item["requires_approval"],
+                        ))
+                    proposal = await asyncio.to_thread(
+                        self.mission_proposals.create,
+                        owner_id=user.user_id,
+                        idempotency_key=payload["idempotency_key"],
+                        objective=payload["objective"],
+                        summary=payload["summary"],
+                        subtasks=tuple(parsed),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "mission_proposal_conflict"})
+                except (ValueError, AgentPlanError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
+                return await self._respond(send, 201, {"proposal": asdict(proposal)})
+
+            if method == "GET" and path == "/v1/mission-proposals":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                try:
+                    proposals = await asyncio.to_thread(
+                        self.mission_proposals.list_for_owner,
+                        owner_id=user.user_id, limit=25,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                return await self._respond(send, 200, {"proposals": [asdict(item) for item in proposals]})
 
             if method == "GET" and path == "/v1/agent-plans":
                 if self.agent_coordinator is None:
