@@ -518,7 +518,7 @@ class TenantAgentPlanStore:
             raise PermissionError("tenant plan lookup is not authorized")
         if (
             not isinstance(idempotency_key, str) or not idempotency_key.strip()
-            or len(idempotency_key) > 200 or "\\x00" in idempotency_key
+            or len(idempotency_key) > 200 or "\x00" in idempotency_key
         ):
             raise ValueError("idempotency_key must be bounded non-empty text")
         if not isinstance(request_context_digest, str) or not re.fullmatch(
