@@ -66,10 +66,10 @@ class TenantGoalDecomposer:
             if not isinstance(item, dict) or set(item) != {"subtask_id", "description", "required_capabilities", "depends_on", "requires_approval"} or item["requires_approval"] is not True:
                 raise TenantGoalDecompositionError("decomposition does not match approval-gated plan schema")
             capabilities = item["required_capabilities"]
+            if not isinstance(capabilities, list) or not capabilities:
+                raise TenantGoalDecompositionError("every subtask requires a non-empty capability list")
             if any(not isinstance(cap, str) for cap in capabilities):
                 raise TenantGoalDecompositionError("capability identifiers must be text")
-            if not isinstance(capabilities, list) or not capabilities:
-                raise TenantGoalDecompositionError("every subtask requires capabilities")
             routed = {self.coordinator.agent_by_capability.get(cap) for cap in capabilities}
             if None in routed or len(routed) != 1:
                 raise TenantGoalDecompositionError("subtask has no single registered specialist route")
@@ -84,8 +84,20 @@ class TenantGoalDecomposer:
         if not isinstance(goal, str):
             raise TenantGoalDecompositionError("goal must be bounded non-empty text")
         normalized_goal = goal.strip()
-        specs = self._generate(normalized_goal)
+        if not normalized_goal or len(normalized_goal) > self.max_goal_chars or "\\x00" in normalized_goal:
+            raise TenantGoalDecompositionError("goal must be bounded non-empty text")
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise TenantGoalDecompositionError("idempotency_key must be non-empty text")
         goal_digest = hashlib.sha256(normalized_goal.encode("utf-8")).hexdigest()
+        existing = self.coordinator.plan_store.get_by_idempotency_key(
+            owner=self.coordinator.owner,
+            actor_id=self.coordinator.service_actor_id,
+            idempotency_key=idempotency_key,
+            request_context_digest=goal_digest,
+        )
+        if existing is not None:
+            return self.coordinator.materialize_ready(plan_id=existing.plan_id)
+        specs = self._generate(normalized_goal)
         return self.coordinator.submit(
             idempotency_key=idempotency_key,
             subtasks=specs,
