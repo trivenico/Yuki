@@ -195,8 +195,15 @@ class EncryptedTenantAgentMemoryStore:
         if self.cleanup_incident_handler is not None:
             try:
                 result = self.cleanup_incident_handler(incident)
-                if result is None:
-                    raise RuntimeError("cleanup handler did not confirm durable enqueue")
+                # A callback's mere return is not proof of persistence. Require
+                # the queue receipt to bind the exact incident and task.
+                if (
+                    result is None
+                    or getattr(result, "task_id", None) != task_id
+                    or getattr(result, "key_ref", None) != key_ref
+                    or getattr(result, "status", None) not in {"pending", "leased", "completed"}
+                ):
+                    raise RuntimeError("cleanup handler returned no matching durable queue receipt")
                 incident.durably_enqueued = True
             except Exception as enqueue_error:
                 raise EncryptedMemoryCleanupQueueUnavailable(key_ref, task_id) from enqueue_error
