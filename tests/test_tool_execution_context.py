@@ -11,6 +11,11 @@ class ToolExecutionContextTests(unittest.TestCase):
         )
         self.assertNotIn("sensitive-session", repr(context))
         self.assertEqual(context.actor_id, "actor-1")
+        other_session = ToolExecutionContext(
+            actor_id="actor-1", session_token="different-session",
+            request_id="request-1",
+        )
+        self.assertNotEqual(context, other_session)
         with self.assertRaises((AttributeError, TypeError)):
             context.actor_id = "attacker"
 
