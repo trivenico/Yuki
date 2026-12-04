@@ -99,4 +99,5 @@ def test_pending_erasure_fences_new_writes(tmp_path):
     kms.fail_destroy = False
     receipt = store.erase_task(actor_id="owner", task_id="task-1")
     assert receipt.erased_records == 1
-    assert event.event_id not in [row.event_id for row in ()]
+    with pytest.raises(EncryptedMemoryError):
+        store.read_event(actor_id="reader", event_id=event.event_id)
