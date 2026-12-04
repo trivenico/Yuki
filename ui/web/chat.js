@@ -227,6 +227,79 @@
     if (!(data.messages || []).length) showWelcome();
     $("messages").scrollTop = $("messages").scrollHeight;
   };
+  const loadLearningControl = async () => {
+    const panel = $("learning-panel");
+    if (!panel || !state.user || state.user.role !== "admin") { if (panel) panel.hidden = true; return; }
+    panel.hidden = false;
+    const statusNode = $("learning-state");
+    const proposalsNode = $("learning-proposals");
+    const reviewsNode = $("learning-reviews");
+    statusNode.textContent = "Loading learning controls…";
+    proposalsNode.replaceChildren(); reviewsNode.replaceChildren();
+    try {
+      const [control, proposalData, reviewData] = await Promise.all([
+        api("/v1/learning/control"), api("/v1/learning/proposals"), api("/v1/learning/reviews")
+      ]);
+      statusNode.textContent = control.paused ? "Learning is paused" : "Learning is enabled";
+      statusNode.dataset.paused = control.paused ? "true" : "false";
+      $("pause-learning").disabled = Boolean(control.paused);
+      $("resume-learning").disabled = !control.paused;
+      const proposalsTitle = document.createElement("p");
+      proposalsTitle.className = "learning-subheading"; proposalsTitle.textContent = "IMPROVEMENT PROPOSALS";
+      proposalsNode.append(proposalsTitle);
+      const proposals = proposalData.proposals || [];
+      if (!proposals.length) {
+        const empty = document.createElement("p"); empty.className = "learning-empty";
+        empty.textContent = "No improvement proposals yet."; proposalsNode.append(empty);
+      }
+      proposals.forEach((proposal) => {
+        const row = document.createElement("article"); row.className = "learning-card";
+        const title = document.createElement("strong"); title.textContent = proposal.task_type + " workflow";
+        const detail = document.createElement("span");
+        detail.textContent = proposal.failure_count + " failures / " + proposal.sample_count + " outcomes · " +
+          Math.round(proposal.failure_rate * 100) + "% failure rate · " + proposal.status;
+        const recommendation = document.createElement("p"); recommendation.textContent = proposal.recommendation;
+        row.append(title, detail, recommendation); proposalsNode.append(row);
+      });
+      const reviewsTitle = document.createElement("p");
+      reviewsTitle.className = "learning-subheading"; reviewsTitle.textContent = "SPECIALIST REVIEWS";
+      reviewsNode.append(reviewsTitle);
+      const reviews = reviewData.reviews || [];
+      if (!reviews.length) {
+        const empty = document.createElement("p"); empty.className = "learning-empty";
+        empty.textContent = "No specialist reviews yet."; reviewsNode.append(empty);
+      }
+      reviews.forEach((packet) => {
+        const row = document.createElement("article"); row.className = "learning-card";
+        const title = document.createElement("strong"); title.textContent = "Review " + packet.status;
+        const detail = document.createElement("span"); detail.textContent = packet.reviews.length + " of " + packet.required_reviewers.length + " specialists reported";
+        row.append(title, detail);
+        packet.reviews.forEach((review) => {
+          const opinion = document.createElement("p");
+          opinion.textContent = review.reviewer_role + ": " + review.verdict + " · " + review.findings.join(", ");
+          row.append(opinion);
+        });
+        reviewsNode.append(row);
+      });
+    } catch (error) {
+      statusNode.textContent = error.message === "learning_control_unavailable" ?
+        "Learning controls are not configured on this Yuki host." : "Unable to load learning controls.";
+      $("pause-learning").disabled = true; $("resume-learning").disabled = true;
+    }
+  };
+  const setLearningPaused = async (paused) => {
+    const action = paused ? "pause" : "resume";
+    const message = paused ? "Pause new background learning and specialist task claims?" :
+      "Resume background learning and allow approved specialist tasks to be claimed?";
+    if (!window.confirm(message)) return;
+    $("pause-learning").disabled = true; $("resume-learning").disabled = true;
+    try {
+      await api("/v1/learning/" + action, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      toast(paused ? "Learning paused." : "Learning resumed.");
+      await loadLearningControl();
+    } catch (error) { toast(error.message); await loadLearningControl(); }
+  };
+
   const newConversation = async () => {
     const data = await api("/v1/conversations", { method: "POST", body: JSON.stringify({ title: "New conversation" }) });
     state.active = data.conversation_id; state.version = data.version || 0;
@@ -286,7 +359,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -313,6 +386,9 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-learning").addEventListener("click", () => loadLearningControl());
+  $("pause-learning").addEventListener("click", () => setLearningPaused(true));
+  $("resume-learning").addEventListener("click", () => setLearningPaused(false));
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -329,7 +405,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
