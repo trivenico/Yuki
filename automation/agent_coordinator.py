@@ -16,6 +16,7 @@ import sqlite3
 from threading import RLock
 from typing import Callable, Iterable
 
+from automation.delegation_verifier import EvidenceCriterion
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.workflow_engine import WorkflowEngine
 from automation.workflow_store import WorkflowConflict
@@ -48,6 +49,7 @@ class SubtaskSpec:
     depends_on: tuple[str, ...] = ()
     requires_approval: bool = True
     required_permissions: tuple[str, ...] = ()
+    acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class PlannedSubtask:
     requires_approval: bool
     task_id: str | None
     status: str
+    acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,7 @@ class SpecialistAgentCoordinator:
                     requires_approval INTEGER NOT NULL,
                     task_id TEXT,
                     status TEXT NOT NULL,
+                    acceptance_criteria_json TEXT NOT NULL DEFAULT "[]",
                     PRIMARY KEY(plan_id, subtask_id),
                     FOREIGN KEY(plan_id) REFERENCES agent_plans(plan_id) ON DELETE CASCADE
                 )
@@ -138,6 +142,8 @@ class SpecialistAgentCoordinator:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plan_subtasks)")}
             if "permissions_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
+            if "acceptance_criteria_json" not in columns:
+                db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN acceptance_criteria_json TEXT NOT NULL DEFAULT "[]"')
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -247,6 +253,23 @@ class SpecialistAgentCoordinator:
                 raise AgentPlanError("required_permissions must be bounded permission identifiers.")
             if len(set(item.required_permissions)) != len(item.required_permissions):
                 raise AgentPlanError("required permissions must be unique.")
+            if not isinstance(item.acceptance_criteria, tuple) or len(item.acceptance_criteria) > 20:
+                raise AgentPlanError("acceptance_criteria must be a tuple containing at most 20 items.")
+            seen_criteria: set[str] = set()
+            for criterion in item.acceptance_criteria:
+                if not isinstance(criterion, EvidenceCriterion):
+                    raise AgentPlanError("acceptance criteria must be trusted EvidenceCriterion values.")
+                if (
+                    not isinstance(criterion.criterion_id, str)
+                    or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$", criterion.criterion_id)
+                    or criterion.criterion_id in seen_criteria
+                    or not isinstance(criterion.evidence_ref, str)
+                    or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$", criterion.evidence_ref)
+                    or not isinstance(criterion.expected_sha256, str)
+                    or not re.fullmatch(r"^[a-f0-9]{64}$", criterion.expected_sha256)
+                ):
+                    raise AgentPlanError("acceptance criteria contain invalid or duplicate evidence identifiers/digests.")
+                seen_criteria.add(criterion.criterion_id)
         for item in items:
             if any(dep not in ids for dep in item.depends_on):
                 raise AgentPlanError(f"subtask {item.subtask_id} references an unknown dependency.")
@@ -269,7 +292,8 @@ class SpecialistAgentCoordinator:
             {"subtask_id": i.subtask_id, "description": i.description.strip(),
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
-             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval}
+             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "acceptance_criteria": [asdict(c) for c in i.acceptance_criteria]}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         if len(json.dumps(canonical, ensure_ascii=False).encode("utf-8")) > _MAX_PLAN_BYTES:
@@ -410,6 +434,7 @@ class SpecialistAgentCoordinator:
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
              "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "acceptance_criteria": [asdict(c) for c in i.acceptance_criteria],
              "agent_id": assignments[i.subtask_id].agent_id,
              "action": assignments[i.subtask_id].action}
             for i in sorted(items, key=lambda x: x.subtask_id)
@@ -435,12 +460,13 @@ class SpecialistAgentCoordinator:
                 db.execute("""
                     INSERT INTO agent_plan_subtasks(
                         plan_id, subtask_id, agent_id, description, capabilities_json, permissions_json,
-                        dependencies_json, requires_approval, task_id, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
+                        dependencies_json, requires_approval, task_id, status, acceptance_criteria_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?)
                 """, (plan_id, item.subtask_id, agent.agent_id, item.description.strip(),
                       json.dumps(sorted(item.required_capabilities)),
                       json.dumps(sorted(item.required_permissions)),
-                      json.dumps(list(item.depends_on)), int(item.requires_approval)))
+                      json.dumps(list(item.depends_on)), int(item.requires_approval),
+                      json.dumps([asdict(c) for c in item.acceptance_criteria], sort_keys=True)))
             return self._read_plan(db, plan_id)
 
     def advance(self, *, actor_id: str, plan_id: str) -> AgentPlan:
@@ -648,6 +674,7 @@ class SpecialistAgentCoordinator:
                 required_permissions=tuple(json.loads(s["permissions_json"])),
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
+                acceptance_criteria=tuple(EvidenceCriterion(**item) for item in json.loads(s["acceptance_criteria_json"])),
             ) for s in subtasks),
         )
 
