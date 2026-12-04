@@ -327,6 +327,14 @@ class KnowledgeGenerationRepository:
             raise KnowledgeGenerationError("trusted_parser_verification_unavailable") from exc
         if parser_verified is not True:
             raise KnowledgeGenerationError("parsed_chunks_not_bound_to_source")
+        # Parsing may be expensive. Re-resolve the live session after it and
+        # require the same actor and policy context before persisting a stage.
+        current_actor, current_revision = self._authorization(
+            session_token, workspace_id, source_id, "knowledge:ingest"
+        )
+        if (current_actor, current_revision) != (actor, revision):
+            raise KnowledgeGenerationError("authorization_context_changed_during_parsing")
+        actor, revision = current_actor, current_revision
         content_digest = _sha256(source_bytes)
         generation_id = str(uuid.uuid4())
         try:
@@ -459,9 +467,12 @@ class KnowledgeGenerationRepository:
         if verified is not True:
             raise KnowledgeGenerationError("source_identity_or_digest_changed")
         # Re-resolve the live session after filesystem verification and before the DB transaction.
-        actor, revision = self._authorization(
+        verified_actor, verified_revision = self._authorization(
             session_token, workspace_id, source_id, "knowledge:ingest"
         )
+        if (verified_actor, verified_revision) != (actor, revision):
+            raise KnowledgeGenerationError("authorization_context_changed_during_source_verification")
+        actor, revision = verified_actor, verified_revision
         timestamp = self._text(activated_at, "activated_at", 64)
         try:
             self._db.execute("BEGIN IMMEDIATE")
