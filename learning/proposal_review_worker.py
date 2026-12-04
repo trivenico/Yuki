@@ -109,9 +109,9 @@ class ProposalReviewWorker:
             if not item.task_id:
                 continue
             role = subtask_roles[item.subtask_id]
-            expected_agent = "agent_" + role
-            if item.agent_id != expected_agent:
-                raise ProposalReviewExecutionError("review task was routed to an unexpected specialist")
+            if (item.required_capabilities != ("proposal_review_" + role,)
+                    or item.required_permissions or not item.requires_approval):
+                raise ProposalReviewExecutionError("review task capability or approval contract changed")
             workflow_name = "agent-" + item.agent_id + "-" + item.subtask_id
             allowed_names.append(workflow_name)
             task_to_role[item.task_id] = (item.agent_id, role)
