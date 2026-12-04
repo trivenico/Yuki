@@ -61,7 +61,7 @@ class TenantGoalReservationStore:
                     PRIMARY KEY(tenant_id, owner_principal_id, idempotency_key)
                 );
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_goal_reservation_identity_immutable
-                BEFORE UPDATE OF tenant_id, owner_principal_id, idempotency_key, goal_digest, attempt, created_at
+                BEFORE UPDATE OF tenant_id, owner_principal_id, idempotency_key, goal_digest, created_at
                 ON tenant_goal_reservations
                 BEGIN SELECT RAISE(ABORT, 'goal reservation identity is immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS trg_tenant_goal_reservation_terminal
