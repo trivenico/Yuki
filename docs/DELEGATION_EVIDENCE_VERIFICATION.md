@@ -49,3 +49,7 @@ Each durable specialist subtask may now carry up to twenty typed exact-artifact 
 ## Idempotency under registry changes
 
 An idempotent replay compares the submitted task intent and trusted acceptance contract with the persisted plan before consulting the current specialist registry. It returns the original agent assignment even if that specialist has since been disabled. A changed request under the same idempotency key remains a conflict. New plans still route against the current enabled registry.
+
+## Coordinator verification lifecycle
+
+The coordinator accepts an optional trusted evidence resolver. After (and only after) TaskRuntime reports a subtask as succeeded, the coordinator reads that task's authorized event journal and builds an allow-list from its `task.artifact` references. The resolver is invoked only for acceptance-criterion references present in that allow-list. The resulting deterministic digest report is persisted in a separate SQLite table and restored with the plan. Missing resolver configuration produces an inconclusive report; an unjournaled reference never reaches the resolver. A task can therefore be execution-succeeded while its acceptance verification is failed or inconclusive. Digest matches prove exact artifact identity only, not semantic correctness.
