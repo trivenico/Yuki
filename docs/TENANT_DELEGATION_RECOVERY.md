@@ -380,3 +380,31 @@ or task-store operation. Lease recovery still requires
 `task:lease:recover`; retries still require the existing owner-approved
 retry flow and a fresh task identity. No external side effect is replayed by
 the journal. Both proposal and event tables reject updates and deletes.
+
+
+## Authorized recovery decision processing
+
+`TenantRecoveryDecisionProcessor` is an opt-in host-side gate for two narrowly
+supported mutations: an owner-approved retry proposal and an owner-approved
+expired-lease recovery proposal. It loads the tenant-scoped immutable decision,
+requires the corresponding owner-approval event, re-reads the authoritative
+task/plan/evidence snapshot, and rejects any version, state, task identity,
+digest, or lease-expiry drift before calling a trusted host callback.
+
+The retry callback must invoke the existing coordinator retry path, which
+creates a fresh task identity and enforces the plan retry budget. The lease
+callback must invoke the exact-task tenant store recovery path with
+`task:lease:recover` authorization; it must not call an unscoped recovery
+sweep. The processor independently checks `agent:retry` against the plan ID
+or `task:lease:recover` against the exact task ID before invoking either
+callback. Both callbacks must retain their own transactional/CAS checks and
+be idempotent. The processor does not execute task code or replay external
+side effects.
+
+All other classifier outcomes remain advisory and are rejected by the
+processor. Dispatch, verification, cancellation, and manual-review outcomes
+are not executed here. A successful callback changes authoritative task or
+plan state, making the original proposal stale on subsequent processing.
+Host deployments must keep the callbacks trusted, narrowly scoped, bounded,
+and wired to existing tenant-isolated APIs; they must never accept callback
+selection or permissions from task/model input.
