@@ -100,6 +100,14 @@ references and acyclic dependency ordering using the coordinator's plan
 validator. Proposal creation does not consult the agent registry, route a
 specialist, create a TaskRuntime task, or dispatch work.
 
+Before persistence, the authenticated proposal API asks the coordinator for
+a read-only routing preview. The coordinator refreshes its specialist registry
+from SQLite and verifies that every requested capability and permission can
+be satisfied by an enabled specialist. This check creates no plan or workflow
+task and dispatches nothing. The preview is deliberately not an approval or
+a durable assignment; the live registry and owner policy must be checked again
+when a future approval operation is implemented.
+
 Proposals are persisted as `pending_review` and can be listed only by
 their authenticated owner. Idempotency keys are unique per owner; an identical
 replay returns the original proposal and a changed payload conflicts. The API
