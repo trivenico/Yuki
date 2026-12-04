@@ -84,7 +84,7 @@ class TenantGoalDecomposer:
         if not isinstance(goal, str):
             raise TenantGoalDecompositionError("goal must be bounded non-empty text")
         normalized_goal = goal.strip()
-        if not normalized_goal or len(normalized_goal) > self.max_goal_chars or "\\x00" in normalized_goal:
+        if not normalized_goal or len(normalized_goal) > self.max_goal_chars or "\x00" in normalized_goal:
             raise TenantGoalDecompositionError("goal must be bounded non-empty text")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip():
             raise TenantGoalDecompositionError("idempotency_key must be non-empty text")
