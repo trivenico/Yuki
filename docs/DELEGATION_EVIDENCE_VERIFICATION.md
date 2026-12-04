@@ -59,3 +59,14 @@ A downstream subtask cannot dispatch when a dependency has declared acceptance c
 ## Authenticated cockpit read API
 
 When the host injects a configured specialist coordinator, authenticated owners can retrieve a plan through `GET /v1/agent-plans/{plan_id}`. The API derives the actor from the authenticated session and delegates owner plus `agent:read` enforcement to the coordinator. The response contains the plan's specialist assignments, task states, acceptance criteria, and persisted verification report. An unconfigured host returns a service-unavailable response; cross-owner or policy-denied access returns forbidden; unknown plans return not found. The endpoint is read-only and does not approve, dispatch, retry, or otherwise mutate work.
+
+
+## Append-only verification history
+
+Every distinct verification report is retained in an append-only SQLite history table,
+bound to its plan and subtask and deduplicated by a SHA-256 digest of the canonical
+report. The latest report remains available for dependency gating, while the full
+ordered history is returned with the plan for operator review. Rechecking an
+inconclusive or failed artifact after the evidence source is repaired therefore
+does not erase the earlier result. Identical repeated reports do not create
+duplicate history entries.
