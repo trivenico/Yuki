@@ -264,14 +264,16 @@ def test_append_surfaces_opaque_key_ref_when_vault_cleanup_fails(tmp_path):
     class CleanupRequiredKeyService(FakeEnvelopeKeyService):
         def encrypt(self, *, record_id, plaintext, aad):
             error = RuntimeError("vault cleanup failed")
-            error.key_ref = "orphaned-record-key"\n            error.task_id = "task-1"
+            error.key_ref = "orphaned-record-key"
+            error.task_id = "task-1"
             raise error
 
     store = _store(tmp_path / "memory.sqlite", CleanupRequiredKeyService())
     with pytest.raises(EncryptedMemoryCleanupRequired) as captured:
         store.append_event(actor_id="worker", task_id="task-1",
                            event_type="note", content="sensitive")
-    assert captured.value.key_ref == "orphaned-record-key"\n    assert captured.value.task_id == "task-1"
+    assert captured.value.key_ref == "orphaned-record-key"
+    assert captured.value.task_id == "task-1"
 
 
 
