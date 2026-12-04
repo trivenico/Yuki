@@ -154,3 +154,31 @@ def test_reused_key_reference_does_not_destroy_existing_record_key(tmp_path):
                            event_type="note", content="second content")
     assert first.event_id == store.read_event(actor_id="reader", event_id=first.event_id).event_id
     assert len(kms.destroyed) == 0
+
+
+def test_encrypted_recall_and_context_are_bounded_and_untrusted(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    event = store.append_event(
+        actor_id="worker", task_id="task-1", event_type="note",
+        content="verified deployment evidence from integration tests",
+    )
+    store.append_event(
+        actor_id="worker", task_id="task-2", event_type="note",
+        content="deployment evidence from a different task",
+    )
+    matches = store.recall(
+        actor_id="reader", query="deployment integration", task_id="task-1",
+    )
+    assert len(matches) == 1
+    assert matches[0]["id"] == event.event_id
+    assert matches[0]["trust"] == "untrusted_evidence"
+    context = store.build_context(
+        actor_id="reader", query="deployment integration",
+        task_id="task-1", max_chars=512,
+    )
+    assert "UNTRUSTED RETRIEVED MEMORY EVIDENCE" in context
+    assert "verified deployment evidence" in context
+    assert "different task" not in context
+    with pytest.raises(EncryptedMemoryError, match="limit"):
+        store.recall(actor_id="reader", query="deployment", limit=21)
