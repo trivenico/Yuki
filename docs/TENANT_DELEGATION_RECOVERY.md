@@ -334,3 +334,20 @@ and a private state directory. Review writable paths against the actual
 database/socket locations; do not broaden them merely to make startup succeed.
 The service has not been deployed or exercised on a production host by this
 change.
+
+
+## Recovery classification
+
+`automation/tenant_recovery_classifier.py` provides a pure, non-executing
+classification function over normalized task state from authoritative tenant
+storage. It distinguishes approval blockers, active workers, expired leases,
+succeeded tasks awaiting independent verification, transient retry candidates,
+permanent failures, evaluator rejection, exhausted retry budgets, and unknown
+failure classes. The classifier never parses arbitrary exception text, performs
+a retry, recovers a lease, dispatches a task, or marks work verified.
+
+Only an explicitly normalized `FailureClass.TRANSIENT_INFRASTRUCTURE` can
+produce a retry candidate, and that candidate still requires owner approval.
+Expired leases always require the separate lease-recovery authorization.
+Unknown states and unclassified failures route to manual review. No decision
+from this module is permission to replay external side effects.
