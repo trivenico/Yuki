@@ -157,12 +157,28 @@ class EncryptedTenantAgentMemoryStore:
             )
         except Exception as exc:
             raise EncryptedMemoryError("memory encryption failed") from exc
-        if not isinstance(ciphertext, bytes) or not ciphertext or not isinstance(key_ref, str) or not key_ref.strip():
+        if (not isinstance(ciphertext, bytes) or not ciphertext
+                or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
+                or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
+            try:
+                if isinstance(key_ref, str) and key_ref.strip():
+                    self.key_service.destroy(key_ref=key_ref)
+            except Exception:
+                pass
             raise EncryptedMemoryError("key service returned an invalid encrypted payload")
         created_at = datetime.now(timezone.utc).isoformat()
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         try:
             with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                pending = db.execute(
+                    """SELECT 1 FROM encrypted_memory_erasures
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND status='pending'
+                    LIMIT 1""",
+                    (self.owner.tenant_id, self.owner.principal_id, task_id),
+                ).fetchone()
+                if pending is not None:
+                    raise EncryptedMemoryError("memory task is fenced by a pending erasure")
                 db.execute(
                     """INSERT INTO encrypted_memory_events
                     (event_id,tenant_id,owner_principal_id,task_id,event_type,ciphertext,key_ref,
