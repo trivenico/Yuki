@@ -408,3 +408,26 @@ plan state, making the original proposal stale on subsequent processing.
 Host deployments must keep the callbacks trusted, narrowly scoped, bounded,
 and wired to existing tenant-isolated APIs; they must never accept callback
 selection or permissions from task/model input.
+
+
+### Supervisor integration for recovery decisions
+
+The supervisor accepts an optional trusted
+`process_recovery_decisions(limit)` callback and a configured per-cycle bound
+(1–100, default 20). The callback runs after bounded plan reconciliation and
+must return the exact number of decisions processed, never greater than the
+provided limit. Invalid counts and callback failures degrade the cycle and
+contribute to supervisor backoff. Health snapshots expose the cumulative
+processed-decision count. When the callback is absent, the supervisor retains
+its previous reconciliation-only behavior.
+
+The operator factory may bind this callback to a tenant-scoped registry of
+approved journal decisions and `TenantRecoveryDecisionProcessor.process`.
+The registry must be bounded, filter by the factory's exact tenant/principal,
+and avoid passing task/model-selected callback names. The processor still
+rechecks owner consent, exact versions, evidence, and authorization for every
+decision. Callback processing must use the decision ID as its idempotency key
+at the underlying coordinator/store boundary. Do not treat the supervisor's
+in-memory processed count as a durable action receipt or as proof that a
+mutation committed. The authoritative coordinator/task store remains the
+source of truth after crashes or restarts.
