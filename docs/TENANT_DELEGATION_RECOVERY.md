@@ -662,4 +662,4 @@ task_handler = build_encrypted_memory_task_agent_handler(
 )
 ```
 
-The resulting `TaskAgentHandler` retrieves bounded encrypted context for the exact task and appends it as untrusted user evidence. The builder does not choose a provider, create a KMS adapter, grant Toolbox permissions, or launch workers. The host still must bind this handler into the tenant worker's explicit task-handler registry and run the cleanup service separately. This composition is opt-in and is not the default production deployment.
+The resulting `TaskAgentHandler` retrieves bounded encrypted context for the exact task and appends it as untrusted user evidence. The builder does not choose a provider, create a KMS adapter, grant Toolbox permissions, or launch workers. For the combined worker registration path, use `build_tenant_encrypted_memory_agent_worker` from `automation.specialist_worker_factory`; it composes the handler above and registers it under one explicit specialist ID in `TenantSpecialistTaskWorker`. The host still must run the cleanup service separately. This composition is opt-in and is not the default production deployment.
