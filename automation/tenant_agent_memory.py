@@ -170,7 +170,7 @@ class TenantAgentMemoryStore:
             raise TenantAgentMemoryError("event content is invalid or exceeds its bound")
         if not self._allowed(actor_id, "memory:append", task_id):
             raise PermissionError("memory append is not authorized")
-        event_id = __import__("uuid").uuid4().hex
+        event_id = uuid4().hex
         created_at = datetime.now(timezone.utc).isoformat()
         digest = self._digest(content)
         with self._connect() as db:
