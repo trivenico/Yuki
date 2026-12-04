@@ -109,6 +109,7 @@ class SpecialistAgentCoordinator:
                 CREATE TABLE IF NOT EXISTS agent_plans (
                     plan_id TEXT PRIMARY KEY,
                     idempotency_key TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL DEFAULT '',
                     request_digest TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )
@@ -129,6 +130,11 @@ class SpecialistAgentCoordinator:
                     FOREIGN KEY(plan_id) REFERENCES agent_plans(plan_id) ON DELETE CASCADE
                 )
             """)
+            plan_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "owner_id" not in plan_columns:
+                # Existing plans have no trustworthy creator metadata. Mark them
+                # unowned and deny access rather than guessing an owner.
+                db.execute("ALTER TABLE agent_plans ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plan_subtasks)")}
             if "permissions_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
@@ -417,11 +423,13 @@ class SpecialistAgentCoordinator:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)).fetchone()
             if existing:
+                if existing["owner_id"] != actor_id.strip():
+                    raise PermissionError("agent plan belongs to a different owner.")
                 if existing["request_digest"] != digest:
                     raise WorkflowConflict("idempotency key was already used for a different agent plan.")
                 return self._read_plan(db, existing["plan_id"])
-            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at) VALUES (?, ?, ?, ?)",
-                       (plan_id, key, digest, now))
+            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, owner_id, request_digest, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (plan_id, key, actor_id.strip(), digest, now))
             for item in items:
                 agent = assignments[item.subtask_id]
                 db.execute("""
@@ -449,6 +457,8 @@ class SpecialistAgentCoordinator:
             plan = db.execute("SELECT * FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
             if plan is None:
                 raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             plan_key = plan["idempotency_key"]
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)
@@ -558,10 +568,12 @@ class SpecialistAgentCoordinator:
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             plan = db.execute(
-                "SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+                "SELECT plan_id, owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)
             ).fetchone()
             if plan is None:
                 raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
                 (plan_id,),
@@ -617,9 +629,11 @@ class SpecialistAgentCoordinator:
         if not self._allowed(actor_id, "agent:read", plan_id):
             raise PermissionError("agent plan read is not authorized.")
         with self._connect() as db:
-            row = db.execute("SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
+            row = db.execute("SELECT plan_id, owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
             if row is None:
                 raise KeyError("agent plan not found.")
+            if row["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             return self._read_plan(db, plan_id)
 
     @staticmethod
