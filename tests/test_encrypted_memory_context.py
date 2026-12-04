@@ -4,7 +4,14 @@ from datetime import datetime, timezone
 
 import pytest
 
-from automation.encrypted_memory_context import (\n    build_encrypted_memory_context_factory,\n    build_encrypted_memory_task_agent_handler,\n)\nfrom automation.encrypted_memory_key_cleanup import (\n    EncryptedMemoryKeyCleanupQueue, build_cleanup_incident_handler,\n)\nfrom automation.task_agent_handler import TaskAgentHandler
+from automation.encrypted_memory_context import (
+    build_encrypted_memory_context_factory,
+    build_encrypted_memory_task_agent_handler,
+)
+from automation.encrypted_memory_key_cleanup import (
+    EncryptedMemoryKeyCleanupQueue, build_cleanup_incident_handler,
+)
+from automation.task_agent_handler import TaskAgentHandler
 from automation.encrypted_tenant_agent_memory import EncryptedTenantAgentMemoryStore
 from automation.task_ownership import TaskOwnerContext
 from automation.task_runtime import TaskRecord
