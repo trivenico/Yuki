@@ -528,14 +528,6 @@ class EncryptedTenantAgentMemoryStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            owner_erasure = db.execute(
-                """SELECT 1 FROM encrypted_memory_erasures
-                WHERE tenant_id=? AND owner_principal_id=? AND task_id='owner-erasure'
-                AND status='pending' LIMIT 1""",
-                (self.owner.tenant_id, self.owner.principal_id),
-            ).fetchone()
-            if owner_erasure is not None:
-                raise EncryptedMemoryError("owner-wide erasure is in progress")
             existing = db.execute(
                 """SELECT * FROM encrypted_memory_erasures
                 WHERE tenant_id=? AND owner_principal_id=? AND task_id=?
@@ -622,6 +614,14 @@ class EncryptedTenantAgentMemoryStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            owner_erasure = db.execute(
+                """SELECT 1 FROM encrypted_memory_erasures
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id='owner-erasure'
+                AND status='pending' LIMIT 1""",
+                (self.owner.tenant_id, self.owner.principal_id),
+            ).fetchone()
+            if owner_erasure is not None:
+                raise EncryptedMemoryError("owner-wide erasure is in progress")
             existing = db.execute(
                 """SELECT * FROM encrypted_memory_erasures
                 WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND status='pending'
