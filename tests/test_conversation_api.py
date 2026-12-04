@@ -10,8 +10,9 @@ from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, SessionBoundToolHandler
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 
 
 class _NoApprovals:
@@ -281,6 +282,140 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+
+
+    def test_session_revoked_after_http_authentication_prevents_protected_read(self):
+        reads = []
+        handler = SessionBoundToolHandler(
+            self.auth,
+            lambda argument, principal: reads.append(principal.user_id)
+            or "PRIVATE DOCUMENT EXCERPT",
+        )
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": handler}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model_inputs = []
+        model_calls = []
+
+        def model(**kwargs):
+            model_inputs.append(kwargs)
+            model_calls.append(True)
+            if len(model_calls) == 1:
+                # HTTP authentication has already completed. Revoke immediately
+                # before the model-proposed protected tool is dispatched.
+                self.auth.revoke_session(self.issued.token)
+                return {"text": "", "tool_calls": {"tool_calls": [{
+                    "id": "revoke-session", "name": "knowledge.search",
+                    "arguments": {"query": "private"},
+                }]}}
+            return {"text": "Access denied; no document content was available.",
+                    "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(model, protocol)
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Search now", "request_id": "revoke-between-auth-and-tool",
+             "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(reads, [])
+        self.assertIn("Protected data access denied", str(model_inputs[1]["messages"]))
+        self.assertNotIn("PRIVATE DOCUMENT EXCERPT", str(model_inputs))
+        self.assertNotIn("PRIVATE DOCUMENT EXCERPT", result["answer"])
+        self.assertIn("Access denied", result["answer"])
+
+    def test_authenticated_stream_passes_live_context_to_protected_tool(self):
+        observed = []
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context))
+                return "authorized excerpt"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        stream_turn = []
+        def stream_model(**kwargs):
+            stream_turn.append(True)
+            if len(stream_turn) == 1:
+                yield {"type": "response", "response": {
+                    "text": "", "tool_calls": {"tool_calls": [{
+                        "id": "stream-knowledge", "name": "knowledge.search",
+                        "arguments": {"query": "streamed document"},
+                    }]},
+                }}
+            else:
+                yield {"type": "text_delta", "text": "Streamed grounded answer"}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            protocol, stream_model=stream_model,
+        )
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {
+                    "query": {"type": "string"},
+                }},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Search my document", "request_id": "stream-context-request",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertEqual(sent[0]["status"], 200)
+        self.assertIn("Streamed grounded answer", stream)
+        self.assertEqual(len(observed), 1)
+        arguments, context = observed[0]
+        self.assertEqual(arguments, {"query": "streamed document"})
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, "stream-context-request")
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
@@ -307,6 +442,72 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+
+    def test_authenticated_chat_passes_live_context_outside_model_arguments(self):
+        observed = []
+        model_inputs = []
+
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware handler path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context))
+                return "Authorized document excerpt"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model_turn = []
+
+        def model(**kwargs):
+            model_inputs.append(kwargs)
+            model_turn.append(True)
+            if len(model_turn) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [{
+                    "id": "knowledge-1", "name": "knowledge.search",
+                    "arguments": {
+                        "query": "my document",
+                    },
+                }]}}
+            return {"text": "Here is the grounded answer.", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(model, protocol)
+        self.app.tools_for_user = lambda user: [{
+            "type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized documents",
+                "parameters": {"type": "object", "properties": {
+                    "query": {"type": "string"},
+                }},
+            },
+        }]
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        request_id = "trusted-context-api"
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Find my document", "request_id": request_id, "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "Here is the grounded answer.")
+        self.assertEqual(len(observed), 1)
+        arguments, context = observed[0]
+        self.assertIsInstance(context, ToolExecutionContext)
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, request_id)
+        self.assertNotIn(self.issued.token, repr(context))
+        self.assertNotIn(self.issued.token, repr(model_inputs))
+        self.assertNotIn(self.issued.token, str(model_inputs))
+        self.assertNotIn("session_token", str(model_inputs[0]["tools"]))
+        self.assertNotIn("workspace_id", str(model_inputs[0]["tools"]))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,150 @@
+import sqlite3
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
+from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
+from knowledge.runtime_dependencies import (
+    build_knowledge_core_read_dependencies,
+    build_sqlite_knowledge_authorization_callbacks,
+)
+from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
+from knowledge.sqlite_repository import initialize_knowledge_schema
+
+
+class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        initialize_knowledge_schema(self.db)
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.audit_events = []
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+        self.db.close()
+
+    def callbacks(self):
+        return {
+            "resolve_session": lambda token: SimpleNamespace(user_id="user-a"),
+            "membership_check": lambda actor, workspace, source, action, revision: True,
+            "authorization_audit": lambda event: self.audit_events.append(event),
+            "workspace_root_resolver": lambda workspace: self.tempdir.name,
+            "policy_revision_resolver": lambda workspace, source: "policy-1",
+            "verify_parsed_chunks": lambda source, parser, version, chunks: True,
+        }
+
+    def test_sqlite_authorization_callbacks_read_current_grants_and_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/knowledge.sqlite"
+            setup = sqlite3.connect(path)
+            initialize_knowledge_schema(setup)
+            setup.execute(
+                "INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+                ("scope-a", "owner-a", "workspace-a", "policy-1", "active", "now", "now"),
+            )
+            setup.execute(
+                "INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
+                ("source-a", "scope-a", "owner-a", "workspace-a", "docs/a.txt",
+                 "device:inode", "pending", "now", "now"),
+            )
+            setup.execute(
+                "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+                ("workspace-a", "user-a", "member", "active", "now", "now"),
+            )
+            setup.execute(
+                "INSERT INTO knowledge_source_grants VALUES (?,?,?,?,?,?,?,?,?)",
+                ("grant-a", "source-a", "scope-a", "workspace-a", "user-a",
+                 "knowledge:read", "active", "now", "now"),
+            )
+            setup.commit()
+            setup.close()
+
+            callbacks = build_sqlite_knowledge_authorization_callbacks(
+                lambda: sqlite3.connect(path)
+            )
+            self.assertTrue(callbacks.membership_check(
+                "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
+            ))
+            self.assertFalse(callbacks.membership_check(
+                "user-a", "workspace-a", "source-a", "knowledge:read", "stale-policy"
+            ))
+            self.assertEqual(
+                callbacks.policy_revision_resolver("workspace-a", "source-a"),
+                "policy-1",
+            )
+            callbacks.authorization_audit({
+                "actor_id": "user-a", "workspace_id": "workspace-a",
+                "resource_id": "source-a", "action": "knowledge:read",
+                "outcome": "allowed",
+            })
+            audit = sqlite3.connect(path)
+            row = audit.execute(
+                "SELECT actor_id, workspace_id, target_id, outcome "
+                "FROM knowledge_authorization_audit"
+            ).fetchone()
+            audit.close()
+            self.assertEqual(row, ("user-a", "workspace-a", "source-a", "allowed"))
+
+            revoke = sqlite3.connect(path)
+            revoke.execute(
+                "UPDATE knowledge_source_grants SET status='revoked' WHERE grant_id='grant-a'"
+            )
+            revoke.commit()
+            revoke.close()
+            self.assertFalse(callbacks.membership_check(
+                "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
+            ))
+
+    def test_sqlite_authorization_callbacks_fail_closed_on_connection_factory_error(self):
+        callbacks = build_sqlite_knowledge_authorization_callbacks(
+            lambda: (_ for _ in ()).throw(sqlite3.OperationalError("offline"))
+        )
+        with self.assertRaises(sqlite3.OperationalError):
+            callbacks.membership_check(
+                "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
+            )
+
+    def test_factory_composes_repository_authorizer_and_secure_source_verifier(self):
+        dependencies = build_knowledge_core_read_dependencies(
+            self.db,
+            **self.callbacks(),
+            trusted_mount_topology=True,
+        )
+        self.assertIsInstance(dependencies.repository, KnowledgeGenerationRepository)
+        self.assertIsInstance(dependencies.authorizer, FreshWorkspaceAuthorizer)
+        self.assertIsInstance(dependencies.source_verifier, PosixKnowledgeSourceVerifier)
+
+    def test_factory_refuses_unattested_mount_topology(self):
+        with self.assertRaisesRegex(ValueError, "mount topology"):
+            build_knowledge_core_read_dependencies(
+                self.db,
+                **self.callbacks(),
+                trusted_mount_topology=False,
+            )
+
+    def test_factory_requires_each_authoritative_host_callback(self):
+        callbacks = self.callbacks()
+        callbacks["membership_check"] = None
+        with self.assertRaisesRegex(TypeError, "callbacks"):
+            build_knowledge_core_read_dependencies(
+                self.db,
+                **callbacks,
+                trusted_mount_topology=True,
+            )
+
+    def test_factory_requires_an_idle_migrated_knowledge_connection(self):
+        self.db.execute("BEGIN")
+        try:
+            with self.assertRaisesRegex(Exception, "idle"):
+                build_knowledge_core_read_dependencies(
+                    self.db,
+                    **self.callbacks(),
+                    trusted_mount_topology=True,
+                )
+        finally:
+            self.db.rollback()
+
+
+if __name__ == "__main__":
+    unittest.main()

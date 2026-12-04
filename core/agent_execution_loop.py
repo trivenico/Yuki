@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 from core.task_harness import TaskHarness
 
 
@@ -113,9 +114,12 @@ class AgentExecutionLoop:
         history: Sequence[Mapping[str, str]] = (),
         on_text_delta: Callable[[str], None] | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        execution_context: ToolExecutionContext | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if on_text_delta is not None and not callable(on_text_delta):
             raise TypeError("on_text_delta must be callable.")
@@ -127,6 +131,13 @@ class AgentExecutionLoop:
             raise ValueError("tools must contain at most 32 definitions.")
         if self.harness is not None:
             tools = self.harness.filter_tool_definitions(tools)
+        exposed_tool_names = {
+            function.get("name")
+            for definition in tools
+            if isinstance(definition, Mapping)
+            and isinstance((function := definition.get("function")), Mapping)
+            and isinstance(function.get("name"), str)
+        }
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
@@ -245,6 +256,9 @@ class AgentExecutionLoop:
             except (TypeError, ValueError) as exc:
                 raise AgentExecutionError("model returned an invalid structured tool-call envelope.") from exc
 
+            if any(call.name not in exposed_tool_names for call in parsed):
+                self._event("agent.tool_scope_denied", count=len(parsed), reason="not_exposed")
+                raise AgentExecutionError("model proposed a tool not exposed for this request.")
             if self.harness is not None and any(
                 call.name not in self.harness.tool_scope for call in parsed
             ):
@@ -271,7 +285,7 @@ class AgentExecutionLoop:
 
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
-                results = self.tool_protocol.dispatch(encoded_envelope)
+                results = self.tool_protocol.dispatch(encoded_envelope, execution_context=execution_context)
                 formatted = self.tool_protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
