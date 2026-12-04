@@ -104,3 +104,85 @@ def test_lease_recovery_rejected_when_lease_no_longer_expired(tmp_path):
     with pytest.raises(TenantRecoveryJournalError, match="stale"):
         processor.process(owner=owner, plan_id="plan-1", decision_id=decision.decision_id)
     assert calls == []
+
+
+def test_recovery_decision_is_single_use_after_success(tmp_path):
+    owner, _, journal, processor, calls, _ = _build(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="recovery-service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    processor.process(owner=owner, plan_id="plan-1", decision_id=decision.decision_id)
+    assert journal.get_processing_status(
+        owner=owner, actor_id="recovery-service",
+        plan_id="plan-1", decision_id=decision.decision_id,
+    ) == "succeeded"
+    with pytest.raises(TenantRecoveryJournalError, match="already claimed"):
+        processor.process(owner=owner, plan_id="plan-1", decision_id=decision.decision_id)
+    assert calls == [("retry", "task-1")]
+
+
+def test_failed_recovery_decision_is_not_automatically_replayed(tmp_path):
+    owner, _, journal, processor, calls, _ = _build(tmp_path)
+    processor.retry_subtask = lambda context, decision: (
+        calls.append(("retry", decision.task_id)) or (_ for _ in ()).throw(RuntimeError("backend detail"))
+    )
+    decision = journal.propose(
+        owner=owner, actor_id="recovery-service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    with pytest.raises(TenantRecoveryJournalError, match="action failed"):
+        processor.process(owner=owner, plan_id="plan-1", decision_id=decision.decision_id)
+    assert journal.get_processing_status(
+        owner=owner, actor_id="recovery-service",
+        plan_id="plan-1", decision_id=decision.decision_id,
+    ) == "failed"
+    with pytest.raises(TenantRecoveryJournalError, match="already claimed"):
+        processor.process(owner=owner, plan_id="plan-1", decision_id=decision.decision_id)
+    assert calls == [("retry", "task-1")]
+
+
+def test_processing_claim_is_atomic_across_competing_processors(tmp_path):
+    import threading
+
+    owner, _, journal, processor, calls, _ = _build(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="recovery-service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    def invoke():
+        barrier.wait(timeout=5)
+        try:
+            outcomes.append(processor.process(
+                owner=owner, plan_id="plan-1", decision_id=decision.decision_id,
+            ))
+        except TenantRecoveryJournalError:
+            outcomes.append("blocked")
+
+    threads = [threading.Thread(target=invoke) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(outcomes) == 2
+    assert sum(item != "blocked" for item in outcomes) == 1
+    assert calls == [("retry", "task-1")]
