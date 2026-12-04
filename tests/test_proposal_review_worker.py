@@ -64,6 +64,14 @@ class ProposalReviewWorkerTests(unittest.TestCase):
             self.runtime.store.approve(item.task_id, actor_id="owner", session_id="owner-session",
                                        expected_version=task.version)
 
+    def test_packet_mismatch_is_rejected_before_plan_dispatch(self):
+        with self.assertRaises(ProposalReviewExecutionError):
+            self.worker.execute_approved(
+                actor_id="owner", plan_id=self.dispatch.plan.plan_id,
+                packet_id="review-00000000000000000000",
+            )
+        self.assertTrue(all(item.task_id is None for item in self.dispatch.plan.subtasks))
+
     def test_parser_accepts_only_strict_allow_list_json(self):
         self.assertEqual(parse_review_output('{"verdict":"block","findings":["privacy_risk"]}'),
                          ("block", ("privacy_risk",)))
