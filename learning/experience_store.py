@@ -117,15 +117,25 @@ class ExperienceStore:
         with file_lock(self.path):
             records = self._load_unlocked()["records"]
         by_outcome = {name: 0 for name in sorted(_OUTCOMES)}
+        by_task_type: dict[str, dict[str, int]] = {}
         training_eligible = 0
         for item in records:
-            if not isinstance(item, dict) or item.get("outcome") not in by_outcome:
+            if (not isinstance(item, dict)
+                    or item.get("outcome") not in by_outcome
+                    or item.get("task_type") not in _TASK_TYPES
+                    or not isinstance(item.get("strategy_id"), str)
+                    or not _STRATEGIES.fullmatch(item["strategy_id"])):
                 raise ExperienceStoreError("experience record is malformed")
             by_outcome[item["outcome"]] += 1
+            task_counts = by_task_type.setdefault(
+                item["task_type"], {name: 0 for name in sorted(_OUTCOMES)}
+            )
+            task_counts[item["outcome"]] += 1
             training_eligible += item.get("model_training_eligible") is True
         return {
             "total": len(records),
             "by_outcome": by_outcome,
+            "by_task_type": by_task_type,
             "training_eligible_signals": training_eligible,
             "contains_conversation_content": False,
         }
