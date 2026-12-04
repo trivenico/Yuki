@@ -52,3 +52,52 @@ def build_encrypted_memory_context_factory(
         )
 
     return memory_context
+
+
+
+def build_encrypted_memory_task_agent_handler(
+    *,
+    provider,
+    store: EncryptedTenantAgentMemoryStore,
+    owner: TaskOwnerContext,
+    harness_factory,
+    toolbox_factory,
+    tool_definitions,
+    system_text: str | None = None,
+    max_chars: int = 6_000,
+    limit: int = 8,
+):
+    """Compose TaskAgentHandler with tenant-bound encrypted memory and cleanup.
+
+    This factory deliberately requires the store's automatic cleanup handler to
+    target a queue bound to the exact same owner context. It does not construct
+    providers, vault credentials, tools, or task permissions.
+    """
+    from automation.encrypted_memory_key_cleanup import EncryptedMemoryKeyCleanupQueue
+    from automation.task_agent_handler import TaskAgentHandler
+
+    if type(store) is not EncryptedTenantAgentMemoryStore:
+        raise TypeError("an exact encrypted memory store is required")
+    if type(owner) is not TaskOwnerContext or store.owner is not owner:
+        raise TypeError("store and factory must share the exact trusted owner context")
+    cleanup_handler = store.cleanup_incident_handler
+    cleanup_queue = getattr(cleanup_handler, "queue", None)
+    if (
+        cleanup_handler is None
+        or type(cleanup_queue) is not EncryptedMemoryKeyCleanupQueue
+        or cleanup_queue.owner is not owner
+    ):
+        raise ValueError("encrypted memory store must have an owner-bound durable cleanup queue")
+    memory_factory = build_encrypted_memory_context_factory(
+        store, owner=owner, max_chars=max_chars, limit=limit
+    )
+    kwargs = {
+        "provider": provider,
+        "harness_factory": harness_factory,
+        "toolbox_factory": toolbox_factory,
+        "tool_definitions": tool_definitions,
+        "memory_context_factory": memory_factory,
+    }
+    if system_text is not None:
+        kwargs["system_text"] = system_text
+    return TaskAgentHandler(**kwargs)
