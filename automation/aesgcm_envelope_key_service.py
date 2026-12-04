@@ -25,6 +25,18 @@ class PerRecordKeyVault(Protocol):
         """Irreversibly revoke the exact record key; operation must be idempotent."""
 
 
+class EnvelopeKeyCleanupError(RuntimeError):
+    """A newly created DEK could not be revoked after encryption failed.
+
+    The opaque key reference is exposed for an operator's durable incident
+    handling; plaintext key material is never attached to the exception.
+    """
+
+    def __init__(self, key_ref: str) -> None:
+        super().__init__("new per-record key could not be revoked after encryption failure")
+        self.key_ref = key_ref
+
+
 class AESGCMEnvelopeKeyService:
     """EnvelopeKeyService implementation using AES-256-GCM and a host key vault.
 
@@ -87,8 +99,10 @@ class AESGCMEnvelopeKeyService:
             # Do not leak a live DEK when local encryption fails after creation.
             try:
                 self.vault.destroy_key(key_ref=key_ref)
-            except Exception:
-                pass
+            except Exception as cleanup_error:
+                # Never hide a potentially live DEK. The host must capture this
+                # opaque reference in its incident/reconciliation channel.
+                raise EnvelopeKeyCleanupError(key_ref) from cleanup_error
             raise
 
     def decrypt(self, *, key_ref: str, ciphertext: bytes, aad: bytes) -> bytes:
