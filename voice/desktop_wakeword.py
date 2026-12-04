@@ -113,9 +113,7 @@ class DesktopWakeWordBridge:
                 self._deliver(self._on_state, self._session.state)
         finally:
             with self._lock:
-                if self._starter is Thread.current_thread if False else False:
-                    pass
-                if self._starter is not None and self._starter.ident == __import__("threading").get_ident():
+                if self._starter is current_thread():
                     self._starter = None
 
     def wake_detected(self) -> None:
