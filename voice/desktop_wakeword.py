@@ -6,7 +6,7 @@ not capture speech, transcribe, call an agent, or authorize any tool.
 """
 from __future__ import annotations
 
-from threading import Lock, Thread, current_thread
+from threading import Event, Lock, Thread, current_thread
 from typing import Callable
 
 from voice.wakeword_session import WakeWordError, WakeWordSession
@@ -43,6 +43,7 @@ class DesktopWakeWordBridge:
         self._generation = 0
         self._starter: Thread | None = None
         self._stopper: Thread | None = None
+        self._closed_event = Event()
 
     @property
     def enabled(self) -> bool:
@@ -172,14 +173,22 @@ class DesktopWakeWordBridge:
 
         def close_worker() -> None:
             try:
-                self._session.close()
+                stopped = self._session.close()
+                if not stopped and self._on_error is not None:
+                    self._deliver(self._on_error, "WakeWordShutdownTimeout")
                 self._deliver(self._on_state, "closed")
             except Exception as exc:
                 if self._on_error is not None:
                     self._deliver(self._on_error, type(exc).__name__)
+            finally:
+                self._closed_event.set()
 
         Thread(
             target=close_worker,
             name="yuki-desktop-wakeword-close",
-            daemon=True,
+            daemon=False,
         ).start()
+
+    def wait_closed(self, timeout: float | None = None) -> bool:
+        """Wait for terminal microphone/model cleanup from a non-UI shutdown worker."""
+        return self._closed_event.wait(timeout)
