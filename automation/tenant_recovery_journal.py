@@ -436,6 +436,56 @@ class TenantRecoveryDecisionJournal:
                 raise KeyError("tenant recovery decision not found")
             return self._decision(row)
 
+
+    def list_ready_for_processing(
+        self, *, owner: TaskOwnerContext, actor_id: str, limit: int,
+    ) -> tuple[tuple[str, str], ...]:
+        """List approved, supported, unclaimed decisions for this exact owner."""
+        if type(owner) is not TaskOwnerContext:
+            raise TypeError("owner must be a trusted TaskOwnerContext")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        if not self._allowed(actor_id, "agent:read", "recovery-registry"):
+            raise PermissionError("recovery registry read is not authorized")
+        supported = (
+            RecoveryAction.PROPOSE_RETRY_FOR_OWNER_APPROVAL.value,
+            RecoveryAction.REQUEST_AUTHORIZED_LEASE_RECOVERY.value,
+        )
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT d.plan_id, d.decision_id
+                FROM tenant_recovery_decisions d
+                WHERE d.tenant_id=? AND d.owner_principal_id=?
+                  AND d.requires_owner_approval=1
+                  AND d.action IN (?,?)
+                  AND EXISTS (
+                    SELECT 1 FROM tenant_recovery_decision_events e
+                    WHERE e.decision_id=d.decision_id
+                      AND e.tenant_id=d.tenant_id
+                      AND e.owner_principal_id=d.owner_principal_id
+                      AND e.event_type='owner_approved'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM tenant_recovery_decision_events e
+                    WHERE e.decision_id=d.decision_id
+                      AND e.tenant_id=d.tenant_id
+                      AND e.owner_principal_id=d.owner_principal_id
+                      AND e.event_type='owner_rejected'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM tenant_recovery_processing p
+                    WHERE p.decision_id=d.decision_id
+                      AND p.tenant_id=d.tenant_id
+                      AND p.owner_principal_id=d.owner_principal_id
+                  )
+                ORDER BY d.created_at, d.decision_id
+                LIMIT ?
+            """, (
+                owner.tenant_id, owner.owner_principal_id,
+                supported[0], supported[1], limit,
+            )).fetchall()
+            return tuple((row["plan_id"], row["decision_id"]) for row in rows)
+
     def list_events(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
         decision_id: str,
