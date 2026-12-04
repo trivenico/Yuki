@@ -320,6 +320,12 @@
         summary.className = "mission-caption";
         summary.textContent = proposal.summary;
         card.append(heading, summary);
+        if (typeof proposal.proposal_digest === "string" && /^[a-f0-9]{64}$/.test(proposal.proposal_digest)) {
+          const fingerprint = document.createElement("small");
+          fingerprint.className = "mission-caption";
+          fingerprint.textContent = "Review fingerprint: " + proposal.proposal_digest.slice(0, 16);
+          card.append(fingerprint);
+        }
         (proposal.subtasks || []).forEach((task) => {
           const row = document.createElement("div");
           row.className = "mission-task";
