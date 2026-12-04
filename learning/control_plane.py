@@ -1,6 +1,7 @@
 """Durable owner-controlled pause switch for background learning execution."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Callable
 
@@ -24,7 +25,7 @@ class LearningControlPlane:
 
     def _read_unlocked(self) -> dict:
         try:
-            data = __import__("json").loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {"schema_version": _SCHEMA_VERSION, "paused": True, "updated_by": None}
         except (OSError, ValueError) as exc:
@@ -55,7 +56,7 @@ class LearningControlPlane:
             return True
 
     def status(self, *, actor_id: str) -> dict:
-        if not self._allowed(actor_id, "learning:read") :
+        if not self._allowed(actor_id, "learning:read"):
             raise PermissionError("learning control read is not authorized")
         with file_lock(self.path):
             data = self._read_unlocked()
