@@ -244,6 +244,7 @@ class SpecialistTaskWorker:
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        allowed_workflow_names: tuple[str, ...] | None = None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -255,6 +256,19 @@ class SpecialistTaskWorker:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100.")
+        if allowed_workflow_names is not None and (
+            not isinstance(allowed_workflow_names, tuple)
+            or not 1 <= len(allowed_workflow_names) <= 100
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 100
+                   or "\\x00" in name for name in allowed_workflow_names)
+            or len(set(allowed_workflow_names)) != len(allowed_workflow_names)
+        ):
+            raise ValueError("allowed_workflow_names must be a unique bounded tuple")
+        effective_workflow_names = (
+            allowed_workflow_names
+            if allowed_workflow_names is not None
+            else self.allowed_workflow_names
+        )
         pool_token = uuid4().hex[:12]
         suffix = f".pool-{pool_token}-{max_workers - 1}"
         if len(self.worker_id) + len(suffix) > 200:
@@ -269,7 +283,7 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
-                allowed_workflow_names=self.allowed_workflow_names,
+                allowed_workflow_names=effective_workflow_names,
                 claim_allowed=self.claim_allowed,
             )
             while permits.acquire(blocking=False):
