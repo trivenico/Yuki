@@ -385,11 +385,17 @@ class EncryptedTenantAgentMemoryStore:
                      for source_id in sources],
                 )
         except Exception as exc:
+            # Preserve failures raised by an adapter that created a DEK but
+            # could not revoke it before returning a usable key reference.
+            failed_key_ref = getattr(exc, "key_ref", None)
+            if (isinstance(failed_key_ref, str) and failed_key_ref.strip()
+                    and len(failed_key_ref) <= 512):
+                raise EncryptedMemoryCleanupRequired(failed_key_ref, task_id) from exc
             if key_ref_owned and isinstance(key_ref, str) and key_ref.strip():
                 try:
                     self.key_service.destroy(key_ref=key_ref)
-                except Exception:
-                    pass
+                except Exception as cleanup_error:
+                    raise EncryptedMemoryCleanupRequired(key_ref, task_id) from cleanup_error
             if isinstance(exc, EncryptedMemoryError):
                 raise
             raise EncryptedMemoryError("encrypted memory summary persistence failed") from exc
