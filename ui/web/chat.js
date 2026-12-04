@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("yuki_token"), user: null, conversations: [], active: null, busy: false, abort: null, version: 0, requestId: null };
+  const state = { token: sessionStorage.getItem("yuki_token"), user: null, conversations: [], integrations: [], providers: [], active: null, busy: false, abort: null, version: 0, requestId: null };
   const api = async (path, options = {}) => {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
     if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -29,6 +29,18 @@
     const text = document.createElement("div"); text.className = "message-text"; text.textContent = content;
     body.append(label, text); row.append(avatar, body); $("messages").append(row); return text;
   };
+  const renderCockpit = () => {
+    const selected = state.providers.find((item) => item.selected);
+    const model = $("cockpit-model");
+    const modelDetail = $("cockpit-model-detail");
+    const integrations = $("cockpit-integrations");
+    const conversations = $("cockpit-conversations");
+    if (!model) return;
+    model.textContent = selected ? ((selected.label || selected.name) + (selected.ready ? " · Ready" : " · Setup needed")) : "Unavailable";
+    modelDetail.textContent = selected ? (selected.configured_model || "No model configured") : "No active provider reported";
+    integrations.textContent = String(state.integrations.length);
+    conversations.textContent = String(state.conversations.length);
+  };
   const showWelcome = () => {
     $("messages").replaceChildren();
     const welcome = document.createElement("div"); welcome.className = "welcome";
@@ -45,7 +57,7 @@
     try {
       const data = await api("/v1/providers");
       const providers = data.providers || [];
-      window.__yukiProviders = providers;
+      window.__yukiProviders = providers; state.providers = providers; renderCockpit();
       const selected = providers.find((item) => item.selected);
       if (!selected) {
         label.textContent = "Model status unavailable";
@@ -89,7 +101,7 @@
         api("/v1/integrations/oauth/providers"),
         api("/v1/integrations/oauth/connections")
       ]);
-      const records = connected.connections || [];
+      const records = connected.connections || []; state.integrations = records; renderCockpit();
       const providers = catalog.providers || [];
       const heading = document.createElement("p");
       heading.className = "integration-subheading";
@@ -208,7 +220,7 @@
   };
   const loadConversations = async () => {
     const data = await api("/v1/conversations");
-    state.conversations = data.conversations || [];
+    state.conversations = data.conversations || []; renderCockpit();
     const nav = $("conversation-list"); nav.replaceChildren();
     state.conversations.forEach((item) => {
       const button = document.createElement("button"); button.className = "conversation-item" + (item.conversation_id === state.active ? " active" : "");
@@ -313,6 +325,12 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-cockpit").addEventListener("click", async () => {
+    const button = $("refresh-cockpit"); button.disabled = true;
+    try { await Promise.all([loadProviderStatus(), loadIntegrations(), loadConversations()]); toast("Yuki status refreshed."); }
+    catch (error) { toast("Status refresh incomplete: " + error.message); }
+    finally { button.disabled = false; }
+  });
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
