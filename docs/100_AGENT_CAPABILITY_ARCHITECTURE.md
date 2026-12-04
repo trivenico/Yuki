@@ -180,3 +180,12 @@ A specialist is **implemented** only when its manifest validates, its handler is
 through the shared orchestrator, its permissions are enforced at call time, its
 failure and cancellation paths are tested, and its outputs are observable and
 reviewable. Catalog presence alone means **planned**, not implemented.
+
+
+## JARVIS delegation loop
+
+JARVIS remains the user-facing executive coordinator. It creates a durable plan through `SpecialistAgentCoordinator`, which routes bounded subtasks by declared capabilities and dependencies. The `DelegationLoop` is a bounded driver around that existing coordinator and the specialist worker: advance dependency-ready tasks, execute only tasks already approved by the task runtime, reconcile outcomes, and stop on completion, approval, lack of progress, or the iteration limit.
+
+The loop never approves a task, grants a permission, creates credentials, or activates an artifact. Specialists receive only their assigned task and bounded dependency outputs; those outputs remain untrusted data. Parallel execution is capped per invocation. JARVIS reports the plan state and asks the owner to approve blocked work rather than bypassing the approval gate.
+
+The delegation loop is an orchestration primitive, not a continuously running daemon. A host must explicitly invoke it, supply an authorized coordinator and configured worker, and provide operational scheduling, monitoring, cancellation, and resource budgets.
