@@ -69,3 +69,24 @@ resolves the session again before returning the reader result. If the session
 was revoked or the account disabled during the read, the result is discarded.
 The reader remains responsible for resource-level authorization, workspace
 membership, source freshness, and any operation-specific policy checks.
+
+
+## Authorization freshness during a read
+
+The built-in auth service exposes a monotonic `authorization_version` on
+each `AuthenticatedUser`. Existing databases are upgraded in place with a
+version initialized to 1. A SQLite trigger increments the version whenever
+the account role or disabled state changes. Since the built-in permission
+set is derived from role, this also fences permission changes represented by
+a role update. Do not reset or reuse a version.
+
+`SessionBoundToolHandler` snapshots this version before calling the reader
+and requires the same version when resolving the session again before
+releasing content. This catches a role change even if the role is changed
+back before the read finishes. A missing or malformed version fails closed.
+
+This account-level version does not represent workspace membership, source
+grants, or other external resource policy. The protected reader must still
+revalidate those permissions against their authoritative store immediately
+before returning protected content, ideally using a monotonic revision or
+authorization receipt bound to actor, resource, and scope.
