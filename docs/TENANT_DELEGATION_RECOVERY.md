@@ -599,3 +599,12 @@ The adapter is deliberately **not** a cloud KMS implementation. A production vau
 The vault must not implement per-record revocation by deleting only a database pointer to a DEK still recoverable from a shared KEK or backup. If `create_key` can create a key and then fail without returning its key reference, it must provide an explicit recovery/cleanup mechanism; otherwise an orphaned key could remain. The memory store and adapter cannot solve that provider-level failure mode.
 
 The adapter imports `cryptography` lazily; install the existing `production-storage` extra to run its AES-GCM tests. The test vault is intentionally in-memory and non-production. No AWS KMS, GCP KMS, Azure Key Vault, HSM, or other real key-vault integration is configured by this change. The host must inject a reviewed provider implementation before encrypted memory is enabled for production data.
+
+
+### Tenant-owner-wide encrypted-memory erasure
+
+`EncryptedTenantAgentMemoryStore.erase_owner_memory(actor_id=...)` provides an explicit owner-wide erasure path in addition to task-scoped erasure. It requires the host authorization callback to grant the distinct `memory:erase_owner` action for the owner-erasure resource.
+
+The operation first acquires a SQLite write transaction, records a durable pending owner-erasure marker, and changes every active event and summary for the exact tenant/principal to `erasing`. This fences reads and recalls before the first external key-vault call. It then revokes every registered per-record key, removes summary provenance and ciphertext rows, removes key-reference metadata, and records a completion receipt. A key-vault failure leaves all records fenced and the pending marker intact; calling the operation again resumes idempotent key destruction. New appends and summaries are blocked while owner-wide erasure is pending. Other tenant/principal scopes in a shared database are not affected.
+
+This operation erases records managed by this store. It cannot erase provider logs, external backups, exported artifacts, model-provider retention, application logs, or caches outside this database/key-vault boundary. Operators must include those systems in their data-retention and erasure workflow. A production deployment must ensure the vault's destroy operation also makes backup/replica copies of the per-record DEK unrecoverable.
