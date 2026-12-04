@@ -344,6 +344,41 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(completed.subtasks[0].verification_report.status, "verified")
         self.assertEqual(resolver_calls, ["artifact-ref"])
 
+    def test_dependency_waits_until_upstream_acceptance_is_verified(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        digest = hashlib.sha256(b"expected").hexdigest()
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: b"expected",
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verified-dependency-gate", subtasks=[
+            SubtaskSpec(
+                "collect", "Collect evidence", ("research",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("source", "missing-ref", digest),),
+            ),
+            SubtaskSpec(
+                "write", "Write report", ("write",), depends_on=("collect",),
+                requires_approval=False,
+            ),
+        ])
+        first = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.runtime.complete(
+            actor_id="alice", task_id=by_id["collect"].task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            result={"output": "Collected evidence"},
+        )
+        observed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        by_id = {item.subtask_id: item for item in observed.subtasks}
+        self.assertEqual(by_id["collect"].status, "succeeded")
+        self.assertEqual(by_id["collect"].verification_status, "inconclusive")
+        self.assertIsNone(by_id["write"].task_id)
+        self.assertEqual(by_id["write"].status, "pending")
+
     def test_unjournaled_evidence_reference_is_inconclusive_without_resolver_access(self):
         import hashlib
         from automation.delegation_verifier import EvidenceCriterion
