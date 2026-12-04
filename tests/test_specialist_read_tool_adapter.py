@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,11 @@ from automation.authorized_read_tools import (
     ToolPrincipal,
 )
 from automation.specialist_read_tool_adapter import build_read_tool_specialist_handler
+
+
+SECURE_DESCRIPTOR_ACCESS = (
+    hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+)
 
 
 class FakeProvider:
@@ -50,6 +56,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
     def request(self, task="Review the source tree.", calls=None):
         return json.dumps({"task": task, "tool_calls": calls or []})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative reads are unavailable on this platform")
     def test_reads_allowlisted_workspace_file_and_passes_untrusted_evidence(self):
         output = self.handler(self.request(calls=[
             {"name": "workspace.read", "arguments": {"path": "README.md"}},
@@ -62,12 +69,24 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("Never claim files were changed", prompt)
         self.assertEqual([event["outcome"] for event in self.audit_events], ["started", "succeeded"])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative search is unavailable on this platform")
     def test_search_tool_is_available_to_specialist(self):
         self.handler(self.request(calls=[
             {"name": "workspace.search", "arguments": {"query": "greet", "path": "src"}},
         ]))
         self.assertIn("app.py", self.provider.prompts[0])
         self.assertIn("greet", self.provider.prompts[0])
+
+    @unittest.skipIf(SECURE_DESCRIPTOR_ACCESS, "unsupported-platform fail-closed path is only applicable without descriptor-relative access")
+    def test_secure_reads_and_search_fail_closed_when_descriptor_access_is_unavailable(self):
+        for name, arguments in (
+            ("workspace.read", {"path": "README.md"}),
+            ("workspace.search", {"query": "Project"}),
+        ):
+            with self.subTest(tool=name):
+                with self.assertRaises(ToolInputError):
+                    self.handler(self.request(calls=[{"name": name, "arguments": arguments}]))
+        self.assertEqual(self.provider.prompts, [])
 
     def test_model_is_never_allowed_to_invent_or_execute_calls(self):
         handler = build_read_tool_specialist_handler(
