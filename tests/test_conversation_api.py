@@ -12,6 +12,9 @@ from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from learning.control_plane import LearningControlPlane
+from learning.improvement_proposals import ImprovementProposalStore
+from learning.proposal_review import ProposalReviewEngine
 
 
 class _NoApprovals:
@@ -33,7 +36,26 @@ class ConversationAPITests(unittest.TestCase):
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
         loop = AgentExecutionLoop(model, protocol, stream_model=lambda **kwargs: iter([{'type': 'text_delta', 'text': 'Hello '}, {'type': 'text_delta', 'text': 'from Yuki'}]))
         service = ConversationService(ConversationStore(root / "conversations.sqlite"), loop)
-        self.app = YukiConversationAPI(self.auth, service)
+        self.proposals = ImprovementProposalStore(root / "proposals.json")
+        proposal = self.proposals.generate({
+            "contains_conversation_content": False,
+            "by_task_type": {"coding": {"success": 2, "failure": 4, "partial": 0, "user_corrected": 0}},
+        })[0]
+        self.reviews = ProposalReviewEngine(
+            root / "reviews.json", self.proposals,
+            authorize=lambda reviewer, role, packet: reviewer == "reviewer-" + role,
+        )
+        self.packet = self.reviews.create_packet(proposal.proposal_id)
+        self.learning_control = LearningControlPlane(
+            root / "learning-control.json",
+            authorize=lambda actor, action: actor == self.user.user_id and action in {
+                "learning:read", "learning:pause", "learning:resume",
+            },
+        )
+        self.app = YukiConversationAPI(
+            self.auth, service, learning_control=self.learning_control,
+            improvement_proposals=self.proposals, proposal_reviews=self.reviews,
+        )
 
     def tearDown(self):
         self.tempdir.cleanup()
@@ -64,6 +86,58 @@ class ConversationAPITests(unittest.TestCase):
             response_headers = dict(messages[0]["headers"])
             return status, data, response_headers
         return asyncio.run(run())
+
+    def test_learning_control_center_lists_safe_proposal_and_review_summaries(self):
+        status, control, _ = self.request("GET", "/v1/learning/control", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertTrue(control["paused"])
+        status, proposals, _ = self.request("GET", "/v1/learning/proposals", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(proposals["proposals"]), 1)
+        self.assertNotIn("prompt", proposals["proposals"][0])
+        status, reviews, _ = self.request("GET", "/v1/learning/reviews", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(reviews["reviews"][0]["packet_id"], self.packet.packet_id)
+
+    def test_learning_pause_and_resume_require_explicit_admin_confirmation(self):
+        status, data, _ = self.request("POST", "/v1/learning/resume", {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request("POST", "/v1/learning/resume", {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertFalse(data["paused"])
+        status, data, _ = self.request("POST", "/v1/learning/pause", {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["paused"])
+
+    def test_regular_user_cannot_read_or_change_learning_controls(self):
+        self.auth.create_account("regular-user", "a-secure-user-password")
+        session = self.auth.authenticate("regular-user", "a-secure-user-password")
+        for method, path, payload in (
+            ("GET", "/v1/learning/control", None),
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/pause", {"confirm": True}),
+            ("POST", "/v1/learning/resume", {"confirm": True}),
+        ):
+            with self.subTest(path=path, method=method):
+                status, data, _ = self.request(method, path, payload, session.token)
+                self.assertEqual(status, 403)
+                self.assertEqual(data["error"], "administrator_required")
+
+    def test_learning_endpoints_report_unconfigured_host(self):
+        self.app.learning_control = None
+        self.app.improvement_proposals = None
+        self.app.proposal_reviews = None
+        for method, path, payload in (
+            ("GET", "/v1/learning/control", None),
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/pause", {"confirm": True}),
+        ):
+            status, data, _ = self.request(method, path, payload, self.issued.token)
+            self.assertEqual(status, 503)
+            self.assertEqual(data["error"], "learning_control_unavailable")
 
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
