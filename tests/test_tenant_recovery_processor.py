@@ -7,7 +7,9 @@ from automation.tenant_recovery_classifier import FailureClass
 from automation.tenant_recovery_journal import (
     TenantRecoveryDecisionJournal, TenantRecoveryJournalError,
 )
-from automation.tenant_recovery_processor import TenantRecoveryDecisionProcessor
+from automation.tenant_recovery_processor import (
+    TenantRecoveryDecisionBatchProcessor, TenantRecoveryDecisionProcessor,
+)
 
 
 def _build(tmp_path, *, state="failed", lease_expired=False):
@@ -186,3 +188,42 @@ def test_processing_claim_is_atomic_across_competing_processors(tmp_path):
     assert len(outcomes) == 2
     assert sum(item != "blocked" for item in outcomes) == 1
     assert calls == [("retry", "task-1")]
+
+
+def test_bounded_batch_adapter_processes_only_trusted_registry_entries(tmp_path):
+    owner, _, journal, processor, calls, _ = _build(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="recovery-service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    limits = []
+    batch = TenantRecoveryDecisionBatchProcessor(
+        processor, owner=owner,
+        list_pending=lambda context, limit: limits.append((context, limit)) or [
+            ("plan-1", decision.decision_id)
+        ],
+    )
+    assert batch(5) == 1
+    assert limits == [(owner, 5)]
+    assert calls == [("retry", "task-1")]
+
+
+def test_bounded_batch_adapter_rejects_duplicate_or_oversized_registry(tmp_path):
+    owner, _, _, processor, _, _ = _build(tmp_path)
+    duplicate = TenantRecoveryDecisionBatchProcessor(
+        processor, owner=owner,
+        list_pending=lambda context, limit: [("plan-1", "decision-1")] * 2,
+    )
+    with pytest.raises(TenantRecoveryJournalError, match="duplicate"):
+        duplicate(2)
+    oversized = TenantRecoveryDecisionBatchProcessor(
+        processor, owner=owner,
+        list_pending=lambda context, limit: [("plan-1", "decision-1")] * (limit + 1),
+    )
+    with pytest.raises(TenantRecoveryJournalError, match="bound"):
+        oversized(1)
