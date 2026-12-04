@@ -17,6 +17,7 @@ class TenantDelegationSupervisorSnapshot:
     last_error_type: str | None
     consecutive_failures: int
     next_delay_seconds: float
+    recovery_decisions_processed: int
 
 
 class TenantDelegationSupervisor:
@@ -35,6 +36,8 @@ class TenantDelegationSupervisor:
         max_plans_per_cycle: int = 100,
         max_backoff_seconds: float = 300.0,
         observer: Callable[[str, dict], None] | None = None,
+        process_recovery_decisions: Callable[[int], int] | None = None,
+        max_recovery_decisions_per_cycle: int = 20,
     ):
         if type(coordinator) is not TenantAgentCoordinator:
             raise TypeError("a trusted TenantAgentCoordinator is required")
@@ -48,13 +51,20 @@ class TenantDelegationSupervisor:
             raise ValueError("max backoff must be between poll interval and 3600 seconds")
         if observer is not None and not callable(observer):
             raise TypeError("observer must be callable")
+        if process_recovery_decisions is not None and not callable(process_recovery_decisions):
+            raise TypeError("process_recovery_decisions must be a trusted callable")
+        if type(max_recovery_decisions_per_cycle) is not int or not 1 <= max_recovery_decisions_per_cycle <= 100:
+            raise ValueError("max_recovery_decisions_per_cycle must be between 1 and 100")
         self.coordinator = coordinator
         self.list_plan_ids = list_plan_ids
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.max_plans_per_cycle = max_plans_per_cycle
         self.max_backoff_seconds = float(max_backoff_seconds)
         self.observer = observer
+        self.process_recovery_decisions = process_recovery_decisions
+        self.max_recovery_decisions_per_cycle = max_recovery_decisions_per_cycle
         self._lock = threading.RLock()
+        self._recovery_decisions_processed = 0
         self._cycle_lock = threading.Lock()
         self._shutdown = threading.Event()
         self._started = False
@@ -115,10 +125,24 @@ class TenantDelegationSupervisor:
                 except Exception as exc:
                     failed += 1
                     self._emit("plan_recovery_failed", {"plan_id": plan_id, "error_type": type(exc).__name__})
+            recovery_decisions = 0
+            if not self._shutdown.is_set() and self.process_recovery_decisions is not None:
+                try:
+                    recovery_decisions = self.process_recovery_decisions(
+                        self.max_recovery_decisions_per_cycle
+                    )
+                    if type(recovery_decisions) is not int or not 0 <= recovery_decisions <= self.max_recovery_decisions_per_cycle:
+                        raise ValueError("recovery decision processor returned an invalid count")
+                except Exception as exc:
+                    failed += 1
+                    self._emit("recovery_decision_processing_failed", {
+                        "error_type": type(exc).__name__,
+                    })
             with self._lock:
                 self._cycles += 1
                 self._recovered += processed
                 self._failed += failed
+                self._recovery_decisions_processed += recovery_decisions
                 if failed:
                     self._consecutive_failures += 1
                     self._last_error_type = "PlanRecoveryError"
@@ -128,7 +152,10 @@ class TenantDelegationSupervisor:
                     self._consecutive_failures = 0
                     self._last_error_type = None
                     self._next_delay = self.poll_interval_seconds
-            self._emit("cycle_completed", {"processed": processed, "failed": failed})
+            self._emit("cycle_completed", {
+                "processed": processed, "failed": failed,
+                "recovery_decisions_processed": recovery_decisions,
+            })
             return {"status": "degraded" if failed else "completed", "processed": processed, "failed": failed}
         finally:
             self._cycle_lock.release()
@@ -166,4 +193,5 @@ class TenantDelegationSupervisor:
                 failed_plans=self._failed, last_error_type=self._last_error_type,
                 consecutive_failures=self._consecutive_failures,
                 next_delay_seconds=self._next_delay,
+                recovery_decisions_processed=self._recovery_decisions_processed,
             )
