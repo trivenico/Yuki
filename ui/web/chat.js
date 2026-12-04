@@ -43,7 +43,7 @@
     conversations.textContent = String(state.conversations.length);
     if (taskList) { taskList.replaceChildren(); if (!state.tasks.length) { const empty = document.createElement("p"); empty.className = "mission-empty"; empty.textContent = "No visible tasks, or task status is not configured."; taskList.append(empty); } state.tasks.slice(0, 8).forEach((task) => { const row = document.createElement("div"); row.className = "mission-row"; const name = document.createElement("strong"); name.textContent = task.name; const status = document.createElement("span"); status.className = "mission-state"; status.textContent = task.state.replaceAll("_", " "); row.append(name, status); taskList.append(row); }); }
   };
-  const loadTasks = async () => { const data = await api("/v1/tasks"); state.tasks = Array.isArray(data.tasks) ? data.tasks : []; renderCockpit(); };
+  const loadTasks = async () => { try { const data = await api("/v1/tasks"); state.tasks = Array.isArray(data.tasks) ? data.tasks : []; renderCockpit(); } catch (error) { state.tasks = []; renderCockpit(); const list = $("cockpit-tasks"); if (list) { list.replaceChildren(); const unavailable = document.createElement("p"); unavailable.className = "mission-empty"; unavailable.textContent = error.message === "task_dashboard_unavailable" ? "Task activity is not configured on this Yuki host." : "Task activity is currently unavailable."; list.append(unavailable); } if (error.message === "authentication_required") throw error; } };
   const showWelcome = () => {
     $("messages").replaceChildren();
     const welcome = document.createElement("div"); welcome.className = "welcome";
