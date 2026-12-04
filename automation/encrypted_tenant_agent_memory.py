@@ -212,10 +212,8 @@ class EncryptedTenantAgentMemoryStore:
                 ciphertext, key_ref = self.key_service.encrypt(
                     record_id=event_id, plaintext=content.encode("utf-8"), aad=aad
                 )
-                if (not isinstance(ciphertext, bytes) or not ciphertext
-                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
-                        or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
-                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                if not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512:
+                    raise EncryptedMemoryError("key service returned an invalid key reference")
                 collision = db.execute(
                     "SELECT 1 FROM encrypted_memory_key_refs WHERE key_ref=?",
                     (key_ref,),
@@ -225,6 +223,9 @@ class EncryptedTenantAgentMemoryStore:
                     key_ref = None
                     raise EncryptedMemoryError("key service reused a per-record key reference")
                 key_ref_owned = True
+                if (not isinstance(ciphertext, bytes) or not ciphertext
+                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4):
+                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
                 digest = hashlib.sha256(ciphertext).hexdigest()
                 db.execute(
                     """INSERT INTO encrypted_memory_key_refs
@@ -334,10 +335,8 @@ class EncryptedTenantAgentMemoryStore:
                 ciphertext, key_ref = self.key_service.encrypt(
                     record_id=summary_id, plaintext=content.encode("utf-8"), aad=aad
                 )
-                if (not isinstance(ciphertext, bytes) or not ciphertext
-                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
-                        or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
-                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                if not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512:
+                    raise EncryptedMemoryError("key service returned an invalid key reference")
                 collision = db.execute(
                     "SELECT 1 FROM encrypted_memory_key_refs WHERE key_ref=?",
                     (key_ref,),
@@ -346,6 +345,9 @@ class EncryptedTenantAgentMemoryStore:
                     key_ref = None
                     raise EncryptedMemoryError("key service reused a per-record key reference")
                 key_ref_owned = True
+                if (not isinstance(ciphertext, bytes) or not ciphertext
+                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4):
+                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
                 db.execute(
                     """INSERT INTO encrypted_memory_key_refs
                     (key_ref,record_id,tenant_id,owner_principal_id,task_id)
