@@ -29,8 +29,7 @@ def row(record_id="r1", group="g1", **overrides):
 
 
 def payload(*rows):
-    return b"
-".join(json.dumps(item).encode("utf-8") for item in rows)
+    return b"\n".join(json.dumps(item).encode("utf-8") for item in rows)
 
 
 class TrainingDatasetTests(unittest.TestCase):
@@ -99,8 +98,7 @@ class TrainingDatasetTests(unittest.TestCase):
         with self.assertRaises(TrainingDatasetError):
             validate_training_jsonl(payload(value))
         with self.assertRaises(TrainingDatasetError):
-            validate_training_jsonl(b"
-  ")
+            validate_training_jsonl(b"\n  ")
 
     def test_metadata_changes_change_manifest_hash(self):
         first = validate_training_jsonl(payload(row()))
