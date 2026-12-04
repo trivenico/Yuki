@@ -37,7 +37,15 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
       - name: Run unit tests
-        run: python -m pytest -q
+        run: python -m pytest -v -ra --tb=short --durations=25 --junitxml=test-results-${{ matrix.os }}.xml
+      - name: Upload pytest results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results-${{ matrix.os }}
+          path: test-results-${{ matrix.os }}.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   installed-cli:
     name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}
