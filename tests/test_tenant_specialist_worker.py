@@ -4,12 +4,22 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+
+import pytest
 from pathlib import Path
 
 from automation.task_ownership import TaskOwnerContext
-from automation.specialist_worker_factory import build_tenant_specialist_worker
+from automation.specialist_worker_factory import (
+    build_tenant_specialist_worker,
+    build_tenant_encrypted_memory_agent_worker,
+)
 from automation.tenant_specialist_worker import TenantSpecialistTaskWorker
 from automation.tenant_workflow_store import TenantWorkflowRunStore
+from automation.encrypted_memory_key_cleanup import (
+    EncryptedMemoryKeyCleanupQueue, build_cleanup_incident_handler,
+)
+from automation.encrypted_tenant_agent_memory import EncryptedTenantAgentMemoryStore
+from automation.task_agent_handler import TaskAgentHandler
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -268,3 +278,68 @@ class TenantSpecialistWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class _MemoryVault:
+    def encrypt(self, *, record_id, plaintext, aad):
+        return plaintext, "key-" + record_id
+
+    def decrypt(self, *, key_ref, ciphertext, aad):
+        return ciphertext
+
+    def destroy(self, *, key_ref):
+        return None
+
+
+class _ChatProvider:
+    def generate_chat(self, *, messages, tools, tool_choice):
+        return {"text": "result", "tool_calls": {"tool_calls": []}}
+
+
+def test_tenant_worker_factory_registers_encrypted_memory_agent(tmp_path):
+    legacy = WorkflowRunStore(str(tmp_path / "tasks.sqlite3"))
+    store = TenantWorkflowRunStore(legacy)
+    owner = TaskOwnerContext("tenant-a", "principal-a")
+    queue = EncryptedMemoryKeyCleanupQueue(
+        tmp_path / "cleanup.sqlite", owner=owner, authorize=lambda *args: True,
+    )
+    memory = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=_MemoryVault(),
+        authorize=lambda *args: True, owner=owner,
+        cleanup_incident_handler=build_cleanup_incident_handler(
+            queue=queue, actor_id="cleanup-service",
+        ),
+    )
+    worker = build_tenant_encrypted_memory_agent_worker(
+        store=store, owner=owner, worker_id="worker-a",
+        service_actor_id="worker-service", authorize=lambda *args: True,
+        agent_id="research", provider=_ChatProvider(),
+        encrypted_memory_store=memory,
+        harness_factory=lambda task: None,
+        toolbox_factory=lambda harness, runtime, guard: None,
+        tool_definitions=(),
+    )
+    assert worker.owner is owner
+    assert "research" in worker.handlers
+    assert isinstance(worker.handlers["research"], TaskAgentHandler)
+
+
+def test_tenant_worker_factory_rejects_memory_without_cleanup_queue(tmp_path):
+    legacy = WorkflowRunStore(str(tmp_path / "tasks.sqlite3"))
+    store = TenantWorkflowRunStore(legacy)
+    owner = TaskOwnerContext("tenant-a", "principal-a")
+    memory = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=_MemoryVault(),
+        authorize=lambda *args: True, owner=owner,
+    )
+    with pytest.raises(ValueError, match="durable cleanup queue"):
+        build_tenant_encrypted_memory_agent_worker(
+            store=store, owner=owner, worker_id="worker-a",
+            service_actor_id="worker-service", authorize=lambda *args: True,
+            agent_id="research", provider=_ChatProvider(),
+            encrypted_memory_store=memory,
+            harness_factory=lambda task: None,
+            toolbox_factory=lambda harness, runtime, guard: None,
+            tool_definitions=(),
+        )
