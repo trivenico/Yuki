@@ -108,6 +108,21 @@ class EngineeringWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
 
+    @unittest.skipIf(SECURE_DESCRIPTOR_ACCESS, "unsupported-platform fail-closed path is only applicable without descriptor-relative access")
+    def test_unsupported_platform_stops_before_edit_or_provider_call(self):
+        change = FileChange(
+            "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
+            "must remain unchanged\n",
+        )
+        with self.assertRaises(ToolInputError):
+            self.workflow.run(
+                principal=self.principal, task="Inspect and edit safely.",
+                inspection_calls=[{"name": "workspace.read", "arguments": {"path": "README.md"}}],
+                proposed_changes=[change], test_module="test_sample",
+            )
+        self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
+        self.assertEqual(self.provider.prompts, [])
+
     def test_unknown_inspection_tool_stops_before_edit(self):
         change = FileChange(
             "README.md", hashlib.sha256(self.readme.read_bytes()).hexdigest(),
