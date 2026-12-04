@@ -8,6 +8,8 @@ must be idempotent for the supplied decision ID.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 from typing import Callable
 
 from automation.task_ownership import TaskOwnerContext
@@ -103,11 +105,44 @@ class TenantRecoveryDecisionProcessor:
             )
         ):
             raise TenantRecoveryJournalError("recovery decision is stale; reassess before processing")
+        claimed = self.journal.claim_processing(
+            owner=owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, decision_id=decision_id,
+        )
+        if not claimed:
+            status = self.journal.get_processing_status(
+                owner=owner, actor_id=self.service_actor_id,
+                plan_id=plan_id, decision_id=decision_id,
+            )
+            raise TenantRecoveryJournalError(
+                "recovery decision was already claimed; inspect authoritative state "
+                f"(processing_status={status or 'unknown'})"
+            )
         try:
             outcome = action(owner, decision)
         except Exception as exc:
+            try:
+                self.journal.finish_processing(
+                    owner=owner, actor_id=self.service_actor_id,
+                    plan_id=plan_id, decision_id=decision_id,
+                    error_type=type(exc).__name__,
+                )
+            except Exception as receipt_exc:
+                raise TenantRecoveryJournalError(
+                    "recovery action failed and its terminal receipt could not be persisted"
+                ) from receipt_exc
             # Do not leak provider, storage, or tenant details through this layer.
             raise TenantRecoveryJournalError("authorized recovery action failed") from exc
+        outcome_digest = hashlib.sha256(json.dumps({
+            "decision_id": decision_id,
+            "action": decision.action,
+            "outcome_type": type(outcome).__name__,
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.journal.finish_processing(
+            owner=owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, decision_id=decision_id,
+            outcome_digest=outcome_digest,
+        )
         return TenantRecoveryProcessingResult(decision_id, decision.action, outcome)
 
     def _has_owner_approval(
