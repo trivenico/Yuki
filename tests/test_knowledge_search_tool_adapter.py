@@ -127,3 +127,45 @@ def test_tool_schema_is_strict_and_does_not_expose_workspace():
     properties = KNOWLEDGE_SEARCH_TOOL["function"]["parameters"]["properties"]
     assert set(properties) == {"query", "limit"}
     assert KNOWLEDGE_SEARCH_TOOL["function"]["parameters"]["additionalProperties"] is False
+
+
+class AllowPolicy:
+    def authorize_tool(self, name):
+        return name == "knowledge.search"
+
+
+def test_guarded_runtime_requires_context_and_rejects_workspace_spoofing():
+    from core.guarded_tool_runtime import GuardedToolRuntime
+
+    handler, _, repository = build()
+    runtime = GuardedToolRuntime(
+        {"knowledge.search": handler},
+        AllowPolicy(),
+        context_required_tools={"knowledge.search"},
+    )
+    assert "context" in runtime.invoke(
+        "knowledge.search", '{"query":"roadmap"}'
+    ).lower()
+    assert "scope" in runtime.invoke(
+        "knowledge.search",
+        '{"query":"roadmap","workspace_id":"attacker"}',
+        execution_context=context(),
+    ).lower()
+    assert repository.calls == []
+    result = runtime.invoke(
+        "knowledge.search", '{"query":"roadmap"}', execution_context=context()
+    )
+    assert json.loads(result) == [{"text": "approved"}]
+
+
+def test_rejects_session_revocation_during_search():
+    auth = Auth()
+    repository = Repository()
+
+    class RevokingRepository(Repository):
+        def search_published(self, **kwargs):
+            auth.principal = None
+            return [{"text": "must not escape"}]
+
+    tool, _, _ = build(auth=auth, repository=RevokingRepository())
+    assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
