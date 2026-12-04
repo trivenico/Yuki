@@ -256,6 +256,21 @@ class EncryptedMemoryKeyCleanupQueue:
             return tuple(self._item(row) for row in rows)
 
 
+def build_cleanup_incident_handler(*, queue: EncryptedMemoryKeyCleanupQueue, actor_id: str):
+    """Bind a queue and trusted service identity to memory-store cleanup failures."""
+    if type(queue) is not EncryptedMemoryKeyCleanupQueue:
+        raise TypeError("exact encrypted-memory cleanup queue is required")
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("trusted cleanup actor_id is required")
+
+    def handle(error):
+        return queue.enqueue_incident(
+            actor_id=actor_id, error=error, reason="memory_write_cleanup_failed"
+        )
+
+    return handle
+
+
 class EncryptedMemoryKeyCleanupWorker:
     """Single-step worker; destroy is idempotent and only opaque refs leave queue."""
 
