@@ -43,6 +43,7 @@ class AuthenticatedUser:
     username: str
     role: str
     permissions: frozenset[str]
+    authorization_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,8 @@ class BuiltInAuthService:
                     failed_logins INTEGER NOT NULL DEFAULT 0,
                     locked_until TEXT,
                     created_at TEXT NOT NULL,
-                    disabled INTEGER NOT NULL DEFAULT 0
+                    disabled INTEGER NOT NULL DEFAULT 0,
+                    authorization_version INTEGER NOT NULL DEFAULT 1 CHECK(authorization_version >= 1)
                 )
             """)
             db.execute("""
@@ -102,6 +104,21 @@ class BuiltInAuthService:
                     expires_at TEXT NOT NULL,
                     revoked_at TEXT
                 )
+            """)
+            user_columns = {row["name"] for row in db.execute("PRAGMA table_info(auth_users)")}
+            if "authorization_version" not in user_columns:
+                db.execute(
+                    "ALTER TABLE auth_users ADD COLUMN authorization_version INTEGER NOT NULL DEFAULT 1"
+                )
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_auth_users_authorization_version
+                AFTER UPDATE OF role, disabled ON auth_users
+                WHEN OLD.role IS NOT NEW.role OR OLD.disabled IS NOT NEW.disabled
+                BEGIN
+                    UPDATE auth_users
+                    SET authorization_version=OLD.authorization_version + 1
+                    WHERE user_id=NEW.user_id;
+                END
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
@@ -123,7 +140,10 @@ class BuiltInAuthService:
 
     @staticmethod
     def _user(row):
-        return AuthenticatedUser(row["user_id"], row["username"], row["role"], _ROLE_PERMISSIONS[row["role"]])
+        return AuthenticatedUser(
+            row["user_id"], row["username"], row["role"],
+            _ROLE_PERMISSIONS[row["role"]], row["authorization_version"],
+        )
 
     def _password_digest(self, password, salt):
         return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, self.password_iterations)
@@ -237,7 +257,7 @@ class BuiltInAuthService:
     def list_users(self):
         with self._connect() as db:
             return [self._user(row) for row in db.execute(
-                "SELECT user_id,username,role FROM auth_users ORDER BY username COLLATE NOCASE"
+                "SELECT user_id,username,role,authorization_version FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
 
 
