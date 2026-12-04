@@ -146,8 +146,10 @@ class SessionBoundToolHandler:
     """Wrap a protected reader with live-session and actor binding checks.
 
     The wrapped reader must still enforce resource/workspace authorization.
-    Session state is checked before the read and again before returning content
-    so revocation during a read cannot release protected output.
+    Session identity and the monotonic authorization version are checked before
+    the read and again before returning content. Security-relevant account
+    changes during a read therefore cannot release protected output, even if
+    the account is changed back before the read completes.
     """
 
     def __init__(self, auth_service: Any, reader: Callable[[str, Any], Any]):
@@ -167,8 +169,15 @@ class SessionBoundToolHandler:
         principal = self._auth.resolve_session(context.session_token)
         if principal is None or principal.user_id != context.actor_id:
             return "Protected data access denied."
+        authorization_version = getattr(principal, "authorization_version", None)
+        if type(authorization_version) is not int or authorization_version < 1:
+            return "Protected data access denied."
         result = self._reader(argument, principal)
         current = self._auth.resolve_session(context.session_token)
-        if current is None or current.user_id != context.actor_id:
+        if (
+            current is None
+            or current.user_id != context.actor_id
+            or getattr(current, "authorization_version", None) != authorization_version
+        ):
             return "Protected data access denied."
         return str(result)
