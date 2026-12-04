@@ -123,3 +123,17 @@ def _require(candidate: EvolutionCandidate, expected: Literal[
 ]) -> None:
     if not isinstance(candidate, EvolutionCandidate) or candidate.status != expected:
         raise EvolutionGateError(f"candidate must be in {expected!r} state")
+    if not isinstance(candidate.candidate_id, str) or not _ID.fullmatch(candidate.candidate_id):
+        raise EvolutionGateError("candidate identity is invalid")
+    if candidate.kind not in _KIND:
+        raise EvolutionGateError("candidate kind is invalid")
+    _digest(candidate.artifact_digest, "artifact_digest")
+    if expected in {"validated", "approved", "staged", "active"}:
+        _digest(candidate.test_digest, "test_digest")
+        _digest(candidate.evaluation_digest, "evaluation_digest")
+    if expected in {"approved", "staged", "active"}:
+        if not isinstance(candidate.approved_by, str) or not candidate.approved_by.strip():
+            raise EvolutionGateError("human approval evidence is missing")
+    if expected in {"staged", "active"}:
+        if not candidate.staged_ref or not candidate.rollback_ref:
+            raise EvolutionGateError("staging and rollback evidence is missing")
