@@ -134,6 +134,13 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if payload != {"confirm": True}:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:dismiss",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 dismissed = await asyncio.to_thread(
                     self.improvement_proposals.dismiss, dismiss_match.group(1), actor_id=user.user_id,
                 )
@@ -144,6 +151,13 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "administrator_required"})
                 if self.improvement_proposals is None:
                     return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:read",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 proposals = await asyncio.to_thread(self._list_learning_proposals)
                 return await self._respond(send, 200, {"proposals": proposals})
 
@@ -152,6 +166,13 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "administrator_required"})
                 if self.proposal_reviews is None:
                     return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:read",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 packets = await asyncio.to_thread(self.proposal_reviews.list_packets, limit=100)
                 return await self._respond(send, 200, {"reviews": [asdict(packet) for packet in packets]})
 
