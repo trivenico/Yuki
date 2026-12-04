@@ -53,7 +53,7 @@ def analyze_experience_summary(summary: dict[str, Any], *, min_samples: int = 5,
         raise LearningInsightError("by_task_type aggregates are required")
     insights = []
     for task_type, counts in grouped.items():
-        if task_type not in _RECOMMENDATIONS or not isinstance(counts, dict):
+        if not isinstance(task_type, str) or task_type not in _RECOMMENDATIONS or not isinstance(counts, dict):
             raise LearningInsightError("task aggregate is malformed")
         values = {}
         for outcome in ("success", "partial", "failure", "user_corrected"):
