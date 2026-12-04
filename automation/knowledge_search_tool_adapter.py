@@ -58,13 +58,13 @@ class KnowledgeSearchTool:
                 or not 1 <= limit <= 20):
             return "Knowledge search denied."
 
-        principal = self._auth.resolve_session(context.session_token)
-        if principal is None or getattr(principal, "user_id", None) != context.actor_id:
-            return "Knowledge search denied."
-        auth_version = getattr(principal, "authorization_version", None)
-        if type(auth_version) is not int or auth_version < 1:
-            return "Knowledge search denied."
         try:
+            principal = self._auth.resolve_session(context.session_token)
+            if principal is None or getattr(principal, "user_id", None) != context.actor_id:
+                return "Knowledge search denied."
+            auth_version = getattr(principal, "authorization_version", None)
+            if type(auth_version) is not int or auth_version < 1:
+                return "Knowledge search denied."
             workspace_id = self._workspace_resolver(principal)
             if (not isinstance(workspace_id, str) or not workspace_id.strip()
                     or len(workspace_id) > 200 or "\x00" in workspace_id):
@@ -81,13 +81,16 @@ class KnowledgeSearchTool:
         except Exception:
             return "Knowledge search denied."
 
-        current = self._auth.resolve_session(context.session_token)
-        if (
-            current is None
-            or getattr(current, "user_id", None) != context.actor_id
-            or type(getattr(current, "authorization_version", None)) is not int
-            or getattr(current, "authorization_version", None) != auth_version
-        ):
+        try:
+            current = self._auth.resolve_session(context.session_token)
+            if (
+                current is None
+                or getattr(current, "user_id", None) != context.actor_id
+                or type(getattr(current, "authorization_version", None)) is not int
+                or getattr(current, "authorization_version", None) != auth_version
+            ):
+                return "Knowledge search denied."
+        except Exception:
             return "Knowledge search denied."
         return serialized
 
