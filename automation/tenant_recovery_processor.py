@@ -218,7 +218,7 @@ class TenantRecoveryDecisionBatchProcessor:
             if (
                 not isinstance(entry, (tuple, list)) or len(entry) != 2
                 or any(not isinstance(value, str) or not value.strip() or len(value) > 128
-                       or "\\x00" in value for value in entry)
+                       or "\x00" in value for value in entry)
             ):
                 raise TenantRecoveryJournalError("recovery registry entry is malformed")
             item = (entry[0], entry[1])
