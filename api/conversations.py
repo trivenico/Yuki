@@ -196,6 +196,18 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
+            if method == "GET" and path == "/v1/agent-plans":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    plans = await asyncio.to_thread(
+                        self.agent_coordinator.list_plans,
+                        actor_id=user.user_id, limit=25,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
+                return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
+
             agent_plan_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})", path)
             if agent_plan_match and method == "GET":
                 if self.agent_coordinator is None:
