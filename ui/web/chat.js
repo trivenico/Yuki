@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("yuki_token"), user: null, conversations: [], integrations: [], providers: [], active: null, busy: false, abort: null, version: 0, requestId: null };
+  const state = { token: sessionStorage.getItem("yuki_token"), user: null, conversations: [], integrations: [], providers: [], tasks: [], active: null, busy: false, abort: null, version: 0, requestId: null };
   const api = async (path, options = {}) => {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
     if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -17,7 +17,7 @@
   const showLogin = () => { $("login-view").hidden = false; $("chat-view").hidden = true; };
   const showChat = () => { $("login-view").hidden = true; $("chat-view").hidden = false; };
   const signOut = (notify = true) => {
-    state.token = null; state.user = null; state.active = null; state.version = 0; state.providers = []; state.integrations = []; state.conversations = []; renderCockpit();
+    state.token = null; state.user = null; state.active = null; state.version = 0; state.providers = []; state.integrations = []; state.conversations = []; state.tasks = []; renderCockpit();
     sessionStorage.removeItem("yuki_token"); showLogin();
     if (notify) toast("You have signed out.");
   };
@@ -35,13 +35,15 @@
     const modelDetail = $("cockpit-model-detail");
     const integrations = $("cockpit-integrations");
     const conversations = $("cockpit-conversations");
+    const taskList = $("cockpit-tasks");
     if (!model) return;
     model.textContent = selected ? ((selected.label || selected.name) + (selected.ready ? " · Configured" : " · Setup needed")) : "Unavailable";
     modelDetail.textContent = selected ? (selected.configured_model || "No model configured") : "No active provider reported";
     integrations.textContent = String(state.integrations.length);
     conversations.textContent = String(state.conversations.length);
+    if (taskList) { taskList.replaceChildren(); if (!state.tasks.length) { const empty = document.createElement("p"); empty.className = "mission-empty"; empty.textContent = "No visible tasks, or task status is not configured."; taskList.append(empty); } state.tasks.slice(0, 8).forEach((task) => { const row = document.createElement("div"); row.className = "mission-row"; const name = document.createElement("strong"); name.textContent = task.name; const status = document.createElement("span"); status.className = "mission-state"; status.textContent = task.state.replaceAll("_", " "); row.append(name, status); taskList.append(row); }); }
   };
-  const showWelcome = () => {
+  const loadTasks = async () => { const data = await api("/v1/tasks"); state.tasks = Array.isArray(data.tasks) ? data.tasks : []; renderCockpit(); };\n  const showWelcome = () => {
     $("messages").replaceChildren();
     const welcome = document.createElement("div"); welcome.className = "welcome";
     const mark = document.createElement("div"); mark.className = "brand-mark"; mark.textContent = "雪";
@@ -298,7 +300,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadTasks(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -325,9 +327,9 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
-  $("refresh-cockpit").addEventListener("click", async () => {
+  $("refresh-tasks").addEventListener("click", async () => { const button = $("refresh-tasks"); button.disabled = true; try { await loadTasks(); } catch (error) { toast("Task status unavailable: " + error.message); } finally { button.disabled = false; } });\n  $("refresh-cockpit").addEventListener("click", async () => {
     const button = $("refresh-cockpit"); button.disabled = true;
-    try { await Promise.all([loadProviderStatus(), loadIntegrations(), loadConversations()]); toast("Yuki status refreshed."); }
+    try { await Promise.all([loadProviderStatus(), loadIntegrations(), loadConversations(), loadTasks()]); toast("Yuki status refreshed."); }
     catch (error) { toast("Status refresh incomplete: " + error.message); }
     finally { button.disabled = false; }
   });
