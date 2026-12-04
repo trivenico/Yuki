@@ -14,7 +14,7 @@ class LearningControlPlaneTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "learning-control.json"
         self.control = LearningControlPlane(
             self.path, authorize=lambda actor, action: actor == "owner" and action in {
-                "learning:read", "learning:pause", "learning:resume",
+                "learning:read", "learning:pause", "learning:resume", "learning:dismiss",
             },
         )
 
@@ -36,10 +36,14 @@ class LearningControlPlaneTests(unittest.TestCase):
         with self.assertRaises(LearningControlError):
             self.control.status(actor_id="owner")
 
-    def test_read_requires_separate_permission(self):
+    def test_read_and_dismiss_require_separate_permissions(self):
         control = LearningControlPlane(self.path, authorize=lambda actor, action: False)
         with self.assertRaises(PermissionError):
             control.status(actor_id="owner")
+        with self.assertRaises(PermissionError):
+            control.authorize_action(actor_id="owner", action="learning:dismiss")
+        with self.assertRaises(LearningControlError):
+            control.authorize_action(actor_id="owner", action="learning:activate")
 
 
 if __name__ == "__main__":
