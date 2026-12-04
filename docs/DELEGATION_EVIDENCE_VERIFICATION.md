@@ -45,3 +45,7 @@ Specialist plans are bound to the actor that created them. Read, dispatch, cance
 ## Trusted plan acceptance criteria
 
 Each durable specialist subtask may now carry up to twenty typed exact-artifact criteria. Criteria are validated before persistence, included in the canonical idempotency digest, stored in SQLite, and restored on plan reads/restarts. Changing or removing a criterion while reusing an idempotency key is therefore a payload conflict. Older rows migrate to an empty criteria list and remain explicitly unverified. This schema change does not yet execute verification or claim semantic goal completion; the independent evidence resolver and report persistence are still integration work.
+
+## Idempotency under registry changes
+
+An idempotent replay compares the submitted task intent and trusted acceptance contract with the persisted plan before consulting the current specialist registry. It returns the original agent assignment even if that specialist has since been disabled. A changed request under the same idempotency key remains a conflict. New plans still route against the current enabled registry.
