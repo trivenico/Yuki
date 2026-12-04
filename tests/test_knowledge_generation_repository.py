@@ -8,6 +8,8 @@ from knowledge.sqlite_generation_repository import (
     canonical_posix_file_identity,
 )
 from knowledge.sqlite_repository import initialize_knowledge_schema
+from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+from core.tool_execution_context import ToolExecutionContext
 
 
 class KnowledgeGenerationRepositoryTests(unittest.TestCase):
@@ -431,6 +433,83 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
                 chunks=[{"text":"bad", "byte_start":0, "byte_end":999}],
                 created_at="now",
             )
+
+
+    def test_authenticated_guarded_protocol_retrieves_from_real_generation_repository(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+
+        class AuthService:
+            def resolve_session(inner_self, token):
+                if token != "live-session" or self.session_revoked:
+                    return None
+                return SimpleNamespace(user_id="user-a", authorization_version=1)
+
+        class Policy:
+            def authorize_tool(inner_self, name):
+                return name == "knowledge.search"
+
+        protocol, schema = build_knowledge_search_protocol(
+            {},
+            Policy(),
+            AuthService(),
+            self.repo,
+            workspace_resolver=lambda principal: "workspace-a" if principal.user_id == "user-a" else None,
+            context_required_tools=set(),
+            legacy_tools=set(),
+        )
+        self.assertEqual(schema["function"]["name"], "knowledge.search")
+        results = protocol.dispatch(
+            '{"tool_calls":[{"id":"search-1","name":"knowledge.search","arguments":{"query":"alpha beta"}}]}',
+            execution_context=ToolExecutionContext(
+                actor_id="user-a", session_token="live-session", request_id="req-knowledge-e2e"
+            ),
+        )
+        decoded = __import__("json").loads(results[0].output)
+        self.assertEqual(len(decoded), 1)
+        self.assertEqual(decoded[0]["text"], self.source_bytes.decode("utf-8"))
+        self.assertEqual(decoded[0]["generation_id"], candidate.generation_id)
+        self.assertEqual(self.verifications[-1][-1], "knowledge:read")
+        self.assertEqual(
+            self.db.execute(
+                "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+            ).fetchone()[0],
+            "allowed",
+        )
+
+    def test_authenticated_guarded_protocol_denies_after_live_session_revocation(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+
+        class AuthService:
+            def resolve_session(inner_self, token):
+                if token != "live-session" or self.session_revoked:
+                    return None
+                return SimpleNamespace(user_id="user-a", authorization_version=1)
+
+        class Policy:
+            def authorize_tool(inner_self, name):
+                return name == "knowledge.search"
+
+        protocol, _ = build_knowledge_search_protocol(
+            {}, Policy(), AuthService(), self.repo,
+            workspace_resolver=lambda principal: "workspace-a",
+            context_required_tools=set(), legacy_tools=set(),
+        )
+        self.session_revoked = True
+        results = protocol.dispatch(
+            '{"tool_calls":[{"id":"search-2","name":"knowledge.search","arguments":{"query":"alpha"}}]}',
+            execution_context=ToolExecutionContext(
+                actor_id="user-a", session_token="live-session", request_id="req-revoked"
+            ),
+        )
+        self.assertEqual(results[0].output, "Knowledge search denied.")
 
 
 if __name__ == "__main__":
