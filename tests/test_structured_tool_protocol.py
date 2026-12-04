@@ -2,6 +2,7 @@ import json
 import unittest
 
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.tool_execution_context import ToolExecutionContext
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
     ToolProtocolError,
@@ -28,6 +29,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             {"echo": lambda argument: self.calls.append(json.loads(argument)) or argument},
             self.policy,
             audit=lambda action, outcome: self.audit.append((action, outcome)),
+            legacy_tools={"echo"},
         )
         self.protocol = StructuredToolProtocol(runtime)
 
@@ -105,6 +107,61 @@ class StructuredToolProtocolTests(unittest.TestCase):
     def test_runtime_type_is_required(self):
         with self.assertRaises(TypeError):
             StructuredToolProtocol(object())
+
+
+    def test_dispatch_passes_context_separately_from_model_arguments(self):
+        observed = []
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context.actor_id, context.request_id))
+                return "source-backed result"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, self.policy,
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        context = ToolExecutionContext(
+            actor_id="actor-1", session_token="session-secret", request_id="request-9"
+        )
+        results = protocol.dispatch(
+            self.envelope([self.call(name="knowledge.search", arguments={"query": "hello"})]),
+            execution_context=context,
+        )
+        self.assertEqual(results[0].output, "source-backed result")
+        self.assertEqual(observed, [({"query": "hello"}, "actor-1", "request-9")])
+        self.assertNotIn("session-secret", self.envelope([
+            self.call(name="knowledge.search", arguments={"query": "hello"})
+        ]))
+
+    def test_dispatch_does_not_allow_model_arguments_to_supply_execution_context(self):
+        observed = []
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append(context)
+                return "ok"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, self.policy,
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        results = protocol.dispatch(self.envelope([
+            self.call(name="knowledge.search", arguments={
+                "query": "hello", "session_token": "attacker-token",
+                "workspace_id": "victim-workspace",
+            })
+        ]))
+        self.assertIn("authenticated execution context is required", results[0].output)
+        self.assertEqual(observed, [])
 
 
 if __name__ == "__main__":
