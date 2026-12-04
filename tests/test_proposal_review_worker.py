@@ -9,7 +9,10 @@ from automation.workflow_store import WorkflowRunStore
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from learning.proposal_orchestrator import ProposalAgentOrchestrator
-from learning.proposal_review_worker import ProposalReviewWorker, ProposalReviewExecutionError, parse_review_output
+from learning.proposal_review_worker import (
+    ProposalReviewWorker, ProposalReviewExecutionError, parse_review_output,
+    build_proposal_review_handlers,
+)
 
 
 class ProposalReviewWorkerTests(unittest.TestCase):
@@ -72,6 +75,24 @@ class ProposalReviewWorkerTests(unittest.TestCase):
             )
         self.assertTrue(all(item.task_id is None for item in self.dispatch.plan.subtasks))
 
+    def test_provider_handler_factory_maps_all_four_roles_without_cloud_fallback(self):
+        class Provider:
+            def is_available(self):
+                return True
+            def generate(self, prompt):
+                self.last_prompt = prompt
+                return '{"verdict":"pass","findings":["none"]}'
+        class Manager:
+            def __init__(self):
+                self.provider = Provider()
+            def create_selected_adapter(self):
+                return self.provider
+        manager = Manager()
+        handlers = build_proposal_review_handlers(manager)
+        self.assertEqual(set(handlers), {"agent_security", "agent_architecture", "agent_testing", "agent_evaluation"})
+        for handler in handlers.values():
+            self.assertEqual(parse_review_output(handler("review this evidence"))[0], "pass")
+        self.assertIn("Return exactly one JSON object", manager.provider.last_prompt)
     def test_parser_accepts_only_strict_allow_list_json(self):
         self.assertEqual(parse_review_output('{"verdict":"block","findings":["privacy_risk"]}'),
                          ("block", ("privacy_risk",)))
