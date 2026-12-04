@@ -643,3 +643,23 @@ The adapter imports `cryptography` lazily; install the existing `production-stor
 The operation first acquires a SQLite write transaction, records a durable pending owner-erasure marker, and changes every active event and summary for the exact tenant/principal to `erasing`. This fences reads and recalls before the first external key-vault call. It then revokes every registered per-record key, removes summary provenance and ciphertext rows, removes key-reference metadata, and records a completion receipt. A key-vault failure leaves all records fenced and the pending marker intact; calling the operation again resumes idempotent key destruction. New appends and summaries are blocked while owner-wide erasure is pending. Other tenant/principal scopes in a shared database are not affected.
 
 This operation erases records managed by this store. It cannot erase provider logs, external backups, exported artifacts, model-provider retention, application logs, or caches outside this database/key-vault boundary. Operators must include those systems in their data-retention and erasure workflow. A production deployment must ensure the vault's destroy operation also makes backup/replica copies of the per-record DEK unrecoverable.
+
+
+#### Composed encrypted-memory task worker
+
+For deployments that opt into encrypted working memory, use `build_encrypted_memory_task_agent_handler` from `automation.encrypted_memory_context` rather than manually wiring the memory callback. The builder requires the exact same `TaskOwnerContext` object for the memory store and cleanup queue, and refuses to construct a task handler unless the store has the automatic durable cleanup handler bound to that queue.
+
+```python
+from automation.encrypted_memory_context import build_encrypted_memory_task_agent_handler
+
+task_handler = build_encrypted_memory_task_agent_handler(
+    provider=explicit_provider,
+    store=encrypted_memory_store,
+    owner=authenticated_owner_context,
+    harness_factory=trusted_harness_factory,
+    toolbox_factory=trusted_toolbox_factory,
+    tool_definitions=host_approved_tool_schemas,
+)
+```
+
+The resulting `TaskAgentHandler` retrieves bounded encrypted context for the exact task and appends it as untrusted user evidence. The builder does not choose a provider, create a KMS adapter, grant Toolbox permissions, or launch workers. The host still must bind this handler into the tenant worker's explicit task-handler registry and run the cleanup service separately. This composition is opt-in and is not the default production deployment.
