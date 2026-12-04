@@ -39,6 +39,34 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
 
+    def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
+        permissive = lambda actor, action, resource: action in {
+            "agent:plan", "agent:dispatch", "agent:read", "agent:cancel",
+        }
+        owner = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=permissive,
+        )
+        outsider = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=permissive,
+        )
+        plan = owner.submit(actor_id="alice", idempotency_key="owner-bound-plan", subtasks=[
+            SubtaskSpec("collect", "Collect public evidence", ("research",)),
+        ])
+
+        with self.assertRaises(PermissionError):
+            outsider.get_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.advance(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.cancel_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.submit(actor_id="bob", idempotency_key="owner-bound-plan", subtasks=[
+                SubtaskSpec("collect", "Collect public evidence", ("research",)),
+            ])
+
+        # The owner retains normal access after denied cross-owner attempts.
+        self.assertEqual(owner.get_plan(actor_id="alice", plan_id=plan.plan_id).plan_id, plan.plan_id)
+
     def test_runtime_agent_registration_requires_authorization_and_valid_manifest(self):
         specialist = SpecialistAgent(
             "translator", "Translation specialist", frozenset({"translate"}), "emit",
