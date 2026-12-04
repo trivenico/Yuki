@@ -1,0 +1,88 @@
+"""Bounded JARVIS-to-specialist delegation loop.
+
+The loop advances dependency-ready plans and runs already-approved specialist
+tasks. It never approves tasks, grants permissions, or activates artifacts.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator
+
+
+@dataclass(frozen=True, slots=True)
+class DelegationLoopResult:
+    plan: AgentPlan
+    iterations: int
+    tasks_completed_this_run: int
+    stop_reason: Literal[
+        "completed", "awaiting_approval", "no_progress", "iteration_limit",
+    ]
+
+
+class DelegationLoop:
+    """Drive a durable specialist plan through bounded advance/execute cycles."""
+
+    def __init__(self, coordinator: SpecialistAgentCoordinator, worker) -> None:
+        if not isinstance(coordinator, SpecialistAgentCoordinator):
+            raise TypeError("coordinator must be a SpecialistAgentCoordinator")
+        if not callable(getattr(worker, "run_concurrently", None)):
+            raise TypeError("worker must expose run_concurrently()")
+        self.coordinator = coordinator
+        self.worker = worker
+
+    @staticmethod
+    def _terminal(plan: AgentPlan) -> bool:
+        return bool(plan.subtasks) and all(
+            item.status in {"succeeded", "failed", "cancelled", "blocked"}
+            for item in plan.subtasks
+        )
+
+    @staticmethod
+    def _awaiting_approval(plan: AgentPlan) -> bool:
+        return any(item.status in {"awaiting_approval", "pending_approval"} for item in plan.subtasks)
+
+    def run(
+        self, *, actor_id: str, plan_id: str,
+        max_iterations: int = 4, max_workers: int = 2, max_tasks: int = 8,
+    ) -> DelegationLoopResult:
+        """Advance, execute eligible work, and reconcile; never approve work.
+
+        The coordinator and worker each enforce their own authorization and
+        lease checks. Approval-required tasks remain queued until separately
+        approved through TaskRuntime.
+        """
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            raise ValueError("actor_id must be bounded non-empty text")
+        if not isinstance(plan_id, str) or not plan_id.strip() or len(plan_id) > 100:
+            raise ValueError("plan_id must be bounded non-empty text")
+        if type(max_iterations) is not int or not 1 <= max_iterations <= 10:
+            raise ValueError("max_iterations must be between 1 and 10")
+        if type(max_workers) is not int or not 1 <= max_workers <= 8:
+            raise ValueError("max_workers must be between 1 and 8")
+        if type(max_tasks) is not int or not 1 <= max_tasks <= 32:
+            raise ValueError("max_tasks must be between 1 and 32")
+
+        completed = 0
+        plan = self.coordinator.get_plan(actor_id=actor_id, plan_id=plan_id)
+        for iteration in range(1, max_iterations + 1):
+            plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
+            if self._terminal(plan):
+                return DelegationLoopResult(plan, iteration, completed, "completed")
+            if self._awaiting_approval(plan):
+                return DelegationLoopResult(plan, iteration, completed, "awaiting_approval")
+            records = self.worker.run_concurrently(
+                max_workers=max_workers, max_tasks=max_tasks,
+            )
+            completed += sum(1 for record in records if getattr(record, "state", None) == "succeeded")
+            refreshed = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
+            if self._terminal(refreshed):
+                return DelegationLoopResult(refreshed, iteration, completed, "completed")
+            if self._awaiting_approval(refreshed):
+                return DelegationLoopResult(refreshed, iteration, completed, "awaiting_approval")
+            if not records:
+                return DelegationLoopResult(refreshed, iteration, completed, "no_progress")
+            plan = refreshed
+
+        return DelegationLoopResult(plan, max_iterations, completed, "iteration_limit")
