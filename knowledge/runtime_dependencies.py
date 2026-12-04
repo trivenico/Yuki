@@ -6,17 +6,16 @@ or parser implementations. Those trust anchors must be supplied by the host.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import sqlite3
 from typing import Any, Callable
+import uuid
 
 from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
 from knowledge.posix_source_reader import PosixSecureSourceReader
 from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
-from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
-from datetime import datetime, timezone
-import uuid
-
 from knowledge.sqlite_authorization import KnowledgeAuthorizationRepository
+from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
 
 
 @dataclass(frozen=True)
@@ -77,7 +76,7 @@ def build_sqlite_knowledge_authorization_callbacks(
             (actor, "actor_id"), (workspace, "workspace_id"),
             (action, "action"), (target, "resource_id"),
         ):
-            if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\\x00" in value:
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
                 raise ValueError(f"invalid authorization audit {name}")
         if outcome not in {"allowed", "denied"}:
             raise ValueError("invalid authorization audit outcome")
