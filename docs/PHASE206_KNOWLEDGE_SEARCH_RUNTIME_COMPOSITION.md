@@ -50,3 +50,33 @@ The application passes this `agent_loop` to `build_conversation_runtime`. The ca
 ## Not yet a production deployment
 
 The helper composes the protected handler into the existing guarded protocol, but the embedding application still owns construction of the authoritative database connections, grant/audit callbacks, per-workspace reader factory, parser verifier, workspace resolver, per-user schema exposure and provider model. No default filesystem root, database, membership policy, parser, or workspace is inferred by this integration. Exact-head CI and host-specific integration tests are required before enabling the tool in a deployed application.
+
+
+## Explicit host dependency factory
+
+`knowledge.runtime_dependencies.build_knowledge_core_read_dependencies(...)` now composes the read-side objects:
+
+- `FreshWorkspaceAuthorizer` from the live session resolver, authoritative membership/resource callback and durable authorization audit callback.
+- `PosixKnowledgeSourceVerifier` with a fresh `PosixSecureSourceReader` per verification and a host-provided policy-revision resolver.
+- `KnowledgeGenerationRepository` using the caller-owned, already-migrated SQLite connection and the trusted parser verifier.
+
+The factory requires `trusted_mount_topology=True` as an explicit host attestation, validates source byte limits, and rejects a connection already inside a transaction. It does not create or migrate a database, infer filesystem roots, or provide default authorization callbacks. The caller remains responsible for private connection lifecycle and avoiding concurrent use of the same SQLite connection across requests.
+
+Example:
+
+```python
+from knowledge.runtime_dependencies import build_knowledge_core_read_dependencies
+
+knowledge = build_knowledge_core_read_dependencies(
+    knowledge_db,
+    resolve_session=auth_service.resolve_session,
+    membership_check=authoritative_membership_check,
+    authorization_audit=durable_authorization_audit,
+    workspace_root_resolver=trusted_workspace_root,
+    policy_revision_resolver=current_policy_revision,
+    verify_parsed_chunks=trusted_parser_verifier,
+    trusted_mount_topology=host_mount_topology_is_attested,
+)
+```
+
+Pass `knowledge.repository` to `build_knowledge_search_protocol`, then add the returned schema to eligible requests only. These host callbacks must be implemented and tested against the actual application's identity, workspace and storage systems before enabling the capability.
