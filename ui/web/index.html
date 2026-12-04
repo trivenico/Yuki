@@ -40,6 +40,19 @@
             <p class="integration-empty">Loading connected services…</p>
           </div>
         </section>
+        <section id="learning-panel" class="learning-panel" aria-labelledby="learning-heading" hidden>
+          <div class="learning-heading">
+            <span id="learning-heading" class="section-label">LEARNING CONTROL</span>
+            <button id="refresh-learning" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="learning-state" class="learning-state" aria-live="polite">Loading learning status…</div>
+          <div class="learning-actions">
+            <button id="pause-learning" class="learning-button danger-action" type="button">Pause learning</button>
+            <button id="resume-learning" class="learning-button" type="button">Resume learning</button>
+          </div>
+          <div id="learning-proposals" class="learning-list" aria-live="polite"></div>
+          <div id="learning-reviews" class="learning-list" aria-live="polite"></div>
+        </section>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">
