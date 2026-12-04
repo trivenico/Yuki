@@ -13,6 +13,7 @@ from voice.openwakeword_detector import (
     OpenWakeWordDetectorError,
 )
 from voice.openwakeword_session import create_openwakeword_session
+from voice.wakeword_session import WakeWordError
 
 
 class FakeModel:
@@ -155,7 +156,7 @@ class OpenWakeWordSessionTests(unittest.TestCase):
                 sounddevice_module=sounddevice,
             )
             self.assertEqual(sounddevice.streams, [])
-            with self.assertRaises(Exception):
+            with self.assertRaises(WakeWordError):
                 session.start()
             self.assertEqual(sounddevice.streams, [])
             self.assertEqual(session.state, "failed")
