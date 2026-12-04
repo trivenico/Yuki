@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from automation.aesgcm_envelope_key_service import AESGCMEnvelopeKeyService
+from automation.aesgcm_envelope_key_service import AESGCMEnvelopeKeyService, EnvelopeKeyCleanupError
 
 
 pytest.importorskip("cryptography")
@@ -107,3 +107,15 @@ def test_aes_gcm_service_integrates_with_encrypted_tenant_memory_store(tmp_path)
     assert len(vault.destroyed) == 1
     with pytest.raises(Exception):
         store.read_event(actor_id="reader", event_id=event.event_id)
+
+
+
+def test_aes_gcm_surfaces_key_cleanup_failure_for_operator_reconciliation():
+    class CleanupFailureVault(FakePerRecordVault):
+        def destroy_key(self, *, key_ref):
+            raise RuntimeError("vault unavailable")
+
+    service = AESGCMEnvelopeKeyService(CleanupFailureVault())
+    with pytest.raises(EnvelopeKeyCleanupError) as captured:
+        service.encrypt(record_id="event-cleanup", plaintext=b"data", aad=b"scope")
+    assert captured.value.key_ref == "record-key-event-cleanup"
