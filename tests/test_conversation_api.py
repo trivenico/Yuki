@@ -436,7 +436,7 @@ class ConversationAPITests(unittest.TestCase):
         store = MissionProposalStore(
             str(root / "mission-proposals.sqlite"),
             authorize=lambda actor, action, resource: (
-                actor == self.user.user_id and action in {"mission:propose", "mission:read"}
+                action in {"mission:propose", "mission:read"}
             ),
         )
         self.app.mission_proposals = store
@@ -468,6 +468,23 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(data["proposals"][0]["proposal_id"], proposal["proposal_id"])
+        self.assertEqual(data["proposals"][0]["proposal_digest"], proposal["proposal_digest"])
+
+        status, detail, _ = self.request(
+            "GET", f"/v1/mission-proposals/{proposal['proposal_id']}",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(detail["proposal"]["proposal_digest"], proposal["proposal_digest"])
+
+        self.auth.create_account("mission-other-user", "a-secure-user-password")
+        other = self.auth.authenticate("mission-other-user", "a-secure-user-password")
+        status, hidden, _ = self.request(
+            "GET", f"/v1/mission-proposals/{proposal['proposal_id']}",
+            token=other.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(hidden, {"error": "not_found"})
 
     def test_mission_proposal_api_rejects_unavailable_specialist_capability(self):
         root = Path(self.tempdir.name)
