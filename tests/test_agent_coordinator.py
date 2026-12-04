@@ -307,6 +307,73 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("write", "Write approved artifact", ("write",)),
             ])
 
+    def test_completed_task_verifies_only_evidence_referenced_in_its_event_journal(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        evidence = b"approved artifact"
+        digest = hashlib.sha256(evidence).hexdigest()
+        resolver_calls = []
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda reference: resolver_calls.append(reference) or evidence,
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verify-journaled", subtasks=[
+            SubtaskSpec(
+                "write", "Write approved artifact", ("write",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("artifact", "artifact-ref", digest),),
+            ),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, task_id)
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            artifact_type="document", reference="artifact-ref",
+        )
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=artifact.version,
+            worker_id="worker-a", result={"output": "Artifact created"},
+        )
+
+        completed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(completed.subtasks[0].status, "succeeded")
+        self.assertEqual(completed.subtasks[0].verification_status, "verified")
+        self.assertEqual(completed.subtasks[0].verification_report.status, "verified")
+        self.assertEqual(resolver_calls, ["artifact-ref"])
+
+    def test_unjournaled_evidence_reference_is_inconclusive_without_resolver_access(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        resolver_calls = []
+        digest = hashlib.sha256(b"approved artifact").hexdigest()
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda reference: resolver_calls.append(reference) or b"approved artifact",
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verify-unrecorded", subtasks=[
+            SubtaskSpec(
+                "write", "Write approved artifact", ("write",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("artifact", "not-recorded", digest),),
+            ),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            worker_id="worker-a", result={"output": "Trust me, it is complete"},
+        )
+        completed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(completed.subtasks[0].verification_status, "inconclusive")
+        self.assertEqual(completed.subtasks[0].verification_report.criteria[0].reason,
+                         "evidence_unavailable")
+        self.assertEqual(resolver_calls, [])
+
     def test_acceptance_criteria_reject_invalid_and_duplicate_contracts(self):
         from automation.delegation_verifier import EvidenceCriterion
 
