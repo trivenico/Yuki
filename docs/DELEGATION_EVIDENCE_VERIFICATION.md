@@ -1,0 +1,39 @@
+# Delegated task evidence verification
+
+Yuki must not equate a specialist worker's `succeeded` task state with proof that
+the user's goal was achieved. The delegation loop therefore reports
+`all_tasks_succeeded_unverified` until a separate verifier has evaluated
+acceptance criteria.
+
+## Current integrity verifier
+
+`automation.delegation_verifier.DelegationEvidenceVerifier` is a bounded,
+deterministic verifier for exact artifact identity. A trusted planner/owner
+supplies one to twenty criteria, each containing a stable criterion ID, an
+approved evidence reference, and an expected SHA-256 digest. A trusted injected
+resolver retrieves bytes for that reference; the verifier computes the digest
+and returns `verified`, `failed`, or `inconclusive`.
+
+- A report is verified only if every criterion has an exact digest match.
+- A mismatch is failed.
+- Missing, invalid, oversized or unavailable evidence is inconclusive.
+- No model is asked to certify its own output.
+- The verifier itself performs no filesystem, network, shell, model or tool
+  access; the injected resolver is a separate trusted boundary.
+- Criteria must come from a trusted acceptance contract, not from the specialist
+  whose work is being checked.
+
+**Important limitation:** a digest match proves that retrieved bytes match the
+predeclared artifact digest. It does not prove that the artifact is correct,
+safe, complete, or semantically satisfies a broad natural-language goal. The
+current plan schema does not yet persist acceptance criteria or evidence
+references, and this verifier is not yet wired into the delegation loop or
+cockpit. Until that integration exists, successful specialist tasks remain
+explicitly unverified.
+
+## Next integration gate
+
+Extend the trusted plan contract with typed acceptance criteria and evidence
+references; persist verifier reports; expose verification state in task events
+and the JARVIS cockpit; and add end-to-end tests proving that retries, failures,
+cancellation and approval waits cannot be reported as verified completion.
