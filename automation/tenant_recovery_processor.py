@@ -1,0 +1,116 @@
+"""Authorized, revalidated processing for narrowly supported recovery decisions.
+
+This processor delegates the final mutation to trusted host callbacks. It does
+not construct tasks, execute task code, or replay external effects itself.
+Callbacks must call the existing CAS/fenced coordinator or task-store API and
+must be idempotent for the supplied decision ID.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from automation.task_ownership import TaskOwnerContext
+from automation.tenant_recovery_journal import (
+    TenantRecoveryDecision,
+    TenantRecoveryDecisionJournal,
+    TenantRecoveryJournalError,
+)
+from automation.tenant_recovery_classifier import RecoveryAction
+
+
+@dataclass(frozen=True, slots=True)
+class TenantRecoveryProcessingResult:
+    decision_id: str
+    action: str
+    outcome: object
+
+
+class TenantRecoveryDecisionProcessor:
+    """Gate one explicitly supported recovery mutation behind fresh checks."""
+
+    def __init__(
+        self,
+        journal: TenantRecoveryDecisionJournal,
+        *,
+        service_actor_id: str,
+        authorize: Callable[[str, str, str], bool],
+        retry_subtask: Callable[[TenantOwnerContext, TenantRecoveryDecision], object],
+        recover_lease: Callable[[TenantOwnerContext, TenantRecoveryDecision], object],
+    ) -> None:
+        if not isinstance(journal, TenantRecoveryDecisionJournal):
+            raise TypeError("journal must be a TenantRecoveryDecisionJournal")
+        if not isinstance(service_actor_id, str) or not service_actor_id.strip() or len(service_actor_id) > 200:
+            raise ValueError("service_actor_id must be bounded non-empty text")
+        if not callable(authorize) or not callable(retry_subtask) or not callable(recover_lease):
+            raise TypeError("trusted authorization and action callbacks are required")
+        self.journal = journal
+        self.service_actor_id = service_actor_id.strip()
+        self.authorize = authorize
+        self.retry_subtask = retry_subtask
+        self.recover_lease = recover_lease
+
+    def _allowed(self, action: str, resource_id: str) -> bool:
+        try:
+            return self.authorize(self.service_actor_id, action, resource_id) is True
+        except Exception:
+            return False
+
+    def process(
+        self, *, owner: TaskOwnerContext, plan_id: str, decision_id: str,
+    ) -> TenantRecoveryProcessingResult:
+        """Revalidate and invoke exactly one approved, host-authorized action.
+
+        The injected callbacks must use existing transactional/CAS APIs:
+        retry_subtask must create a fresh task identity through the coordinator;
+        recover_lease must recover only the exact task using task:lease:recover.
+        Neither callback may replay external side effects.
+        """
+        decision = self.journal.get(
+            owner=owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, decision_id=decision_id,
+        )
+        if decision.action == RecoveryAction.PROPOSE_RETRY_FOR_OWNER_APPROVAL.value:
+            if not self._has_owner_approval(owner, plan_id, decision_id):
+                raise PermissionError("owner approval is required for this recovery decision")
+            if not self._allowed("agent:retry", plan_id):
+                raise PermissionError("authorized retry processing is denied")
+            expected_state = {"failed", "interrupted"}
+            action = self.retry_subtask
+        elif decision.action == RecoveryAction.REQUEST_AUTHORIZED_LEASE_RECOVERY.value:
+            if not decision.requires_lease_recovery_authorization:
+                raise TenantRecoveryJournalError("lease recovery proposal lacks its authorization requirement")
+            if not self._allowed("task:lease:recover", decision.task_id):
+                raise PermissionError("authorized lease recovery is denied")
+            expected_state = {"running"}
+            action = self.recover_lease
+        else:
+            raise TenantRecoveryJournalError("this recovery action is advisory and cannot be processed")
+
+        snapshot = self.journal._snapshot(owner, plan_id, decision.subtask_id)
+        if (
+            snapshot["task_id"] != decision.task_id
+            or snapshot["task_version"] != decision.task_version
+            or snapshot["plan_version"] != decision.plan_version
+            or snapshot["evidence_digest"] != decision.evidence_digest
+            or snapshot["task_state"] != decision.task_state
+            or snapshot["task_state"] not in expected_state
+        ):
+            raise TenantRecoveryJournalError("recovery decision is stale; reassess before processing")
+        try:
+            outcome = action(owner, decision)
+        except Exception as exc:
+            # Do not leak provider, storage, or tenant details through this layer.
+            raise TenantRecoveryJournalError("authorized recovery action failed") from exc
+        return TenantRecoveryProcessingResult(decision_id, decision.action, outcome)
+
+    def _has_owner_approval(
+        self, owner: TaskOwnerContext, plan_id: str, decision_id: str,
+    ) -> bool:
+        events = self.journal.list_events(
+            owner=owner, actor_id=self.service_actor_id,
+            plan_id=plan_id, decision_id=decision_id,
+        )
+        return any(event.event_type == "owner_approved" for event in events) and not any(
+            event.event_type == "owner_rejected" for event in events
+        )
