@@ -173,6 +173,12 @@ class SessionBoundToolHandler:
         if type(authorization_version) is not int or authorization_version < 1:
             return "Protected data access denied."
         result = self._reader(argument, principal)
+        # Materialize lazy/custom reader output before the post-read authorization
+        # check so no protected conversion or deferred work occurs after it.
+        try:
+            result_text = str(result)
+        except Exception:
+            return "Protected data access denied."
         current = self._auth.resolve_session(context.session_token)
         if (
             current is None
@@ -182,4 +188,4 @@ class SessionBoundToolHandler:
             or getattr(current, "authorization_version", None) != authorization_version
         ):
             return "Protected data access denied."
-        return str(result)
+        return result_text
