@@ -247,6 +247,24 @@ class TenantRecoveryDecisionJournal:
         decision_id = hashlib.sha256(canonical.encode()).hexdigest()
         created = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
+            existing = db.execute("""
+                SELECT decision_id, action, reason_code
+                FROM tenant_recovery_decisions
+                WHERE tenant_id=? AND owner_principal_id=? AND plan_id=? AND subtask_id=?
+                  AND task_id=? AND task_version=? AND plan_version=? AND evidence_digest=?
+            """, (
+                owner.tenant_id, owner.owner_principal_id, plan_id, subtask_id,
+                snap["task_id"], snap["task_version"], snap["plan_version"],
+                snap["evidence_digest"],
+            )).fetchone()
+            if existing is not None and (
+                existing["decision_id"] != decision_id
+                or existing["action"] != assessment.action.value
+                or existing["reason_code"] != assessment.reason_code
+            ):
+                raise TenantRecoveryJournalError(
+                    "a different assessment already exists for this unchanged snapshot"
+                )
             db.execute("""
                 INSERT OR IGNORE INTO tenant_recovery_decisions (
                     decision_id, tenant_id, owner_principal_id, plan_id, subtask_id,
