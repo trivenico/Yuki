@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator, SubtaskSpec
+from automation.agent_coordinator import (
+    AgentPlan, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
+)
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine, ReviewPacket
 
@@ -25,6 +27,22 @@ class ProposalOrchestrationError(ValueError):
 class ProposalReviewDispatch:
     packet: ReviewPacket
     plan: AgentPlan
+
+
+
+def proposal_review_specialists() -> tuple[SpecialistAgent, ...]:
+    """Return least-privilege specialist definitions for the four review roles."""
+    return tuple(
+        SpecialistAgent(
+            agent_id="agent_" + role,
+            name=role.replace("_", " ").title() + " Reviewer",
+            capabilities=frozenset({_CAPABILITY[role]}),
+            action="emit",
+            permissions=frozenset(),
+            enabled=True,
+        )
+        for role in _ROLE_ORDER
+    )
 
 
 class ProposalAgentOrchestrator:
