@@ -776,10 +776,10 @@ class WorkflowRunStore:
             raise ValueError("limit must be an integer from 1 to 500.")
         with self._connect() as db:
             rows = db.execute(
-                "SELECT e.* FROM task_events e
+                """SELECT e.* FROM task_events e
                 JOIN workflow_runs w ON w.run_id=e.task_id
                 WHERE e.task_id=? AND w.ownership_status='legacy_unassigned'
-                  AND e.sequence>? ORDER BY e.sequence LIMIT ?",
+                  AND e.sequence>? ORDER BY e.sequence LIMIT ?""",
                 (task_id, after_sequence, limit),
             ).fetchall()
             return [TaskEvent(row["event_id"], row["task_id"], row["sequence"], row["kind"],
