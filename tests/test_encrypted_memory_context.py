@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from automation.encrypted_memory_context import build_encrypted_memory_context_factory
+from automation.encrypted_memory_context import (\n    build_encrypted_memory_context_factory,\n    build_encrypted_memory_task_agent_handler,\n)\nfrom automation.encrypted_memory_key_cleanup import (\n    EncryptedMemoryKeyCleanupQueue, build_cleanup_incident_handler,\n)\nfrom automation.task_agent_handler import TaskAgentHandler
 from automation.encrypted_tenant_agent_memory import EncryptedTenantAgentMemoryStore
 from automation.task_ownership import TaskOwnerContext
 from automation.task_runtime import TaskRecord
@@ -96,3 +96,46 @@ def test_adapter_rejects_oversized_or_unsupported_task_query(tmp_path):
     task.steps[0]["action"] = "shell"
     with pytest.raises(ValueError, match="unsupported"):
         callback(task, runtime, "worker-service")
+
+
+
+class _Provider:
+    def generate_chat(self, *, messages, tools, tool_choice):
+        return {"text": "ok", "tool_calls": {"tool_calls": []}}
+
+
+def test_composed_task_handler_requires_and_uses_owner_bound_cleanup_queue(tmp_path):
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    queue = EncryptedMemoryKeyCleanupQueue(
+        tmp_path / "cleanup.sqlite", owner=owner, authorize=lambda *args: True
+    )
+    store = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=FakeEnvelopeKeyService(),
+        authorize=lambda *args: True, owner=owner,
+        cleanup_incident_handler=build_cleanup_incident_handler(
+            queue=queue, actor_id="cleanup-host"
+        ),
+    )
+    handler = build_encrypted_memory_task_agent_handler(
+        provider=_Provider(), store=store, owner=owner,
+        harness_factory=lambda task: None,
+        toolbox_factory=lambda harness, runtime, guard: None,
+        tool_definitions=(),
+    )
+    assert type(handler) is TaskAgentHandler
+    assert callable(handler._memory_context_factory)
+
+
+def test_composed_task_handler_rejects_memory_without_durable_cleanup(tmp_path):
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    store = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=FakeEnvelopeKeyService(),
+        authorize=lambda *args: True, owner=owner,
+    )
+    with pytest.raises(ValueError, match="durable cleanup queue"):
+        build_encrypted_memory_task_agent_handler(
+            provider=_Provider(), store=store, owner=owner,
+            harness_factory=lambda task: None,
+            toolbox_factory=lambda harness, runtime, guard: None,
+            tool_definitions=(),
+        )
