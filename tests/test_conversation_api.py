@@ -451,7 +451,7 @@ class ConversationAPITests(unittest.TestCase):
                 "required_capabilities": ["research"],
                 "required_permissions": ["web:read"],
                 "depends_on": [],
-                "requires_approval": True,
+                "requires_approval": False,
             }],
         }
         status, data, _ = self.request(
@@ -460,6 +460,7 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 201)
         proposal = data["proposal"]
         self.assertEqual(proposal["status"], "pending_review")
+        self.assertTrue(proposal["subtasks"][0]["requires_approval"])
         self.assertEqual(proposal["owner_id"], self.user.user_id)
         self.assertIsNone(proposal["subtasks"][0].get("task_id"))
 
