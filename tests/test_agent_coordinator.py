@@ -510,5 +510,26 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                          ["failed", "verified"])
 
 
+    def test_plan_listing_is_owner_scoped_bounded_and_newest_first(self):
+        first = self.coordinator.submit(actor_id="alice", idempotency_key="list-first", subtasks=[
+            SubtaskSpec("a", "First mission", ("research",)),
+        ])
+        second = self.coordinator.submit(actor_id="alice", idempotency_key="list-second", subtasks=[
+            SubtaskSpec("b", "Second mission", ("write",)),
+        ])
+        other = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
+            actor == "bob" and action == "agent:read",
+        )
+        with self.assertRaises(PermissionError):
+            other.list_plans(actor_id="bob")
+        plans = self.coordinator.list_plans(actor_id="alice", limit=1)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0].plan_id, second.plan_id)
+        self.assertNotEqual(plans[0].plan_id, first.plan_id)
+        with self.assertRaises(ValueError):
+            self.coordinator.list_plans(actor_id="alice", limit=51)
+
+
 if __name__ == "__main__":
     unittest.main()
