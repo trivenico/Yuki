@@ -88,3 +88,26 @@ ordered history is returned with the plan for operator review. Rechecking an
 inconclusive or failed artifact after the evidence source is repaired therefore
 does not erase the earlier result. Identical repeated reports do not create
 duplicate history entries.
+
+
+## Non-executable mission proposals
+
+`automation.mission_proposals.MissionProposalStore` stores authenticated,
+owner-scoped mission proposals separately from executable specialist plans.
+The API accepts a bounded objective, summary, and up to twenty typed subtasks.
+It validates identifiers, required capabilities/permissions, dependency
+references and acyclic dependency ordering using the coordinator's plan
+validator. Proposal creation does not consult the agent registry, route a
+specialist, create a TaskRuntime task, or dispatch work.
+
+Proposals are persisted as `pending_review` and can be listed only by
+their authenticated owner. Idempotency keys are unique per owner; an identical
+replay returns the original proposal and a changed payload conflicts. The API
+rejects unknown JSON fields, including caller-supplied task IDs. Model-generated
+acceptance evidence is not accepted through this boundary; trusted evidence
+contracts must be attached through a separate owner-controlled path.
+
+This is intentionally only the proposal and review foundation. There is no
+approval or run endpoint yet. Approval must re-check the live owner, policy and
+specialist registry, then create a durable plan through the coordinator; a
+separate explicit execution action must remain distinct from proposal creation.
