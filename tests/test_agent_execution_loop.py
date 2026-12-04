@@ -357,8 +357,12 @@ class AgentExecutionLoopTests(unittest.TestCase):
                 observed.append((json.loads(argument), context.actor_id, context.session_token))
                 return "authorized source"
 
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+
         runtime = GuardedToolRuntime(
-            {"knowledge.search": ProtectedHandler()}, AllowPolicy(),
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
             context_required_tools={"knowledge.search"},
         )
         protocol = StructuredToolProtocol(runtime)
