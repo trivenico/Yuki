@@ -471,3 +471,14 @@ The batch adapter is suitable for explicit injection by the operator factory;
 it is not enabled implicitly. A durable `started` receipt is not proof that
 the action committed. Reconciliation must use authoritative task/plan state,
 not the supervisor's in-memory counters.
+
+
+The journal also exposes `list_ready_for_processing(owner, actor_id, limit)`.
+It returns only owner-approved, supported retry/lease-recovery decisions for
+the exact tenant/principal that have no existing processing receipt. The
+`TenantRecoveryDecisionBatchProcessor.from_journal(...)` constructor binds
+this query directly to the processor's exact journal and service actor, so a
+custom registry callback is not required for the single-owner deployment
+case. Multi-tenant hosts should still construct one batch adapter per
+authenticated owner context or supply a trusted registry that partitions
+owners explicitly.
