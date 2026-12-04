@@ -40,7 +40,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
 
     def test_preview_assignments_checks_live_capabilities_permissions_and_never_dispatches(self):
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         preview = self.coordinator.preview_assignments(
             actor_id="alice",
             subtasks=(
