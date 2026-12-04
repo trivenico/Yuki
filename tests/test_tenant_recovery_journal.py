@@ -188,3 +188,51 @@ def test_conflicting_classification_for_unchanged_snapshot_is_explicit(tmp_path)
             subtask_id="subtask-1",
             failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
         )
+
+
+def test_processing_claim_left_started_is_not_reacquirable_after_crash(tmp_path):
+    owner, _, _, journal = _setup(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    assert journal.claim_processing(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id,
+    ) is True
+    assert journal.get_processing_status(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id,
+    ) == "started"
+    assert journal.claim_processing(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id,
+    ) is False
+    assert journal.get_processing_status(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id,
+    ) == "started"
+
+
+def test_processing_receipt_has_one_terminal_transition(tmp_path):
+    owner, _, _, journal = _setup(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    assert journal.claim_processing(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id,
+    )
+    journal.finish_processing(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=decision.decision_id, error_type="RuntimeError",
+    )
+    with pytest.raises(TenantRecoveryJournalError, match="already terminal"):
+        journal.finish_processing(
+            owner=owner, actor_id="service", plan_id="plan-1",
+            decision_id=decision.decision_id,
+            outcome_digest="c" * 64,
+        )
