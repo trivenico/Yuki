@@ -17,6 +17,7 @@ from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.task_runtime import TaskRuntime
+from automation.mission_proposals import MissionProposalStore
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -412,6 +413,65 @@ class ConversationAPITests(unittest.TestCase):
         status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "agent_plan_forbidden")
+
+    def test_mission_proposal_api_persists_review_only_proposals_for_owner(self):
+        root = Path(self.tempdir.name)
+        store = MissionProposalStore(
+            str(root / "mission-proposals.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"mission:propose", "mission:read"}
+            ),
+        )
+        self.app.mission_proposals = store
+        payload = {
+            "idempotency_key": "api-proposal-1",
+            "objective": "Prepare a market landscape report",
+            "summary": "Research public sources, then prepare a report",
+            "subtasks": [{
+                "subtask_id": "research",
+                "description": "Collect public sources",
+                "required_capabilities": ["research"],
+                "required_permissions": ["web:read"],
+                "depends_on": [],
+                "requires_approval": True,
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        proposal = data["proposal"]
+        self.assertEqual(proposal["status"], "pending_review")
+        self.assertEqual(proposal["owner_id"], self.user.user_id)
+        self.assertIsNone(proposal["subtasks"][0].get("task_id"))
+
+        status, data, _ = self.request(
+            "GET", "/v1/mission-proposals", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposals"][0]["proposal_id"], proposal["proposal_id"])
+
+    def test_mission_proposal_api_rejects_untrusted_or_extra_fields(self):
+        root = Path(self.tempdir.name)
+        self.app.mission_proposals = MissionProposalStore(
+            str(root / "mission-proposals-invalid.sqlite"),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        payload = {
+            "idempotency_key": "api-proposal-extra",
+            "objective": "Run a task",
+            "summary": "Try to inject a task id",
+            "subtasks": [{
+                "subtask_id": "research", "description": "Research",
+                "required_capabilities": ["research"], "required_permissions": [],
+                "depends_on": [], "requires_approval": False, "task_id": "attacker-task",
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_mission_proposal"})
 
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
