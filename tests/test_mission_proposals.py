@@ -37,6 +37,7 @@ class MissionProposalStoreTests(unittest.TestCase):
             subtasks=self._tasks(),
         )
         self.assertEqual(proposal.status, "pending_review")
+        self.assertRegex(proposal.proposal_digest, r"^[a-f0-9]{64}$")
         self.assertEqual(len(proposal.subtasks), 2)
         self.assertIsNone(getattr(proposal.subtasks[0], "task_id", None))
         restarted = MissionProposalStore(
