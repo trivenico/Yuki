@@ -51,6 +51,21 @@ class LearningCycleRunnerTests(unittest.TestCase):
         self.assertEqual(len(result.proposal_ids), 1)
         self.assertEqual(len(self.proposals.list_proposals()), 1)
 
+    def test_pause_during_summary_prevents_proposal_generation(self):
+        self._seed()
+        self.control.resume(actor_id="owner")
+        original_summary = self.experiences.summary
+
+        def pause_after_read():
+            summary = original_summary()
+            self.control.pause(actor_id="owner")
+            return summary
+
+        self.experiences.summary = pause_after_read
+        result = self.runner.run_once()
+        self.assertEqual(result.status, "paused")
+        self.assertEqual(self.proposals.list_proposals(), [])
+
     def test_repeated_cycle_is_idempotent(self):
         self._seed()
         self.control.resume(actor_id="owner")
