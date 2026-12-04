@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlite3
 import pytest
 
-from automation.task_ownership import TaskOwnerContext\nfrom automation.encrypted_tenant_agent_memory import EncryptedMemoryCleanupRequired
+from automation.task_ownership import TaskOwnerContext
+from automation.encrypted_tenant_agent_memory import EncryptedMemoryCleanupRequired
 from automation.encrypted_memory_key_cleanup import (
     EncryptedMemoryKeyCleanupQueue, EncryptedMemoryKeyCleanupWorker,
     KeyCleanupQueueError,
