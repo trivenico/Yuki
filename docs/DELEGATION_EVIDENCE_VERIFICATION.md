@@ -25,19 +25,37 @@ and returns `verified`, `failed`, or `inconclusive`.
 
 **Important limitation:** a digest match proves that retrieved bytes match the
 predeclared artifact digest. It does not prove that the artifact is correct,
-safe, complete, or semantically satisfies a broad natural-language goal. The
-current plan schema does not yet persist acceptance criteria or evidence
-references, and this verifier is not yet wired into the delegation loop or
-cockpit. Until that integration exists, successful specialist tasks remain
-explicitly unverified.
+safe, complete, or semantically satisfies a broad natural-language goal.
+Successful execution without acceptance criteria remains explicitly unverified.
 
-## Next integration gate
+## Current integration boundary
 
-Extend the trusted plan contract with typed acceptance criteria and evidence
-references; persist verifier reports; expose verification state in task events
-and the JARVIS cockpit; and add end-to-end tests proving that retries, failures,
-cancellation and approval waits cannot be reported as verified completion.
+Typed acceptance criteria are persisted with each plan subtask. The coordinator
+runs the deterministic verifier only after TaskRuntime reports execution
+success, and only resolves evidence references already recorded in that task's
+artifact event journal. Reports are persisted in SQLite, restored with the
+plan, and retained in append-only, digest-deduplicated history. A later retry
+does not erase earlier failed or inconclusive reports.
 
+Dependent work with declared acceptance criteria is dispatched only after the
+dependency's report is verified. Failed evidence blocks dependents; unavailable
+or inconclusive evidence keeps them waiting. Approval-required tasks are never
+approved by the delegation loop.
+
+The authenticated cockpit exposes owner-scoped plan listing and plan detail.
+The list endpoint returns at most 25 of the owner's newest plans; the
+coordinator also supports a bounded limit up to 50. These endpoints are
+read-only and do not approve, dispatch, retry, or mutate work.
+
+## Remaining verification limits
+
+The current verifier proves exact artifact identity/integrity, not semantic
+correctness. A production host must inject a trusted resolver that enforces
+its own bounded reads and access controls. The resolver is not derived from
+model output. Mission listing and detail are monitoring surfaces; conversational
+mission proposal, explicit plan review, approval, and controlled execution
+remain separate capabilities and must not be conflated.
+ 
 ## Durable plan ownership
 
 Specialist plans are bound to the actor that created them. Read, dispatch, cancellation, and idempotent replay all verify the persisted owner in addition to the host authorization callback. Legacy rows created before owner metadata existed are marked unowned and fail closed; the migration does not guess an owner from task names or ambient runtime state.
