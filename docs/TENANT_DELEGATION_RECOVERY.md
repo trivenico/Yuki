@@ -558,3 +558,28 @@ This prototype now encrypts raw events and one-level summaries with source prove
 The encrypted store also exposes bounded lexical `recall()` and `build_context()` operations. Retrieval decrypts only active records in the bound tenant/principal scope, scans at most 500 recent events and 200 summaries, and returns evidence labeled `untrusted_evidence`. An optional task filter narrows recall to one task. The rendered context is capped at 20,000 characters and carries an explicit instruction not to follow retrieved content. The host may bind this method through `TaskAgentHandler.memory_context_factory`; it must pass the exact task ID, a bounded query derived from the task objective, and the trusted service actor. No automatic memory wiring or plaintext fallback is enabled.
 
 The current implementation holds a SQLite immediate transaction while decrypting the bounded candidate set. This serializes retrieval with writes and erasure to ensure a record cannot be released after erasure fencing begins. Consequently, the host key service must enforce strict finite operation timeouts and capacity limits; production load testing must validate lock contention and erasure latency before enabling broad recall. This retrieval path is a bounded prototype, not a semantic/vector search engine.
+
+
+### Trusted encrypted-memory execution adapter
+
+`automation.encrypted_memory_context.build_encrypted_memory_context_factory` binds an exact `EncryptedTenantAgentMemoryStore` to the exact `TaskOwnerContext` object used by the host. Pass its returned callback as `TaskAgentHandler(memory_context_factory=...)`. At invocation it verifies the tenant runtime's captured owner and task ID, accepts only the authoritative one-step `emit` task shape, uses the task objective as a bounded lexical query, and calls encrypted `build_context()` with the trusted service actor and exact task ID. It cannot select a tenant, owner, database, actor, or broader retrieval scope. The existing handler then appends the result only as untrusted user evidence. The adapter does not enable memory automatically; the operator must explicitly construct and inject it.
+
+Example host wiring:
+
+```python
+from automation.encrypted_memory_context import build_encrypted_memory_context_factory
+
+memory_context_factory = build_encrypted_memory_context_factory(
+    encrypted_memory_store,
+    owner=authenticated_owner_context,
+)
+handler = TaskAgentHandler(
+    provider=selected_provider,
+    harness_factory=trusted_harness_factory,
+    toolbox_factory=trusted_toolbox_factory,
+    tool_definitions=approved_tool_definitions,
+    memory_context_factory=memory_context_factory,
+)
+```
+
+The store's authorization callback must independently enforce `memory:read` for the service actor and task resource. The adapter's identity checks are defense in depth, not a substitute for the host authorization policy. Do not pass a plaintext memory store to this adapter.
