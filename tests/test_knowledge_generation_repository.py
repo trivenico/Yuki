@@ -321,6 +321,58 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         )
         self.db.rollback()
 
+    def test_stage_rejects_actor_change_during_parser_verification(self):
+        original_verifier = self.repo._verify_parsed_chunks
+        def change_actor(source_bytes, parser_id, parser_version, chunks):
+            verified = original_verifier(source_bytes, parser_id, parser_version, chunks)
+            self.repo._authorize = lambda token, workspace, source, action, revision: (
+                SimpleNamespace(
+                    actor_id="user-b", workspace_id=workspace, resource_id=source,
+                    action=action, policy_revision=revision,
+                )
+            )
+            return verified
+        self.repo._verify_parsed_chunks = change_actor
+        with self.assertRaisesRegex(
+            KnowledgeGenerationError, "authorization_context_changed_during_parsing"
+        ):
+            self.stage()
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM knowledge_generations").fetchone()[0], 0
+        )
+
+    def test_activate_rejects_actor_change_during_source_verification(self):
+        candidate = self.stage()
+        original_verify = self.repo._verify_source
+        def change_actor(*args, **kwargs):
+            verified = original_verify(*args, **kwargs)
+            self.repo._authorize = lambda token, workspace, source, action, revision: (
+                SimpleNamespace(
+                    actor_id="user-b", workspace_id=workspace, resource_id=source,
+                    action=action, policy_revision=revision,
+                )
+            )
+            return verified
+        self.repo._verify_source = change_actor
+        with self.assertRaisesRegex(
+            KnowledgeGenerationError, "authorization_context_changed_during_source_verification"
+        ):
+            self.repo.activate_generation(
+                session_token="live-session", workspace_id="workspace-a",
+                source_id="source-a", generation_id=candidate.generation_id,
+                activated_at="2026-12-02T12:01:00Z",
+            )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM knowledge_source_activation").fetchone()[0], 0
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT state FROM knowledge_generations WHERE generation_id=?",
+                (candidate.generation_id,),
+            ).fetchone()[0],
+            "staging",
+        )
+
     def test_chunks_must_be_verified_as_output_of_trusted_parser(self):
         with self.assertRaisesRegex(KnowledgeGenerationError, "parsed_chunks_not_bound_to_source"):
             self.repo.stage_generation(
