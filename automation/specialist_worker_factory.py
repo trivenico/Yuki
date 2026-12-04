@@ -154,3 +154,51 @@ def build_tenant_task_agent_worker(
         handlers=validated,
         lease_seconds=lease_seconds,
     )
+
+
+
+def build_tenant_encrypted_memory_agent_worker(
+    *,
+    store: TenantWorkflowRunStore,
+    owner: TaskOwnerContext,
+    worker_id: str,
+    service_actor_id: str,
+    authorize: Callable[[str, str, str], bool],
+    agent_id: str,
+    provider,
+    encrypted_memory_store,
+    harness_factory,
+    toolbox_factory,
+    tool_definitions,
+    system_text: str | None = None,
+    lease_seconds: int = 300,
+):
+    """Build a tenant worker with one task agent bound to encrypted memory.
+
+    This is the complete opt-in library composition path: task-scoped agent
+    execution, encrypted retrieval, automatic durable cleanup enqueue, and
+    tenant-bound worker registration. Vault/provider construction and runtime
+    startup remain the responsibility of the trusted deployment host.
+    """
+    from automation.encrypted_memory_context import build_encrypted_memory_task_agent_handler
+
+    if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 64:
+        raise ValueError("agent_id must be bounded non-empty text")
+    handler = build_encrypted_memory_task_agent_handler(
+        provider=provider,
+        store=encrypted_memory_store,
+        owner=owner,
+        harness_factory=harness_factory,
+        toolbox_factory=toolbox_factory,
+        tool_definitions=tool_definitions,
+        system_text=system_text,
+    )
+    return build_tenant_task_agent_worker(
+        store=store,
+        owner=owner,
+        worker_id=worker_id,
+        service_actor_id=service_actor_id,
+        authorize=authorize,
+        task_agent_handlers={agent_id: handler},
+        lease_seconds=lease_seconds,
+    )
