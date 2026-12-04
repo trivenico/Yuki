@@ -843,7 +843,7 @@ class SpecialistAgentCoordinator:
             raise PermissionError("a plan owner is required.")
         with self._connect() as db:
             rows = db.execute(
-                "SELECT plan_id FROM agent_plans WHERE owner_id=? ORDER BY created_at DESC, plan_id DESC LIMIT ?",
+                "SELECT plan_id FROM agent_plans WHERE owner_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
                 (owner, limit),
             ).fetchall()
             return tuple(self._read_plan(db, row["plan_id"]) for row in rows)
