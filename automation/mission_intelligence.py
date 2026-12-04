@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from automation.agent_coordinator import AgentPlanError, SubtaskSpec, SpecialistAgentCoordinator
+from automation.agent_coordinator import SubtaskSpec, SpecialistAgentCoordinator
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,9 +25,9 @@ def parse_untrusted_mission_draft(payload: Any) -> MissionDraft:
         raise ValueError("mission draft has an invalid top-level schema")
     objective = payload["objective"]
     summary = payload["summary"]
-    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000 or "\\x00" in objective:
+    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000 or "\x00" in objective:
         raise ValueError("objective must be bounded text")
-    if not isinstance(summary, str) or not summary.strip() or len(summary) > 2000 or "\\x00" in summary:
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 2000 or "\x00" in summary:
         raise ValueError("summary must be bounded text")
     raw_tasks = payload["subtasks"]
     if not isinstance(raw_tasks, list) or not 1 <= len(raw_tasks) <= 20:
