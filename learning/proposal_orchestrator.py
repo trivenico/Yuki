@@ -7,7 +7,6 @@ remain independently responsible for execution and authenticated findings.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator, SubtaskSpec
 from learning.improvement_proposals import ImprovementProposalStore
