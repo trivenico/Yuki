@@ -83,9 +83,10 @@ class ExperienceStore:
         """
         if allow_local_learning is not True:
             return False
-        if allow_model_training not in (True, False):
+        if type(allow_model_training) is not bool:
             raise ExperienceStoreError("allow_model_training must be boolean")
-        if task_type not in _TASK_TYPES or outcome not in _OUTCOMES:
+        if (not isinstance(task_type, str) or task_type not in _TASK_TYPES
+                or not isinstance(outcome, str) or outcome not in _OUTCOMES):
             raise ExperienceStoreError("unsupported task type or outcome")
         if not isinstance(strategy_id, str) or not _STRATEGIES.fullmatch(strategy_id):
             raise ExperienceStoreError("strategy_id must be a safe identifier")
