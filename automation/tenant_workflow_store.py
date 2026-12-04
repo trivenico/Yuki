@@ -806,3 +806,73 @@ class TenantWorkflowRunStore:
                 ))
         return recovered
 \n
+
+    def recover_expired_task(
+        self,
+        *,
+        owner: TaskOwnerContext,
+        run_id: str,
+        actor_id: str,
+        authorize: Callable[[str, str, str], bool],
+    ) -> OwnedWorkflowRun:
+        """Recover exactly one expired tenant task under an immediate CAS transaction."""
+        owner = self._context(owner)
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 128 or "\\x00" in run_id:
+            raise ValueError("run_id must be non-empty bounded text.")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
+            raise ValueError("actor_id must be non-empty bounded text.")
+        if not callable(authorize):
+            raise TypeError("authorize must be callable.")
+        now = _now()
+        with self._store._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (run_id.strip(), owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("tenant workflow task not found.")
+            if (
+                row["state"] != "running"
+                or row["lease_expires_at"] is None
+                or row["lease_expires_at"] >= now
+            ):
+                raise WorkflowConflict("the exact task does not have an expired running lease.")
+            if authorize(actor_id.strip(), "task:lease:recover", row["run_id"]) is not True:
+                raise PermissionError("expired task recovery is not authorized.")
+            changed = db.execute("""
+                UPDATE workflow_runs SET state='interrupted',
+                    error_code='lease_expired', updated_at=?, version=version+1,
+                    lease_owner=NULL, lease_expires_at=NULL
+                WHERE run_id=? AND version=? AND state='running'
+                  AND ownership_status='owned' AND tenant_id=?
+                  AND owner_principal_id=? AND lease_expires_at < ?
+            """, (
+                now, row["run_id"], row["version"], owner.tenant_id,
+                owner.owner_principal_id, now,
+            ))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("task lease changed during exact recovery.")
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id=?",
+                (row["run_id"],),
+            ).fetchone()[0]
+            payload_json = _bounded_json({
+                "state": "interrupted",
+                "error_code": "lease_expired",
+                "automatic_replay": False,
+                "state_version": row["version"] + 1,
+            }, 8 * 1024, "event payload")
+            db.execute("""
+                INSERT INTO task_events(task_id, sequence, kind, actor_id, payload_json, created_at)
+                VALUES (?, ?, 'task.interrupted', ?, ?, ?)
+            """, (row["run_id"], sequence, actor_id.strip(), payload_json, now))
+            updated = db.execute("""
+                SELECT * FROM workflow_runs
+                WHERE run_id=? AND ownership_status='owned'
+                  AND tenant_id=? AND owner_principal_id=?
+            """, (row["run_id"], owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return OwnedWorkflowRun(
+                owner.tenant_id, owner.owner_principal_id, self._store._row(updated)
+            )
