@@ -236,3 +236,51 @@ def test_processing_receipt_has_one_terminal_transition(tmp_path):
             decision_id=decision.decision_id,
             outcome_digest="c" * 64,
         )
+
+
+def test_ready_registry_lists_only_owner_approved_supported_unclaimed_decisions(tmp_path):
+    owner, _, _, journal = _setup(tmp_path)
+    approved = journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-approved",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    pending = journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-pending",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=approved.decision_id, approved=True,
+    )
+    assert journal.list_ready_for_processing(
+        owner=owner, actor_id="service", limit=10,
+    ) == (("plan-1", approved.decision_id),)
+    assert journal.claim_processing(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        decision_id=approved.decision_id,
+    )
+    assert journal.list_ready_for_processing(
+        owner=owner, actor_id="service", limit=10,
+    ) == ()
+    assert pending.decision_id != approved.decision_id
+
+
+def test_ready_registry_is_tenant_scoped_and_bounded(tmp_path):
+    owner, _, _, journal = _setup(tmp_path)
+    decision = journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-1",
+        failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+    )
+    journal.record_owner_decision(
+        owner=owner, actor_id="owner-a", session_id="session",
+        plan_id="plan-1", decision_id=decision.decision_id, approved=True,
+    )
+    other = TaskOwnerContext("tenant-b", "owner-b")
+    assert journal.list_ready_for_processing(
+        owner=other, actor_id="service", limit=10,
+    ) == ()
+    with pytest.raises(ValueError):
+        journal.list_ready_for_processing(owner=owner, actor_id="service", limit=0)
