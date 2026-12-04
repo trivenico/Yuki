@@ -155,6 +155,7 @@ class SpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
+        allowed_workflow_names: tuple[str, ...] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -174,7 +175,16 @@ class SpecialistTaskWorker:
         self.runtime = runtime
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
+        if allowed_workflow_names is not None and (
+            not isinstance(allowed_workflow_names, tuple)
+            or not 1 <= len(allowed_workflow_names) <= 100
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 100
+                   or "\x00" in name for name in allowed_workflow_names)
+            or len(set(allowed_workflow_names)) != len(allowed_workflow_names)
+        ):
+            raise ValueError("allowed_workflow_names must be a unique tuple of bounded workflow names.")
         self.handlers = validated
+        self.allowed_workflow_names = allowed_workflow_names
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -203,6 +213,7 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
+                allowed_workflow_names=self.allowed_workflow_names,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -220,7 +231,9 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, workflow_names=self.allowed_workflow_names,
+        )
         if claimed is None:
             return None
 
