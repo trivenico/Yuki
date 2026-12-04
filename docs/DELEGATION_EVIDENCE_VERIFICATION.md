@@ -37,3 +37,7 @@ Extend the trusted plan contract with typed acceptance criteria and evidence
 references; persist verifier reports; expose verification state in task events
 and the JARVIS cockpit; and add end-to-end tests proving that retries, failures,
 cancellation and approval waits cannot be reported as verified completion.
+
+## Durable plan ownership
+
+Specialist plans are bound to the actor that created them. Read, dispatch, cancellation, and idempotent replay all verify the persisted owner in addition to the host authorization callback. Legacy rows created before owner metadata existed are marked unowned and fail closed; the migration does not guess an owner from task names or ambient runtime state.
