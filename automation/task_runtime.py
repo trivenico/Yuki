@@ -60,13 +60,57 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(
+        self, store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool] | None = None,
+        experience_store=None,
+        learning_consent: Callable[[str], tuple[bool, bool]] | None = None,
+    ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if experience_store is not None and not callable(getattr(experience_store, "record", None)):
+            raise TypeError("experience_store must provide record().")
+        if learning_consent is not None and not callable(learning_consent):
+            raise TypeError("learning_consent must be callable or None.")
         self.store = store
         self.authorize = authorize
+        self.experience_store = experience_store
+        self.learning_consent = learning_consent
+
+    def _record_experience(self, actor: str, run: WorkflowRun, outcome: str) -> None:
+        """Record a minimal task outcome only under two explicit owner consents.
+
+        This is deliberately best-effort: a learning-ledger failure must never
+        roll back or misreport a task transition that has already committed.
+        No task definition, result, prompt, transcript, or artifact is copied.
+        """
+        if self.experience_store is None or self.learning_consent is None:
+            return
+        try:
+            consent = self.learning_consent(actor)
+            if (not isinstance(consent, tuple) or len(consent) != 2
+                    or type(consent[0]) is not bool or type(consent[1]) is not bool):
+                return
+            allow_local, allow_training = consent
+            if not allow_local:
+                return
+            from learning.experience_store import ExperienceStoreError
+            try:
+                self.experience_store.record(
+                    task_type="workflow",
+                    outcome=outcome,
+                    strategy_id="task_runtime_v1",
+                    allow_local_learning=allow_local,
+                    allow_model_training=allow_training,
+                )
+            except (ExperienceStoreError, OSError, ValueError):
+                # Task execution is authoritative; learning is an optional side effect.
+                return
+        except Exception:
+            # Consent lookup must fail closed and must not affect task completion.
+            return
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -289,6 +333,7 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
         )
+        self._record_experience(actor, run, "success")
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
@@ -308,6 +353,7 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
         )
+        self._record_experience(actor, run, "failure")
         return self._record(failed)
 
 
