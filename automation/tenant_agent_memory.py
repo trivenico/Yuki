@@ -13,7 +13,9 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from itertools import islice
 from typing import Callable, Iterable
+from uuid import uuid4
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from automation.task_ownership import TaskOwnerContext
@@ -192,7 +194,7 @@ class TenantAgentMemoryStore:
             raise TenantAgentMemoryError("summary content is invalid or exceeds its bound")
         if isinstance(source_event_ids, (str, bytes)):
             raise TenantAgentMemoryError("source_event_ids must be an iterable of event IDs")
-        sources = tuple(source_event_ids)
+        sources = tuple(islice(iter(source_event_ids), self.MAX_SOURCES + 1))
         if not 1 <= len(sources) <= self.MAX_SOURCES or len(set(sources)) != len(sources):
             raise TenantAgentMemoryError("summary must reference 1..100 unique source events")
         for event_id in sources:
@@ -200,7 +202,7 @@ class TenantAgentMemoryStore:
         if not self._allowed(actor_id, "memory:summarize", task_id):
             raise PermissionError("memory summarization is not authorized")
         digest = self._digest(content)
-        summary_id = __import__("uuid").uuid4().hex
+        summary_id = uuid4().hex
         created_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
