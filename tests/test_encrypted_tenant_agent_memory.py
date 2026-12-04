@@ -101,3 +101,56 @@ def test_pending_erasure_fences_new_writes(tmp_path):
     assert receipt.erased_records == 1
     with pytest.raises(EncryptedMemoryError):
         store.read_event(actor_id="reader", event_id=event.event_id)
+
+
+
+def test_encrypted_summaries_round_trip_and_are_erased_with_sources(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    event = store.append_event(actor_id="worker", task_id="task-1",
+                               event_type="note", content="private source evidence")
+    summary = store.create_summary(
+        actor_id="summarizer", task_id="task-1",
+        content="private derived summary", source_event_ids=(event.event_id,),
+    )
+    loaded = store.read_summary(actor_id="reader", summary_id=summary.summary_id)
+    assert loaded.content == "private derived summary"
+    assert loaded.source_event_ids == (event.event_id,)
+    with open(store.database_path, "rb") as db_file:
+        data = db_file.read()
+    assert b"private source evidence" not in data
+    assert b"private derived summary" not in data
+    receipt = store.erase_task(actor_id="owner", task_id="task-1")
+    assert receipt.erased_records == 2
+    with pytest.raises(EncryptedMemoryError):
+        store.read_event(actor_id="reader", event_id=event.event_id)
+    with pytest.raises(EncryptedMemoryError):
+        store.read_summary(actor_id="reader", summary_id=summary.summary_id)
+
+
+def test_summary_rejects_foreign_or_inactive_sources(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    event = store.append_event(actor_id="worker", task_id="task-1",
+                               event_type="note", content="source")
+    with pytest.raises(EncryptedMemoryError, match="same tenant"):
+        store.create_summary(actor_id="summarizer", task_id="task-2",
+                             content="bad summary", source_event_ids=(event.event_id,))
+
+
+def test_reused_key_reference_does_not_destroy_existing_record_key(tmp_path):
+    class ReusingKeyService(FakeEnvelopeKeyService):
+        def encrypt(self, *, record_id, plaintext, aad):
+            if self.keys:
+                return b"new-ciphertext", next(iter(self.keys))
+            return super().encrypt(record_id=record_id, plaintext=plaintext, aad=aad)
+
+    kms = ReusingKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    first = store.append_event(actor_id="worker", task_id="task-1",
+                               event_type="note", content="first content")
+    with pytest.raises(EncryptedMemoryError, match="reused"):
+        store.append_event(actor_id="worker", task_id="task-1",
+                           event_type="note", content="second content")
+    assert first.event_id == store.read_event(actor_id="reader", event_id=first.event_id).event_id
+    assert len(kms.destroyed) == 0
