@@ -195,6 +195,7 @@ class EncryptedTenantAgentMemoryStore:
         created_at = datetime.now(timezone.utc).isoformat()
         digest = ""
         key_ref = None
+        key_ref_owned = False
         try:
             # Hold the write lock across the pending-erasure check, KMS call,
             # and insert so erasure cannot race a newly-created DEK.
@@ -215,6 +216,15 @@ class EncryptedTenantAgentMemoryStore:
                         or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
                         or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
                     raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                collision = db.execute(
+                    "SELECT 1 FROM encrypted_memory_key_refs WHERE key_ref=?",
+                    (key_ref,),
+                ).fetchone()
+                if collision is not None:
+                    # Never destroy a key reference already owned by another record.
+                    key_ref = None
+                    raise EncryptedMemoryError("key service reused a per-record key reference")
+                key_ref_owned = True
                 digest = hashlib.sha256(ciphertext).hexdigest()
                 db.execute(
                     """INSERT INTO encrypted_memory_key_refs
@@ -232,7 +242,7 @@ class EncryptedTenantAgentMemoryStore:
         except Exception as exc:
             # The database transaction has rolled back. Revoke any DEK created
             # before an insert/commit failure; KMS destroy must be idempotent.
-            if isinstance(key_ref, str) and key_ref.strip():
+            if key_ref_owned and isinstance(key_ref, str) and key_ref.strip():
                 try:
                     self.key_service.destroy(key_ref=key_ref)
                 except Exception:
@@ -279,7 +289,7 @@ class EncryptedTenantAgentMemoryStore:
                        source_event_ids) -> EncryptedMemorySummary:
         """Persist an encrypted summary tied only to active events in this task."""
         task_id = self._id(task_id, "task_id")
-        if not isinstance(content, str) or not content.strip() or len(content) > self.MAX_CONTENT_CHARS or "\\x00" in content:
+        if not isinstance(content, str) or not content.strip() or len(content) > self.MAX_CONTENT_CHARS or "\x00" in content:
             raise EncryptedMemoryError("summary content is invalid or exceeds its bound")
         if isinstance(source_event_ids, (str, bytes)):
             raise EncryptedMemoryError("source_event_ids must be an iterable of event IDs")
@@ -300,6 +310,7 @@ class EncryptedTenantAgentMemoryStore:
         aad = self._aad(summary_id, task_id, "summary")
         created_at = datetime.now(timezone.utc).isoformat()
         key_ref = None
+        key_ref_owned = False
         try:
             with self._connection() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -327,6 +338,14 @@ class EncryptedTenantAgentMemoryStore:
                         or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
                         or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
                     raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                collision = db.execute(
+                    "SELECT 1 FROM encrypted_memory_key_refs WHERE key_ref=?",
+                    (key_ref,),
+                ).fetchone()
+                if collision is not None:
+                    key_ref = None
+                    raise EncryptedMemoryError("key service reused a per-record key reference")
+                key_ref_owned = True
                 db.execute(
                     """INSERT INTO encrypted_memory_key_refs
                     (key_ref,record_id,tenant_id,owner_principal_id,task_id)
@@ -348,7 +367,7 @@ class EncryptedTenantAgentMemoryStore:
                      for source_id in sources],
                 )
         except Exception as exc:
-            if isinstance(key_ref, str) and key_ref.strip():
+            if key_ref_owned and isinstance(key_ref, str) and key_ref.strip():
                 try:
                     self.key_service.destroy(key_ref=key_ref)
                 except Exception:
