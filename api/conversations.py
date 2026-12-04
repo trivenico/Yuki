@@ -125,6 +125,20 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
+            dismiss_match = re.fullmatch(r"/v1/learning/proposals/([A-Za-z0-9-]{28})/dismiss", path)
+            if dismiss_match and method == "POST":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.improvement_proposals is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                dismissed = await asyncio.to_thread(
+                    self.improvement_proposals.dismiss, dismiss_match.group(1), actor_id=user.user_id,
+                )
+                return await self._respond(send, 200, {"proposal": asdict(dismissed)})
+
             if method == "GET" and path == "/v1/learning/proposals":
                 if user.role != "admin":
                     return await self._respond(send, 403, {"error": "administrator_required"})
