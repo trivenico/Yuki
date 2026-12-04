@@ -36,7 +36,11 @@ class EnvelopeKeyService(Protocol):
         """Decrypt only while the referenced DEK remains active."""
 
     def destroy(self, *, key_ref: str) -> None:
-        """Idempotently destroy/revoke the DEK so ciphertext is unrecoverable."""
+        """Idempotently destroy/revoke the DEK so ciphertext is unrecoverable.
+
+        Key references returned by encrypt() must identify globally unique
+        per-record DEKs and must never be reused for another record.
+        """
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +50,16 @@ class EncryptedMemoryEvent:
     event_type: str
     content: str
     content_digest: str
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class EncryptedMemorySummary:
+    summary_id: str
+    task_id: str
+    content: str
+    content_digest: str
+    source_event_ids: tuple[str, ...]
     created_at: str
 
 
@@ -93,6 +107,33 @@ class EncryptedTenantAgentMemoryStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_encrypted_memory_scope
                 ON encrypted_memory_events(tenant_id, owner_principal_id, task_id, state);
+                CREATE TABLE IF NOT EXISTS encrypted_memory_summaries (
+                    summary_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    ciphertext BLOB NOT NULL,
+                    key_ref TEXT NOT NULL UNIQUE,
+                    content_digest TEXT NOT NULL CHECK(length(content_digest)=64),
+                    created_at TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('active','erasing'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_encrypted_memory_summaries_scope
+                ON encrypted_memory_summaries(tenant_id, owner_principal_id, task_id, state);
+                CREATE TABLE IF NOT EXISTS encrypted_memory_summary_sources (
+                    summary_id TEXT NOT NULL REFERENCES encrypted_memory_summaries(summary_id),
+                    event_id TEXT NOT NULL REFERENCES encrypted_memory_events(event_id),
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    PRIMARY KEY(summary_id,event_id)
+                );
+                CREATE TABLE IF NOT EXISTS encrypted_memory_key_refs (
+                    key_ref TEXT PRIMARY KEY,
+                    record_id TEXT NOT NULL UNIQUE,
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS encrypted_memory_erasures (
                     erasure_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -176,6 +217,12 @@ class EncryptedTenantAgentMemoryStore:
                     raise EncryptedMemoryError("key service returned an invalid encrypted payload")
                 digest = hashlib.sha256(ciphertext).hexdigest()
                 db.execute(
+                    """INSERT INTO encrypted_memory_key_refs
+                    (key_ref,record_id,tenant_id,owner_principal_id,task_id)
+                    VALUES(?,?,?,?,?)""",
+                    (key_ref, event_id, self.owner.tenant_id, self.owner.principal_id, task_id),
+                )
+                db.execute(
                     """INSERT INTO encrypted_memory_events
                     (event_id,tenant_id,owner_principal_id,task_id,event_type,ciphertext,key_ref,
                      content_digest,created_at,state) VALUES(?,?,?,?,?,?,?,?,?,'active')""",
@@ -228,6 +275,123 @@ class EncryptedTenantAgentMemoryStore:
                 row["content_digest"], row["created_at"],
             )
 
+    def create_summary(self, *, actor_id: str, task_id: str, content: str,
+                       source_event_ids) -> EncryptedMemorySummary:
+        """Persist an encrypted summary tied only to active events in this task."""
+        task_id = self._id(task_id, "task_id")
+        if not isinstance(content, str) or not content.strip() or len(content) > self.MAX_CONTENT_CHARS or "\\x00" in content:
+            raise EncryptedMemoryError("summary content is invalid or exceeds its bound")
+        if isinstance(source_event_ids, (str, bytes)):
+            raise EncryptedMemoryError("source_event_ids must be an iterable of event IDs")
+        from itertools import islice
+        try:
+            sources = tuple(islice(iter(source_event_ids), 101))
+        except TypeError as exc:
+            raise EncryptedMemoryError("source_event_ids must be iterable") from exc
+        if not 1 <= len(sources) <= 100:
+            raise EncryptedMemoryError("summary must reference 1..100 source events")
+        for source_id in sources:
+            self._id(source_id, "event_id")
+        if len(set(sources)) != len(sources):
+            raise EncryptedMemoryError("summary source event IDs must be unique")
+        if not self._allowed(actor_id, "memory:summarize", task_id):
+            raise PermissionError("encrypted memory summarization is not authorized")
+        summary_id = uuid4().hex
+        aad = self._aad(summary_id, task_id, "summary")
+        created_at = datetime.now(timezone.utc).isoformat()
+        key_ref = None
+        try:
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                pending = db.execute(
+                    """SELECT 1 FROM encrypted_memory_erasures
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND status='pending'
+                    LIMIT 1""",
+                    (self.owner.tenant_id, self.owner.principal_id, task_id),
+                ).fetchone()
+                if pending is not None:
+                    raise EncryptedMemoryError("memory task is fenced by a pending erasure")
+                placeholders = ",".join("?" for _ in sources)
+                rows = db.execute(
+                    f"""SELECT event_id FROM encrypted_memory_events
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=?
+                    AND state='active' AND event_id IN ({placeholders})""",
+                    (self.owner.tenant_id, self.owner.principal_id, task_id, *sources),
+                ).fetchall()
+                if len(rows) != len(sources):
+                    raise EncryptedMemoryError("summary sources must be active events in the same tenant, owner, and task")
+                ciphertext, key_ref = self.key_service.encrypt(
+                    record_id=summary_id, plaintext=content.encode("utf-8"), aad=aad
+                )
+                if (not isinstance(ciphertext, bytes) or not ciphertext
+                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
+                        or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
+                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                db.execute(
+                    """INSERT INTO encrypted_memory_key_refs
+                    (key_ref,record_id,tenant_id,owner_principal_id,task_id)
+                    VALUES(?,?,?,?,?)""",
+                    (key_ref, summary_id, self.owner.tenant_id, self.owner.principal_id, task_id),
+                )
+                digest = hashlib.sha256(ciphertext).hexdigest()
+                db.execute(
+                    """INSERT INTO encrypted_memory_summaries
+                    (summary_id,tenant_id,owner_principal_id,task_id,ciphertext,key_ref,
+                     content_digest,created_at,state) VALUES(?,?,?,?,?,?,?,?,'active')""",
+                    (summary_id, self.owner.tenant_id, self.owner.principal_id, task_id,
+                     ciphertext, key_ref, digest, created_at),
+                )
+                db.executemany(
+                    """INSERT INTO encrypted_memory_summary_sources
+                    (summary_id,event_id,tenant_id,owner_principal_id) VALUES(?,?,?,?)""",
+                    [(summary_id, source_id, self.owner.tenant_id, self.owner.principal_id)
+                     for source_id in sources],
+                )
+        except Exception as exc:
+            if isinstance(key_ref, str) and key_ref.strip():
+                try:
+                    self.key_service.destroy(key_ref=key_ref)
+                except Exception:
+                    pass
+            if isinstance(exc, EncryptedMemoryError):
+                raise
+            raise EncryptedMemoryError("encrypted memory summary persistence failed") from exc
+        return EncryptedMemorySummary(summary_id, task_id, content, digest, sources, created_at)
+
+    def read_summary(self, *, actor_id: str, summary_id: str) -> EncryptedMemorySummary:
+        summary_id = self._id(summary_id, "summary_id")
+        if not self._allowed(actor_id, "memory:read", summary_id):
+            raise PermissionError("encrypted memory summary read is not authorized")
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT * FROM encrypted_memory_summaries
+                WHERE summary_id=? AND tenant_id=? AND owner_principal_id=? AND state='active'""",
+                (summary_id, self.owner.tenant_id, self.owner.principal_id),
+            ).fetchone()
+            if row is None:
+                raise EncryptedMemoryError("memory summary is unavailable")
+            sources = tuple(item["event_id"] for item in db.execute(
+                """SELECT event_id FROM encrypted_memory_summary_sources
+                WHERE summary_id=? AND tenant_id=? AND owner_principal_id=? ORDER BY event_id""",
+                (summary_id, self.owner.tenant_id, self.owner.principal_id),
+            ).fetchall())
+            ciphertext = bytes(row["ciphertext"])
+            if hashlib.sha256(ciphertext).hexdigest() != row["content_digest"]:
+                raise EncryptedMemoryError("memory summary ciphertext integrity check failed")
+            try:
+                plaintext = self.key_service.decrypt(
+                    key_ref=row["key_ref"], ciphertext=ciphertext,
+                    aad=self._aad(summary_id, row["task_id"], "summary"),
+                )
+                if not isinstance(plaintext, bytes) or len(plaintext) > self.MAX_CONTENT_CHARS * 4:
+                    raise ValueError("decrypted payload is invalid")
+                content = plaintext.decode("utf-8")
+            except Exception as exc:
+                raise EncryptedMemoryError("memory summary decryption failed") from exc
+            return EncryptedMemorySummary(summary_id, row["task_id"], content,
+                                          row["content_digest"], sources, row["created_at"])
+
     def erase_task(self, *, actor_id: str, task_id: str) -> ErasureReceipt:
         """Erase all task event DEKs; interrupted operations remain inaccessible and resumable."""
         task_id = self._id(task_id, "task_id")
@@ -253,15 +417,28 @@ class EncryptedTenantAgentMemoryStore:
             else:
                 erasure_id = existing["erasure_id"]
             db.execute(
+                """UPDATE encrypted_memory_summaries SET state='erasing'
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='active'""",
+                (self.owner.tenant_id, self.owner.principal_id, task_id),
+            )
+            db.execute(
                 """UPDATE encrypted_memory_events SET state='erasing'
                 WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='active'""",
                 (self.owner.tenant_id, self.owner.principal_id, task_id),
             )
             rows = db.execute(
-                """SELECT event_id,key_ref FROM encrypted_memory_events
-                WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='erasing'""",
+                """SELECT record_id AS event_id,key_ref FROM encrypted_memory_key_refs
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=?""",
                 (self.owner.tenant_id, self.owner.principal_id, task_id),
             ).fetchall()
+            # Include legacy event rows from databases created before key registry.
+            legacy_rows = db.execute(
+                """SELECT event_id,key_ref FROM encrypted_memory_events
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='erasing'
+                AND event_id NOT IN (SELECT record_id FROM encrypted_memory_key_refs)""",
+                (self.owner.tenant_id, self.owner.principal_id, task_id),
+            ).fetchall()
+            rows = list(rows) + list(legacy_rows)
         for row in rows:
             try:
                 self.key_service.destroy(key_ref=row["key_ref"])
@@ -272,8 +449,27 @@ class EncryptedTenantAgentMemoryStore:
             db.execute("BEGIN IMMEDIATE")
             # Key destruction precedes ciphertext deletion. 'erasing' rows are never readable.
             db.execute(
+                """DELETE FROM encrypted_memory_summary_sources
+                WHERE tenant_id=? AND owner_principal_id=? AND summary_id IN (
+                    SELECT summary_id FROM encrypted_memory_summaries
+                    WHERE tenant_id=? AND owner_principal_id=? AND task_id=?
+                )""",
+                (self.owner.tenant_id, self.owner.principal_id,
+                 self.owner.tenant_id, self.owner.principal_id, task_id),
+            )
+            db.execute(
+                """DELETE FROM encrypted_memory_summaries
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='erasing'""",
+                (self.owner.tenant_id, self.owner.principal_id, task_id),
+            )
+            db.execute(
                 """DELETE FROM encrypted_memory_events
                 WHERE tenant_id=? AND owner_principal_id=? AND task_id=? AND state='erasing'""",
+                (self.owner.tenant_id, self.owner.principal_id, task_id),
+            )
+            db.execute(
+                """DELETE FROM encrypted_memory_key_refs
+                WHERE tenant_id=? AND owner_principal_id=? AND task_id=?""",
                 (self.owner.tenant_id, self.owner.principal_id, task_id),
             )
             db.execute(
