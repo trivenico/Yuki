@@ -1,8 +1,8 @@
-""""Durable tenant-scoped reservations for natural-language goal planning."""
+"""Durable tenant-scoped reservations for natural-language goal planning."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import secrets
 import sqlite3
