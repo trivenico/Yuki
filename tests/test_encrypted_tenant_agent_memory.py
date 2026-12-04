@@ -4,7 +4,7 @@ import pytest
 
 from automation.task_ownership import TaskOwnerContext
 from automation.encrypted_tenant_agent_memory import (
-    EncryptedMemoryError, EncryptedTenantAgentMemoryStore,
+    EncryptedMemoryCleanupRequired, EncryptedMemoryError, EncryptedTenantAgentMemoryStore,
 )
 
 
@@ -253,3 +253,18 @@ def test_owner_wide_erasure_is_tenant_owner_scoped(tmp_path):
     with pytest.raises(EncryptedMemoryError):
         owner_a.read_event(actor_id="reader", event_id=event_a.event_id)
     assert owner_b.read_event(actor_id="reader", event_id=event_b.event_id).content == "tenant b"
+
+
+
+def test_append_surfaces_opaque_key_ref_when_vault_cleanup_fails(tmp_path):
+    class CleanupRequiredKeyService(FakeEnvelopeKeyService):
+        def encrypt(self, *, record_id, plaintext, aad):
+            error = RuntimeError("vault cleanup failed")
+            error.key_ref = "orphaned-record-key"
+            raise error
+
+    store = _store(tmp_path / "memory.sqlite", CleanupRequiredKeyService())
+    with pytest.raises(EncryptedMemoryCleanupRequired) as captured:
+        store.append_event(actor_id="worker", task_id="task-1",
+                           event_type="note", content="sensitive")
+    assert captured.value.key_ref == "orphaned-record-key"
