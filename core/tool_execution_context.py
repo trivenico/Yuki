@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class ToolExecutionContext:
     actor_id: str
-    session_token: str = field(repr=False, compare=False)
+    session_token: str = field(repr=False)
     request_id: str
 
     def __post_init__(self) -> None:
