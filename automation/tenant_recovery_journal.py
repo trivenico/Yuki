@@ -126,6 +126,13 @@ class TenantRecoveryDecisionJournal:
                 CREATE TRIGGER IF NOT EXISTS trg_recovery_events_no_delete
                 BEFORE DELETE ON tenant_recovery_decision_events
                 BEGIN SELECT RAISE(ABORT, 'recovery decision events are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_recovery_single_owner_decision
+                BEFORE INSERT ON tenant_recovery_decision_events
+                WHEN EXISTS (
+                    SELECT 1 FROM tenant_recovery_decision_events
+                    WHERE decision_id=NEW.decision_id
+                )
+                BEGIN SELECT RAISE(ABORT, 'owner decision already recorded'); END;
             """)
 
     def _connect(self):
