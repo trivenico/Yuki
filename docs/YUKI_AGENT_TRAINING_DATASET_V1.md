@@ -15,6 +15,7 @@ Each JSONL line must be an object with:
 - `provenance`: `owner_authored`, `licensed`, or `explicitly_consented`.
 - `consent_status`: must be `approved`.
 - `license_id`: identified license or documented owner-authored basis.
+- `license_status`: must be `approved` after a rights review.
 - `privacy_classification`: `public` or `sanitized`.
 - `redaction_status`: must be `complete`.
 - `review_status`: must be `approved`.
