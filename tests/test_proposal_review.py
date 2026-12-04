@@ -13,7 +13,10 @@ class ProposalReviewEngineTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
         self.proposals = ImprovementProposalStore(root / "proposals.json")
-        self.engine = ProposalReviewEngine(root / "reviews.json", self.proposals)
+        self.engine = ProposalReviewEngine(
+            root / "reviews.json", self.proposals,
+            authorize=lambda reviewer_id, role, packet_id: reviewer_id == role or reviewer_id == role + "-agent",
+        )
         self.proposal = self.proposals.generate({
             "contains_conversation_content": False,
             "by_task_type": {"coding": {"success": 2, "failure": 4, "partial": 0, "user_corrected": 0}},
