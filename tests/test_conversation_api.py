@@ -12,6 +12,8 @@ from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 
 
 class _NoApprovals:
@@ -64,6 +66,25 @@ class ConversationAPITests(unittest.TestCase):
             response_headers = dict(messages[0]["headers"])
             return status, data, response_headers
         return asyncio.run(run())
+
+    def test_task_dashboard_requires_auth_and_returns_only_redacted_summaries(self):
+        store = WorkflowRunStore(str(Path(self.tempdir.name) / "tasks.sqlite"))
+        tasks = TaskRuntime(store, authorize=lambda actor, action, task_id: actor == self.user.user_id and action == "task:list")
+        self.app.task_runtime = tasks
+        status, data, _ = self.request("GET", "/v1/tasks")
+        self.assertEqual(status, 401)
+        status, data, _ = self.request("GET", "/v1/tasks", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"tasks": []})
+        tasks.authorize = lambda actor, action, task_id: False
+        status, data, _ = self.request("GET", "/v1/tasks", token=self.issued.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_listing_forbidden"})
+
+    def test_task_dashboard_is_unavailable_when_not_configured(self):
+        status, data, _ = self.request("GET", "/v1/tasks", token=self.issued.token)
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "task_dashboard_unavailable"})
 
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
