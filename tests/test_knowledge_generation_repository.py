@@ -199,6 +199,41 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(audit["outcome"], "denied")
         self.assertEqual(audit["actor_id"], "user-a")
 
+    def test_search_fails_closed_when_policy_revision_changes_during_source_read(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+        original_verify = self.repo._verify_source
+
+        def change_policy_during_read(*args, **kwargs):
+            verified = original_verify(*args, **kwargs)
+            self.db.execute(
+                "UPDATE knowledge_scopes SET policy_version='policy-2' WHERE scope_id='scope-a'"
+            )
+            return verified
+
+        self.repo._verify_source = change_policy_during_read
+        with self.assertRaisesRegex(
+            KnowledgeGenerationError, "authorization_context_changed_during_source_read"
+        ):
+            self.repo.search_published(
+                session_token="live-session", workspace_id="workspace-a", query="alpha"
+            )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
+            ).fetchone()[0],
+            "denied",
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT policy_version FROM knowledge_scopes WHERE scope_id='scope-a'"
+            ).fetchone()[0],
+            "policy-1",
+        )
+
     def test_search_denies_revoked_read_grant_before_returning_text(self):
         candidate = self.stage()
         self.repo.activate_generation(
