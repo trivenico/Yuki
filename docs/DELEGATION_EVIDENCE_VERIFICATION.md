@@ -115,6 +115,14 @@ rejects unknown JSON fields, including caller-supplied task IDs. Model-generated
 acceptance evidence is not accepted through this boundary; trusted evidence
 contracts must be attached through a separate owner-controlled path.
 
+Each proposal exposes its SHA-256 content digest as a review fingerprint.
+The authenticated owner can retrieve one proposal through
+`GET /v1/mission-proposals/{proposal_id}`; the detail lookup is owner-scoped
+and returns the same immutable digest stored with the canonical objective,
+summary and normalized subtask graph. The cockpit displays a short fingerprint
+for visual confirmation. A future approval request must submit the full digest
+and compare it atomically with the stored proposal before any plan is created.
+
 This is intentionally only the proposal and review foundation. There is no
 approval or run endpoint yet. Approval must re-check the live owner, policy and
 specialist registry, then create a durable plan through the coordinator; a
