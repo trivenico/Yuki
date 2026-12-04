@@ -73,6 +73,7 @@ class ImprovementProposalStore:
         if (not isinstance(proposal.proposal_id, str) or len(proposal.proposal_id) != 27
                 or not proposal.proposal_id.startswith("insight-")
                 or proposal.kind != "workflow"
+                or not isinstance(proposal.task_type, str)
                 or proposal.task_type not in {"coding", "research", "writing", "planning",
                     "file_management", "question_answering", "workflow", "other"}
                 or type(proposal.sample_count) is not int or proposal.sample_count < 1
@@ -81,10 +82,12 @@ class ImprovementProposalStore:
                 or isinstance(proposal.failure_rate, bool)
                 or not isinstance(proposal.failure_rate, (int, float))
                 or not 0 <= proposal.failure_rate <= 1
-                or not isinstance(proposal.recommendation, str) or len(proposal.recommendation) > 300
+                or not isinstance(proposal.recommendation, str)
+                or not proposal.recommendation.strip() or len(proposal.recommendation) > 300
                 or not isinstance(proposal.evidence_digest, str) or len(proposal.evidence_digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in proposal.evidence_digest)
-                or proposal.status not in _STATUSES):
+                or not isinstance(proposal.status, str) or proposal.status not in _STATUSES
+                or proposal.failure_rate != round(proposal.failure_count / proposal.sample_count, 4)):
             raise ImprovementProposalError("proposal record failed validation")
         return proposal
 
