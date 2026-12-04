@@ -76,7 +76,7 @@ def generate_mission_draft(
     """
     if not callable(getattr(provider, "generate", None)):
         raise TypeError("provider must expose generate(prompt)")
-    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000 or "\\x00" in objective:
+    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000 or "\x00" in objective:
         raise ValueError("objective must be non-empty bounded text")
     if not callable(permission_policy):
         raise TypeError("trusted permission_policy callback required")
