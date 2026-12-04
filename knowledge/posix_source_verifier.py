@@ -73,15 +73,24 @@ class PosixKnowledgeSourceVerifier:
         if (not isinstance(content_sha256, str) or len(content_sha256) != 64
                 or any(ch not in "0123456789abcdef" for ch in content_sha256)):
             raise KnowledgeGenerationError("invalid_source_content_digest")
+        observed_revision: str | None = None
+
         def authorize(path: str, opened_identity: Any, phase: str) -> bool:
+            nonlocal observed_revision
             if path != relative_path or phase not in {"before_read", "after_read"}:
                 return False
             if canonical_posix_file_identity(opened_identity) != expected_identity:
                 return False
-            # Resolve policy at each boundary. Reusing a revision captured before
-            # the read would let a mid-read policy change pass the second check.
+            # Resolve policy at each boundary and require one stable revision.
+            # A policy update during the read forces a fresh verification attempt.
             revision = self._resolve_revision(workspace_id, source_id)
             if not isinstance(revision, str) or not revision.strip() or len(revision) > 128:
+                return False
+            if observed_revision is None:
+                if phase != "before_read":
+                    return False
+                observed_revision = revision
+            elif revision != observed_revision:
                 return False
             context = self._authorizer.authorize(
                 session_token=session_token,
