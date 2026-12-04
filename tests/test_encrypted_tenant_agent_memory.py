@@ -345,3 +345,34 @@ def test_cleanup_queue_failure_is_not_hidden_by_memory_store(tmp_path):
     assert captured.value.key_ref == "orphaned-key"
     assert captured.value.task_id == "task-auto"
     assert captured.value.durably_enqueued is False
+
+
+
+def test_summary_automatically_persists_cleanup_incident(tmp_path):
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    kms = FakeEnvelopeKeyService()
+    queue = EncryptedMemoryKeyCleanupQueue(
+        tmp_path / "cleanup.sqlite", owner=owner, authorize=lambda *args: True
+    )
+    store = EncryptedTenantAgentMemoryStore(
+        tmp_path / "memory.sqlite", key_service=kms,
+        authorize=lambda *args: True, owner=owner,
+        cleanup_incident_handler=build_cleanup_incident_handler(
+            queue=queue, actor_id="cleanup-host"
+        ),
+    )
+    event = store.append_event(actor_id="worker", task_id="task-summary",
+                               event_type="note", content="source")
+
+    def fail_encrypt(*, record_id, plaintext, aad):
+        error = RuntimeError("summary cleanup failed")
+        error.key_ref = "orphaned-summary-key"
+        raise error
+
+    kms.encrypt = fail_encrypt
+    with pytest.raises(EncryptedMemoryCleanupRequired) as captured:
+        store.create_summary(actor_id="summarizer", task_id="task-summary",
+                             content="summary", source_event_ids=(event.event_id,))
+    assert captured.value.durably_enqueued is True
+    items = queue.list_items(actor_id="auditor")
+    assert len(items) == 1 and items[0].key_ref == "orphaned-summary-key"
