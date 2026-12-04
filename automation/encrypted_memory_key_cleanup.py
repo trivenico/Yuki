@@ -149,6 +149,14 @@ class EncryptedMemoryKeyCleanupQueue:
         return KeyCleanupItem(row["item_id"],row["task_id"],row["key_ref"],row["reason"],
                               row["status"],row["attempts"],row["lease_owner"],row["lease_expires_at"])
 
+    def enqueue_incident(self, *, actor_id: str, error, reason: str) -> KeyCleanupItem:
+        """Durably enqueue a typed memory-store cleanup exception."""
+        from automation.encrypted_tenant_agent_memory import EncryptedMemoryCleanupRequired
+        if type(error) is not EncryptedMemoryCleanupRequired or not error.task_id:
+            raise KeyCleanupQueueError("a task-bound cleanup incident is required")
+        return self.enqueue(actor_id=actor_id,task_id=error.task_id,
+                            key_ref=error.key_ref,reason=reason)
+
     def claim(self, *, actor_id: str, worker_id: str, lease_seconds: int=60) -> KeyCleanupItem | None:
         worker_id=self._validate(worker_id,"worker_id")
         if type(lease_seconds) is not int or not 5<=lease_seconds<=600:
