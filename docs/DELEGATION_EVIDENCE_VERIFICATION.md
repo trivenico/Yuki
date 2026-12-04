@@ -100,6 +100,14 @@ references and acyclic dependency ordering using the coordinator's plan
 validator. Proposal creation does not consult the agent registry, route a
 specialist, create a TaskRuntime task, or dispatch work.
 
+Untrusted mission drafts pass through `automation/mission_intelligence.py`
+before registry routing. The parser enforces an exact schema, bounded text and
+collections, valid task identifiers and dependency graph, and rejects unknown
+fields such as caller-supplied owners or task IDs. It forcibly marks every
+subtask as approval-required even if a model proposes a lower setting. This is
+structural validation only: it does not generate a plan, infer authorization,
+or invoke a model.
+
 Before persistence, the authenticated proposal API asks the coordinator for
 a read-only routing preview. The coordinator refreshes its specialist registry
 from SQLite and verifies that every requested capability and permission can
