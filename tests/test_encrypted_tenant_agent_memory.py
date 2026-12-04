@@ -268,3 +268,24 @@ def test_append_surfaces_opaque_key_ref_when_vault_cleanup_fails(tmp_path):
         store.append_event(actor_id="worker", task_id="task-1",
                            event_type="note", content="sensitive")
     assert captured.value.key_ref == "orphaned-record-key"\n    assert captured.value.task_id == "task-1"
+
+
+
+def test_summary_surfaces_adapter_key_cleanup_failure(tmp_path):
+    kms = FakeEnvelopeKeyService()
+    store = _store(tmp_path / "memory.sqlite", kms)
+    event = store.append_event(actor_id="worker", task_id="task-1",
+                               event_type="note", content="source evidence")
+
+    def fail_after_key_creation(*, record_id, plaintext, aad):
+        error = RuntimeError("vault cleanup failed")
+        error.key_ref = "orphan-summary-key"
+        raise error
+
+    kms.encrypt = fail_after_key_creation
+    with pytest.raises(EncryptedMemoryCleanupRequired) as captured:
+        store.create_summary(actor_id="summarizer", task_id="task-1",
+                             content="derived evidence",
+                             source_event_ids=(event.event_id,))
+    assert captured.value.key_ref == "orphan-summary-key"
+    assert captured.value.task_id == "task-1"
