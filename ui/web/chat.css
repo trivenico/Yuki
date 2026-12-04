@@ -42,3 +42,22 @@
 .learning-card span{font-size:9px;color:var(--muted);line-height:1.4}
 .learning-card p{font-size:9px;color:#b9bdc6;line-height:1.45;margin:2px 0;overflow-wrap:anywhere}
 @media(max-width:760px){.learning-list{max-height:15vh}.learning-panel{margin-top:8px}}
+
+
+.mission-panel{flex:none;border-bottom:1px solid var(--line);padding:8px 28px 10px;max-height:31vh;overflow:auto;background:#14161b}
+.mission-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mission-heading .section-label{margin:8px 0 3px}
+.mission-caption{margin:0 0 4px 0;color:var(--muted);font-size:10px}
+.mission-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:8px}
+.mission-empty{font-size:11px;color:var(--muted);margin:8px 2px}
+.mission-card{min-width:0;border:1px solid #292d35;background:#191b21;border-radius:9px;padding:9px;display:grid;gap:7px}
+.mission-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mission-card-heading strong{font-size:10px;color:#e5e0f2}
+.mission-card-heading span{font-size:9px;color:var(--muted)}
+.mission-task{display:grid;gap:3px;border-top:1px solid #292d35;padding-top:6px}
+.mission-task strong{font-size:10px;color:#c9c3d8;overflow-wrap:anywhere}
+.mission-task span,.mission-task small{font-size:9px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.mission-task span[data-state="verified"]{color:#8bd4ac}
+.mission-task span[data-state="failed"]{color:#ff9d9d}
+.mission-task span[data-state="inconclusive"],.mission-task span[data-state="unverified"]{color:#e3c28a}
+@media(max-width:720px){.mission-panel{padding:6px 14px;max-height:27vh}.mission-list{grid-template-columns:1fr}.mission-caption{font-size:9px}}
