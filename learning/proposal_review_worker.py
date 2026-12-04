@@ -125,27 +125,37 @@ class ProposalReviewWorker:
             handlers={agent_id: self.handlers[agent_id] for agent_id in by_agent},
             allowed_workflow_names=tuple(sorted(allowed_names)),
         )
-        results = worker.run_concurrently(max_workers=min(4, len(allowed_names)), max_tasks=len(allowed_names))
-        for task in results:
-            route = task_to_role.get(task.task_id)
+        worker.run_concurrently(max_workers=min(4, len(allowed_names)), max_tasks=len(allowed_names))
+        # Re-read tasks so a crash after completion but before review persistence
+        # can be recovered on the next invocation.
+        task_records = {}
+        for task_id in task_to_role:
+            task_records[task_id] = self.runtime.get(actor_id=self.service_actor_id, task_id=task_id)
+        packet = self._packet(packet_id)
+        recorded_roles = {item.reviewer_role for item in packet.reviews}
+        for task_id, task in task_records.items():
+            route = task_to_role.get(task_id)
             if route is None or task.state != "succeeded" or not isinstance(task.result, dict):
                 continue
             agent_id, role = route
+            if role in recorded_roles:
+                continue
             if task.result.get("specialist") != agent_id or task.result.get("execution") != "text-only":
                 raise ProposalReviewExecutionError("worker result provenance does not match assigned specialist")
-            output = task.result.get("output")
-            verdict, findings = parse_review_output(output)
+            verdict, findings = parse_review_output(task.result.get("output"))
             try:
                 reviewer_id = self.reviewer_identity(agent_id, role, packet_id)
             except Exception as exc:
                 raise ProposalReviewExecutionError("reviewer identity could not be established") from exc
             if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 200:
                 raise ProposalReviewExecutionError("trusted reviewer identity is invalid")
-            self.reviews.submit_review(
+            packet = self.reviews.submit_review(
                 packet_id, reviewer_role=role, reviewer_id=reviewer_id,
                 verdict=verdict, findings=findings,
             )
-        return ProposalReviewExecution(plan, tuple(results), self._packet(packet_id))
+            recorded_roles.add(role)
+        return ProposalReviewExecution(plan, tuple(task_records.values()), packet)
+
 
     def _packet(self, packet_id: str) -> ReviewPacket:
         packet = next((item for item in self.reviews.list_packets(limit=500)
