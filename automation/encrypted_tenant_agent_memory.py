@@ -199,29 +199,34 @@ class EncryptedTenantAgentMemoryStore:
         event_id = self._id(event_id, "event_id")
         if not self._allowed(actor_id, "memory:read", event_id):
             raise PermissionError("encrypted memory read is not authorized")
+        # Serialize read/decrypt against erasure's state transition. A read
+        # either completes before erasure begins or observes the fenced state.
         with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT * FROM encrypted_memory_events
                 WHERE event_id=? AND tenant_id=? AND owner_principal_id=? AND state='active'""",
                 (event_id, self.owner.tenant_id, self.owner.principal_id),
             ).fetchone()
-        if row is None:
-            raise EncryptedMemoryError("memory event is unavailable")
-        aad = self._aad(row["event_id"], row["task_id"], row["event_type"])
-        ciphertext = bytes(row["ciphertext"])
-        if hashlib.sha256(ciphertext).hexdigest() != row["content_digest"]:
-            raise EncryptedMemoryError("memory ciphertext integrity check failed")
-        try:
-            plaintext = self.key_service.decrypt(
-                key_ref=row["key_ref"], ciphertext=ciphertext, aad=aad
+            if row is None:
+                raise EncryptedMemoryError("memory event is unavailable")
+            aad = self._aad(row["event_id"], row["task_id"], row["event_type"])
+            ciphertext = bytes(row["ciphertext"])
+            if hashlib.sha256(ciphertext).hexdigest() != row["content_digest"]:
+                raise EncryptedMemoryError("memory ciphertext integrity check failed")
+            try:
+                plaintext = self.key_service.decrypt(
+                    key_ref=row["key_ref"], ciphertext=ciphertext, aad=aad
+                )
+                if not isinstance(plaintext, bytes) or len(plaintext) > self.MAX_CONTENT_CHARS * 4:
+                    raise ValueError("decrypted payload is invalid")
+                content = plaintext.decode("utf-8")
+            except Exception as exc:
+                raise EncryptedMemoryError("memory decryption failed") from exc
+            return EncryptedMemoryEvent(
+                row["event_id"], row["task_id"], row["event_type"], content,
+                row["content_digest"], row["created_at"],
             )
-            if not isinstance(plaintext, bytes) or len(plaintext) > self.MAX_CONTENT_CHARS * 4:
-                raise ValueError("decrypted payload is invalid")
-            content = plaintext.decode("utf-8")
-        except Exception as exc:
-            raise EncryptedMemoryError("memory decryption failed") from exc
-        return EncryptedMemoryEvent(row["event_id"], row["task_id"], row["event_type"],
-                                    content, row["content_digest"], row["created_at"])
 
     def erase_task(self, *, actor_id: str, task_id: str) -> ErasureReceipt:
         """Erase all task event DEKs; interrupted operations remain inaccessible and resumable."""
