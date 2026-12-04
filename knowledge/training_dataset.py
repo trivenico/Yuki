@@ -17,6 +17,11 @@ MAX_RECORDS = 10_000
 MAX_LINE_BYTES = 64 * 1024
 MAX_MESSAGES = 64
 MAX_MESSAGE_CHARS = 16_000
+_ALLOWED_FIELDS = frozenset({
+    "record_id", "category", "leakage_group", "provenance", "consent_status",
+    "license_id", "license_status", "privacy_classification", "redaction_status",
+    "review_status", "messages",
+})
 _ALLOWED_ROLES = frozenset({"system", "user", "assistant"})
 _ALLOWED_FIELDS = frozenset({
     "record_id", "category", "leakage_group", "provenance", "consent_status",
@@ -76,6 +81,8 @@ def _required_text(record, field, limit=256):
 def _validate_record(record, seen_ids):
     if not isinstance(record, dict):
         raise TrainingDatasetError("each JSONL record must be an object")
+    if set(record) != _ALLOWED_FIELDS:
+        raise TrainingDatasetError("record contains missing or unsupported fields")
     record_id = _required_text(record, "record_id", 128)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", record_id):
         raise TrainingDatasetError("invalid record_id")
@@ -84,6 +91,8 @@ def _validate_record(record, seen_ids):
     seen_ids.add(record_id)
 
     category = _required_text(record, "category", 64)
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", category):
+        raise TrainingDatasetError("invalid category")
     leakage_group = _required_text(record, "leakage_group", 256)
     provenance = _required_text(record, "provenance", 32)
     if provenance not in _ALLOWED_PROVENANCE:
