@@ -13,6 +13,112 @@ from core.workspace_session_authorizer import FreshWorkspaceAuthorizer
 from knowledge.posix_source_reader import PosixSecureSourceReader
 from knowledge.posix_source_verifier import PosixKnowledgeSourceVerifier
 from knowledge.sqlite_generation_repository import KnowledgeGenerationRepository
+from datetime import datetime, timezone
+import uuid
+
+from knowledge.sqlite_authorization import KnowledgeAuthorizationRepository
+
+
+@dataclass(frozen=True)
+class KnowledgeSQLiteAuthorizationCallbacks:
+    """Fresh-connection callbacks backed by the Knowledge Core authorization tables."""
+
+    membership_check: Callable[[str, str, str, str, str], bool]
+    authorization_audit: Callable[[dict[str, Any]], None]
+    policy_revision_resolver: Callable[[str, str], str]
+
+
+def build_sqlite_knowledge_authorization_callbacks(
+    connection_factory: Callable[[], sqlite3.Connection],
+) -> KnowledgeSQLiteAuthorizationCallbacks:
+    """Build current-grant, durable-audit and policy callbacks.
+
+    connection_factory must open a new connection to the same private,
+    migrated Knowledge Core database on every call. Connections are closed
+    here and are never shared with the generation repository or across threads.
+    """
+    if not callable(connection_factory):
+        raise TypeError("connection_factory must be callable")
+
+    def with_connection(operation):
+        connection = connection_factory()
+        if not isinstance(connection, sqlite3.Connection):
+            raise TypeError("connection_factory must return a sqlite3.Connection")
+        try:
+            if connection.in_transaction:
+                raise RuntimeError("authorization connections must start idle")
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 4:
+                raise RuntimeError("knowledge_schema_v4_required")
+            return operation(connection)
+        finally:
+            connection.close()
+
+    def membership_check(
+        actor_id: str, workspace_id: str, source_id: str,
+        action: str, policy_revision: str,
+    ) -> bool:
+        return with_connection(
+            lambda connection: KnowledgeAuthorizationRepository(
+                connection
+            ).is_authorized(
+                actor_id, workspace_id, source_id, action, policy_revision
+            )
+        )
+
+    def authorization_audit(event: dict[str, Any]) -> None:
+        if not isinstance(event, dict):
+            raise TypeError("authorization audit event must be a dictionary")
+        actor = event.get("actor_id")
+        workspace = event.get("workspace_id")
+        action = event.get("action")
+        target = event.get("resource_id")
+        outcome = event.get("outcome")
+        for value, name in (
+            (actor, "actor_id"), (workspace, "workspace_id"),
+            (action, "action"), (target, "resource_id"),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\\x00" in value:
+                raise ValueError(f"invalid authorization audit {name}")
+        if outcome not in {"allowed", "denied"}:
+            raise ValueError("invalid authorization audit outcome")
+
+        def write(connection):
+            connection.execute(
+                """INSERT INTO knowledge_authorization_audit
+                   (event_id, actor_id, workspace_id, action, target_id, outcome, occurred_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    uuid.uuid4().hex, actor, workspace, action, target, outcome,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            connection.commit()
+
+        with_connection(write)
+
+    def policy_revision_resolver(workspace_id: str, source_id: str) -> str:
+        def read(connection):
+            row = connection.execute(
+                """SELECT sc.policy_version
+                   FROM knowledge_sources AS s
+                   JOIN knowledge_scopes AS sc
+                     ON sc.scope_id=s.scope_id AND sc.workspace_id=s.workspace_id
+                   WHERE s.workspace_id=? AND s.source_id=?
+                     AND s.status IN ('pending','active','stale')
+                     AND sc.status='active'""",
+                (workspace_id, source_id),
+            ).fetchone()
+            if row is None or not isinstance(row[0], str) or not row[0]:
+                raise PermissionError("current knowledge policy is unavailable")
+            return row[0]
+
+        return with_connection(read)
+
+    return KnowledgeSQLiteAuthorizationCallbacks(
+        membership_check=membership_check,
+        authorization_audit=authorization_audit,
+        policy_revision_resolver=policy_revision_resolver,
+    )
 
 
 @dataclass(frozen=True)
