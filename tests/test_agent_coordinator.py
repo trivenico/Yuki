@@ -465,5 +465,50 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                     )
 
 
+    def test_verification_history_preserves_distinct_reports_across_rechecks_and_restart(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        expected = hashlib.sha256(b"approved").hexdigest()
+        observed = {"content": b"incorrect"}
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: observed["content"],
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verification-history", subtasks=[
+            SubtaskSpec("write", "Write artifact", ("write",), requires_approval=False,
+                        acceptance_criteria=(EvidenceCriterion("artifact", "artifact-ref", expected),)),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-history")
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            artifact_type="document", reference="artifact-ref",
+        )
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=artifact.version,
+            worker_id="worker-history", result={"output": "created"},
+        )
+        first = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(first.subtasks[0].verification_status, "failed")
+        self.assertEqual(len(first.subtasks[0].verification_history), 1)
+
+        observed["content"] = b"approved"
+        second = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(second.subtasks[0].verification_status, "verified")
+        self.assertEqual([item.status for item in second.subtasks[0].verification_history],
+                         ["failed", "verified"])
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: b"approved",
+        )
+        restored = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual([item.status for item in restored.subtasks[0].verification_history],
+                         ["failed", "verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
