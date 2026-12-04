@@ -292,6 +292,63 @@
     }
   };
 
+  const loadMissionProposals = async () => {
+    const list = $("proposal-list");
+    if (!list) return;
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/mission-proposals");
+      const proposals = Array.isArray(data.proposals) ? data.proposals : [];
+      if (!proposals.length) {
+        const empty = document.createElement("p");
+        empty.className = "mission-empty";
+        empty.textContent = "No proposed missions awaiting review.";
+        list.append(empty);
+        return;
+      }
+      proposals.forEach((proposal) => {
+        const card = document.createElement("article");
+        card.className = "mission-card";
+        const heading = document.createElement("div");
+        heading.className = "mission-card-heading";
+        const title = document.createElement("strong");
+        title.textContent = proposal.objective;
+        const status = document.createElement("span");
+        status.textContent = proposal.status.replaceAll("_", " ");
+        heading.append(title, status);
+        const summary = document.createElement("p");
+        summary.className = "mission-caption";
+        summary.textContent = proposal.summary;
+        card.append(heading, summary);
+        (proposal.subtasks || []).forEach((task) => {
+          const row = document.createElement("div");
+          row.className = "mission-task";
+          const name = document.createElement("strong");
+          name.textContent = task.subtask_id + " · " + task.description;
+          const detail = document.createElement("span");
+          detail.textContent = "Capabilities: " + (task.required_capabilities || []).join(", ") +
+            " · Approval required: " + (task.requires_approval ? "yes" : "no");
+          const dependencies = document.createElement("small");
+          dependencies.textContent = "Dependencies: " + ((task.depends_on || []).join(", ") || "none");
+          row.append(name, detail, dependencies);
+          card.append(row);
+        });
+        const notice = document.createElement("p");
+        notice.className = "mission-caption";
+        notice.textContent = "Proposal only. No specialist has been dispatched.";
+        card.append(notice);
+        list.append(card);
+      });
+    } catch (error) {
+      const unavailable = document.createElement("p");
+      unavailable.className = "mission-empty";
+      unavailable.textContent = error.message === "mission_proposals_unavailable" ?
+        "Mission proposal storage is not configured on this Yuki host." :
+        "Proposed missions unavailable: " + error.message;
+      list.append(unavailable);
+    }
+  };
+
   const loadLearningControl = async () => {
     const panel = $("learning-panel");
     if (!panel || !state.user || state.user.role !== "admin") { if (panel) panel.hidden = true; return; }
@@ -440,7 +497,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await loadMissionActivity(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await loadMissionActivity(); await loadMissionProposals(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -468,7 +525,7 @@
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-learning").addEventListener("click", () => loadLearningControl());
-  $("refresh-missions").addEventListener("click", () => loadMissionActivity());
+  $("refresh-missions").addEventListener("click", () => { loadMissionActivity(); loadMissionProposals(); });
   $("pause-learning").addEventListener("click", () => setLearningPaused(true));
   $("resume-learning").addEventListener("click", () => setLearningPaused(false));
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
