@@ -104,3 +104,23 @@ def test_context_renderer_rejects_unbounded_context_budget(tmp_path):
     with pytest.raises(TenantAgentMemoryError):
         store.build_context(owner=owner, actor_id="reader", query="anything",
                             max_chars=100_000)
+
+
+def test_all_memory_operations_reject_invalid_actor_ids(tmp_path):
+    calls = []
+    store = _store(tmp_path / "memory.sqlite",
+                   authorize=lambda actor, action, resource: calls.append(actor) or True)
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    event = store.append_event(owner=owner, actor_id="worker", task_id="task-1",
+                               event_type="note", content="source event")
+    summary = store.create_summary(owner=owner, actor_id="summarizer", task_id="task-1",
+                                   content="source summary", source_event_ids=(event.event_id,))
+    calls.clear()
+    with pytest.raises(PermissionError):
+        store.create_summary(owner=owner, actor_id="", task_id="task-1",
+                             content="another summary", source_event_ids=(event.event_id,))
+    with pytest.raises(PermissionError):
+        store.recall(owner=owner, actor_id=None, query="source")
+    with pytest.raises(PermissionError):
+        store.expand(owner=owner, actor_id="", summary_id=summary.summary_id)
+    assert calls == []
