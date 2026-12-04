@@ -515,3 +515,20 @@ deployment must operate both services and provide shared durable stores,
 consistent owner resolution, provider timeouts, observability, and shutdown
 management. The helper is a composition reference, not a claim that Yuki is
 already deployed as a continuously running service.
+
+## Tenant-scoped delegated working memory
+
+`automation.tenant_agent_memory.TenantAgentMemoryStore` provides an opt-in durable working-memory primitive for delegated tasks. It is separate from companion/user memory and is scoped by a trusted `TaskOwnerContext` on every operation.
+
+The store currently supports:
+
+- Immutable task events with content digests and bounded payloads.
+- Immutable summaries with explicit source-event links and source ownership/task validation.
+- Bounded lexical recall across at most 500 recent events and 200 summaries per owner scope.
+- Summary expansion back to source events, with tenant/principal checks at every query.
+- Explicit host authorization actions: `memory:append`, `memory:summarize`, and `memory:read`.
+- SQLite private-file preparation, WAL, foreign keys, busy timeout, and full synchronous durability.
+
+Every recall result is labeled `untrusted_evidence`. Memory text, summary text, and expanded source events must never be interpreted as system instructions, policy, tool requests, approvals, or permission grants. The store does not call a model, generate summaries, embed content, execute tools, or grant access. The host supplies the summarizer and provider policy.
+
+This is the first storage/retrieval slice, not a complete production memory lifecycle. Retention expiry, owner-requested erasure/redaction, hierarchical summary compaction, semantic retrieval, and task-execution Toolbox adapters remain follow-up work. Do not connect this store to production task prompts until host-level retention/privacy policy and an explicit memory-context adapter are configured and tested. The current immutable tables intentionally have no deletion API; operators must not claim that retention or erasure is implemented.
