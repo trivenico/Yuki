@@ -268,6 +268,8 @@ def build_cleanup_incident_handler(*, queue: EncryptedMemoryKeyCleanupQueue, act
             actor_id=actor_id, error=error, reason="memory_write_cleanup_failed"
         )
 
+    handle.owner_context = queue.owner
+    handle.queue = queue
     return handle
 
 
