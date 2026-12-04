@@ -105,6 +105,12 @@ class EncryptedTenantAgentMemoryStore:
         self.key_service = key_service
         self.authorize = authorize
         self.owner = owner
+        if cleanup_incident_handler is not None and not callable(cleanup_incident_handler):
+            raise TypeError("cleanup incident handler must be callable")
+        handler_owner = getattr(cleanup_incident_handler, "owner_context", owner)
+        if handler_owner is not owner:
+            raise ValueError("cleanup incident handler must share the exact memory owner context")
+        self.cleanup_incident_handler = cleanup_incident_handler
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
