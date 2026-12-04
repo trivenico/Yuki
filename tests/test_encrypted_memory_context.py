@@ -45,7 +45,8 @@ def test_adapter_binds_owner_task_actor_and_encrypted_retrieval(tmp_path):
     store = EncryptedTenantAgentMemoryStore(
         tmp_path / "memory.sqlite", key_service=FakeEnvelopeKeyService(),
         authorize=lambda actor, action, resource: (
-            actor == "worker-service" and action == "memory:read" and resource == "task-1"
+            (actor == "writer" and action == "memory:append" and resource == "task-1")
+            or (actor == "worker-service" and action == "memory:read" and resource == "task-1")
         ), owner=owner,
     )
     store.append_event(
