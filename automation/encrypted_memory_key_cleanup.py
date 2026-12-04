@@ -141,7 +141,7 @@ class EncryptedMemoryKeyCleanupQueue:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("""SELECT * FROM memory_key_cleanup_items
                 WHERE tenant_id=? AND owner_principal_id=? AND key_ref_digest=?""",
-                (self.owner.tenant_id,self.owner.principal_id,digest)).fetchone()
+                (self.owner.tenant_id,self.owner.owner_principal_id,digest)).fetchone()
             if row is not None:
                 if row["task_id"]!=task_id:
                     raise KeyCleanupQueueError("key reference is already bound to another task")
@@ -151,7 +151,7 @@ class EncryptedMemoryKeyCleanupQueue:
                 (item_id,tenant_id,owner_principal_id,task_id,key_ref,key_ref_digest,reason,
                  status,attempts,next_attempt_at,created_at)
                 VALUES(?,?,?,?,?,?,?,'pending',0,?,?)""",
-                (item_id,self.owner.tenant_id,self.owner.principal_id,task_id,key_ref,digest,reason,now,now))
+                (item_id,self.owner.tenant_id,self.owner.owner_principal_id,task_id,key_ref,digest,reason,now,now))
             return self._item(db.execute("SELECT * FROM memory_key_cleanup_items WHERE item_id=?",(item_id,)).fetchone())
 
     @staticmethod
@@ -183,7 +183,7 @@ class EncryptedMemoryKeyCleanupQueue:
                 ((status='pending' AND next_attempt_at<=?) OR
                  (status='leased' AND lease_expires_at<=?))
                 ORDER BY created_at,item_id LIMIT 1""",
-                (self.owner.tenant_id,self.owner.principal_id,now_s,now_s)).fetchone()
+                (self.owner.tenant_id,self.owner.owner_principal_id,now_s,now_s)).fetchone()
             if row is None:
                 return None
             if row["status"]=="leased":
@@ -191,7 +191,7 @@ class EncryptedMemoryKeyCleanupQueue:
             changed=db.execute("""UPDATE memory_key_cleanup_items SET status='leased',
                 lease_owner=?,lease_expires_at=?,attempts=attempts+1
                 WHERE item_id=? AND tenant_id=? AND owner_principal_id=?""",
-                (worker_id,expiry,row["item_id"],self.owner.tenant_id,self.owner.principal_id)).rowcount
+                (worker_id,expiry,row["item_id"],self.owner.tenant_id,self.owner.owner_principal_id)).rowcount
             if changed!=1:
                 raise KeyCleanupQueueError("cleanup claim compare-and-set failed")
             self._attempt(db,row["item_id"],worker_id,"claimed","claimed",now_s)
@@ -201,7 +201,7 @@ class EncryptedMemoryKeyCleanupQueue:
         db.execute("""INSERT INTO memory_key_cleanup_attempts
             (attempt_id,item_id,tenant_id,owner_principal_id,worker_id,outcome,detail_code,created_at)
             VALUES(?,?,?,?,?,?,?,?)""",
-            (uuid4().hex,item_id,self.owner.tenant_id,self.owner.principal_id,worker_id,outcome,detail_code,now))
+            (uuid4().hex,item_id,self.owner.tenant_id,self.owner.owner_principal_id,worker_id,outcome,detail_code,now))
 
     def complete(self, *, actor_id: str, item_id: str, worker_id: str) -> None:
         item_id=self._validate(item_id,"item_id")
@@ -215,7 +215,7 @@ class EncryptedMemoryKeyCleanupQueue:
                 completed_at=?,lease_owner=NULL,lease_expires_at=NULL
                 WHERE item_id=? AND tenant_id=? AND owner_principal_id=?
                 AND status='leased' AND lease_owner=? AND lease_expires_at>?""",
-                (now,item_id,self.owner.tenant_id,self.owner.principal_id,worker_id,now)).rowcount
+                (now,item_id,self.owner.tenant_id,self.owner.owner_principal_id,worker_id,now)).rowcount
             if changed!=1:
                 raise KeyCleanupQueueError("cleanup lease lost before completion")
             self._attempt(db,item_id,worker_id,"completed","revoked",now)
@@ -233,7 +233,7 @@ class EncryptedMemoryKeyCleanupQueue:
             row=db.execute("""SELECT attempts FROM memory_key_cleanup_items
                 WHERE item_id=? AND tenant_id=? AND owner_principal_id=?
                 AND status='leased' AND lease_owner=? AND lease_expires_at>?""",
-                (item_id,self.owner.tenant_id,self.owner.principal_id,worker_id,now.isoformat())).fetchone()
+                (item_id,self.owner.tenant_id,self.owner.owner_principal_id,worker_id,now.isoformat())).fetchone()
             if row is None:
                 raise KeyCleanupQueueError("cleanup lease lost before failure recording")
             delay=min(3600,2 ** min(row["attempts"],11))
@@ -252,7 +252,7 @@ class EncryptedMemoryKeyCleanupQueue:
             rows=db.execute("""SELECT * FROM memory_key_cleanup_items
                 WHERE tenant_id=? AND owner_principal_id=?
                 ORDER BY created_at DESC LIMIT ?""",
-                (self.owner.tenant_id,self.owner.principal_id,limit)).fetchall()
+                (self.owner.tenant_id,self.owner.owner_principal_id,limit)).fetchall()
             return tuple(self._item(row) for row in rows)
 
 
