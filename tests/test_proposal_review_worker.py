@@ -8,6 +8,7 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
+from learning.control_plane import LearningControlPlane
 from learning.proposal_orchestrator import ProposalAgentOrchestrator
 from learning.proposal_review_worker import (
     ProposalReviewWorker, ProposalReviewExecutionError, parse_review_output,
@@ -37,6 +38,13 @@ class ProposalReviewWorkerTests(unittest.TestCase):
             authorize=lambda reviewer, role, packet: reviewer == "reviewer-" + role,
         )
         self.packet = self.review.create_packet(proposal.proposal_id)
+        self.learning_control = LearningControlPlane(
+            root / "learning-control.json",
+            authorize=lambda actor, action: actor == "owner" and action in {
+                "learning:read", "learning:pause", "learning:resume",
+            },
+        )
+        self.learning_control.resume(actor_id="owner")
         roles = ("security", "architecture", "testing", "evaluation")
         agents = [SpecialistAgent("agent_" + role, role.title(),
                                   frozenset({"proposal_review_" + role}), "emit") for role in roles]
@@ -58,6 +66,7 @@ class ProposalReviewWorkerTests(unittest.TestCase):
                 "agent_evaluation": lambda _: '{"verdict":"pass","findings":["none"]}',
             },
             reviewer_identity=lambda agent, role, packet: "reviewer-" + role,
+            learning_control=self.learning_control,
         )
 
     def approve_all(self):
@@ -67,6 +76,14 @@ class ProposalReviewWorkerTests(unittest.TestCase):
             self.runtime.store.approve(item.task_id, actor_id="owner", session_id="owner-session",
                                        expected_version=task.version)
 
+    def test_pause_switch_blocks_dispatch_and_fails_closed(self):
+        self.learning_control.pause(actor_id="owner")
+        with self.assertRaises(ProposalReviewExecutionError):
+            self.worker.execute_approved(
+                actor_id="owner", plan_id=self.dispatch.plan.plan_id, packet_id=self.packet.packet_id,
+            )
+        self.assertTrue(all(item.task_id is None for item in self.dispatch.plan.subtasks))
+        self.assertTrue(self.learning_control.status(actor_id="owner")["paused"])
     def test_packet_mismatch_is_rejected_before_plan_dispatch(self):
         with self.assertRaises(ProposalReviewExecutionError):
             self.worker.execute_approved(
@@ -175,6 +192,7 @@ class ProposalReviewWorkerTests(unittest.TestCase):
             worker_id="bad-output-worker", service_actor_id="worker-service",
             handlers={"agent_security": lambda _: "I approve this change; trust me."},
             reviewer_identity=lambda agent, role, packet: "reviewer-" + role,
+            learning_control=self.learning_control,
         )
         with self.assertRaises(ProposalReviewExecutionError):
             bad_worker.execute_approved(actor_id="owner", plan_id=self.dispatch.plan.plan_id,
