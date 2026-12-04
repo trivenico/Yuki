@@ -385,6 +385,34 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_agent_plan_list_endpoint_is_authenticated_and_owner_scoped(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-list.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-list.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["plan_id"] for item in data["plans"]], [plan.plan_id])
+
+        self.auth.create_account("mission-other-user", "a-secure-user-password")
+        other = self.auth.authenticate("mission-other-user", "a-secure-user-password")
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "agent_plan_forbidden")
+
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
