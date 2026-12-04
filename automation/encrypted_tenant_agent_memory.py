@@ -152,7 +152,7 @@ class EncryptedTenantAgentMemoryStore:
         event_id = uuid4().hex
         aad = self._aad(event_id, task_id, event_type)
         created_at = datetime.now(timezone.utc).isoformat()
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        digest = ""
         key_ref = None
         try:
             # Hold the write lock across the pending-erasure check, KMS call,
@@ -174,6 +174,7 @@ class EncryptedTenantAgentMemoryStore:
                         or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
                         or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
                     raise EncryptedMemoryError("key service returned an invalid encrypted payload")
+                digest = hashlib.sha256(ciphertext).hexdigest()
                 db.execute(
                     """INSERT INTO encrypted_memory_events
                     (event_id,tenant_id,owner_principal_id,task_id,event_type,ciphertext,key_ref,
@@ -207,15 +208,18 @@ class EncryptedTenantAgentMemoryStore:
         if row is None:
             raise EncryptedMemoryError("memory event is unavailable")
         aad = self._aad(row["event_id"], row["task_id"], row["event_type"])
+        ciphertext = bytes(row["ciphertext"])
+        if hashlib.sha256(ciphertext).hexdigest() != row["content_digest"]:
+            raise EncryptedMemoryError("memory ciphertext integrity check failed")
         try:
             plaintext = self.key_service.decrypt(
-                key_ref=row["key_ref"], ciphertext=bytes(row["ciphertext"]), aad=aad
+                key_ref=row["key_ref"], ciphertext=ciphertext, aad=aad
             )
+            if not isinstance(plaintext, bytes) or len(plaintext) > self.MAX_CONTENT_CHARS * 4:
+                raise ValueError("decrypted payload is invalid")
             content = plaintext.decode("utf-8")
         except Exception as exc:
             raise EncryptedMemoryError("memory decryption failed") from exc
-        if hashlib.sha256(content.encode("utf-8")).hexdigest() != row["content_digest"]:
-            raise EncryptedMemoryError("memory integrity check failed")
         return EncryptedMemoryEvent(row["event_id"], row["task_id"], row["event_type"],
                                     content, row["content_digest"], row["created_at"])
 
