@@ -17,11 +17,6 @@ MAX_RECORDS = 10_000
 MAX_LINE_BYTES = 64 * 1024
 MAX_MESSAGES = 64
 MAX_MESSAGE_CHARS = 16_000
-_ALLOWED_FIELDS = frozenset({
-    "record_id", "category", "leakage_group", "provenance", "consent_status",
-    "license_id", "license_status", "privacy_classification", "redaction_status",
-    "review_status", "messages",
-})
 _ALLOWED_ROLES = frozenset({"system", "user", "assistant"})
 _ALLOWED_FIELDS = frozenset({
     "record_id", "category", "leakage_group", "provenance", "consent_status",
@@ -34,6 +29,9 @@ _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
     re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|password)\s*[:=]\s*[^\s]{8,}"),
 )
 
