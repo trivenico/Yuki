@@ -236,6 +236,30 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             self.assertNotIn("PRIVATE EXCERPT", result)
 
 
+    def test_session_bound_handler_revalidates_after_result_materialization(self):
+        from core.auth import BuiltInAuthService
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth.bootstrap_admin("secure-admin", "a-secure-test-password")
+            issued = auth.authenticate("secure-admin", "a-secure-test-password")
+
+            class LazyResult:
+                def __str__(self):
+                    auth.revoke_session(issued.token)
+                    return "PRIVATE LAZY RESULT"
+
+            handler = SessionBoundToolHandler(auth, lambda argument, principal: LazyResult())
+            context = ToolExecutionContext(
+                actor_id=issued.user.user_id, session_token=issued.token,
+                request_id="lazy-result-revocation-race",
+            )
+            result = handler.invoke_with_context("{}", context)
+            self.assertEqual(result, "Protected data access denied.")
+            self.assertNotIn("PRIVATE LAZY RESULT", result)
+
     def test_session_bound_handler_discards_content_after_authorization_changes_and_reverts(self):
         from core.auth import BuiltInAuthService
         from pathlib import Path
