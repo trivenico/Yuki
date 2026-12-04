@@ -11,6 +11,7 @@ from learning.proposal_review import ProposalReviewEngine
 from learning.proposal_orchestrator import ProposalAgentOrchestrator, proposal_review_specialists, ProposalOrchestrationError
 
 
+class ProposalAgentOrchestratorTests(unittest.TestCase):
     def test_review_roles_are_least_privilege(self):
         agents = proposal_review_specialists()
         self.assertEqual({item.agent_id for item in agents}, {
@@ -22,7 +23,6 @@ from learning.proposal_orchestrator import ProposalAgentOrchestrator, proposal_r
             "proposal_review_testing", "proposal_review_evaluation",
         })
 
-class ProposalAgentOrchestratorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
