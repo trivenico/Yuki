@@ -259,7 +259,23 @@
         detail.textContent = proposal.failure_count + " failures / " + proposal.sample_count + " outcomes · " +
           Math.round(proposal.failure_rate * 100) + "% failure rate · " + proposal.status;
         const recommendation = document.createElement("p"); recommendation.textContent = proposal.recommendation;
-        row.append(title, detail, recommendation); proposalsNode.append(row);
+        row.append(title, detail, recommendation);
+        if (proposal.status === "proposed") {
+          const dismiss = document.createElement("button"); dismiss.type = "button";
+          dismiss.className = "learning-button danger-action"; dismiss.textContent = "Dismiss proposal";
+          dismiss.addEventListener("click", async () => {
+            if (!window.confirm("Dismiss this recommendation? This does not approve or reject a code or model change.")) return;
+            dismiss.disabled = true;
+            try {
+              await api("/v1/learning/proposals/" + encodeURIComponent(proposal.proposal_id) + "/dismiss", {
+                method: "POST", body: JSON.stringify({ confirm: true })
+              });
+              toast("Proposal dismissed."); await loadLearningControl();
+            } catch (error) { toast(error.message); dismiss.disabled = false; }
+          });
+          row.append(dismiss);
+        }
+        proposalsNode.append(row);
       });
       const reviewsTitle = document.createElement("p");
       reviewsTitle.className = "learning-subheading"; reviewsTitle.textContent = "SPECIALIST REVIEWS";
