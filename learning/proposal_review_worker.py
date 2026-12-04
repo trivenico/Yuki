@@ -10,7 +10,9 @@ import json
 from typing import Callable, Mapping
 
 from automation.agent_coordinator import AgentPlan, SpecialistAgentCoordinator
-from automation.specialist_worker import SpecialistTaskWorker
+from automation.specialist_worker import (
+    SpecialistTaskWorker, build_handlers_from_provider_manager,
+)
 from automation.task_runtime import TaskRecord, TaskRuntime
 from learning.proposal_review import ProposalReviewEngine, ReviewPacket
 
@@ -69,6 +71,25 @@ def parse_review_output(output: str) -> tuple[str, tuple[str, ...]]:
     if (verdict == "pass" and findings != ["none"]) or (verdict != "pass" and "none" in findings):
         raise ProposalReviewExecutionError("specialist verdict and findings are inconsistent")
     return verdict, tuple(findings)
+
+
+def build_proposal_review_handlers(provider_manager, *, provider_preferences=None,
+                                   allow_cloud: bool = False) -> dict[str, Callable[[str], str]]:
+    """Build strict JSON-only review handlers using Yuki's provider privacy routing.
+
+    Cloud providers remain disabled unless the host explicitly opts in. Provider
+    routing never falls back beyond the configured selection/preferences.
+    """
+    role_map = {
+        "agent_security": "proposal_security",
+        "agent_architecture": "proposal_architecture",
+        "agent_testing": "proposal_testing",
+        "agent_evaluation": "proposal_evaluation",
+    }
+    return build_handlers_from_provider_manager(
+        provider_manager, role_map,
+        provider_preferences=provider_preferences, allow_cloud=allow_cloud,
+    )
 
 
 class ProposalReviewWorker:
