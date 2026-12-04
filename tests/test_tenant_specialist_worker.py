@@ -293,7 +293,11 @@ class _MemoryVault:
 
 
 class _ChatProvider:
+    def __init__(self):
+        self.received = []
+
     def generate_chat(self, *, messages, tools, tool_choice):
+        self.received.append((messages, tools, tool_choice))
         return {"text": "result", "tool_calls": {"tool_calls": []}}
 
 
@@ -373,6 +377,14 @@ def test_encrypted_memory_agent_executes_through_real_tenant_worker_claim(tmp_pa
         cleanup_incident_handler=build_cleanup_incident_handler(
             queue=queue, actor_id="cleanup-service",
         ),
+    )
+    # Seed task-local memory so the recall assertion proves actual retrieval,
+    # not merely that the adapter prepends a static warning.
+    memory.append_event(
+        actor_id="worker-service",
+        task_id=created.run.run_id,
+        event_type="note",
+        content="Previous research note: the assigned topic needs source checking.",
     )
     provider = _ChatProvider()
     worker = build_tenant_encrypted_memory_agent_worker(
