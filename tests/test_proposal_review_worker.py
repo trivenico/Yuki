@@ -110,6 +110,32 @@ class ProposalReviewWorkerTests(unittest.TestCase):
         self.assertEqual(architecture.verdict, "concerns")
         self.assertEqual(architecture.findings, ("compatibility_risk",))
 
+    def test_completed_tasks_are_reconciled_after_interrupted_review_persistence(self):
+        from automation.specialist_worker import SpecialistTaskWorker
+        plan = self.coordinator.advance(actor_id="owner", plan_id=self.dispatch.plan.plan_id)
+        task_names = []
+        for item in plan.subtasks:
+            task = self.runtime.store.get(item.task_id)
+            self.runtime.store.approve(item.task_id, actor_id="owner", session_id="owner-session",
+                                       expected_version=task.version)
+            task_names.append(task.workflow_name)
+        handlers = {
+            "agent_security": lambda _: '{"verdict":"pass","findings":["none"]}',
+            "agent_architecture": lambda _: '{"verdict":"concerns","findings":["compatibility_risk"]}',
+            "agent_testing": lambda _: '{"verdict":"pass","findings":["none"]}',
+            "agent_evaluation": lambda _: '{"verdict":"pass","findings":["none"]}',
+        }
+        first_pass = SpecialistTaskWorker(
+            self.runtime, worker_id="crash-before-record-worker", service_actor_id="worker-service",
+            handlers=handlers, allowed_workflow_names=tuple(task_names),
+        ).run_concurrently(max_workers=4, max_tasks=4)
+        self.assertEqual(len(first_pass), 4)
+        self.assertEqual(self.review.list_packets()[0].reviews, ())
+        recovered = self.worker.execute_approved(
+            actor_id="owner", plan_id=self.dispatch.plan.plan_id, packet_id=self.packet.packet_id,
+        )
+        self.assertEqual(recovered.packet.status, "reviewed")
+        self.assertEqual(len(recovered.packet.reviews), 4)
     def test_invalid_model_output_is_never_recorded_as_a_review(self):
         plan = self.coordinator.advance(actor_id="owner", plan_id=self.dispatch.plan.plan_id)
         task = self.runtime.store.get(plan.subtasks[0].task_id)
