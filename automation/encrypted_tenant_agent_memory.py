@@ -151,24 +151,12 @@ class EncryptedTenantAgentMemoryStore:
             raise PermissionError("encrypted memory append is not authorized")
         event_id = uuid4().hex
         aad = self._aad(event_id, task_id, event_type)
-        try:
-            ciphertext, key_ref = self.key_service.encrypt(
-                record_id=event_id, plaintext=content.encode("utf-8"), aad=aad
-            )
-        except Exception as exc:
-            raise EncryptedMemoryError("memory encryption failed") from exc
-        if (not isinstance(ciphertext, bytes) or not ciphertext
-                or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
-                or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
-            try:
-                if isinstance(key_ref, str) and key_ref.strip():
-                    self.key_service.destroy(key_ref=key_ref)
-            except Exception:
-                pass
-            raise EncryptedMemoryError("key service returned an invalid encrypted payload")
         created_at = datetime.now(timezone.utc).isoformat()
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        key_ref = None
         try:
+            # Hold the write lock across the pending-erasure check, KMS call,
+            # and insert so erasure cannot race a newly-created DEK.
             with self._connection() as db:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
@@ -179,6 +167,13 @@ class EncryptedTenantAgentMemoryStore:
                 ).fetchone()
                 if pending is not None:
                     raise EncryptedMemoryError("memory task is fenced by a pending erasure")
+                ciphertext, key_ref = self.key_service.encrypt(
+                    record_id=event_id, plaintext=content.encode("utf-8"), aad=aad
+                )
+                if (not isinstance(ciphertext, bytes) or not ciphertext
+                        or len(ciphertext) > self.MAX_CONTENT_CHARS * 4
+                        or not isinstance(key_ref, str) or not key_ref.strip() or len(key_ref) > 512):
+                    raise EncryptedMemoryError("key service returned an invalid encrypted payload")
                 db.execute(
                     """INSERT INTO encrypted_memory_events
                     (event_id,tenant_id,owner_principal_id,task_id,event_type,ciphertext,key_ref,
@@ -186,13 +181,17 @@ class EncryptedTenantAgentMemoryStore:
                     (event_id, self.owner.tenant_id, self.owner.principal_id, task_id,
                      event_type, ciphertext, key_ref, digest, created_at),
                 )
-        except Exception:
-            # A generated key must not be orphaned if persistence fails.
-            try:
-                self.key_service.destroy(key_ref=key_ref)
-            except Exception:
-                pass
-            raise
+        except Exception as exc:
+            # The database transaction has rolled back. Revoke any DEK created
+            # before an insert/commit failure; KMS destroy must be idempotent.
+            if isinstance(key_ref, str) and key_ref.strip():
+                try:
+                    self.key_service.destroy(key_ref=key_ref)
+                except Exception:
+                    pass
+            if isinstance(exc, EncryptedMemoryError):
+                raise
+            raise EncryptedMemoryError("encrypted memory persistence failed") from exc
         return EncryptedMemoryEvent(event_id, task_id, event_type, content, digest, created_at)
 
     def read_event(self, *, actor_id: str, event_id: str) -> EncryptedMemoryEvent:
