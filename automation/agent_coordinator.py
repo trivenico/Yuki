@@ -832,6 +832,22 @@ class SpecialistAgentCoordinator:
                     (task_id, status, plan_id, subtask_id),
                 )
 
+    def list_plans(self, *, actor_id: str, limit: int = 25) -> tuple[AgentPlan, ...]:
+        """List only the authenticated owner's most recently created plans."""
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50.")
+        if not self._allowed(actor_id, "agent:read", ""):
+            raise PermissionError("agent plan listing is not authorized.")
+        owner = actor_id.strip()
+        if not owner:
+            raise PermissionError("a plan owner is required.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT plan_id FROM agent_plans WHERE owner_id=? ORDER BY created_at DESC, plan_id DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+            return tuple(self._read_plan(db, row["plan_id"]) for row in rows)
+
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
         if not self._allowed(actor_id, "agent:read", plan_id):
             raise PermissionError("agent plan read is not authorized.")
