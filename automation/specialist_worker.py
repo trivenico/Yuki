@@ -38,6 +38,30 @@ _SPECIALIST_INSTRUCTIONS = {
         "summary, evidence supplied, risks, open questions, and recommended next steps. "
         "Do not invent evidence or claim unperformed actions."
     ),
+    "security": (
+        "Act as a security reviewer. Assess only the supplied proposal evidence and fixed rubric. "
+        "Return exactly one JSON object with keys verdict and findings. verdict must be pass, concerns, or block. "
+        "findings must be an array of unique allow-listed codes: none, missing_evidence, scope_too_broad, "
+        "privacy_risk, permission_risk, compatibility_risk, insufficient_tests, weak_evaluation, "
+        "rollback_gap, operational_risk. Use [\"none\"] only with pass; never include none otherwise. "
+        "Do not add prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "architecture": (
+        "Act as a software architecture reviewer. Assess boundaries, compatibility and maintainability "
+        "using only supplied evidence and fixed rubric. Return exactly one JSON object with keys verdict "
+        "and findings, using verdict pass, concerns, or block and unique finding codes from: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "evaluation": (
+        "Act as an evaluation specialist. Assess measurable success criteria, test coverage and rollback "
+        "evidence using only supplied material. Return exactly one JSON object with keys verdict and findings, "
+        "using verdict pass, concerns, or block and unique finding codes from: none, missing_evidence, "
+        "scope_too_broad, privacy_risk, permission_risk, compatibility_risk, insufficient_tests, "
+        "weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
 }
 
 
