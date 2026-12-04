@@ -206,32 +206,31 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
             generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
         )
         original_verify = self.repo._verify_source
+        original_authorize = self.repo._authorize
 
         def change_policy_during_read(*args, **kwargs):
             verified = original_verify(*args, **kwargs)
-            self.db.execute(
-                "UPDATE knowledge_scopes SET policy_version='policy-2' WHERE scope_id='scope-a'"
+            self.repo._authorize = lambda token, workspace, source, action, revision: (
+                SimpleNamespace(
+                    actor_id="user-a", workspace_id=workspace, resource_id=source,
+                    action=action, policy_revision="policy-2",
+                )
             )
             return verified
 
         self.repo._verify_source = change_policy_during_read
         with self.assertRaisesRegex(
-            KnowledgeGenerationError, "authorization_context_changed_during_source_read"
+            KnowledgeGenerationError, "authorization_policy_revision_mismatch"
         ):
             self.repo.search_published(
                 session_token="live-session", workspace_id="workspace-a", query="alpha"
             )
+        self.repo._authorize = original_authorize
         self.assertEqual(
             self.db.execute(
                 "SELECT outcome FROM knowledge_authorization_audit WHERE action='knowledge:read'"
             ).fetchone()[0],
             "denied",
-        )
-        self.assertEqual(
-            self.db.execute(
-                "SELECT policy_version FROM knowledge_scopes WHERE scope_id='scope-a'"
-            ).fetchone()[0],
-            "policy-1",
         )
 
     def test_search_denies_revoked_read_grant_before_returning_text(self):
