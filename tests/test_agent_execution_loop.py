@@ -161,6 +161,32 @@ class AgentExecutionLoopTests(unittest.TestCase):
                         "Test", tools=self.tools)
         self.assertEqual(self.invocations, [])
 
+    def test_model_cannot_call_registered_tool_not_exposed_for_request(self):
+        invoked = []
+
+        class AllowAll:
+            def authorize_tool(self, name):
+                return True
+
+        runtime = GuardedToolRuntime(
+            {
+                "echo": lambda raw: invoked.append(("echo", raw)) or "echo",
+                "hidden.admin": lambda raw: invoked.append(("hidden.admin", raw)) or "secret",
+            },
+            AllowAll(),
+            legacy_tools={"echo", "hidden.admin"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model = lambda **kwargs: {
+            "text": "",
+            "tool_calls": {"tool_calls": [{
+                "id": "hidden-call", "name": "hidden.admin", "arguments": {"action": "read"}
+            }]},
+        }
+        with self.assertRaisesRegex(AgentExecutionError, "not exposed for this request"):
+            AgentExecutionLoop(model, protocol).run("Try hidden tool", tools=self.tools)
+        self.assertEqual(invoked, [])
+
     def test_model_failure_is_wrapped_and_reported(self):
         events = []
         def fail(**kwargs):
