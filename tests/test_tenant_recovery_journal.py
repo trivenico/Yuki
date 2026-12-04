@@ -174,3 +174,17 @@ def test_owner_approval_is_single_use(tmp_path):
     journal.record_owner_decision(**args)
     with pytest.raises(TenantRecoveryJournalError, match="already"):
         journal.record_owner_decision(**args)
+
+
+def test_conflicting_classification_for_unchanged_snapshot_is_explicit(tmp_path):
+    owner, _, _, journal = _setup(tmp_path)
+    journal.propose(
+        owner=owner, actor_id="service", plan_id="plan-1",
+        subtask_id="subtask-1", failure_class=FailureClass.UNKNOWN,
+    )
+    with pytest.raises(TenantRecoveryJournalError, match="different assessment"):
+        journal.propose(
+            owner=owner, actor_id="service", plan_id="plan-1",
+            subtask_id="subtask-1",
+            failure_class=FailureClass.TRANSIENT_INFRASTRUCTURE,
+        )
