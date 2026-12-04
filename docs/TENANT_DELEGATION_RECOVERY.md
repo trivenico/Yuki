@@ -482,3 +482,36 @@ custom registry callback is not required for the single-owner deployment
 case. Multi-tenant hosts should still construct one batch adapter per
 authenticated owner context or supply a trusted registry that partitions
 owners explicitly.
+
+## Trusted host composition reference
+
+```python
+from automation.tenant_delegation_host import build_tenant_delegation_supervisor
+
+supervisor = build_tenant_delegation_supervisor(
+    coordinator=coordinator,          # bound to the authenticated owner
+    owner=trusted_owner_context,      # resolved by the host, never task input
+    journal=recovery_journal,         # same tenant-scoped journal as processor
+    authorize=trusted_authorize,
+    retry_subtask=owner_approved_retry_callback,
+    recover_lease=exact_task_lease_recovery_callback,
+)
+```
+
+The reference builder composes the coordinator's bounded plan registry,
+supervisor recovery cycle, journal-backed ready-decision query, and durable
+recovery processor. It rejects owner-context mismatch and requires explicit
+authorization and action callbacks. It does not discover identity, construct
+providers, grant permissions, approve decisions, start a worker, or silently
+select a database.
+
+The tenant task worker remains a separately hosted execution process. Build it
+with build_tenant_task_agent_worker() using explicit TaskAgentHandler
+instances whose harness and Toolbox factories are supplied by trusted host
+configuration. Run workers under their own process lifecycle and least-
+privilege service identity. The supervisor reconciles plans and approved
+recovery decisions; it does not claim or execute queued tasks. A production
+deployment must operate both services and provide shared durable stores,
+consistent owner resolution, provider timeouts, observability, and shutdown
+management. The helper is a composition reference, not a claim that Yuki is
+already deployed as a continuously running service.
