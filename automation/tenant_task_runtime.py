@@ -50,6 +50,21 @@ class TenantTaskRuntime(TaskRuntime):
         self._task_id = task_id.strip()
         self._worker_id = worker_id.strip() if worker_id is not None else None
 
+    @property
+    def owner_context(self) -> TaskOwnerContext:
+        """Return the immutable host-resolved owner bound to this runtime."""
+        return self._owner
+
+    @property
+    def bound_task_id(self) -> str:
+        """Return the single task identity this runtime is permitted to access."""
+        return self._task_id
+
+    @property
+    def bound_worker_id(self) -> str | None:
+        """Return the worker identity bound at construction, if any."""
+        return self._worker_id
+
     def get(self, *, actor_id: str, task_id: str) -> TaskRecord:
         actor = self._actor(actor_id)
         if task_id != self._task_id:
