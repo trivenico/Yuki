@@ -126,6 +126,35 @@ class TenantRecoveryDecisionJournal:
                 CREATE TRIGGER IF NOT EXISTS trg_recovery_events_no_delete
                 BEFORE DELETE ON tenant_recovery_decision_events
                 BEGIN SELECT RAISE(ABORT, 'recovery decision events are immutable'); END;
+                CREATE TABLE IF NOT EXISTS tenant_recovery_processing (
+                    decision_id TEXT PRIMARY KEY REFERENCES tenant_recovery_decisions(decision_id),
+                    tenant_id TEXT NOT NULL,
+                    owner_principal_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('started','succeeded','failed')),
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    outcome_digest TEXT,
+                    error_type TEXT,
+                    CHECK(
+                        (status='started' AND finished_at IS NULL AND outcome_digest IS NULL AND error_type IS NULL)
+                        OR (status='succeeded' AND finished_at IS NOT NULL AND outcome_digest IS NOT NULL AND error_type IS NULL)
+                        OR (status='failed' AND finished_at IS NOT NULL AND outcome_digest IS NULL AND error_type IS NOT NULL)
+                    )
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_recovery_processing_transition
+                BEFORE UPDATE ON tenant_recovery_processing
+                WHEN NOT (
+                    OLD.status='started'
+                    AND NEW.status IN ('succeeded','failed')
+                    AND OLD.decision_id=NEW.decision_id
+                    AND OLD.tenant_id=NEW.tenant_id
+                    AND OLD.owner_principal_id=NEW.owner_principal_id
+                    AND OLD.started_at=NEW.started_at
+                )
+                BEGIN SELECT RAISE(ABORT, 'invalid recovery processing transition'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_recovery_processing_no_delete
+                BEFORE DELETE ON tenant_recovery_processing
+                BEGIN SELECT RAISE(ABORT, 'recovery processing receipts are immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS trg_recovery_single_owner_decision
                 BEFORE INSERT ON tenant_recovery_decision_events
                 WHEN EXISTS (
@@ -304,6 +333,75 @@ class TenantRecoveryDecisionJournal:
             return TenantRecoveryDecisionEvent(
                 event_id, decision_id, event_type, actor_id, session_digest, now
             )
+
+
+    def claim_processing(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, decision_id: str,
+    ) -> bool:
+        """Atomically claim a decision once; uncertain started claims never auto-replay."""
+        if not self._allowed(actor_id, "agent:recovery:process", plan_id):
+            raise PermissionError("recovery decision processing is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT decision_id FROM tenant_recovery_decisions
+                WHERE decision_id=? AND plan_id=? AND tenant_id=? AND owner_principal_id=?
+            """, (decision_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            if row is None:
+                raise KeyError("tenant recovery decision not found")
+            cursor = db.execute("""
+                INSERT OR IGNORE INTO tenant_recovery_processing
+                (decision_id, tenant_id, owner_principal_id, status, started_at)
+                VALUES (?,?,?,'started',?)
+            """, (
+                decision_id, owner.tenant_id, owner.owner_principal_id,
+                datetime.now(timezone.utc).isoformat(),
+            ))
+            return cursor.rowcount == 1
+
+    def finish_processing(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, decision_id: str,
+        outcome_digest: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        """Persist the terminal receipt for a claimed decision exactly once."""
+        if not self._allowed(actor_id, "agent:recovery:process", plan_id):
+            raise PermissionError("recovery decision processing is not authorized")
+        if (outcome_digest is None) == (error_type is None):
+            raise ValueError("provide exactly one outcome_digest or error_type")
+        if outcome_digest is not None and not _DIGEST.fullmatch(outcome_digest):
+            raise ValueError("outcome_digest must be a SHA-256 digest")
+        if error_type is not None and (
+            not isinstance(error_type, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", error_type)
+        ):
+            raise ValueError("error_type must be a bounded exception type name")
+        status = "succeeded" if outcome_digest is not None else "failed"
+        with self._connect() as db:
+            cursor = db.execute("""
+                UPDATE tenant_recovery_processing
+                SET status=?, finished_at=?, outcome_digest=?, error_type=?
+                WHERE decision_id=? AND tenant_id=? AND owner_principal_id=? AND status='started'
+            """, (
+                status, datetime.now(timezone.utc).isoformat(), outcome_digest,
+                error_type, decision_id, owner.tenant_id, owner.owner_principal_id,
+            ))
+            if cursor.rowcount != 1:
+                raise TenantRecoveryJournalError("recovery processing claim is absent or already terminal")
+
+    def get_processing_status(
+        self, *, owner: TaskOwnerContext, actor_id: str,
+        plan_id: str, decision_id: str,
+    ) -> str | None:
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("recovery decision read is not authorized")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT p.status FROM tenant_recovery_processing p
+                JOIN tenant_recovery_decisions d ON d.decision_id=p.decision_id
+                WHERE p.decision_id=? AND d.plan_id=? AND p.tenant_id=? AND p.owner_principal_id=?
+            """, (decision_id, plan_id, owner.tenant_id, owner.owner_principal_id)).fetchone()
+            return None if row is None else row["status"]
 
     def get(
         self, *, owner: TaskOwnerContext, actor_id: str, plan_id: str,
