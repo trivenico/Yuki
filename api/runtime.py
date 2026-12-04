@@ -24,6 +24,9 @@ from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
+from learning.control_plane import LearningControlPlane
+from learning.improvement_proposals import ImprovementProposalStore
+from learning.proposal_review import ProposalReviewEngine
 
 
 class ConversationRuntime:
@@ -78,6 +81,9 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    learning_control: LearningControlPlane | None = None,
+    improvement_proposals: ImprovementProposalStore | None = None,
+    proposal_reviews: ProposalReviewEngine | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -113,6 +119,17 @@ def build_conversation_runtime(
         raise TypeError("mcp_runtime must be an MCPRuntimeService")
     if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
         raise TypeError("evaluation_service must be an EvaluationService")
+    learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
+    if any(item is not None for item in learning_dependencies) and not all(
+        item is not None for item in learning_dependencies
+    ):
+        raise ValueError("learning control, proposal store and review engine must be configured together")
+    if learning_control is not None and not isinstance(learning_control, LearningControlPlane):
+        raise TypeError("learning_control must be a LearningControlPlane")
+    if improvement_proposals is not None and not isinstance(improvement_proposals, ImprovementProposalStore):
+        raise TypeError("improvement_proposals must be an ImprovementProposalStore")
+    if proposal_reviews is not None and not isinstance(proposal_reviews, ProposalReviewEngine):
+        raise TypeError("proposal_reviews must be a ProposalReviewEngine")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -133,6 +150,9 @@ def build_conversation_runtime(
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
+            learning_control=learning_control,
+            improvement_proposals=improvement_proposals,
+            proposal_reviews=proposal_reviews,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
