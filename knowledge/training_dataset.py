@@ -18,6 +18,11 @@ MAX_LINE_BYTES = 64 * 1024
 MAX_MESSAGES = 64
 MAX_MESSAGE_CHARS = 16_000
 _ALLOWED_ROLES = frozenset({"system", "user", "assistant"})
+_ALLOWED_FIELDS = frozenset({
+    "record_id", "category", "leakage_group", "provenance", "consent_status",
+    "license_id", "license_status", "privacy_classification", "redaction_status",
+    "review_status", "messages",
+})
 _ALLOWED_PROVENANCE = frozenset({"owner_authored", "licensed", "explicitly_consented"})
 _ALLOWED_PRIVACY = frozenset({"public", "sanitized"})
 _SECRET_PATTERNS = (
@@ -163,7 +168,7 @@ def validate_training_jsonl(payload: bytes) -> ValidatedTrainingDataset:
             raise TrainingDatasetError(f"line {line_number} exceeds the byte limit")
         try:
             raw = json.loads(line, object_pairs_hook=_reject_duplicate_keys)
-        except (json.JSONDecodeError, TrainingDatasetError) as exc:
+        except (json.JSONDecodeError, TrainingDatasetError, RecursionError) as exc:
             raise TrainingDatasetError(f"invalid JSON on line {line_number}") from exc
         records.append(_validate_record(raw, seen_ids))
         if len(records) > MAX_RECORDS:
