@@ -4,6 +4,7 @@ import unittest
 from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.tool_execution_context import ToolExecutionContext
 from core.task_harness import HarnessComponentRef, TaskBudget, TaskHarness
 
 
@@ -18,6 +19,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         runtime = GuardedToolRuntime(
             {"echo": lambda raw: self.invocations.append(json.loads(raw)) or raw},
             AllowPolicy(),
+            legacy_tools={"echo"},
         )
         self.protocol = StructuredToolProtocol(runtime)
         self.tools = [{
@@ -158,6 +160,32 @@ class AgentExecutionLoopTests(unittest.TestCase):
                     AgentExecutionLoop(lambda **kwargs: response, self.protocol).run(
                         "Test", tools=self.tools)
         self.assertEqual(self.invocations, [])
+
+    def test_model_cannot_call_registered_tool_not_exposed_for_request(self):
+        invoked = []
+
+        class AllowAll:
+            def authorize_tool(self, name):
+                return True
+
+        runtime = GuardedToolRuntime(
+            {
+                "echo": lambda raw: invoked.append(("echo", raw)) or "echo",
+                "hidden.admin": lambda raw: invoked.append(("hidden.admin", raw)) or "secret",
+            },
+            AllowAll(),
+            legacy_tools={"echo", "hidden.admin"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model = lambda **kwargs: {
+            "text": "",
+            "tool_calls": {"tool_calls": [{
+                "id": "hidden-call", "name": "hidden.admin", "arguments": {"action": "read"}
+            }]},
+        }
+        with self.assertRaisesRegex(AgentExecutionError, "not exposed for this request"):
+            AgentExecutionLoop(model, protocol).run("Try hidden tool", tools=self.tools)
+        self.assertEqual(invoked, [])
 
     def test_model_failure_is_wrapped_and_reported(self):
         events = []
@@ -343,6 +371,68 @@ class AgentExecutionLoopTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(deltas, ["partial"])
+
+    def test_agent_loop_propagates_context_only_to_guarded_tool_dispatch(self):
+        observed = []
+
+        class ProtectedHandler:
+            def __call__(self, argument):
+                raise AssertionError("context-aware path required")
+
+            def invoke_with_context(self, argument, context):
+                observed.append((json.loads(argument), context.actor_id, context.session_token))
+                return "authorized source"
+
+        class AllowKnowledge:
+            def authorize_tool(self, name):
+                return name == "knowledge.search"
+
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": ProtectedHandler()}, AllowKnowledge(),
+            context_required_tools={"knowledge.search"},
+        )
+        protocol = StructuredToolProtocol(runtime)
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            if len(model_calls) == 1:
+                return {
+                    "text": "",
+                    "tool_calls": {"tool_calls": [{
+                        "id": "knowledge-call", "name": "knowledge.search",
+                        "arguments": {"query": "hello"},
+                    }]},
+                }
+            return {"text": "Found it", "tool_calls": {"tool_calls": []}}
+
+        context = ToolExecutionContext(
+            actor_id="actor-2", session_token="live-session-token", request_id="chat-request-2"
+        )
+        result = AgentExecutionLoop(model, protocol).run(
+            "Search my documents",
+            tools=[{"type": "function", "function": {
+                "name": "knowledge.search", "description": "Search authorized docs",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            }}],
+            execution_context=context,
+        )
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Found it")
+        self.assertEqual(observed, [({"query": "hello"}, "actor-2", "live-session-token")])
+
+    def test_invalid_execution_context_is_rejected_before_model_invocation(self):
+        invoked = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: invoked.append(True) or {
+                "text": "unexpected", "tool_calls": {"tool_calls": []}
+            },
+            self.protocol,
+        )
+        with self.assertRaises(TypeError):
+            loop.run("Do it", tools=self.tools, execution_context=object())
+        self.assertEqual(invoked, [])
+
 
 if __name__ == "__main__":
     unittest.main()

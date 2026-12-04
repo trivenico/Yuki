@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from core.tool_execution_context import ToolExecutionContext
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -89,7 +90,7 @@ class YukiConversationAPI:
                 await asyncio.to_thread(self.auth.revoke_session, token)
                 return await self._respond(send, 200, {"logged_out": True})
 
-            user, _ = await self._principal(scope)
+            user, session_token = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
@@ -208,9 +209,13 @@ class YukiConversationAPI:
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
+                execution_context = ToolExecutionContext(
+                    actor_id=user.user_id, session_token=session_token,
+                    request_id=payload["request_id"],
+                )
                 return await self._stream_reply(
                     send, receive=receive, owner_id=user.user_id, conversation_id=conversation_id,
-                    payload=payload, tools=tools,
+                    payload=payload, tools=tools, execution_context=execution_context,
                 )
 
             if match and method == "GET":
@@ -241,6 +246,10 @@ class YukiConversationAPI:
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
+                execution_context = ToolExecutionContext(
+                    actor_id=user.user_id, session_token=session_token,
+                    request_id=payload["request_id"],
+                )
                 result = await asyncio.to_thread(
                     self.conversations.reply,
                     owner_id=user.user_id,
@@ -249,6 +258,7 @@ class YukiConversationAPI:
                     request_id=payload["request_id"],
                     expected_version=payload["expected_version"],
                     tools=tools,
+                    execution_context=execution_context,
                 )
                 return await self._respond(send, 200, result)
 
@@ -263,7 +273,7 @@ class YukiConversationAPI:
             # Never leak credentials, provider output, SQL, or internal traces.
             return await self._respond(send, 500, {"error": "internal_error"})
 
-    async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
+    async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools, execution_context):
         """Run synchronous generation off-loop and emit bounded SSE events."""
         loop = asyncio.get_running_loop()
         events = asyncio.Queue(maxsize=64)
@@ -300,6 +310,7 @@ class YukiConversationAPI:
                     tools=tools,
                     on_text_delta=lambda text: publish({"type": "delta", "text": text}),
                     cancellation_requested=cancellation.is_set,
+                    execution_context=execution_context,
                 )
                 publish({"type": "cancelled" if result.get("status") == "cancelled" else "completed", "result": result})
             except ConversationNotFound:
