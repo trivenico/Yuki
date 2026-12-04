@@ -85,8 +85,11 @@ def _validate_record(record, seen_ids):
         raise TrainingDatasetError("unknown or unsupported provenance")
     if _required_text(record, "consent_status", 32) != "approved":
         raise TrainingDatasetError("training consent is not approved")
-    if _required_text(record, "license_id", 128) in {"unknown", "none", "unverified"}:
-        raise TrainingDatasetError("source license or owner-authored basis is not identified")
+    license_id = _required_text(record, "license_id", 128)
+    if license_id.lower() in {"unknown", "none", "unverified", "restricted"}:
+        raise TrainingDatasetError("source license or owner-authored basis is not eligible")
+    if _required_text(record, "license_status", 32) != "approved":
+        raise TrainingDatasetError("source license has not been approved")
     if _required_text(record, "privacy_classification", 32) not in _ALLOWED_PRIVACY:
         raise TrainingDatasetError("record is not public or sanitized")
     if _required_text(record, "redaction_status", 32) != "complete":
@@ -103,7 +106,7 @@ def _validate_record(record, seen_ids):
             raise TrainingDatasetError("each message must contain only role and content")
         role = message.get("role")
         content = message.get("content")
-        if role not in _ALLOWED_ROLES:
+        if not isinstance(role, str) or role not in _ALLOWED_ROLES:
             raise TrainingDatasetError("unsupported message role")
         if not isinstance(content, str) or not content.strip() or len(content) > MAX_MESSAGE_CHARS:
             raise TrainingDatasetError("invalid or oversized message content")
@@ -117,7 +120,8 @@ def _validate_record(record, seen_ids):
         "leakage_group": leakage_group,
         "provenance": provenance,
         "consent_status": "approved",
-        "license_id": record["license_id"].strip(),
+        "license_id": license_id,
+        "license_status": "approved",
         "privacy_classification": record["privacy_classification"].strip(),
         "redaction_status": "complete",
         "review_status": "approved",
