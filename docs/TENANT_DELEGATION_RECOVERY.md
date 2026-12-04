@@ -431,3 +431,13 @@ at the underlying coordinator/store boundary. Do not treat the supervisor's
 in-memory processed count as a durable action receipt or as proof that a
 mutation committed. The authoritative coordinator/task store remains the
 source of truth after crashes or restarts.
+
+
+For lease recovery, use
+`TenantWorkflowRunStore.recover_expired_task(owner=..., run_id=decision.task_id,
+actor_id=..., expected_version=decision.task_version, authorize=...)`.
+This exact-task API performs tenant/principal filtering, checks the expected
+task version and current lease expiry inside an immediate SQLite transaction,
+rechecks the exact-task `task:lease:recover` authorization, and appends the
+interruption event atomically with the state change. Do not substitute the
+batch `recover_expired` sweep when processing one journal decision.
