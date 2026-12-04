@@ -49,6 +49,9 @@ class LearningCycleRunner:
         experience_count = summary.get("total")
         if type(experience_count) is not int or experience_count < 0:
             raise ValueError("experience summary total is invalid")
+        # Recheck after reading the ledger so a pause during I/O stops this cycle.
+        if self.control.is_paused():
+            return LearningCycleResult("paused", 0, ())
         generated = self.proposals.generate(
             summary, min_samples=min_samples, failure_threshold=failure_threshold,
         )
