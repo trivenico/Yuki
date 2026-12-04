@@ -83,3 +83,8 @@ The proposal review adapter now exposes `build_proposal_review_handlers`, which 
 ### Owner-controlled pause gate
 
 `learning.control_plane.LearningControlPlane` provides a durable pause/resume switch for background learning execution. Missing or malformed state defaults to paused; read failures also fail closed. Only the host's trusted authorization callback may grant `learning:pause`, `learning:resume` and `learning:read`. Proposal review execution requires this control plane and checks it before plan dispatch and again before each worker claim. Pausing prevents new review tasks from being claimed; an already-running provider request may finish, but its result is not automatically treated as approval to change Yuki. The control state is local JSON protected by the repository's atomic-write and file-lock helpers; it is not a distributed cross-region kill switch.
+
+
+## Supervised learning-cycle runner
+
+`learning.proposal_generation_worker.LearningCycleRunner` provides a bounded, deterministic `run_once` entry point for a host scheduler. It requires the existing experience ledger, proposal store and durable learning control plane. The runner checks the fail-closed pause switch before reading the aggregate ledger, then creates or reuses evidence-deduplicated advisory proposals. Repeated runs are idempotent. It does not start a scheduler, invoke a model, dispatch specialist tasks, generate executable artifacts, train weights or activate changes. A deployment must schedule it explicitly, monitor it, and keep the learning control file on protected persistent storage. Missing or unreadable pause state results in a paused cycle.
