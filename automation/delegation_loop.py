@@ -17,7 +17,7 @@ class DelegationLoopResult:
     iterations: int
     tasks_completed_this_run: int
     stop_reason: Literal[
-        "completed", "awaiting_approval", "no_progress", "iteration_limit",
+        "all_tasks_succeeded_unverified", "finished_with_errors", "awaiting_approval", "no_progress", "iteration_limit",
     ]
 
 
@@ -40,8 +40,20 @@ class DelegationLoop:
         )
 
     @staticmethod
+    def _terminal_reason(plan: AgentPlan) -> str:
+        # A worker's succeeded state is not proof that the user's postconditions
+        # were independently verified. Preserve that distinction in the API.
+        if all(item.status == "succeeded" for item in plan.subtasks):
+            return "all_tasks_succeeded_unverified"
+        return "finished_with_errors"
+
+    @staticmethod
     def _awaiting_approval(plan: AgentPlan) -> bool:
-        return any(item.status in {"awaiting_approval", "pending_approval"} for item in plan.subtasks)
+        return any(
+            item.status in {"awaiting_approval", "pending_approval", "waiting_approval"}
+            or (item.status == "queued" and item.requires_approval and item.task_id is not None)
+            for item in plan.subtasks
+        )
 
     def run(
         self, *, actor_id: str, plan_id: str,
@@ -69,7 +81,7 @@ class DelegationLoop:
         for iteration in range(1, max_iterations + 1):
             plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
             if self._terminal(plan):
-                return DelegationLoopResult(plan, iteration, completed, "completed")
+                return DelegationLoopResult(plan, iteration, completed, self._terminal_reason(plan))
             if self._awaiting_approval(plan):
                 return DelegationLoopResult(plan, iteration, completed, "awaiting_approval")
             # Scope this drain to this plan's exact workflow names. A shared
@@ -87,7 +99,7 @@ class DelegationLoop:
             completed += sum(1 for record in records if getattr(record, "state", None) == "succeeded")
             refreshed = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
             if self._terminal(refreshed):
-                return DelegationLoopResult(refreshed, iteration, completed, "completed")
+                return DelegationLoopResult(refreshed, iteration, completed, self._terminal_reason(refreshed))
             if self._awaiting_approval(refreshed):
                 return DelegationLoopResult(refreshed, iteration, completed, "awaiting_approval")
             if not records:
