@@ -207,11 +207,16 @@ class TenantAgentMemoryStore:
             raise TenantAgentMemoryError("summary content is invalid or exceeds its bound")
         if isinstance(source_event_ids, (str, bytes)):
             raise TenantAgentMemoryError("source_event_ids must be an iterable of event IDs")
-        sources = tuple(islice(iter(source_event_ids), self.MAX_SOURCES + 1))
-        if not 1 <= len(sources) <= self.MAX_SOURCES or len(set(sources)) != len(sources):
+        try:
+            sources = tuple(islice(iter(source_event_ids), self.MAX_SOURCES + 1))
+        except TypeError as exc:
+            raise TenantAgentMemoryError("source_event_ids must be iterable") from exc
+        if not 1 <= len(sources) <= self.MAX_SOURCES:
             raise TenantAgentMemoryError("summary must reference 1..100 unique source events")
         for event_id in sources:
             self._identifier(event_id, "event_id")
+        if len(set(sources)) != len(sources):
+            raise TenantAgentMemoryError("summary must reference 1..100 unique source events")
         if not self._allowed(actor_id, "memory:summarize", task_id):
             raise PermissionError("memory summarization is not authorized")
         digest = self._digest(content)
