@@ -76,8 +76,26 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
         self.assertTrue(all(call["action"] == "knowledge:read" for call in self.authorizer.calls))
         self.assertTrue(all(call["policy_revision"] == "policy-7" for call in self.authorizer.calls))
 
-    def test_policy_revision_is_resolved_again_after_read(self):
+    def test_policy_revision_change_during_read_fails_closed(self):
         revisions = iter(("policy-7", "policy-8"))
+        verifier = PosixKnowledgeSourceVerifier(
+            reader_factory=self.verifier._reader_factory,
+            authorizer=self.authorizer,
+            policy_revision_resolver=lambda workspace, source: next(revisions),
+        )
+        digest = hashlib.sha256(self.content).hexdigest()
+        self.assertFalse(verifier(
+            "live-session", "workspace-a", "source-a", "docs/a.md",
+            self.identity_text, digest, action="knowledge:ingest",
+        ))
+        # The second authorization is never attempted with a different policy.
+        self.assertEqual(
+            [call["policy_revision"] for call in self.authorizer.calls],
+            ["policy-7"],
+        )
+
+    def test_policy_revision_is_resolved_at_both_read_boundaries_when_stable(self):
+        revisions = iter(("policy-7", "policy-7"))
         verifier = PosixKnowledgeSourceVerifier(
             reader_factory=self.verifier._reader_factory,
             authorizer=self.authorizer,
@@ -90,7 +108,7 @@ class PosixKnowledgeSourceVerifierTests(unittest.TestCase):
         ))
         self.assertEqual(
             [call["policy_revision"] for call in self.authorizer.calls],
-            ["policy-7", "policy-8"],
+            ["policy-7", "policy-7"],
         )
 
     def test_denied_fresh_session_fails_closed(self):
