@@ -108,3 +108,48 @@ KNOWLEDGE_SEARCH_TOOL = {
         },
     },
 }
+
+
+def build_knowledge_search_protocol(
+    tools: dict[str, Any],
+    policy: Any,
+    auth_service: Any,
+    repository: KnowledgeGenerationRepository,
+    *,
+    workspace_resolver: Callable[[Any], str],
+    context_required_tools: set[str] | frozenset[str],
+    legacy_tools: set[str] | frozenset[str],
+    audit: Callable[[str, str], None] | None = None,
+):
+    """Compose Knowledge Search into the application's guarded tool protocol.
+
+    The caller must explicitly classify every pre-existing tool. This helper
+    never silently downgrades a protected handler to legacy execution.
+    The returned schema must be added to the same request's advertised schemas
+    only when the host's policy permits the capability.
+    """
+    from core.guarded_tool_runtime import GuardedToolRuntime
+    from core.structured_tool_protocol import StructuredToolProtocol
+
+    if not isinstance(tools, dict):
+        raise TypeError("tools must be a dictionary")
+    if "knowledge.search" in tools:
+        raise ValueError("knowledge.search is already registered")
+    if not isinstance(context_required_tools, (set, frozenset)):
+        raise TypeError("context_required_tools must be a set or frozenset")
+    if not isinstance(legacy_tools, (set, frozenset)):
+        raise TypeError("legacy_tools must be a set or frozenset")
+    handlers = dict(tools)
+    handlers["knowledge.search"] = KnowledgeSearchTool(
+        auth_service, repository, workspace_resolver=workspace_resolver
+    )
+    protected = set(context_required_tools)
+    protected.add("knowledge.search")
+    runtime = GuardedToolRuntime(
+        handlers,
+        policy,
+        audit=audit,
+        context_required_tools=protected,
+        legacy_tools=set(legacy_tools),
+    )
+    return StructuredToolProtocol(runtime), KNOWLEDGE_SEARCH_TOOL
