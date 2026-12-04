@@ -68,6 +68,7 @@ class PlannedSubtask:
     acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
     verification_status: str = "unverified"
     verification_report: VerificationReport | None = None
+    verification_history: tuple[VerificationReport, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,19 @@ class SpecialistAgentCoordinator:
                     report_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_verification_history (
+                    verification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('verified','failed','inconclusive')),
+                    report_json TEXT NOT NULL,
+                    report_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(plan_id, subtask_id, report_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 )
             """)
@@ -758,7 +772,16 @@ class SpecialistAgentCoordinator:
             "status": report.status,
             "criteria": [asdict(item) for item in report.criteria],
         }
+        report_json = json.dumps(serialized, sort_keys=True, separators=(",", ":"))
+        report_digest = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
+        created_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
+            db.execute(
+                """INSERT OR IGNORE INTO agent_subtask_verification_history(
+                    plan_id, subtask_id, status, report_json, report_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)""",
+                (plan_id, row["subtask_id"], report.status, report_json, report_digest, created_at),
+            )
             db.execute(
                 """INSERT INTO agent_subtask_verifications(
                     plan_id, subtask_id, status, report_json, created_at
@@ -767,8 +790,20 @@ class SpecialistAgentCoordinator:
                     status=excluded.status, report_json=excluded.report_json,
                     created_at=excluded.created_at""",
                 (plan_id, row["subtask_id"], report.status,
-                 json.dumps(serialized, sort_keys=True), datetime.now(timezone.utc).isoformat()),
+                 report_json, created_at),
             )
+
+    @staticmethod
+    def _read_verification_history(db: sqlite3.Connection, plan_id: str, subtask_id: str) -> tuple[VerificationReport, ...]:
+        rows = db.execute(
+            "SELECT report_json FROM agent_subtask_verification_history WHERE plan_id=? AND subtask_id=? ORDER BY verification_id",
+            (plan_id, subtask_id),
+        ).fetchall()
+        reports = []
+        for row in rows:
+            payload = json.loads(row["report_json"])
+            reports.append(VerificationReport(payload["status"], tuple(CriterionResult(**item) for item in payload["criteria"])))
+        return tuple(reports)
 
     @staticmethod
     def _read_verification_report(db: sqlite3.Connection, plan_id: str, subtask_id: str) -> VerificationReport | None:
@@ -828,6 +863,9 @@ class SpecialistAgentCoordinator:
                     ).fetchone() or {"status": "unverified"}
                 )["status"],
                 verification_report=SpecialistAgentCoordinator._read_verification_report(
+                    db, plan_id, s["subtask_id"],
+                ),
+                verification_history=SpecialistAgentCoordinator._read_verification_history(
                     db, plan_id, s["subtask_id"],
                 ),
             ) for s in subtasks),
