@@ -571,6 +571,7 @@ if __name__ == "__main__":
             owner=self.owner_a,
             run_id=first.run.run_id,
             actor_id="recovery-service",
+            expected_version=claimed_first.run.version,
             authorize=lambda actor, action, task_id: authorized.append((action, task_id)) or True,
         )
         self.assertEqual(recovered.run.run_id, first.run.run_id)
@@ -594,12 +595,12 @@ if __name__ == "__main__":
         with self.assertRaises(KeyError):
             self.tenant_store.recover_expired_task(
                 owner=self.owner_b, run_id=created.run.run_id,
-                actor_id="recovery", authorize=lambda *args: True,
+                actor_id="recovery", expected_version=1, authorize=lambda *args: True,
             )
         with self.assertRaises(PermissionError):
             self.tenant_store.recover_expired_task(
                 owner=self.owner_a, run_id=created.run.run_id,
-                actor_id="recovery", authorize=lambda *args: False,
+                actor_id="recovery", expected_version=1, authorize=lambda *args: False,
             )
         still_running = self.tenant_store.get(owner=self.owner_a, run_id=created.run.run_id)
         self.assertEqual(still_running.run.state, "running")
