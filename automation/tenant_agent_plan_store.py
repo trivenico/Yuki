@@ -458,7 +458,9 @@ class TenantAgentPlanStore:
         if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200 or "\x00" in idempotency_key:
             raise ValueError("idempotency_key must be bounded non-empty text")
         key = idempotency_key.strip()
-        items = self._validate_specs(subtasks)
+        items = tuple(sorted(
+            self._validate_specs(subtasks), key=lambda item: item["subtask_id"]
+        ))
         canonical = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         if request_context_digest is not None and (
             not isinstance(request_context_digest, str)
