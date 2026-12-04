@@ -7,6 +7,7 @@ interprets memory as policy, or grants access.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -71,7 +72,7 @@ class TenantAgentMemoryStore:
             raise TypeError("trusted authorization callback is required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS agent_memory_events (
@@ -136,6 +137,16 @@ class TenantAgentMemoryStore:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
+    @contextmanager
+    def _connection(self):
+        """Commit/rollback through sqlite's context manager and always close."""
+        db = self._connect()
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
     @staticmethod
     def _identifier(value: object, field: str) -> str:
         if not isinstance(value, str) or not _ID.fullmatch(value):
@@ -143,6 +154,8 @@ class TenantAgentMemoryStore:
         return value
 
     def _allowed(self, actor_id: str, action: str, resource: str) -> bool:
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            return False
         try:
             return self.authorize(actor_id, action, resource) is True
         except Exception:
@@ -175,7 +188,7 @@ class TenantAgentMemoryStore:
         event_id = uuid4().hex
         created_at = datetime.now(timezone.utc).isoformat()
         digest = self._digest(content)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute(
                 """INSERT INTO agent_memory_events
                 (event_id,tenant_id,owner_principal_id,task_id,event_type,content,content_digest,created_at)
@@ -204,7 +217,7 @@ class TenantAgentMemoryStore:
         digest = self._digest(content)
         summary_id = uuid4().hex
         created_at = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             placeholders = ",".join("?" for _ in sources)
             rows = db.execute(
@@ -245,7 +258,7 @@ class TenantAgentMemoryStore:
         tokens = set(_TOKEN.findall(query.lower()))
         if not tokens:
             return ()
-        with self._connect() as db:
+        with self._connection() as db:
             params: list[object] = [tenant_id, principal_id]
             task_filter = ""
             if task_id is not None:
@@ -277,7 +290,7 @@ class TenantAgentMemoryStore:
         for score, row in ranked[:limit]:
             item = dict(row)
             if row["record_type"] == "summary":
-                with self._connect() as db:
+                with self._connection() as db:
                     refs = db.execute(
                         """SELECT event_id FROM agent_memory_summary_sources
                         WHERE summary_id=? AND tenant_id=? AND owner_principal_id=?
@@ -334,7 +347,7 @@ class TenantAgentMemoryStore:
             raise TenantAgentMemoryError("expand limit must be between 1 and 100")
         if not self._allowed(actor_id, "memory:read", summary_id):
             raise PermissionError("memory expansion is not authorized")
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute(
                 """SELECT e.* FROM agent_memory_summary_sources s
                 JOIN agent_memory_events e ON e.event_id=s.event_id
