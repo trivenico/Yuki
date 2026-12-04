@@ -813,6 +813,7 @@ class TenantWorkflowRunStore:
         owner: TaskOwnerContext,
         run_id: str,
         actor_id: str,
+        expected_version: int,
         authorize: Callable[[str, str, str], bool],
     ) -> OwnedWorkflowRun:
         """Recover exactly one expired tenant task under an immediate CAS transaction."""
@@ -821,6 +822,8 @@ class TenantWorkflowRunStore:
             raise ValueError("run_id must be non-empty bounded text.")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
         if not callable(authorize):
             raise TypeError("authorize must be callable.")
         now = _now()
@@ -833,6 +836,8 @@ class TenantWorkflowRunStore:
             """, (run_id.strip(), owner.tenant_id, owner.owner_principal_id)).fetchone()
             if row is None:
                 raise KeyError("tenant workflow task not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("task version changed before exact recovery.")
             if (
                 row["state"] != "running"
                 or row["lease_expires_at"] is None
