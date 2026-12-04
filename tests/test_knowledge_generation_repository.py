@@ -512,5 +512,48 @@ class KnowledgeGenerationRepositoryTests(unittest.TestCase):
         self.assertEqual(results[0].output, "Knowledge search denied.")
 
 
+    def test_authenticated_guarded_protocol_denies_revoked_workspace_membership(self):
+        candidate = self.stage()
+        self.repo.activate_generation(
+            session_token="live-session", workspace_id="workspace-a", source_id="source-a",
+            generation_id=candidate.generation_id, activated_at="2026-12-02T12:01:00Z",
+        )
+
+        class AuthService:
+            def resolve_session(inner_self, token):
+                if token != "live-session":
+                    return None
+                return SimpleNamespace(user_id="user-a", authorization_version=1)
+
+        class Policy:
+            def authorize_tool(inner_self, name):
+                return name == "knowledge.search"
+
+        protocol, _ = build_knowledge_search_protocol(
+            {}, Policy(), AuthService(), self.repo,
+            workspace_resolver=lambda principal: "workspace-a",
+            context_required_tools=set(), legacy_tools=set(),
+        )
+        self.db.execute(
+            "UPDATE knowledge_workspace_memberships SET status='revoked' "
+            "WHERE workspace_id='workspace-a' AND user_id='user-a'"
+        )
+        self.db.commit()
+        results = protocol.dispatch(
+            '{"tool_calls":[{"id":"search-3","name":"knowledge.search","arguments":{"query":"alpha"}}]}',
+            execution_context=ToolExecutionContext(
+                actor_id="user-a", session_token="live-session", request_id="req-membership-revoked"
+            ),
+        )
+        self.assertEqual(results[0].output, "Knowledge search denied.")
+        self.assertEqual(
+            self.db.execute(
+                "SELECT outcome FROM knowledge_authorization_audit "
+                "WHERE action='knowledge:read' ORDER BY occurred_at DESC LIMIT 1"
+            ).fetchone()[0],
+            "denied",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
