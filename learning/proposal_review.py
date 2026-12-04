@@ -56,11 +56,15 @@ class ReviewPacket:
 class ProposalReviewEngine:
     """Create immutable-evidence review packets and collect structured opinions."""
 
-    def __init__(self, path: str | Path, proposals: ImprovementProposalStore):
+    def __init__(self, path: str | Path, proposals: ImprovementProposalStore, *,
+                 authorize: Any):
         if not isinstance(proposals, ImprovementProposalStore):
             raise TypeError("proposals must be an ImprovementProposalStore")
+        if not callable(authorize):
+            raise TypeError("a trusted reviewer authorization callback is required")
         self.path = Path(path).expanduser()
         self.proposals = proposals
+        self.authorize = authorize
 
     def _load_unlocked(self) -> dict[str, Any]:
         try:
@@ -176,6 +180,12 @@ class ProposalReviewEngine:
             raise ProposalReviewError("findings must be unique allow-listed values")
         if (verdict == "pass" and findings != ("none",)) or (verdict != "pass" and "none" in findings):
             raise ProposalReviewError("verdict and findings are inconsistent")
+        try:
+            authorized = self.authorize(reviewer_id.strip(), reviewer_role, packet_id) is True
+        except Exception:
+            authorized = False
+        if not authorized:
+            raise ProposalReviewError("reviewer is not authorized for this role and packet")
         with file_lock(self.path):
             data = self._load_unlocked()
             for index, record in enumerate(data["packets"]):
