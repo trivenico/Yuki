@@ -414,6 +414,23 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "agent_plan_forbidden")
 
+    def _mission_test_coordinator(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "mission-workflows.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        return SpecialistAgentCoordinator(
+            runtime, str(root / "mission-agents.sqlite"),
+            [SpecialistAgent(
+                "researcher", "Research Specialist", frozenset({"research"}),
+                "emit", permissions=frozenset({"web:read"}),
+            )],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+
     def test_mission_proposal_api_persists_review_only_proposals_for_owner(self):
         root = Path(self.tempdir.name)
         store = MissionProposalStore(
@@ -423,6 +440,7 @@ class ConversationAPITests(unittest.TestCase):
             ),
         )
         self.app.mission_proposals = store
+        self.app.agent_coordinator = self._mission_test_coordinator()
         payload = {
             "idempotency_key": "api-proposal-1",
             "objective": "Prepare a market landscape report",
