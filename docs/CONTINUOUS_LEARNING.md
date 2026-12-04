@@ -78,3 +78,8 @@ The task brief contains only static rubric criteria and bounded aggregate propos
 ### Provider-backed review roles
 
 The proposal review adapter now exposes `build_proposal_review_handlers`, which maps the four review identities to dedicated JSON-only model roles through Yuki's existing provider-manager routing. These roles use the existing selected provider by default; cloud routing remains disabled unless the host explicitly opts in, and provider preference routing does not silently fall back. `proposal_review_specialists()` supplies four `emit`-only specialist definitions with one exact review capability apiece and no additional permissions. Hosts still supply the coordinator authorization policy, worker service identity, review identity resolver and review-engine authorization callback. The ordinary testing/research/coding/reporting specialist prompts are not repurposed for review JSON, avoiding a behavioral change to existing general-purpose agents.
+
+
+### Owner-controlled pause gate
+
+`learning.control_plane.LearningControlPlane` provides a durable pause/resume switch for background learning execution. Missing or malformed state defaults to paused; read failures also fail closed. Only the host's trusted authorization callback may grant `learning:pause`, `learning:resume` and `learning:read`. Proposal review execution requires this control plane and checks it before plan dispatch and again before each worker claim. Pausing prevents new review tasks from being claimed; an already-running provider request may finish, but its result is not automatically treated as approval to change Yuki. The control state is local JSON protected by the repository's atomic-write and file-lock helpers; it is not a distributed cross-region kill switch.
