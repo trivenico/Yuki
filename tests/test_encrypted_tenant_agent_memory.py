@@ -376,3 +376,19 @@ def test_summary_automatically_persists_cleanup_incident(tmp_path):
     assert captured.value.durably_enqueued is True
     items = queue.list_items(actor_id="auditor")
     assert len(items) == 1 and items[0].key_ref == "orphaned-summary-key"
+
+
+
+def test_cleanup_handler_must_share_exact_owner_context(tmp_path):
+    owner = TaskOwnerContext("tenant-a", "owner-a")
+    other_owner = TaskOwnerContext("tenant-b", "owner-b")
+    queue = EncryptedMemoryKeyCleanupQueue(
+        tmp_path / "cleanup.sqlite", owner=other_owner, authorize=lambda *args: True
+    )
+    handler = build_cleanup_incident_handler(queue=queue, actor_id="cleanup-host")
+    with pytest.raises(ValueError, match="exact memory owner"):
+        EncryptedTenantAgentMemoryStore(
+            tmp_path / "memory.sqlite", key_service=FakeEnvelopeKeyService(),
+            authorize=lambda *args: True, owner=owner,
+            cleanup_incident_handler=handler,
+        )
