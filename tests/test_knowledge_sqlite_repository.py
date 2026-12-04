@@ -300,10 +300,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
             ("a"*64,"b"*64))
         db.execute("""
-            CREATE TRIGGER knowledge_generation_insert_cannot_be_active
-            BEFORE INSERT ON knowledge_generations
-            WHEN NEW.state='active'
-            BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END
+CREATE TRIGGER knowledge_generation_insert_cannot_be_active
+BEFORE INSERT ON knowledge_generations
+WHEN NEW.state='active'
+BEGIN SELECT RAISE(ABORT,'generation_must_be_published_through_activation'); END;
         """)
         db.execute("PRAGMA user_version=2")
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
