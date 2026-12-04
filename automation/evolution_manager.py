@@ -34,6 +34,8 @@ class EvolutionCandidate:
     staged_ref: str | None = None
     rollback_ref: str | None = None
     rejection_reason: str | None = None
+    activated_by: str | None = None
+    rolled_back_by: str | None = None
 
 
 def _digest(value: object, field: str) -> str:
@@ -98,14 +100,14 @@ def activate(candidate: EvolutionCandidate, *, operator_id: str) -> EvolutionCan
         raise EvolutionGateError("human approval evidence is missing")
     if not candidate.rollback_ref:
         raise EvolutionGateError("rollback reference is required before activation")
-    return replace(candidate, status="active")
+    return replace(candidate, status="active", activated_by=operator_id.strip())
 
 
 def rollback(candidate: EvolutionCandidate, *, operator_id: str) -> EvolutionCandidate:
     _require(candidate, "active")
     if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 200:
         raise EvolutionGateError("explicit rollback operator identity is required")
-    return replace(candidate, status="rolled_back")
+    return replace(candidate, status="rolled_back", rolled_back_by=operator_id.strip())
 
 
 def reject(candidate: EvolutionCandidate, *, reason: str) -> EvolutionCandidate:
