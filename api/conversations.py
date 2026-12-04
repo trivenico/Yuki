@@ -26,6 +26,7 @@ from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordinator, SubtaskSpec
 from automation.mission_proposals import MissionProposalStore
+from automation.mission_intelligence import parse_untrusted_mission_draft
 from automation.workflow_store import WorkflowConflict
 
 _MAX_BODY_BYTES = 24_000
@@ -209,41 +210,26 @@ class YukiConversationAPI:
                     return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
                 payload = await self._body(receive)
                 required = {"idempotency_key", "objective", "summary", "subtasks"}
-                if set(payload) != required or not isinstance(payload.get("subtasks"), list):
+                if set(payload) != required:
                     return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
-                parsed = []
                 try:
-                    if not 1 <= len(payload["subtasks"]) <= 20:
-                        raise ValueError("subtasks must contain 1 to 20 items")
-                    for item in payload["subtasks"]:
-                        if not isinstance(item, dict) or set(item) != {
-                            "subtask_id", "description", "required_capabilities",
-                            "required_permissions", "depends_on", "requires_approval",
-                        }:
-                            raise ValueError("invalid subtask schema")
-                        if not all(isinstance(item[key], list) for key in (
-                            "required_capabilities", "required_permissions", "depends_on"
-                        )):
-                            raise ValueError("subtask collections must be arrays")
-                        parsed.append(SubtaskSpec(
-                            subtask_id=item["subtask_id"],
-                            description=item["description"],
-                            required_capabilities=tuple(item["required_capabilities"]),
-                            required_permissions=tuple(item["required_permissions"]),
-                            depends_on=tuple(item["depends_on"]),
-                            requires_approval=item["requires_approval"],
-                        ))
+                    draft = parse_untrusted_mission_draft({
+                        "objective": payload["objective"],
+                        "summary": payload["summary"],
+                        "subtasks": payload["subtasks"],
+                    })
+                    parsed = draft.subtasks
                     await asyncio.to_thread(
                         self.agent_coordinator.preview_assignments,
-                        actor_id=user.user_id, subtasks=tuple(parsed),
+                        actor_id=user.user_id, subtasks=parsed,
                     )
                     proposal = await asyncio.to_thread(
                         self.mission_proposals.create,
                         owner_id=user.user_id,
                         idempotency_key=payload["idempotency_key"],
-                        objective=payload["objective"],
-                        summary=payload["summary"],
-                        subtasks=tuple(parsed),
+                        objective=draft.objective,
+                        summary=draft.summary,
+                        subtasks=parsed,
                     )
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
