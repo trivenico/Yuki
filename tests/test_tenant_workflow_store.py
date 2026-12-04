@@ -613,3 +613,23 @@ if __name__ == "__main__":
                 owner=self.owner_a, run_id=created.run.run_id,
                 actor_id="recovery", authorize=lambda *args: True,
             )
+
+
+    def test_exact_expired_lease_recovery_rejects_stale_expected_version(self):
+        created = self.create(self.owner_a, key="exact-recover-stale")
+        claimed = self.tenant_store.claim_next(owner=self.owner_a, worker_id="worker-a")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", created.run.run_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.tenant_store.recover_expired_task(
+                owner=self.owner_a,
+                run_id=created.run.run_id,
+                actor_id="recovery",
+                expected_version=claimed.run.version - 1,
+                authorize=lambda *args: True,
+            )
+        still_running = self.tenant_store.get(owner=self.owner_a, run_id=created.run.run_id)
+        self.assertEqual(still_running.run.state, "running")
