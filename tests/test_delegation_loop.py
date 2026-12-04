@@ -47,7 +47,7 @@ class DelegationLoopTests(unittest.TestCase):
         coordinator = FakeCoordinator(["running", "succeeded"])
         worker = FakeWorker([[SimpleNamespace(state="succeeded")]])
         result = DelegationLoop(coordinator, worker).run(actor_id="owner", plan_id="plan")
-        self.assertEqual(result.stop_reason, "completed")
+        self.assertEqual(result.stop_reason, "all_tasks_succeeded_unverified")
         self.assertEqual(result.tasks_completed_this_run, 1)
         self.assertEqual(worker.calls, 1)
         self.assertEqual(worker.last_allowed_workflow_names, ("agent-agent-test-subtask",))
@@ -66,6 +66,30 @@ class DelegationLoopTests(unittest.TestCase):
         )
         self.assertEqual(result.stop_reason, "iteration_limit")
         self.assertEqual(result.iterations, 2)
+
+
+    def test_queued_approval_required_task_waits_for_owner(self):
+        coordinator = FakeCoordinator(["queued"])
+        # Mark the plan task as requiring approval and already persisted.
+        coordinator.get_plan = lambda **kwargs: SimpleNamespace(subtasks=(SimpleNamespace(
+            status="queued", agent_id="agent-test", subtask_id="subtask",
+            requires_approval=True, task_id="task-1",
+        ),))
+        coordinator.advance = lambda **kwargs: SimpleNamespace(subtasks=(SimpleNamespace(
+            status="queued", agent_id="agent-test", subtask_id="subtask",
+            requires_approval=True, task_id="task-1",
+        ),))
+        worker = FakeWorker([[SimpleNamespace(state="succeeded")]])
+        result = DelegationLoop(coordinator, worker).run(actor_id="owner", plan_id="plan")
+        self.assertEqual(result.stop_reason, "awaiting_approval")
+        self.assertEqual(worker.calls, 0)
+
+    def test_terminal_failure_is_not_reported_as_success(self):
+        coordinator = FakeCoordinator(["failed"])
+        result = DelegationLoop(coordinator, FakeWorker([[]])).run(
+            actor_id="owner", plan_id="plan",
+        )
+        self.assertEqual(result.stop_reason, "finished_with_errors")
 
     def test_invalid_limits_are_rejected(self):
         with self.assertRaises(ValueError):
