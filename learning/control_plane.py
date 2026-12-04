@@ -58,9 +58,15 @@ class LearningControlPlane:
         except Exception:
             return True
 
+    def authorize_action(self, *, actor_id: str, action: str) -> None:
+        """Authorize one allow-listed owner action without exposing policy internals."""
+        if action not in {"learning:read", "learning:pause", "learning:resume", "learning:dismiss"}:
+            raise LearningControlError("unsupported learning control action")
+        if not self._allowed(actor_id, action):
+            raise PermissionError("learning control action is not authorized")
+
     def status(self, *, actor_id: str) -> dict:
-        if not self._allowed(actor_id, "learning:read"):
-            raise PermissionError("learning control read is not authorized")
+        self.authorize_action(actor_id=actor_id, action="learning:read")
         with file_lock(self.path):
             data = self._read_unlocked()
         return {"paused": data["paused"], "updated_by": data["updated_by"]}
@@ -73,8 +79,7 @@ class LearningControlPlane:
 
     def _set(self, *, actor_id: str, paused: bool) -> dict:
         action = "learning:pause" if paused else "learning:resume"
-        if not self._allowed(actor_id, action):
-            raise PermissionError("learning control change is not authorized")
+        self.authorize_action(actor_id=actor_id, action=action)
         with file_lock(self.path):
             data = {"schema_version": _SCHEMA_VERSION, "paused": paused,
                     "updated_by": actor_id.strip()}
