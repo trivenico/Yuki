@@ -70,7 +70,7 @@ class ImprovementProposalStore:
             proposal = ImprovementProposal(**record)
         except (TypeError, ValueError) as exc:
             raise ImprovementProposalError("proposal record is malformed") from exc
-        if (not isinstance(proposal.proposal_id, str) or len(proposal.proposal_id) != 27
+        if (not isinstance(proposal.proposal_id, str) or len(proposal.proposal_id) != 28
                 or not proposal.proposal_id.startswith("insight-")
                 or proposal.kind != "workflow"
                 or not isinstance(proposal.task_type, str)
@@ -150,7 +150,7 @@ class ImprovementProposalStore:
         """Dismiss a recommendation; this does not approve or reject code."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
             raise ImprovementProposalError("an operator identity is required")
-        if not isinstance(proposal_id, str) or len(proposal_id) != 27 or not proposal_id.startswith("insight-"):
+        if not isinstance(proposal_id, str) or len(proposal_id) != 28 or not proposal_id.startswith("insight-"):
             raise ImprovementProposalError("proposal_id is invalid")
         with file_lock(self.path):
             data = self._load_unlocked()
