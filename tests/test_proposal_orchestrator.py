@@ -8,8 +8,19 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
-from learning.proposal_orchestrator import ProposalAgentOrchestrator, ProposalOrchestrationError
+from learning.proposal_orchestrator import ProposalAgentOrchestrator, proposal_review_specialists, ProposalOrchestrationError
 
+
+    def test_review_roles_are_least_privilege(self):
+        agents = proposal_review_specialists()
+        self.assertEqual({item.agent_id for item in agents}, {
+            "agent_security", "agent_architecture", "agent_testing", "agent_evaluation",
+        })
+        self.assertTrue(all(item.action == "emit" and not item.permissions for item in agents))
+        self.assertEqual({next(iter(item.capabilities)) for item in agents}, {
+            "proposal_review_security", "proposal_review_architecture",
+            "proposal_review_testing", "proposal_review_evaluation",
+        })
 
 class ProposalAgentOrchestratorTests(unittest.TestCase):
     def setUp(self):
