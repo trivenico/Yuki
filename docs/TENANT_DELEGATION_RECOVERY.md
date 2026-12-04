@@ -441,3 +441,33 @@ task version and current lease expiry inside an immediate SQLite transaction,
 rechecks the exact-task `task:lease:recover` authorization, and appends the
 interruption event atomically with the state change. Do not substitute the
 batch `recover_expired` sweep when processing one journal decision.
+
+
+### Single-use processing claims and crash reconciliation
+
+The journal now maintains a durable per-decision processing receipt. A
+processor must atomically claim the decision before invoking the trusted
+callback. Only one competing processor can acquire that claim. The receipt
+transitions once from `started` to `succeeded` or `failed`; terminal
+receipts cannot be replayed or deleted.
+
+A process crash after the claim leaves the receipt in `started`. This is an
+uncertain outcome: the callback may or may not have committed its task-store
+mutation. The supervisor must not automatically retry that decision. An
+operator or reconciliation workflow must inspect the authoritative task and
+plan state, then resolve the outcome explicitly. This intentionally prefers
+avoiding duplicate external effects over automatic liveness.
+
+The processor records a digest of the returned outcome type, not the raw
+callback result. Failed callbacks store only the exception class, not exception
+messages. The bounded `TenantRecoveryDecisionBatchProcessor` adapts a trusted
+tenant-scoped pending-decision registry to the supervisor's optional
+`process_recovery_decisions(limit)` hook. It rejects malformed, duplicate,
+or oversized registry snapshots and isolates individual decision failures.
+The registry itself must query only the captured tenant/principal and return
+at most the supplied limit.
+
+The batch adapter is suitable for explicit injection by the operator factory;
+it is not enabled implicitly. A durable `started` receipt is not proof that
+the action committed. Reconciliation must use authoritative task/plan state,
+not the supervisor's in-memory counters.
