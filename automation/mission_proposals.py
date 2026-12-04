@@ -29,6 +29,7 @@ class MissionProposal:
     summary: str
     status: str
     created_at: str
+    proposal_digest: str
     subtasks: tuple[SubtaskSpec, ...]
 
 
@@ -180,7 +181,8 @@ class MissionProposalStore:
             proposal_id=row["proposal_id"], owner_id=row["owner_id"],
             idempotency_key=row["idempotency_key"], objective=row["objective"],
             summary=row["summary"], status=row["status"],
-            created_at=row["created_at"], subtasks=subtasks,
+            created_at=row["created_at"], proposal_digest=row["request_digest"],
+            subtasks=subtasks,
         )
 
 
