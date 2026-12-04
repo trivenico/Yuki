@@ -59,7 +59,9 @@ class DesktopWakeWordBridge:
                 return "disabled"
         return self._session.state
 
-    def _deliver(self, callback: Callable, *args) -> None:
+    def _deliver(self, callback: Callable | None, *args) -> None:
+        if callback is None:
+            return
         try:
             self._dispatch(lambda: callback(*args))
         except Exception:
