@@ -24,7 +24,8 @@ class FakeWorker:
         self.batches = list(batches)
         self.calls = 0
 
-    def run_concurrently(self, *, max_workers, max_tasks):
+    def run_concurrently(self, *, max_workers, max_tasks, allowed_workflow_names=None):
+        self.last_allowed_workflow_names = allowed_workflow_names
         result = self.batches[min(self.calls, len(self.batches) - 1)]
         self.calls += 1
         return result
@@ -45,6 +46,7 @@ class DelegationLoopTests(unittest.TestCase):
         self.assertEqual(result.stop_reason, "completed")
         self.assertEqual(result.tasks_completed_this_run, 1)
         self.assertEqual(worker.calls, 1)
+        self.assertEqual(worker.last_allowed_workflow_names, ("agent-agent-test-subtask",))
 
     def test_stops_when_no_worker_makes_progress(self):
         coordinator = FakeCoordinator(["running", "running"])
