@@ -47,6 +47,12 @@ The application passes this `agent_loop` to `build_conversation_runtime`. The ca
 - The adapter re-resolves the live session after retrieval and rejects actor or authorization-version changes.
 - Tool policy and per-user schema exposure are separate gates; both must permit the operation.
 
+## SQLite authorization callback composition
+
+When the Knowledge Core v4 authorization tables are the authoritative membership and source-grant store, the host can use `build_sqlite_knowledge_authorization_callbacks(connection_factory)` to construct the membership, policy-revision and durable audit callbacks. The factory opens and closes a fresh connection for each check or audit write; the connection factory must target the same private, migrated database and must not return a shared connection. The generation repository still receives its own caller-managed connection.
+
+This removes the need to duplicate the grant query and audit insert in host glue. It does not decide workspace selection, filesystem roots, mount topology, or parser trust, and it does not replace live session resolution. The host must still bind `resolve_session` to its authoritative authentication service and must expose a workspace only after its own request-scoped capability policy permits it.
+
 ## Not yet a production deployment
 
 The helper composes the protected handler into the existing guarded protocol, but the embedding application still owns construction of the authoritative database connections, grant/audit callbacks, per-workspace reader factory, parser verifier, workspace resolver, per-user schema exposure and provider model. No default filesystem root, database, membership policy, parser, or workspace is inferred by this integration. Exact-head CI and host-specific integration tests are required before enabling the tool in a deployed application.
