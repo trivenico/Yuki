@@ -126,6 +126,31 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "agent_plan_forbidden")
 
+    def test_agent_plan_list_endpoint_returns_only_authenticated_owner_plans(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-list.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-list.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read"},
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["plan_id"] for item in data["plans"]], [plan.plan_id])
+        self.auth.create_account("list-other", "a-secure-user-password")
+        other = self.auth.authenticate("list-other", "a-secure-user-password")
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["plans"] if "plans" in data else [], [])
+
     def test_agent_plan_endpoint_reports_unconfigured_host(self):
         status, data, _ = self.request(
             "GET", "/v1/agent-plans/12345678-1234-1234-1234-123456789012",
