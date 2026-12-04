@@ -39,6 +39,36 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
 
+    def test_preview_assignments_checks_live_capabilities_permissions_and_never_dispatches(self):
+        before = self.store.list_tasks(actor_id="alice")
+        preview = self.coordinator.preview_assignments(
+            actor_id="alice",
+            subtasks=(
+                SubtaskSpec("research", "Collect public sources", ("research",), required_permissions=("web:read",)),
+                SubtaskSpec("write", "Prepare the report", ("write",), required_permissions=("artifact:write",)),
+            ),
+        )
+        self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
+        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.preview_assignments(
+                actor_id="alice",
+                subtasks=(SubtaskSpec("unsupported", "Unsupported", ("root_shell",)),),
+            )
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.preview_assignments(
+                actor_id="alice",
+                subtasks=(SubtaskSpec("permission", "Missing permission", ("research",),
+                                      required_permissions=("admin:root",)),),
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.preview_assignments(
+                actor_id="mallory",
+                subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
+            )
+        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
             "agent:plan", "agent:dispatch", "agent:read", "agent:cancel",
