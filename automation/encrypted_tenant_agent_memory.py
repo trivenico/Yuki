@@ -26,6 +26,14 @@ class EncryptedMemoryError(RuntimeError):
     """Invalid, unavailable, or inconsistent encrypted-memory operation."""
 
 
+class EncryptedMemoryCleanupRequired(EncryptedMemoryError):
+    """A DEK may remain active and must be reconciled by the trusted host."""
+
+    def __init__(self, key_ref: str) -> None:
+        super().__init__("encrypted memory key cleanup requires reconciliation")
+        self.key_ref = key_ref
+
+
 class EnvelopeKeyService(Protocol):
     """Trusted KMS adapter; key references are opaque and non-secret."""
 
@@ -241,13 +249,20 @@ class EncryptedTenantAgentMemoryStore:
                      event_type, ciphertext, key_ref, digest, created_at),
                 )
         except Exception as exc:
+            # A vault adapter may report that its own cleanup failed before it
+            # could return (ciphertext, key_ref). Preserve that opaque reference
+            # so the host can durably enqueue reconciliation.
+            failed_key_ref = getattr(exc, "key_ref", None)
+            if (isinstance(failed_key_ref, str) and failed_key_ref.strip()
+                    and len(failed_key_ref) <= 512):
+                raise EncryptedMemoryCleanupRequired(failed_key_ref) from exc
             # The database transaction has rolled back. Revoke any DEK created
-            # before an insert/commit failure; KMS destroy must be idempotent.
+            # before an insert/commit failure; never suppress failed revocation.
             if key_ref_owned and isinstance(key_ref, str) and key_ref.strip():
                 try:
                     self.key_service.destroy(key_ref=key_ref)
-                except Exception:
-                    pass
+                except Exception as cleanup_error:
+                    raise EncryptedMemoryCleanupRequired(key_ref) from cleanup_error
             if isinstance(exc, EncryptedMemoryError):
                 raise
             raise EncryptedMemoryError("encrypted memory persistence failed") from exc
