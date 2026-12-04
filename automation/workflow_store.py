@@ -291,7 +291,7 @@ class WorkflowRunStore:
         if workflow_names is not None:
             if (not isinstance(workflow_names, tuple) or not 1 <= len(workflow_names) <= 100
                     or any(not isinstance(name, str) or not name.strip() or len(name) > _MAX_NAME_CHARS
-                           or "\\x00" in name for name in workflow_names)
+                           or "\x00" in name for name in workflow_names)
                     or len(set(workflow_names)) != len(workflow_names)):
                 raise ValueError("workflow_names must be a unique tuple of 1-100 bounded names.")
         now_dt = datetime.now(timezone.utc)
