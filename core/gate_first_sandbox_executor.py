@@ -8,6 +8,7 @@ an operator-supplied monitor. There is no direct-command fallback.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -147,13 +148,19 @@ class GateFirstDockerSandboxExecutor:
     ) -> SandboxExecutionResult:
         task_id = getattr(task, "run_id", None) or getattr(task, "task_id", None)
         owner_id = getattr(task, "owner_id", None)
+        if not isinstance(execution_spec, AgentExecutionSpec):
+            raise GateFirstExecutionError("task lease or immutable execution specification is invalid")
+        spec_digest = hashlib.sha256(json.dumps(
+            execution_spec.to_dict(), ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
         if (
             type(task_id) is not str or not task_id
             or type(owner_id) is not str or not owner_id
             or getattr(task, "state", None) != "running"
             or getattr(task, "lease_owner", None) != worker_id
-            or not isinstance(execution_spec, AgentExecutionSpec)
             or getattr(task, "agent_execution_spec_id", None) != execution_spec.spec_id
+            or getattr(task, "agent_execution_spec_sha256", None) != spec_digest
             or profile.spec_id != execution_spec.spec_id
         ):
             raise GateFirstExecutionError("task lease or immutable execution specification is invalid")
