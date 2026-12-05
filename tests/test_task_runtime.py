@@ -14,7 +14,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:claim"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -81,6 +81,49 @@ class TaskRuntimeTests(unittest.TestCase):
                 name="coding-task", steps=self.steps,
                 agent_execution_spec_id="coding-spec-v1",
             )
+    def test_executable_claim_skips_generic_workflows_and_requires_authorization(self):
+        generic = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="generic-before-coder",
+            name="generic", steps=self.steps,
+        )
+        spec = AgentExecutionSpec(
+            spec_id="worker-coder-v1", role="coder",
+            instructions="Execute the approved coding task",
+            capabilities=("sandbox.execute",),
+        )
+        registry_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and action in self.grants
+            ) or (
+                actor == "worker-a" and action == "task:claim"
+            ),
+            execution_spec_resolver={spec.spec_id: spec}.get,
+        )
+        executable = registry_runtime.enqueue(
+            actor_id="alice", idempotency_key="registered-coder-task",
+            name="coding", steps=self.steps,
+            agent_execution_spec_id=spec.spec_id,
+        )
+        claimed = registry_runtime.claim_next_executable(
+            actor_id="worker-a", worker_id="worker-a", lease_seconds=45,
+        )
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.task_id, executable.task_id)
+        self.assertEqual(claimed.owner_id, "alice")
+        self.assertEqual(claimed.agent_execution_spec_id, spec.spec_id)
+        self.assertEqual(self.store.get(generic.task_id).state, "queued")
+
+        denied_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: False,
+        )
+        with self.assertRaises(PermissionError):
+            denied_runtime.claim_next_executable(
+                actor_id="worker-a", worker_id="worker-a",
+            )
+        self.assertEqual(self.store.get(generic.task_id).state, "queued")
+
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
         second = self.create("list-second")
