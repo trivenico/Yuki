@@ -62,6 +62,20 @@ class RemoteClientTests(unittest.TestCase):
         self.assertEqual(len(signed_messages), 1)
         self.assertTrue(signed_messages[0].startswith(challenge_message + b"\x00HTTP\x00"))
 
+    def test_client_composes_os_key_store_signer(self):
+        class KeyStore:
+            def signer_for_device(self, device_id):
+                self.device_id = device_id
+                return lambda message: b"s" * 64
+        key_store = KeyStore()
+        device_id = "dev_" + "e" * 32
+        client = RemoteInferenceJobClient.from_device_key_store(
+            "https://yuki.example", device_id, key_store,
+        )
+        self.assertTrue(client.signed_authentication)
+        self.assertEqual(client.device_id, device_id)
+        self.assertEqual(key_store.device_id, device_id)
+
     def test_signed_client_rejects_bearer_fallback_configuration(self):
         with self.assertRaisesRegex(ValueError, "without_bearer_token"):
             RemoteInferenceJobClient(
