@@ -48,17 +48,25 @@ class SingleOwnerMissionRuntime:
         owner_id = self.authorizer.owner_id
         worker_id = self.worker.worker_id
         if store is not None:
-            store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopping",
-                         actor_id=owner_id)
+            try:
+                store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopping",
+                             actor_id=owner_id)
+            except Exception:
+                # Telemetry failure must never prevent a safe shutdown signal.
+                pass
         stopped = self.worker.shutdown(timeout)
         if store is not None:
-            if stopped:
-                store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopped",
-                             actor_id=owner_id)
-            else:
-                store.append(owner_id=owner_id, worker_id=worker_id,
-                             kind="worker_shutdown_timeout", actor_id=owner_id,
-                             metadata={"active_handler_count": self.worker.health_snapshot().active_handler_count})
+            try:
+                if stopped:
+                    store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopped",
+                                 actor_id=owner_id)
+                else:
+                    store.append(owner_id=owner_id, worker_id=worker_id,
+                                 kind="worker_shutdown_timeout", actor_id=owner_id,
+                                 metadata={"active_handler_count": self.worker.health_snapshot().active_handler_count})
+            except Exception:
+                # The shutdown result describes worker state, not journal health.
+                pass
         return stopped
 
     def __post_init__(self) -> None:
