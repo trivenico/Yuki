@@ -119,6 +119,7 @@ class SuccessorReviewMaterializer:
             or scope.get("subtask_id") != proposal.subtask_id
             or scope.get("executor_agent_id") != proposal.executor_agent_id
             or scope.get("source_task_id") != proposal.source_task_id
+            or type(scope.get("mission_version")) is not int
             or scope.get("mission_version") != proposal.mission_version
             or scope.get("source_task_state") != "succeeded"
         ):
