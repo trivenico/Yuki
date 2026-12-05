@@ -242,6 +242,12 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_authorization_poll_source_window
                     ON owner_authorization_poll_sources(source_hash, attempted_at);
+                CREATE TABLE IF NOT EXISTS owner_authorization_begin_sources (
+                    source_hash TEXT NOT NULL,
+                    attempted_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_authorization_begin_source_window
+                    ON owner_authorization_begin_sources(source_hash, attempted_at);
                 CREATE TRIGGER IF NOT EXISTS trg_owner_auth_request_binding_immutable
                 BEFORE UPDATE OF transaction_id,device_code_hash,user_code_hash,server_origin,
                     client_name,public_key,public_key_fingerprint,requested_scopes_json,created_at,expires_at
@@ -351,6 +357,44 @@ class OwnerDeviceAuthorizationStore:
             db.execute(
                 "INSERT INTO owner_authorization_attempts(owner_hash,attempted_at) VALUES(?,?)",
                 (owner_hash, issued_at),
+            )
+        return True
+
+    def allow_begin_source_attempt(self, *, peer_ip: str,
+                                   max_attempts: int = 20,
+                                   max_total_attempts: int = 600,
+                                   window_seconds: int = 60) -> bool:
+        """Persistently throttle public device-flow enrollment by source IP."""
+        try:
+            canonical_ip = ipaddress.ip_address(peer_ip).compressed
+        except (TypeError, ValueError):
+            raise ValueError("peer_ip_invalid") from None
+        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+                or not 1 <= max_attempts <= 100
+                or isinstance(max_total_attempts, bool) or not isinstance(max_total_attempts, int)
+                or not 1 <= max_total_attempts <= 10000
+                or isinstance(window_seconds, bool) or not isinstance(window_seconds, int)
+                or not 1 <= window_seconds <= 3600):
+            raise ValueError("begin_rate_limit_invalid")
+        now = int(self._now().timestamp())
+        source_hash = hashlib.sha256(canonical_ip.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM owner_authorization_begin_sources WHERE attempted_at<?",
+                       (now - window_seconds,))
+            source_count = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_begin_sources WHERE source_hash=? AND attempted_at>=?",
+                (source_hash, now - window_seconds),
+            ).fetchone()[0]
+            total_count = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_begin_sources WHERE attempted_at>=?",
+                (now - window_seconds,),
+            ).fetchone()[0]
+            if source_count >= max_attempts or total_count >= max_total_attempts:
+                return False
+            db.execute(
+                "INSERT INTO owner_authorization_begin_sources(source_hash,attempted_at) VALUES(?,?)",
+                (source_hash, now),
             )
         return True
 
