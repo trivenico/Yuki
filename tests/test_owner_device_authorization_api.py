@@ -276,3 +276,17 @@ def test_device_polling_rejects_untrusted_peer_resolver_failure(tmp_path):
         payload={"device_code": pending.device_code},
     )
     assert status == 503 and body == {"error": "poll_source_unavailable"}
+
+
+
+def test_device_polling_rejects_invalid_address_from_peer_resolver(tmp_path):
+    auth, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store,
+        poll_peer_resolver=lambda scope: "not-an-ip-address",
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 503 and body == {"error": "poll_source_unavailable"}
