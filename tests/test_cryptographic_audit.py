@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from core.cryptographic_audit import (
@@ -47,6 +48,23 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
         replay = self.audit.append(event)
 
         self.assertEqual(first, replay)
+        self.assertEqual(len(self.audit.list_events()), 1)
+        self.assertTrue(self.audit.verify())
+
+    def test_concurrent_replays_commit_one_audit_record(self):
+        event = {
+            "event_id": "concurrent-review-event-1",
+            "action": "successor_review.decision",
+            "outcome": "verified",
+        }
+        ledgers = [
+            HMACSQLiteAuditLedger(self.path, key_provider=self.keys)
+            for _ in range(8)
+        ]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            sequences = list(pool.map(lambda ledger: ledger.append(event), ledgers))
+
+        self.assertEqual(len(set(sequences)), 1)
         self.assertEqual(len(self.audit.list_events()), 1)
         self.assertTrue(self.audit.verify())
 
