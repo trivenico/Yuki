@@ -290,3 +290,28 @@ def test_device_polling_rejects_invalid_address_from_peer_resolver(tmp_path):
         payload={"device_code": pending.device_code},
     )
     assert status == 503 and body == {"error": "poll_source_unavailable"}
+
+
+
+def test_api_canonical_origin_is_explicit_and_normalized(tmp_path):
+    auth, _, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://YUKI.example:443/",
+    )
+    assert api.canonical_server_origin == "https://yuki.example"
+
+
+@pytest.mark.parametrize("origin", [
+    "http://yuki.example",
+    "https://user:pass@yuki.example",
+    "https://yuki.example/path",
+    "https://yuki.example?host=attacker.example",
+    "https://yuki.example#fragment",
+    "https://yuki.example.",
+])
+def test_api_rejects_invalid_configured_canonical_origin(tmp_path, origin):
+    auth, _, store, _, _ = setup(tmp_path)
+    with pytest.raises(ValueError):
+        AuthenticatedOwnerDeviceAuthorizationAPI(
+            Downstream(), auth, store, canonical_server_origin=origin,
+        )
