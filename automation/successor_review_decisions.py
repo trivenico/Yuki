@@ -11,12 +11,15 @@ import sqlite3
 from typing import Callable, Iterable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from automation.successor_review_manifest import (
+    SuccessorManifestError, canonical_manifest_digest, normalize_manifest,
+    proposal_manifest_binding,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA = re.compile(r"^[a-f0-9]{64}$")
 _TASK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _STATES = frozenset({"verified", "failed", "inconclusive", "evidence_insufficient"})
-_MAX_CRITERIA = 20
 _MAX_RATIONALE = 1000
 
 
@@ -281,6 +284,10 @@ class SuccessorReviewDecisionStore:
             "supersedes_decision_digest": self._digest(scope.get("supersedes_decision_digest"), "supersedes_decision_digest"),
             "manifest_digest": self._digest(scope.get("manifest_digest"), "manifest_digest"),
         }
+        source_task_id = self._id(scope.get("source_task_id"), "source_task_id")
+        mission_version = scope.get("mission_version")
+        if type(mission_version) is not int or mission_version < 1:
+            raise SuccessorDecisionDenied("trusted mission version is invalid")
         task_id = scope.get("reviewer_task_id")
         if not isinstance(task_id, str) or not _TASK.fullmatch(task_id):
             raise SuccessorDecisionDenied("trusted reviewer task binding is invalid")
@@ -289,21 +296,26 @@ class SuccessorReviewDecisionStore:
         if reviewer == fields["executor_agent_id"]:
             raise SuccessorDecisionDenied("reviewer must be independent of the executor")
         manifest_raw = scope.get("evidence_manifest")
-        if not isinstance(manifest_raw, (tuple, list)) or not 1 <= len(manifest_raw) <= _MAX_CRITERIA:
-            raise SuccessorDecisionDenied("trusted successor manifest is invalid")
-        manifest = tuple(sorted(tuple(x) for x in manifest_raw))
-        for item in manifest:
-            if (
-                len(item) != 4 or not isinstance(item[0], str) or not _ID.fullmatch(item[0])
-                or not isinstance(item[1], str) or not _ID.fullmatch(item[1])
-                or not isinstance(item[2], str) or not _SHA.fullmatch(item[2])
-                or not isinstance(item[3], str) or not item[3].strip()
-                or len(item[3]) > 1000 or "\x00" in item[3]
-                or any(ord(ch) < 32 and ch not in "\n\t" for ch in item[3])
-            ):
-                raise SuccessorDecisionDenied("trusted successor manifest entry is malformed")
-        if len({x[0] for x in manifest}) != len(manifest):
-            raise SuccessorDecisionDenied("successor criterion IDs must be unique")
+        try:
+            manifest = normalize_manifest(manifest_raw)
+        except (SuccessorManifestError, TypeError, ValueError) as exc:
+            raise SuccessorDecisionDenied("trusted successor manifest is invalid") from exc
+        binding = proposal_manifest_binding(
+            owner_id=owner,
+            plan_id=fields["plan_id"],
+            subtask_id=fields["subtask_id"],
+            executor_agent_id=fields["executor_agent_id"],
+            reviewer_agent_id=reviewer,
+            evidence_refs=scope.get("successor_evidence_refs", ()),
+            supersedes_review_id=fields["supersedes_review_id"],
+            supersedes_decision_digest=fields["supersedes_decision_digest"],
+            source_task_id=source_task_id,
+            mission_version=mission_version,
+        )
+        if canonical_manifest_digest(binding=binding, manifest=manifest) != fields["manifest_digest"]:
+            raise SuccessorDecisionDenied(
+                "trusted review manifest does not match the owner-approved proposal digest"
+            )
         # The predecessor must be the exact failed/inconclusive decision being superseded.
         if (
             scope.get("predecessor_decision_digest") != fields["supersedes_decision_digest"]
