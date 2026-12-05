@@ -25,6 +25,7 @@ from automation.independent_review_reconciliation import IndependentReviewReconc
 from automation.independent_review_successors import ReviewSuccessorProposalStore
 from automation.successor_review_materializer import SuccessorReviewMaterializer
 from automation.workflow_store import WorkflowRunStore
+from automation.worker_health_store import WorkerHealthEventStore
 
 
 class _NoApprovals:
@@ -1369,6 +1370,50 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+    def test_worker_lifecycle_feed_is_owner_only_and_redacted(self):
+        root = Path(self.tempdir.name)
+        store = WorkerHealthEventStore(str(root / "worker-events.sqlite"))
+        store.append(
+            owner_id=self.user.user_id, worker_id="worker-1",
+            kind="supervisor_cycle_completed", actor_id=self.user.user_id,
+            metadata={"status": "completed", "processed_count": 2,
+                      "succeeded_count": 2, "failed_count": 0, "recovered_count": 0},
+        )
+        store.append(
+            owner_id="another-owner", worker_id="worker-1",
+            kind="worker_stopped", actor_id="another-owner",
+        )
+        self.app.worker_event_store = store
+        self.app.worker_event_owner_id = self.user.user_id
+
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+            query=b"after_sequence=0&limit=10",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["events"][0]["kind"], "supervisor_cycle_completed")
+        self.assertEqual(data["events"][0]["metadata"]["processed_count"], 2)
+        self.assertNotIn("task_id", data["events"][0])
+        self.assertNotIn("payload", data["events"][0])
+
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+            query=b"limit=101",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_worker_event_query"})
+
+    def test_worker_lifecycle_feed_rejects_non_owner_admin_identity(self):
+        store = WorkerHealthEventStore(str(Path(self.tempdir.name) / "worker-events-denied.sqlite"))
+        self.app.worker_event_store = store
+        self.app.worker_event_owner_id = "different-owner"
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "worker_events_forbidden"})
 
     def test_authenticated_task_dashboard_returns_redacted_summaries(self):
         root = Path(self.tempdir.name)
