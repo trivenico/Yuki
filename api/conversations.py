@@ -565,6 +565,28 @@ class YukiConversationAPI:
                     "dispatched": False,
                 })
 
+            successor_get_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})", path,
+            )
+            if successor_get_match and method == "GET":
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.get,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_get_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_id"})
+                return await self._respond(send, 200, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                })
+
             successor_approve_match = re.fullmatch(
                 r"/v1/independent-reviews/successors/([a-f0-9]{32})/approve", path,
             )
