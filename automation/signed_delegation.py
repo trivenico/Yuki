@@ -230,6 +230,7 @@ class Ed25519DelegationVerifier:
         self, envelope: DelegationEnvelope, *, recipient_id: str,
         owner_id: str, task_id: str, action_id: str, audience: str,
         required_permission: str, payload: bytes, consume: bool = True,
+        expected_permission_scope: tuple[str, ...] | None = None,
     ) -> None:
         if (not isinstance(envelope, DelegationEnvelope)
                 or type(envelope.schema_version) is not int
@@ -253,6 +254,12 @@ class Ed25519DelegationVerifier:
             raise DelegationEnvelopeError("invalid_permission_scope")
         if required_permission not in envelope.permission_scope:
             raise DelegationEnvelopeError("delegation_scope_mismatch")
+        if expected_permission_scope is not None:
+            if (not isinstance(expected_permission_scope, tuple)
+                    or not expected_permission_scope
+                    or tuple(sorted(set(expected_permission_scope))) != expected_permission_scope
+                    or envelope.permission_scope != expected_permission_scope):
+                raise DelegationEnvelopeError("delegation_scope_mismatch")
         if not _HEX.fullmatch(envelope.payload_sha256) or not secrets.compare_digest(
             envelope.payload_sha256, _payload_digest(payload)
         ):
@@ -386,7 +393,7 @@ def build_worker_delegation_verifier(
     identity_registry,
     replay_store: DelegationReplayStore,
     owner_for_task: Callable[[str], str],
-    required_permission_for_task: Callable[[str], str],
+    permission_scope_for_task: Callable[[str], tuple[str, ...]],
     audience: str = "yuki-specialist-worker",
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> Callable[[object, str], None]:
@@ -401,7 +408,7 @@ def build_worker_delegation_verifier(
         raise TypeError("trusted_agent_identity_registry_required")
     if not isinstance(replay_store, DelegationReplayStore):
         raise TypeError("delegation_replay_store_required")
-    if not callable(owner_for_task) or not callable(required_permission_for_task):
+    if not callable(owner_for_task) or not callable(permission_scope_for_task):
         raise TypeError("trusted_task_policy_resolvers_required")
     audience = _identifier(audience, "audience")
     verifier = Ed25519DelegationVerifier(
@@ -412,9 +419,14 @@ def build_worker_delegation_verifier(
     def verify(task, agent_id: str) -> None:
         task_id = _identifier(getattr(task, "task_id", None), "task_id")
         owner_id = _identifier(owner_for_task(task_id), "owner_id")
-        permission = _identifier(
-            required_permission_for_task(task_id), "required_permission",
-        )
+        permission_scope = permission_scope_for_task(task_id)
+        if (not isinstance(permission_scope, tuple) or not permission_scope
+                or len(permission_scope) > 32
+                or any(not isinstance(item, str) or not _ID.fullmatch(item)
+                       for item in permission_scope)
+                or tuple(sorted(set(permission_scope))) != permission_scope):
+            raise DelegationEnvelopeError("invalid_authoritative_permission_scope")
+        permission = permission_scope[0]
         steps = getattr(task, "steps", None)
         if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
             raise DelegationEnvelopeError("invalid_authoritative_task_definition")
@@ -429,6 +441,7 @@ def build_worker_delegation_verifier(
             envelope, recipient_id=recipient_id, owner_id=owner_id,
             task_id=task_id, action_id=action_id, audience=audience,
             required_permission=permission, payload=payload,
+            expected_permission_scope=permission_scope,
         )
 
     return verify
