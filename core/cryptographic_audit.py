@@ -89,6 +89,18 @@ class HMACSQLiteAuditLedger:
     def _canonical(event: dict) -> str:
         if not isinstance(event, dict) or not event:
             raise ValueError("audit_event_must_be_nonempty_object")
+        def validate(value):
+            if isinstance(value, dict):
+                if any(not isinstance(key, str) for key in value):
+                    raise ValueError("audit_event_keys_must_be_strings")
+                for child in value.values():
+                    validate(child)
+            elif isinstance(value, list):
+                for child in value:
+                    validate(child)
+            elif value is not None and not isinstance(value, (str, int, float, bool)):
+                raise ValueError("audit_event_contains_unsupported_value")
+        validate(event)
         try:
             encoded = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError):
@@ -122,7 +134,10 @@ class HMACSQLiteAuditLedger:
             raise
         except Exception:
             raise AuditIntegrityError("audit_integrity_key_unavailable") from None
-        created_at = self._clock().astimezone(timezone.utc).isoformat()
+        timestamp = self._clock()
+        if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("audit_clock_must_return_timezone_aware_datetime")
+        created_at = timestamp.astimezone(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
