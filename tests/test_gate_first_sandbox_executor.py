@@ -332,7 +332,7 @@ def test_gate_first_execution_requires_host_preflight_before_private_state_or_do
         command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
     )
     task = SimpleNamespace(
-        run_id="task-1", owner_id="owner-1", state="running",
+        run_id="task-1", owner_id="owner-1", state="running", lease_expires_at="2999-01-01T00:00:00+00:00",
         lease_owner="worker-1", agent_execution_spec_id="spec-1",
         agent_execution_spec_sha256=_spec_digest(spec),
     )
@@ -368,7 +368,7 @@ def test_gate_first_execution_rejects_incomplete_host_preflight(tmp_path):
         command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
     )
     task = SimpleNamespace(
-        run_id="task-1", owner_id="owner-1", state="running",
+        run_id="task-1", owner_id="owner-1", state="running", lease_expires_at="2999-01-01T00:00:00+00:00",
         lease_owner="worker-1", agent_execution_spec_id="spec-1",
         agent_execution_spec_sha256=_spec_digest(spec),
     )
@@ -405,7 +405,7 @@ def test_gate_first_execution_rejects_integer_one_as_boolean_preflight_evidence(
         command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
     )
     task = SimpleNamespace(
-        run_id="task-1", owner_id="owner-1", state="running",
+        run_id="task-1", owner_id="owner-1", state="running", lease_expires_at="2999-01-01T00:00:00+00:00",
         lease_owner="worker-1", agent_execution_spec_id="spec-1",
         agent_execution_spec_sha256=_spec_digest(spec),
     )
