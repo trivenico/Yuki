@@ -31,6 +31,26 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 0)
         self.assertEqual(first.definition, self.definition)
 
+    def test_owner_and_execution_spec_are_part_of_immutable_request_identity(self):
+        first = self.store.create(
+            idempotency_key="owner-bound", workflow_name="coding",
+            definition=self.definition, owner_id="alice",
+            agent_execution_spec_id="spec-v1",
+        )
+        self.assertEqual(first.owner_id, "alice")
+        self.assertEqual(first.agent_execution_spec_id, "spec-v1")
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                idempotency_key="owner-bound", workflow_name="coding",
+                definition=self.definition, owner_id="bob",
+                agent_execution_spec_id="spec-v1",
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                idempotency_key="owner-bound", workflow_name="coding",
+                definition=self.definition, owner_id="alice",
+                agent_execution_spec_id="spec-v2",
+            )
     def test_concurrent_idempotent_creates_return_same_run(self):
         results = []
         errors = []
