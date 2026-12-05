@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 
 import pytest
 
@@ -281,7 +282,7 @@ def test_owner_grant_revocation_invalidates_unconsumed_signed_challenge(tmp_path
         server_origin="https://yuki.example",
         method="GET",
         path="/v1/devices",
-        body_sha256=__import__("hashlib").sha256(b"").hexdigest(),
+        body_sha256=hashlib.sha256(b"").hexdigest(),
         required_scope="devices:read",
         issued_at=challenge.issued_at,
     )
