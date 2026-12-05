@@ -301,7 +301,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             with self.coordinator._connect() as db:
                 db.execute(
                     "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (plan.plan_id, "work", verification, "{\\"status\\":\\""+verification+"\\",\\"criteria\\":[]}", f"2026-12-05T00:00:0{index}+00:00"),
+                    (plan.plan_id, "work", verification, f'{{"status":"{verification}","criteria":[]}}', f"2026-12-05T00:00:0{index}+00:00"),
                 )
         before = self.store.list_runs()
         result = self.coordinator.recommend_specialists(
