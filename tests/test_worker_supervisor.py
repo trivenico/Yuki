@@ -125,6 +125,10 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_workers=17,
                              recovery_actor_id="supervisor-service")
+        with self.assertRaises(ValueError):
+            WorkerSupervisor(
+                self.runtime, self.worker, recovery_actor_id="",
+            )
         other = TaskRuntime(self.store, authorize=lambda *_: True)
         with self.assertRaises(ValueError):
             WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service")
