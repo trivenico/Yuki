@@ -142,6 +142,27 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                     (decision.review_id,),
                 )
 
+    def test_audit_sink_outage_does_not_hide_committed_decision(self):
+        def unavailable(event):
+            raise RuntimeError("audit sink unavailable")
+        store = SuccessorReviewDecisionStore(
+            self.db,
+            authorize=lambda actor, action, resource: actor == "reviewer" and action == "agent:review:decide",
+            review_scope=lambda reviewer, review: dict(self.scope),
+            task_state=lambda reviewer, task: "succeeded",
+            audit=unavailable,
+        )
+        decision = store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        self.assertEqual(decision.outcome, "verified")
+        with sqlite3.connect(self.db) as db:
+            pending = db.execute(
+                "SELECT COUNT(*) FROM successor_review_audit_outbox WHERE delivered_at IS NULL"
+            ).fetchone()[0]
+        self.assertEqual(pending, 1)
+
     def test_conflicting_replay_is_rejected(self):
         self.store.record(
             reviewer_agent_id="reviewer", review_id="review-new",
