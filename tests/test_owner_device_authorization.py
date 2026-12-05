@@ -293,6 +293,11 @@ def test_owner_grant_revocation_invalidates_unconsumed_signed_challenge(tmp_path
     assert store.revoke(
         authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
     ) is False
+    with store._connect() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM owner_request_challenges WHERE grant_id=?",
+            (grant.grant_id,),
+        ).fetchone()[0] == 0
     with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
         store.verify_request(
             access_token=grant.access_token,
