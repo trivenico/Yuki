@@ -35,7 +35,7 @@ class IndependentReviewTaskMaterializer:
         *,
         database_path: str,
         authorize: Callable[[str, str, str], bool],
-        evidence_available: Callable[[str, str, str], bool],
+        evidence_available: Callable[[str, str, str, str], bool],
     ) -> None:
         if not isinstance(review_coordinator, IndependentReviewCoordinator):
             raise TypeError("review_coordinator must be an IndependentReviewCoordinator")
@@ -123,7 +123,7 @@ class IndependentReviewTaskMaterializer:
 
         for _criterion_id, evidence_ref, expected_digest in manifest:
             try:
-                available = self._evidence_available(actor, evidence_ref, expected_digest) is True
+                available = self._evidence_available(actor, proposal.review_id, evidence_ref, expected_digest) is True
             except Exception:
                 available = False
             if not available:
