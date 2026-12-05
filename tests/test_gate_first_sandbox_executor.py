@@ -184,7 +184,8 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     )
     task = SimpleNamespace(
         run_id="task-1", owner_id="owner-1", state="running",
-        lease_owner="worker-1", agent_execution_spec_id="spec-1",\n        agent_execution_spec_sha256=_spec_digest(spec),
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+        agent_execution_spec_sha256=_spec_digest(spec),
     )
     events = []
     with pytest.raises(error_type, match="monitor failed"):
