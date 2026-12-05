@@ -16,6 +16,7 @@ from core.auth import BuiltInAuthService
 from core.owner_device_authorization import (
     OwnerDeviceAuthorizationError,
     OwnerDeviceAuthorizationStore,
+    normalize_owner_device_server_origin,
 )
 
 _MAX_BODY = 4096
@@ -31,7 +32,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
 
     def __init__(self, app, auth_service: BuiltInAuthService,
                  store: OwnerDeviceAuthorizationStore, *,
-                 poll_peer_resolver=None):
+                 poll_peer_resolver=None, canonical_server_origin=None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(store, OwnerDeviceAuthorizationStore):
@@ -41,6 +42,9 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         if poll_peer_resolver is not None and not callable(poll_peer_resolver):
             raise TypeError("poll_peer_resolver must be callable")
         self.store = store
+        if canonical_server_origin is not None:
+            canonical_server_origin = normalize_owner_device_server_origin(canonical_server_origin)
+        self.canonical_server_origin = canonical_server_origin
         self.poll_peer_resolver = poll_peer_resolver
 
     def _poll_peer_ip(self, scope):
