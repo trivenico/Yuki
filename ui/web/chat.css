@@ -48,6 +48,10 @@
 .mission-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .mission-heading .section-label{margin:8px 0 3px}
 .mission-caption{margin:0 0 4px 0;color:var(--muted);font-size:10px}
+.mission-draft-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:end;margin:8px 0}
+.mission-draft-form label{grid-column:1/-1;font-size:10px;color:var(--muted)}
+.mission-draft-form textarea{width:100%;min-height:42px;resize:vertical;border:1px solid var(--line);border-radius:7px;background:#101217;color:var(--text);padding:8px;font:inherit;font-size:11px}
+.mission-draft-form button,.mission-card button{font-size:10px;white-space:nowrap}
 .mission-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:8px}
 .mission-empty{font-size:11px;color:var(--muted);margin:8px 2px}
 .mission-card{min-width:0;border:1px solid #292d35;background:#191b21;border-radius:9px;padding:9px;display:grid;gap:7px}
