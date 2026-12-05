@@ -77,6 +77,15 @@ def create_worker_event_archive(
             raise ValueError("archive_sequences_must_be_strictly_increasing")
         if not _ID.fullmatch(event.worker_id) or not _ID.fullmatch(event.actor_id):
             raise ValueError("invalid_archive_event_identity")
+        if event.kind not in _EVENT_KINDS:
+            raise ValueError("invalid_archive_event_kind")
+        try:
+            WorkerHealthEventStore._metadata(event.kind, event.metadata)
+            occurred_at = datetime.fromisoformat(event.occurred_at)
+            if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+                raise ValueError
+        except Exception:
+            raise ValueError("invalid_archive_event_metadata_or_timestamp") from None
         payload = _event_payload(event)
         event_hash = hashlib.sha256(
             b"YUKI-WORKER-LIFECYCLE-EVENT\x00" + bytes.fromhex(previous_event_hash) + _canonical(payload)
