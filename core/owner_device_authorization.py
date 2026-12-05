@@ -53,6 +53,15 @@ class PendingOwnerAuthorization:
 
 
 @dataclass(frozen=True)
+class OwnerAuthorizationDecisionEvent:
+    event_id: int
+    transaction_id: str
+    event_type: str
+    owner_id: str
+    occurred_at: str
+
+
+@dataclass(frozen=True)
 class OwnerGrantAuditEvent:
     event_id: int
     grant_id: str
@@ -255,6 +264,22 @@ class OwnerDeviceAuthorizationStore:
                     owner_hash TEXT NOT NULL,
                     attempted_at INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS owner_authorization_decisions (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    transaction_id TEXT NOT NULL REFERENCES owner_authorization_requests(transaction_id),
+                    event_type TEXT NOT NULL CHECK(event_type IN ('approved','denied')),
+                    owner_id TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    UNIQUE(transaction_id,event_type)
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_authorization_decisions_owner
+                    ON owner_authorization_decisions(owner_id,event_id);
+                CREATE TRIGGER IF NOT EXISTS trg_owner_authorization_decision_no_update
+                BEFORE UPDATE ON owner_authorization_decisions
+                BEGIN SELECT RAISE(ABORT,'owner authorization decisions are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_owner_authorization_decision_no_delete
+                BEFORE DELETE ON owner_authorization_decisions
+                BEGIN SELECT RAISE(ABORT,'owner authorization decisions are retained'); END;
                 CREATE INDEX IF NOT EXISTS idx_owner_authorization_attempts_window
                     ON owner_authorization_attempts(owner_hash, attempted_at);
                 CREATE TABLE IF NOT EXISTS owner_authorization_poll_attempts (
@@ -555,6 +580,9 @@ class OwnerDeviceAuthorizationStore:
                     approved_at=?,state='approved'
                 WHERE transaction_id=? AND state='pending'
             """, (owner_id, json.dumps(scopes), _stamp(now), row["transaction_id"]))
+            db.execute("INSERT INTO owner_authorization_decisions "
+                       "(transaction_id,event_type,owner_id,occurred_at) VALUES(?,?,?,?)",
+                       (row["transaction_id"], "approved", owner_id, _stamp(now)))
 
     def deny(self, *, user_code: str, authenticated_owner_id: str, confirm: bool = False) -> None:
         owner_id = self._owner(authenticated_owner_id)
@@ -570,6 +598,9 @@ class OwnerDeviceAuthorizationStore:
                 raise OwnerDeviceAuthorizationError("authorization_not_available")
             db.execute("UPDATE owner_authorization_requests SET owner_id=?,state='denied' WHERE transaction_id=? AND state='pending'",
                        (owner_id, row["transaction_id"]))
+            db.execute("INSERT INTO owner_authorization_decisions "
+                       "(transaction_id,event_type,owner_id,occurred_at) VALUES(?,?,?,?)",
+                       (row["transaction_id"], "denied", owner_id, _stamp(self._now())))
 
     def redeem(self, *, device_code: str, signature: bytes) -> OwnerDeviceGrant:
         if (not isinstance(device_code, str) or not device_code.isascii()
@@ -770,6 +801,32 @@ class OwnerDeviceAuthorizationStore:
                            "(grant_id,event_type,owner_id,actor_owner_id,occurred_at) VALUES(?,?,?,?,?)",
                            (grant_id, "revoked", owner_id, owner_id, revoked_at))
         return changed == 1
+
+    def list_authorization_decisions(
+        self, *, authenticated_owner_id: str,
+        transaction_id: str | None = None,
+    ) -> tuple[OwnerAuthorizationDecisionEvent, ...]:
+        owner_id = self._owner(authenticated_owner_id)
+        if transaction_id is not None and (
+            not isinstance(transaction_id, str) or not _ID.fullmatch(transaction_id)
+        ):
+            return ()
+        with self._connect() as db:
+            if transaction_id is None:
+                rows = db.execute("""
+                    SELECT event_id,transaction_id,event_type,owner_id,occurred_at
+                    FROM owner_authorization_decisions
+                    WHERE owner_id=? ORDER BY event_id LIMIT 500
+                """, (owner_id,)).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT event_id,transaction_id,event_type,owner_id,occurred_at
+                    FROM owner_authorization_decisions
+                    WHERE owner_id=? AND transaction_id=? ORDER BY event_id
+                """, (owner_id, transaction_id)).fetchall()
+        return tuple(OwnerAuthorizationDecisionEvent(
+            row["event_id"], row["transaction_id"], row["event_type"],
+            row["owner_id"], row["occurred_at"]) for row in rows)
 
     def list_grant_events(self, *, authenticated_owner_id: str,
                           grant_id: str | None = None) -> tuple[OwnerGrantAuditEvent, ...]:
