@@ -6,7 +6,9 @@ only the exact approved evidence references and digests.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -63,12 +65,20 @@ class IndependentReviewTaskMaterializer:
                 ON independent_review_task_materializations(owner_id, created_at DESC)
             """)
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
-        db.execute("PRAGMA busy_timeout=5000")
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -158,7 +168,7 @@ class IndependentReviewTaskMaterializer:
 
         task = self.runtime.enqueue(
             actor_id=actor,
-            idempotency_key=f"independent-review:{actor}:{proposal.review_id}",
+            idempotency_key="independent-review:" + hashlib.sha256(\n                (actor + "\\0" + proposal.review_id).encode("utf-8")\n            ).hexdigest(),
             name=f"review-{proposal.reviewer_agent_id}-{proposal.review_id[:16]}",
             steps=[{
                 "name": "independent_review",
@@ -169,28 +179,7 @@ class IndependentReviewTaskMaterializer:
         )
 
         now = datetime.now(timezone.utc).isoformat()
-        db = self._connect()
-        try:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute(
-                "SELECT owner_id, task_id, manifest_digest FROM independent_review_task_materializations "
-                "WHERE review_id=?", (proposal.review_id,),
-            ).fetchone()
-            if existing is None:
-                db.execute(
-                    "INSERT INTO independent_review_task_materializations "
-                    "(review_id, owner_id, task_id, manifest_digest, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (proposal.review_id, actor, task.task_id, proposal.evidence_manifest_digest, now),
-                )
-            elif existing != (actor, task.task_id, proposal.evidence_manifest_digest):
-                raise IndependentReviewConflict("review task materialization mapping conflicts with the approved scope")
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
-        return self.runtime.get(actor_id=actor, task_id=task.task_id)
+        with self._connect() as db:\n            db.execute("BEGIN IMMEDIATE")\n            existing = db.execute(\n                "SELECT owner_id, task_id, manifest_digest FROM independent_review_task_materializations "\n                "WHERE review_id=?", (proposal.review_id,),\n            ).fetchone()\n            if existing is None:\n                db.execute(\n                    "INSERT INTO independent_review_task_materializations "\n                    "(review_id, owner_id, task_id, manifest_digest, created_at) VALUES (?, ?, ?, ?, ?)",\n                    (proposal.review_id, actor, task.task_id, proposal.evidence_manifest_digest, now),\n                )\n            elif existing != (actor, task.task_id, proposal.evidence_manifest_digest):\n                raise IndependentReviewConflict("review task materialization mapping conflicts with the approved scope")\n        return self.runtime.get(actor_id=actor, task_id=task.task_id)
 
     def _source_task_id(self, actor: str, proposal) -> str:
         plan = self.coordinator.get_plan(actor_id=actor, plan_id=proposal.plan_id)
