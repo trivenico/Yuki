@@ -42,6 +42,7 @@ from automation.successor_review_reconciliation import (
 )
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 from automation.task_runtime import TaskRuntime
+from automation.worker_health_store import WorkerHealthEventStore
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -67,6 +68,8 @@ class YukiConversationAPI:
         mission_materializer: MissionMaterializer | None = None,
         delegation_loop: DelegationLoop | None = None,
         task_runtime: TaskRuntime | None = None,
+        worker_event_store: WorkerHealthEventStore | None = None,
+        worker_event_owner_id: str | None = None,
         independent_review_reconciler: IndependentReviewReconciler | None = None,
         review_successor_store: ReviewSuccessorProposalStore | None = None,
         successor_review_materializer: SuccessorReviewMaterializer | None = None,
@@ -115,6 +118,12 @@ class YukiConversationAPI:
         if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
             raise TypeError("task_runtime must be a TaskRuntime")
         self.task_runtime = task_runtime
+        if worker_event_store is not None and not isinstance(worker_event_store, WorkerHealthEventStore):
+            raise TypeError("worker_event_store must be a WorkerHealthEventStore")
+        if worker_event_store is not None and (not isinstance(worker_event_owner_id, str) or not worker_event_owner_id.strip()):
+            raise ValueError("worker_event_owner_id is required with worker_event_store")
+        self.worker_event_store = worker_event_store
+        self.worker_event_owner_id = worker_event_owner_id.strip() if isinstance(worker_event_owner_id, str) else None
         if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
             raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
         self.independent_review_reconciler = independent_review_reconciler
@@ -264,6 +273,44 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            if method == "GET" and path == "/v1/workers/events":
+                if self.worker_event_store is None:
+                    return await self._respond(send, 503, {"error": "worker_events_unavailable"})
+                if user.role != "admin" or user.user_id != self.worker_event_owner_id:
+                    return await self._respond(send, 403, {"error": "worker_events_forbidden"})
+                try:
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                    if set(query) - {"after_sequence", "limit"} or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("invalid worker event query")
+                    after_sequence = int(query.get("after_sequence", ["0"])[0])
+                    limit = int(query.get("limit", ["50"])[0])
+                    if after_sequence < 0 or not 1 <= limit <= 100:
+                        raise ValueError("worker event query out of range")
+                except (UnicodeDecodeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_worker_event_query"})
+                try:
+                    events = await asyncio.to_thread(
+                        self.worker_event_store.list_for_owner,
+                        owner_id=self.worker_event_owner_id,
+                        after_sequence=after_sequence,
+                        limit=limit,
+                    )
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "worker_events_unavailable"})
+                return await self._respond(send, 200, {
+                    "events": [{
+                        "sequence": event.sequence,
+                        "worker_id": event.worker_id,
+                        "kind": event.kind,
+                        "actor_id": event.actor_id,
+                        "occurred_at": event.occurred_at,
+                        "metadata": event.metadata,
+                    } for event in events],
+                    "count": len(events),
+                    "after_sequence": after_sequence,
+                    "limit": limit,
+                })
 
             task_cancel_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/cancel", path)
             if method == "POST" and task_cancel_match:
