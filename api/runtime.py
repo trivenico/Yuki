@@ -84,6 +84,7 @@ def build_conversation_runtime(
     device_pairing: DevicePairingService | None = None,
     owner_device_authorization: OwnerDeviceAuthorizationStore | None = None,
     owner_device_poll_peer_resolver: Callable[[dict[str, Any]], str] | None = None,
+    owner_device_server_origin: str | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -121,6 +122,11 @@ def build_conversation_runtime(
         raise TypeError("owner_device_poll_peer_resolver must be callable")
     if owner_device_poll_peer_resolver is not None and owner_device_authorization is None:
         raise ValueError("owner_device_poll_peer_resolver requires owner_device_authorization")
+    if owner_device_server_origin is not None and owner_device_authorization is None:
+        raise ValueError("owner_device_server_origin requires owner_device_authorization")
+    if owner_device_server_origin is not None:
+        from core.owner_device_authorization import normalize_owner_device_server_origin
+        owner_device_server_origin = normalize_owner_device_server_origin(owner_device_server_origin)
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -237,6 +243,7 @@ def build_conversation_runtime(
             app = AuthenticatedOwnerDeviceAuthorizationAPI(
                 app, auth_service, owner_device_authorization,
                 poll_peer_resolver=owner_device_poll_peer_resolver,
+                canonical_server_origin=owner_device_server_origin,
             )
         return ConversationRuntime(app, application)
     except Exception:
