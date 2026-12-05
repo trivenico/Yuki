@@ -66,6 +66,26 @@ class SuccessorReviewReconciler:
         decision = self.decision_store.get(
             owner_id=owner, review_id=successor_review_id,
         )
+        # Fail closed before consulting the evidence adapter if either durable
+        # record is not the exact owner-approved proposal/decision pair.
+        if (
+            proposal.owner_id != owner
+            or proposal.successor_review_id != successor_review_id
+            or proposal.status != "approved_pending_task"
+            or decision.owner_id != owner
+            or decision.review_id != successor_review_id
+            or decision.manifest_digest != proposal.manifest_digest
+            or decision.plan_id != proposal.plan_id
+            or decision.subtask_id != proposal.subtask_id
+            or decision.executor_agent_id != proposal.executor_agent_id
+            or decision.reviewer_agent_id != proposal.reviewer_agent_id
+            or decision.supersedes_review_id != proposal.supersedes_review_id
+            or decision.supersedes_decision_digest != proposal.supersedes_decision_digest
+            or decision.outcome not in {"verified", "failed", "inconclusive", "evidence_insufficient"}
+        ):
+            raise SuccessorReviewReconciliationConflict(
+                "successor decision does not match the owner-approved proposal"
+            )
         try:
             verified = self._evidence_verifier(owner, proposal, decision) is True
         except Exception as exc:
