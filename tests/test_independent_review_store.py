@@ -28,6 +28,10 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
             owner_id="alice", plan_id="plan-123", subtask_id="research",
             executor_agent_id="researcher", reviewer_agent_id="reviewer",
             evidence_refs=("artifact-report", "artifact-test-log"),
+            evidence_manifest=(
+                ("report", "artifact-report", "a" * 64),
+                ("tests", "artifact-test-log", "b" * 64),
+            ),
         )
 
     def test_create_is_idempotent_and_digest_binds_reviewer_and_evidence_scope(self):
@@ -39,12 +43,28 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 1)
         self.assertEqual(first.evidence_refs, ("artifact-report", "artifact-test-log"))
 
+    def test_expected_hashes_are_part_of_the_immutable_manifest_digest(self):
+        first = self.create()
+        changed = self.store.create(
+            owner_id="alice", plan_id="plan-123", subtask_id="research",
+            executor_agent_id="researcher", reviewer_agent_id="reviewer",
+            evidence_refs=("artifact-report", "artifact-test-log"),
+            evidence_manifest=(
+                ("report", "artifact-report", "c" * 64),
+                ("tests", "artifact-test-log", "b" * 64),
+            ),
+        )
+        self.assertNotEqual(first.evidence_manifest_digest, changed.evidence_manifest_digest)
+        self.assertNotEqual(first.review_id, changed.review_id)
+        self.assertEqual(first.evidence_manifest[0][2], "a" * 64)
+
     def test_executor_cannot_review_own_work(self):
         with self.assertRaises(ValueError):
             self.store.create(
                 owner_id="alice", plan_id="plan-123", subtask_id="research",
                 executor_agent_id="same-agent", reviewer_agent_id="same-agent",
                 evidence_refs=("artifact-report",),
+                evidence_manifest=(("report", "artifact-report", "a" * 64),),
             )
 
     def test_approval_is_digest_and_version_bound_and_does_not_create_task(self):
@@ -106,12 +126,14 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
                 owner_id="alice", plan_id="plan-123", subtask_id="research",
                 executor_agent_id="researcher", reviewer_agent_id="reviewer",
                 evidence_refs=("artifact-report", "artifact-report"),
+                evidence_manifest=(("report", "artifact-report", "a" * 64),),
             )
         with self.assertRaises(ValueError):
             self.store.create(
                 owner_id="alice", plan_id="plan-123", subtask_id="research",
                 executor_agent_id="researcher", reviewer_agent_id="reviewer",
                 evidence_refs=("../private/file",),
+                evidence_manifest=(("report", "../private/file", "a" * 64),),
             )
 
 
