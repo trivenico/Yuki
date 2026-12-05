@@ -72,3 +72,25 @@ Before enabling a real listener in the desktop UI:
 
 The user has no desktop hardware available for microphone acceptance testing
 yet, so CI tests validate lifecycle contracts only—not real acoustic quality.
+
+
+## Desktop event-loop bridge
+
+`voice/desktop_wakeword.py` provides a desktop-facing adapter around the
+lifecycle controller. The owner must call `enable()` after a separate explicit
+consent action, then call `start()` to initialize the model and microphone on
+a background worker. The supplied `dispatch` callback must enqueue callbacks
+onto the UI event loop (for example, a queued Qt signal); it must not execute
+UI work directly from the audio thread.
+
+A detected phrase only dispatches a wake notification. The desktop application
+must decide whether to begin the existing bounded push-to-talk/transcription
+flow, and must retain its separate microphone consent and task authorization.
+The bridge never transcribes, invokes the agent, or grants tool permissions.
+`disable()` revokes queued wake notifications before asynchronously stopping
+the listener; `close()` is terminal and asynchronously releases resources.
+
+This bridge is a tested integration primitive, not a shipped always-listening
+desktop control. The desktop UI still needs a visible opt-in control, OS
+microphone-permission handling, tray/global mute affordance, a legally
+redistributable custom "Hey Yuki" model, and hardware acceptance tests.
