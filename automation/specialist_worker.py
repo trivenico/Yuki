@@ -220,28 +220,30 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.claim_next(
+            actor_id=self.service_actor_id, worker_id=self.worker_id,
+        )
         if claimed is None:
             return None
 
-        agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        agent_id = self._agent_id(claimed.name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
         if handler is None:
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 error_code="unknown_specialist",
             )
 
         try:
-            if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
+            if len(claimed.steps) != 1 or claimed.steps[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
-            argument = claimed.definition[0].get("argument", "")
+            argument = claimed.steps[0].get("argument", "")
             output = handler(argument)
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
@@ -253,18 +255,18 @@ class SpecialistTaskWorker:
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 result=envelope,
             )
         except Exception:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 error_code="specialist_handler_failed",
             )

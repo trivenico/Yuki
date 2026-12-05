@@ -8,8 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import hashlib
+import json
 from typing import Any, Callable
 
+from automation.agent_execution_spec import AgentExecutionSpec
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
@@ -55,18 +58,25 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    owner_id: str | None
+    agent_execution_spec_id: str | None
+    agent_execution_spec_sha256: str | None
 
 
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None,
+                 execution_spec_resolver: Callable[[str], AgentExecutionSpec] | None = None):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
         self.store = store
+        if execution_spec_resolver is not None and not callable(execution_spec_resolver):
+            raise TypeError("execution_spec_resolver must be callable.")
         self.authorize = authorize
+        self.execution_spec_resolver = execution_spec_resolver
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -86,13 +96,38 @@ class TaskRuntime:
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-                          run.lease_owner, run.lease_expires_at)
+                          run.lease_owner, run.lease_expires_at, run.owner_id,
+                          run.agent_execution_spec_id, run.agent_execution_spec_sha256)
 
-    def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
+    def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]],
+                agent_execution_spec_id: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
-        run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps)
+        if agent_execution_spec_id is not None:
+            if self.execution_spec_resolver is None:
+                raise PermissionError("a trusted execution-spec registry is required.")
+            try:
+                resolved_spec = self.execution_spec_resolver(agent_execution_spec_id)
+            except Exception as exc:
+                raise PermissionError("execution specification could not be resolved.") from exc
+            if (
+                not isinstance(resolved_spec, AgentExecutionSpec)
+                or resolved_spec.spec_id != agent_execution_spec_id
+            ):
+                raise PermissionError("execution specification is not registered under that identity.")
+        spec_digest = None
+        if agent_execution_spec_id is not None:
+            canonical_spec = json.dumps(
+                resolved_spec.to_dict(), ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+            spec_digest = hashlib.sha256(canonical_spec).hexdigest()
+        run = self.store.create(
+            idempotency_key=idempotency_key, workflow_name=name, definition=steps,
+            owner_id=actor, agent_execution_spec_id=agent_execution_spec_id,
+            agent_execution_spec_sha256=spec_digest,
+        )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
@@ -230,6 +265,54 @@ class TaskRuntime:
                                      expected_version=expected_version)
         return self._record(self.store.get(task_id))
 
+    def claim_next(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
+        """Authorize a specialist worker claim for ordinary, non-executable tasks."""
+        actor = self._actor(actor_id)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("task claim is not authorized.")
+        run = self.store.claim_next(worker_id=worker_id.strip(), lease_seconds=lease_seconds)
+        return None if run is None else self._record(run)
+
+    def claim_next_executable(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
+        """Authorize a worker claim and select only identity-bound executable tasks."""
+        actor = self._actor(actor_id)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("executable task claim is not authorized.")
+        if worker_id.strip() != actor:
+            raise PermissionError("executable worker identity must match the authenticated actor.")
+        if self.execution_spec_resolver is None:
+            raise PermissionError("executable workers require a trusted execution-spec registry.")
+
+        def spec_is_current(spec_id: str, expected_digest: str) -> tuple[bool, bool]:
+            try:
+                registered = self.execution_spec_resolver(spec_id)
+                if not isinstance(registered, AgentExecutionSpec) or registered.spec_id != spec_id:
+                    return False, True
+                actual_digest = hashlib.sha256(json.dumps(
+                    registered.to_dict(), ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")).hexdigest()
+                # Per-action approvals are not yet represented by this
+                # task-level approval record. Do not downgrade that policy.
+                if registered.approval_policy == "per_action":
+                    return False, True
+                return (
+                    actual_digest == expected_digest,
+                    registered.approval_policy == "required",
+                )
+            except Exception:
+                return False, True
+
+        run = self.store.claim_next_executable(
+            worker_id=worker_id.strip(), spec_validator=spec_is_current,
+            lease_seconds=lease_seconds,
+        )
+        return None if run is None else self._record(run)
+
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
         expected_version: int, lease_seconds: int = 60,
@@ -282,12 +365,17 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
-        if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
+        try:
+            lease_expiry = datetime.fromisoformat(run.lease_expires_at)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowConflict("missing or malformed lease cannot complete task.") from exc
+        if lease_expiry.tzinfo is None or lease_expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
         completed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
+            expected_lease_owner=worker_id,
         )
         return self._record(completed)
 
@@ -301,12 +389,19 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
+        try:
+            lease_expiry = datetime.fromisoformat(run.lease_expires_at)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowConflict("missing or malformed lease cannot fail task.") from exc
+        if lease_expiry.tzinfo is None or lease_expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            raise WorkflowConflict("expired lease cannot fail task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
         failed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            expected_lease_owner=worker_id,
         )
         return self._record(failed)
 

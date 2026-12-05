@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -181,29 +182,30 @@ class ApprovedWorkspaceChanges:
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.chmod(temp_name, target.stat().st_mode & 0o777)
-                staged.append((relative, target, old, Path(temp_name)))
+                staged.append((relative, target, old, Path(temp_name), target.stat().st_mode & 0o777))
             # Recheck all source digests immediately before replacing any file.
-            for relative, target, old, _ in staged:
+            for relative, target, old, _, _mode in staged:
                 if hashlib.sha256(target.read_bytes()).digest() != hashlib.sha256(old).digest():
                     raise WorkspaceChangeError("file changed during approval; no changes applied.")
-            for relative, target, old, temp_path in staged:
+            for relative, target, old, temp_path, original_mode in staged:
                 os.replace(temp_path, target)
-                replaced.append((relative, target, old))
+                replaced.append((relative, target, old, original_mode))
             # Treat failure to persist the success audit event as an operation failure.
             self._audit(principal.actor_id, "workspace.apply", "succeeded", digest, [x[0] for x in normalized])
         except Exception as exc:
             rollback_errors = []
-            for _, target, old in reversed(replaced):
+            for _, target, old, original_mode in reversed(replaced):
                 try:
                     fd, restore_name = tempfile.mkstemp(prefix=".yuki-restore-", dir=str(target.parent))
                     with os.fdopen(fd, "wb") as handle:
                         handle.write(old)
                         handle.flush()
                         os.fsync(handle.fileno())
+                    os.chmod(restore_name, original_mode)
                     os.replace(restore_name, target)
                 except Exception as rollback_exc:
                     rollback_errors.append(type(rollback_exc).__name__)
-            for _, _, _, temp_path in staged:
+            for _, _, _, temp_path, _mode in staged:
                 try:
                     temp_path.unlink(missing_ok=True)
                 except OSError:
@@ -271,8 +273,45 @@ class ApprovedTestRunner:
             raise ToolInputError("test target must resolve inside the workspace.") from exc
         if not source_file.is_file():
             raise ToolInputError("allow-listed test module is missing from the workspace.")
-        source_digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
-        run_digest = hashlib.sha256(f"{test_module}:{source_digest}:{sys.version_info.major}.{sys.version_info.minor}".encode()).hexdigest()
+
+        # unittest imports every parent package before the selected module. Bind
+        # each package initializer into approval too; otherwise changing
+        # pkg/__init__.py after approval could execute unapproved code.
+        approval_files = []
+        parts = test_module.split(".")
+        for depth in range(1, len(parts)):
+            initializer = self.root.joinpath(*parts[:depth], "__init__.py")
+            if not initializer.is_file():
+                raise ToolInputError("every test package must have an explicit __init__.py.")
+            approval_files.append(initializer)
+        approval_files.append(source_file)
+
+        def source_manifest():
+            manifest = []
+            for item in approval_files:
+                try:
+                    relative = item.relative_to(self.root).as_posix()
+                    resolved = item.resolve(strict=True)
+                    resolved.relative_to(self.root)
+                    cursor = self.root
+                    for part in Path(relative).parts:
+                        cursor = cursor / part
+                        if cursor.is_symlink():
+                            raise ToolInputError("symlink test targets are not allowed.")
+                    if not resolved.is_file():
+                        raise ToolInputError("test source must be a regular file.")
+                    payload = resolved.read_bytes()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise ToolInputError("test source changed or escaped the workspace.") from exc
+                manifest.append({"path": relative, "sha256": hashlib.sha256(payload).hexdigest()})
+            return manifest
+
+        source_manifest_before = source_manifest()
+        run_digest = hashlib.sha256(json.dumps({
+            "module": test_module,
+            "sources": source_manifest_before,
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         run_id = "test_" + run_digest[:24]
         try:
             approved = self.approve_run(principal.actor_id, run_id, run_digest) is True
@@ -281,26 +320,45 @@ class ApprovedTestRunner:
         if not approved:
             self._record(principal.actor_id, "tests.run", "denied", run_digest, test_module)
             raise ToolAuthorizationError("explicit approval for this test target and source digest is required.")
+        try:
+            if source_manifest() != source_manifest_before:
+                self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+                raise WorkspaceChangeError("test source changed after approval; request approval again.")
+        except ToolInputError:
+            self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+            raise
         self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(self.root),
                "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
         start = time.monotonic()
-        try:
-            result = subprocess.run(
+        timed_out = False
+        # Spool output to disk so a noisy test cannot exhaust worker memory.
+        # On POSIX, isolate the process group and kill descendants on timeout;
+        # killing only the unittest parent can leave spawned test processes alive.
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            process = subprocess.Popen(
                 [sys.executable, "-m", "unittest", test_module, "-v"],
                 cwd=str(self.root), env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.timeout_seconds,
-                check=False, shell=False,
+                stdout=stdout_file, stderr=stderr_file, shell=False,
+                start_new_session=(os.name == "posix"),
             )
-            timed_out = False
-            exit_code = result.returncode
-            stdout = result.stdout[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = result.stderr[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            stdout = (exc.stdout or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = (exc.stderr or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
+            try:
+                process.wait(timeout=self.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                process.wait()
+            exit_code = 124 if timed_out else process.returncode
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout = stdout_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+            stderr = stderr_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
         duration = round(time.monotonic() - start, 3)
         self._record(principal.actor_id, "tests.run", "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed"), run_digest, test_module)
         return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)

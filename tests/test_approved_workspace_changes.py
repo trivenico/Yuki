@@ -1,7 +1,10 @@
 import hashlib
 import os
+import sys
+import time
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.approved_workspace_changes import (
@@ -98,6 +101,35 @@ class ApprovedWorkspaceChangesTests(unittest.TestCase):
             broken.apply(principal=self.principal, changes=[self.change()])
         self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\n")
 
+    def test_rollback_restores_original_file_mode(self):
+        second = self.root / "second.py"
+        second.write_text("SECOND = 1\n", encoding="utf-8")
+        os.chmod(self.file, 0o640)
+        os.chmod(second, 0o604)
+        first_change = self.change()
+        second_change = FileChange(
+            "second.py", hashlib.sha256(second.read_bytes()).hexdigest(), "SECOND = 2\n"
+        )
+        service = self.service(allowed=("sample.py", "second.py"))
+        real_replace = os.replace
+        calls = 0
+
+        def fail_second_replace(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated second-file replacement failure")
+            return real_replace(source, destination)
+
+        with patch("automation.approved_workspace_changes.os.replace", side_effect=fail_second_replace):
+            with self.assertRaises(WorkspaceChangeError):
+                service.apply(principal=self.principal, changes=[first_change, second_change])
+
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "SECOND = 1\n")
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(second.stat().st_mode & 0o777, 0o604)
+
     def test_duplicate_paths_and_excessive_changes_rejected(self):
         change = self.change()
         with self.assertRaises(ToolAuthorizationError):
@@ -155,6 +187,43 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         self.runner().run(principal=self.principal, test_module="test_sample")
         self.assertNotEqual(self.calls[0][2], self.calls[1][2])
 
+    def test_package_initializer_is_bound_to_test_approval(self):
+        package = self.root / "sample_pkg"
+        package.mkdir()
+        initializer = package / "__init__.py"
+        initializer.write_text("PACKAGE_VERSION = 1\n", encoding="utf-8")
+        (package / "test_sample.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_ok(self): self.assertEqual(2 + 2, 4)\n",
+            encoding="utf-8",
+        )
+        runner = self.runner(modules=("sample_pkg.test_sample",))
+        runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        first_digest = self.calls[-1][2]
+        initializer.write_text("PACKAGE_VERSION = 2\n", encoding="utf-8")
+        runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        self.assertNotEqual(first_digest, self.calls[-1][2])
+
+    def test_package_initializer_change_after_approval_blocks_execution(self):
+        package = self.root / "sample_pkg"
+        package.mkdir()
+        initializer = package / "__init__.py"
+        initializer.write_text("PACKAGE_VERSION = 1\n", encoding="utf-8")
+        (package / "test_sample.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_ok(self): self.assertEqual(2 + 2, 4)\n",
+            encoding="utf-8",
+        )
+        runner = self.runner(modules=("sample_pkg.test_sample",))
+        def mutate_after_approval(actor, run_id, digest):
+            self.calls.append((actor, run_id, digest))
+            initializer.write_text("PACKAGE_VERSION = 99\n", encoding="utf-8")
+            return True
+        runner.approve_run = mutate_after_approval
+        with self.assertRaises(WorkspaceChangeError):
+            runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        self.assertFalse(any(event["outcome"] == "started" for event in self.audit_events))
+
     def test_timeout_is_bounded(self):
         (self.root / "test_sample.py").write_text(
             "import time, unittest\nclass T(unittest.TestCase):\n"
@@ -164,6 +233,34 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         result = self.runner(timeout=1).run(principal=self.principal, test_module="test_sample")
         self.assertTrue(result.timed_out)
         self.assertEqual(result.exit_code, 124)
+
+    def test_output_capture_is_bounded(self):
+        (self.root / "test_sample.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_noisy(self): print('X' * 200000)\n",
+            encoding="utf-8",
+        )
+        result = self.runner().run(principal=self.principal, test_module="test_sample")
+        self.assertLessEqual(len(result.stdout.encode("utf-8")), 64 * 1024)
+        self.assertLessEqual(len(result.stderr.encode("utf-8")), 64 * 1024)
+
+    @unittest.skipUnless(os.name == "posix", "process-group termination is POSIX-specific")
+    def test_timeout_terminates_spawned_test_processes(self):
+        marker = self.root / "child-survived.txt"
+        child = (
+            "import time; time.sleep(2); "
+            f"open({str(marker)!r}, 'w', encoding='utf-8').write('survived')"
+        )
+        (self.root / "test_sample.py").write_text(
+            "import subprocess, sys, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            f" def test_spawn(self): subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(10)\n",
+            encoding="utf-8",
+        )
+        result = self.runner(timeout=1).run(principal=self.principal, test_module="test_sample")
+        self.assertTrue(result.timed_out)
+        time.sleep(2.2)
+        self.assertFalse(marker.exists())
 
     def test_invalid_allowlist_and_timeout_rejected(self):
         with self.assertRaises(ValueError):
