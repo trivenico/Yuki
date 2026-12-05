@@ -355,35 +355,36 @@ class SuccessorReviewDecisionStore:
                 "SELECT * FROM successor_review_decisions WHERE review_id=?", (review,),
             ).fetchone()
             if existing is not None:
-                if existing["decision_digest"] == digest:
-                    return self._read(existing)
-                raise SuccessorDecisionConflict("a different immutable decision already exists")
-            try:
-                db.execute("""
-                    INSERT INTO successor_review_decisions(
-                        owner_id, review_id, reviewer_agent_id, reviewer_task_id,
-                        plan_id, subtask_id, executor_agent_id, supersedes_review_id,
-                        supersedes_decision_digest, manifest_digest, outcome,
-                        assessments_json, decision_digest, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    owner, review, reviewer, task_id, fields["plan_id"], fields["subtask_id"],
-                    fields["executor_agent_id"], fields["supersedes_review_id"],
-                    fields["supersedes_decision_digest"], fields["manifest_digest"],
-                    outcome, json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                    digest, now,
-                ))
-            except sqlite3.IntegrityError as exc:
-                raise SuccessorDecisionConflict("successor decision conflicts with an existing immutable record") from exc
-            row = db.execute(
-                "SELECT * FROM successor_review_decisions WHERE review_id=?", (review,),
-            ).fetchone()
-            result = self._read(row)
+                if existing["decision_digest"] != digest:
+                    raise SuccessorDecisionConflict("a different immutable decision already exists")
+                result = self._read(existing)
+            else:
+                try:
+                    db.execute("""
+                        INSERT INTO successor_review_decisions(
+                            owner_id, review_id, reviewer_agent_id, reviewer_task_id,
+                            plan_id, subtask_id, executor_agent_id, supersedes_review_id,
+                            supersedes_decision_digest, manifest_digest, outcome,
+                            assessments_json, decision_digest, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        owner, review, reviewer, task_id, fields["plan_id"], fields["subtask_id"],
+                        fields["executor_agent_id"], fields["supersedes_review_id"],
+                        fields["supersedes_decision_digest"], fields["manifest_digest"],
+                        outcome, json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                        digest, now,
+                    ))
+                except sqlite3.IntegrityError as exc:
+                    raise SuccessorDecisionConflict("successor decision conflicts with an existing immutable record") from exc
+                row = db.execute(
+                    "SELECT * FROM successor_review_decisions WHERE review_id=?", (review,),
+                ).fetchone()
+                result = self._read(row)
             audit_event_id = "successor-decision:" + digest
             audit_payload = {
                 "actor_id": reviewer, "action": "successor_review.decision",
                 "resource": review, "outcome": outcome,
-                "decision_digest": digest, "recorded_at": now,
+                "decision_digest": digest, "recorded_at": result.created_at,
             }
             db.execute(
                 "INSERT OR IGNORE INTO successor_review_audit_outbox(event_id, event_json, created_at) "
