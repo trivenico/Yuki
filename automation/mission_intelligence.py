@@ -118,4 +118,4 @@ def generate_mission_draft(
         ))
     # Re-run coordinator validation after replacing every model-supplied permission.
     validated = SpecialistAgentCoordinator._validate_subtasks(tuple(normalized), 20)
-    return MissionDraft(draft.objective, draft.summary, validated)
+    return MissionDraft(objective.strip(), draft.summary, validated)
