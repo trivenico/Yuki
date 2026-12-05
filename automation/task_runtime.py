@@ -272,8 +272,25 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if not self._allowed(actor, "task:claim", ""):
             raise PermissionError("executable task claim is not authorized.")
+        if self.execution_spec_resolver is None:
+            raise PermissionError("executable workers require a trusted execution-spec registry.")
+
+        def spec_is_current(spec_id: str, expected_digest: str) -> bool:
+            try:
+                registered = self.execution_spec_resolver(spec_id)
+                if not isinstance(registered, AgentExecutionSpec) or registered.spec_id != spec_id:
+                    return False
+                actual_digest = hashlib.sha256(json.dumps(
+                    registered.to_dict(), ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")).hexdigest()
+                return actual_digest == expected_digest
+            except Exception:
+                return False
+
         run = self.store.claim_next_executable(
-            worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+            worker_id=worker_id.strip(), spec_validator=spec_is_current,
+            lease_seconds=lease_seconds,
         )
         return None if run is None else self._record(run)
 
