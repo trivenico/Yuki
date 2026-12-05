@@ -29,6 +29,10 @@ class WebLauncherTests(unittest.TestCase):
             self.assertIsInstance(app.app.auth, SingleOwnerAuthService)
             self.assertTrue(callable(app.app.provider_selector))
             self.assertTrue(callable(app.app.provider_catalog))
+            self.assertIsNone(app.app.agent_coordinator)
+            self.assertIsNone(app.app.mission_proposals)
+            self.assertIsNone(app.app.mission_materializer)
+            self.assertIsNone(app.app.delegation_loop)
             app.close()
 
 
