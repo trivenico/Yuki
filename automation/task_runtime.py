@@ -39,8 +39,6 @@ class TaskSummary:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
-    owner_id: str | None
-    agent_execution_spec_id: str | None
 
 
 @dataclass(frozen=True)
@@ -144,8 +142,6 @@ class TaskRuntime:
                 updated_at=run.updated_at,
                 lease_owner=run.lease_owner,
                 lease_expires_at=run.lease_expires_at,
-                owner_id=run.owner_id,
-                agent_execution_spec_id=run.agent_execution_spec_id,
             )
             for run in runs
         ]
