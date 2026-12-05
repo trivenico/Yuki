@@ -111,6 +111,8 @@ class WorkerSupervisorTests(unittest.TestCase):
             execution_permit=lambda: True,
         ).run_cycle()
         self.assertEqual(report.recovered_task_ids, (task_id,))
+        self.assertFalse(report.idle)
+        self.assertEqual(report.status, "recovered")
         self.assertEqual(report.processed_count, 0)
         self.assertEqual(self.store.get(task_id).state, "interrupted")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
@@ -164,12 +166,21 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service", execution_permit=lambda: True)
 
-    def test_empty_cycle_returns_idle(self):
+    def test_disabled_cycle_is_not_reported_as_healthy_idle(self):
         report = WorkerSupervisor(
             self.runtime, self.worker, recovery_actor_id="supervisor-service",
         ).run_cycle()
         self.assertTrue(report.idle)
         self.assertEqual(report.status, "disabled")
+        self.assertEqual(report.processed_count, 0)
+
+    def test_enabled_empty_cycle_returns_healthy_idle(self):
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+            execution_permit=lambda: True,
+        ).run_cycle()
+        self.assertTrue(report.idle)
+        self.assertEqual(report.status, "idle")
         self.assertEqual(report.processed_count, 0)
 
 
