@@ -637,8 +637,17 @@ class SpecialistAgentCoordinator:
                 if counts is None:
                     continue
                 counts["total"] += 1
-                if subtask.status in counts:
-                    counts[subtask.status] += 1
+                workload_state = subtask.status
+                if subtask.task_id:
+                    task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+                    if task.state == "queued" and task.approved_by is None and any(
+                        step.get("requires_approval", True) is True for step in task.steps
+                    ):
+                        workload_state = "waiting_approval"
+                    else:
+                        workload_state = task.state
+                if workload_state in counts:
+                    counts[workload_state] += 1
         performance: dict[str, dict[str, object]] = {}
         for item in specialists:
             agent_id = item["agent_id"]
@@ -1264,7 +1273,17 @@ class SpecialistAgentCoordinator:
             elif task.state == "waiting_approval":
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
-                status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
+                approval_required = any(
+                    step.get("requires_approval", True) is True
+                    for step in task.steps
+                )
+                if approval_required and task.approved_by is None:
+                    status, reason, action = (
+                        "waiting", "approval_required",
+                        "review_and_approve_exact_task_version",
+                    )
+                else:
+                    status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
             elif task.state == "running":
                 status, reason, action = "running", "specialist_work_in_progress", "monitor_task"
             elif task.state == "succeeded":
