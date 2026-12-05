@@ -393,7 +393,7 @@ class OwnerDeviceAuthorizationStore:
     def issue_request_challenge(self, *, access_token: str, server_origin: str,
                                 method: str, path: str, body: bytes,
                                 required_scope: str) -> OwnerRequestChallenge:
-        if not isinstance(access_token, str) or not 32 <= len(access_token) <= 256:
+        if not isinstance(access_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", access_token):
             raise OwnerDeviceAuthorizationError("authorization_not_available")
         origin = _origin(server_origin)
         if not isinstance(method, str) or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
