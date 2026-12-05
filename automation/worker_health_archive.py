@@ -20,6 +20,7 @@ from automation.worker_health_store import (
 
 
 _ARCHIVE_VERSION = 1
+_MAX_ARCHIVE_EVENTS = 1000
 _DOMAIN = b"YUKI-WORKER-LIFECYCLE-ARCHIVE-ED25519\x00"
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 
@@ -64,6 +65,8 @@ def create_worker_event_archive(
         raise ValueError("invalid_previous_archive_hash")
 
     ordered = tuple(events)
+    if len(ordered) > _MAX_ARCHIVE_EVENTS:
+        raise ValueError("archive_event_limit_exceeded")
     previous_sequence = 0
     previous_event_hash = previous_archive_hash or ("0" * 64)
     archived = []
