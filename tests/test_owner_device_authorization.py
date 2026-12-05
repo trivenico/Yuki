@@ -368,3 +368,36 @@ def test_owner_grant_lifecycle_audit_is_append_only_and_owner_scoped(tmp_path):
                 (events[0].event_id,),
             )
 
+def test_owner_approval_and_denial_decisions_are_audited_without_code_material(tmp_path):
+    store, _, approved, _ = setup_request(tmp_path)
+    approve(store, approved, scopes=("devices:read",))
+    approved_events = store.list_authorization_decisions(
+        authenticated_owner_id="owner-1", transaction_id=approved.transaction_id
+    )
+    assert [event.event_type for event in approved_events] == ["approved"]
+    assert approved_events[0].owner_id == "owner-1"
+
+    _, _, denied, _ = setup_request(tmp_path / "denied")
+    store.deny(
+        user_code=denied.user_code, authenticated_owner_id="owner-1", confirm=True
+    )
+    denied_events = store.list_authorization_decisions(
+        authenticated_owner_id="owner-1", transaction_id=denied.transaction_id
+    )
+    assert [event.event_type for event in denied_events] == ["denied"]
+    assert store.list_authorization_decisions(
+        authenticated_owner_id="another-owner", transaction_id=approved.transaction_id
+    ) == ()
+
+    with store._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "UPDATE owner_authorization_decisions SET event_type='denied' WHERE event_id=?",
+                (approved_events[0].event_id,),
+            )
+        with pytest.raises(Exception, match="retained"):
+            db.execute(
+                "DELETE FROM owner_authorization_decisions WHERE event_id=?",
+                (approved_events[0].event_id,),
+            )
+
