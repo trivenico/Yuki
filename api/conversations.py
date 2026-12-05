@@ -441,6 +441,32 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
                 return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
 
+            agent_plan_reviewers_match = re.fullmatch(
+                r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/reviewers", path,
+            )
+            if agent_plan_reviewers_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    recommendations = await asyncio.to_thread(
+                        self.agent_coordinator.recommend_independent_reviewers,
+                        actor_id=user.user_id,
+                        plan_id=agent_plan_reviewers_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_reviewer_request"})
+                return await self._respond(send, 200, {
+                    "reviewers": recommendations,
+                    "read_only": True,
+                    "review_tasks_created": False,
+                    "assignment_changed": False,
+                    "dispatched": False,
+                })
+
             agent_plan_reconcile_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/reconcile", path,
             )

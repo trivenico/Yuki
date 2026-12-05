@@ -372,7 +372,7 @@ authenticated owner's recent mission plans. Completion success rate is
 successful subtasks divided by successful plus failed subtasks; cancelled and
 blocked work is excluded from that denominator. Evidence verification rate is
 verified subtasks divided by all subtasks with a terminal verification result
-(verified, failed, or inconclusive). Rates are \`null\` when there is no eligible
+(verified, failed, or inconclusive). Rates are `null` when there is no eligible
 sample. Each metric includes its sample size or scope.
 
 These are historical, owner-scoped signals, not a global agent leaderboard,
@@ -385,8 +385,8 @@ mix, and remain reviewable before affecting execution.
 
 ## Adaptive specialist recommendations
 
-The read-only coordinator method \`recommend_specialists\` and authenticated
-\`POST /v1/specialists/recommendations\` endpoint rank eligible specialists for
+The read-only coordinator method `recommend_specialists` and authenticated
+`POST /v1/specialists/recommendations` endpoint rank eligible specialists for
 each proposed subtask. Eligibility is always gated first by the current enabled
 registry, required capabilities, and required permissions. Historical outcomes
 are considered only when both the completion sample and verification sample
@@ -400,3 +400,18 @@ anything, or dispatch work. The caller must present the recommendation for
 human review; plan creation and approval must independently revalidate current
 policy. Historical owner-specific outcomes are a weak signal and must not be
 treated as a universal quality ranking or an automatic routing entitlement.
+
+
+## Independent reviewer planning
+
+Authenticated owners can preview independent reviewers for succeeded mission subtasks
+through `GET /v1/agent-plans/{plan_id}/reviewers`. The coordinator only considers
+enabled specialists advertising a `review` or `verification` capability and
+always excludes the original executor. Candidate ordering uses owner-scoped
+workload and only sufficiently sampled historical verification outcomes.
+
+This is a planning preview, not a second execution path. It creates no review
+task, does not expose the work description or artifact contents, and does not
+change the plan's verification status. A future review-execution workflow must
+create an explicitly approved, separately auditable task and independently
+validate reviewer permissions and evidence access.
