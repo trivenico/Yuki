@@ -160,6 +160,8 @@ class WindowsDeviceSigningKeyStore:
             existing = self._get(device_name)
             if existing is not None:
                 self._decode_private(existing)
+                if self._get(self._PENDING_POINTER) == pending_id:
+                    self._delete(self._PENDING_POINTER)
                 return
             raise DeviceSigningKeyStoreError("pending_device_key_not_found")
         self._decode_private(encoded)
