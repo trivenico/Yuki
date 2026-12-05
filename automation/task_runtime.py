@@ -284,9 +284,12 @@ class TaskRuntime:
                     registered.to_dict(), ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False,
                 ).encode("utf-8")).hexdigest()
-                return actual_digest == expected_digest
+                return (
+                    actual_digest == expected_digest,
+                    registered.approval_policy == "required",
+                )
             except Exception:
-                return False
+                return False, True
 
         run = self.store.claim_next_executable(
             worker_id=worker_id.strip(), spec_validator=spec_is_current,
