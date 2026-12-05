@@ -48,6 +48,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
                 ("2000-01-01T00:00:00+00:00", run.run_id),
             )
+            db.commit()
         recovered = self.store.recover_expired_with_events(actor_id="supervisor")
         self.assertEqual([item.run_id for item in recovered], [run.run_id])
         with closing(sqlite3.connect(self.store.database_path)) as db:
