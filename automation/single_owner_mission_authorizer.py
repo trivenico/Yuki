@@ -94,6 +94,7 @@ class SingleOwnerMissionAuthorizer:
                 isinstance(resource_id, str)
                 and len(resource_id) <= 200
                 and "\x00" not in resource_id
+                and isinstance(action, str)
                 and action in self._WORKER_ACTIONS
             )
         return self.authorize(principal_id, action, resource_id)
