@@ -124,6 +124,39 @@ class TaskRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(self.store.get(generic.task_id).state, "queued")
 
+    def test_executable_claim_rejects_registry_spec_drift(self):
+        original = AgentExecutionSpec(
+            spec_id="coder-drift-v1", role="coder",
+            instructions="Original approved coding instructions",
+            capabilities=("sandbox.execute",),
+        )
+        changed = AgentExecutionSpec(
+            spec_id="coder-drift-v1", role="coder",
+            instructions="Changed instructions under the same ID",
+            capabilities=("sandbox.execute",),
+        )
+        registry = {original.spec_id: original}
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and action in self.grants
+            ) or (
+                actor == "worker-a" and action == "task:claim"
+            ),
+            execution_spec_resolver=registry.get,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="registry-drift",
+            name="coding", steps=self.steps,
+            agent_execution_spec_id=original.spec_id,
+        )
+        registry[original.spec_id] = changed
+        claimed = runtime.claim_next_executable(
+            actor_id="worker-a", worker_id="worker-a",
+        )
+        self.assertIsNone(claimed)
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
         second = self.create("list-second")
