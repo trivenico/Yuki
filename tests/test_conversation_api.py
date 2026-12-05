@@ -21,6 +21,7 @@ from automation.task_runtime import TaskRuntime
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft
+from automation.independent_review_reconciliation import IndependentReviewReconciler
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -535,6 +536,47 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(data["error"], "cloud_consent_required")
         self.assertEqual(calls, [])
+
+    def test_owner_confirmed_independent_review_reconciliation_endpoint(self):
+        reconciler = object.__new__(IndependentReviewReconciler)
+        calls = []
+        reconciler.reconcile = lambda **kwargs: (
+            calls.append(kwargs) or {
+                "plan_id": "plan-123", "subtask_id": "research",
+                "review_id": kwargs["review_id"],
+                "decision_digest": "a" * 64,
+                "semantic_review_status": "verified",
+                "verification_status": "verified",
+                "mission_verified": True,
+                "read_only": False, "dispatched": False,
+            }
+        )
+        self.app.independent_review_reconciler = reconciler
+        path = "/v1/independent-reviews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reconcile"
+
+        status, data, _ = self.request("POST", path, {"confirm": False}, token=self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(calls, [])
+
+        status, data, _ = self.request("POST", path, {"confirm": True})
+        self.assertEqual(status, 401)
+        self.assertEqual(calls, [])
+
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["reconciled"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(calls, [{"actor_id": self.user.user_id, "review_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}])
+
+    def test_independent_review_reconciliation_unavailable_is_not_silent(self):
+        status, data, _ = self.request(
+            "POST", "/v1/independent-reviews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reconcile",
+            {"confirm": True}, token=self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "independent_review_reconciliation_unavailable")
 
     def test_login_create_send_history_and_logout(self):
         status, data, headers = self.request(

@@ -28,6 +28,8 @@ from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordina
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
+from automation.delegation_loop import DelegationLoop
+from automation.independent_review_reconciliation import IndependentReviewReconciler
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 
 _MAX_BODY_BYTES = 24_000
@@ -53,6 +55,7 @@ class YukiConversationAPI:
         mission_draft_generator: Callable[[str], MissionDraft] | None = None,
         mission_materializer: MissionMaterializer | None = None,
         delegation_loop: DelegationLoop | None = None,
+        independent_review_reconciler: IndependentReviewReconciler | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -94,6 +97,9 @@ class YukiConversationAPI:
         if delegation_loop is not None and not isinstance(delegation_loop, DelegationLoop):
             raise TypeError("delegation_loop must be a DelegationLoop")
         self.delegation_loop = delegation_loop
+        if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
+            raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
+        self.independent_review_reconciler = independent_review_reconciler
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -465,6 +471,36 @@ class YukiConversationAPI:
                     "review_tasks_created": False,
                     "assignment_changed": False,
                     "dispatched": False,
+                })
+
+            independent_review_reconcile_match = re.fullmatch(
+                r"/v1/independent-reviews/([a-f0-9]{32})/reconcile", path,
+            )
+            if independent_review_reconcile_match and method == "POST":
+                if self.independent_review_reconciler is None:
+                    return await self._respond(send, 503, {"error": "independent_review_reconciliation_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.independent_review_reconciler.reconcile,
+                        actor_id=user.user_id,
+                        review_id=independent_review_reconcile_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "independent_review_reconcile_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "independent_review_not_found"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "independent_review_state_conflict"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_independent_review_reconciliation"})
+                return await self._respond(send, 200, {
+                    "reconciliation": result,
+                    "reconciled": True,
+                    "dispatched": False,
+                    "retried": False,
                 })
 
             agent_plan_reconcile_match = re.fullmatch(
