@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from automation.delegation_verifier import EvidenceCriterion
+from automation.independent_review_decisions import ReviewCriterionAssessment
 from automation.agent_coordinator import (
     AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
@@ -944,7 +945,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
             reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
             outcome="verified", decision_digest="c" * 64,
-            assessments=(SimpleNamespace(
+            assessments=(ReviewCriterionAssessment(
                 criterion_id="report", status="verified",
                 evidence_refs=("artifact-report",),
                 acceptance_statement=criterion.acceptance_statement,
