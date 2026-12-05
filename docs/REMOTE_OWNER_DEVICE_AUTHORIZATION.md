@@ -129,6 +129,8 @@ Use SQLite transactions with `BEGIN IMMEDIATE` for single-use approval, redempti
 - Bind the grant to the server origin and public-key fingerprint. A changed origin requires a new authorization.
 - On logout, clear in-memory access tokens. Do not silently delete a still-valid grant unless the owner selected disconnect/revoke.
 - On Credential Manager failure, fail closed and explain that remote administration is unavailable.
+- Serialize pending-key creation, binding, recovery, and deletion within the desktop process; the current key-store lock is process-local, so concurrent Yuki desktop instances must remain unsupported until a Windows named-mutex or equivalent cross-process lease is implemented.
+- Treat key rotation as incomplete: do not replace a bound signing key locally until the server has an authenticated, owner-approved public-key rotation protocol with overlap/recovery semantics. A new local key alone does not rotate the server identity.
 - Do not log codes, tokens, authorization headers, signatures, or private key bytes.
 
 ## Required tests before enabling
