@@ -56,7 +56,7 @@ principal with only `task:recover`; the specialist worker cannot recover leases
 or approve, create, cancel, or dispatch tasks. The host must supply an explicit
 execution permit before the supervisor can recover leases or the worker can
 claim tasks. Without it, a cycle is read-only
-and returns idle; even lease recovery remains disabled.
+and returns `status=disabled`; even lease recovery remains disabled. A permit callback exception returns `status=permit_error`. An enabled empty cycle returns `status=idle`.
 
 A future production execution profile must additionally provide owner-controlled
 permit management, durable cancellation signalling, health monitoring, graceful
