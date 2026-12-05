@@ -182,7 +182,7 @@ class SuccessorReviewMaterializer:
         if not isinstance(successor_review_id, str) or not _ID.fullmatch(successor_review_id):
             raise ValueError("successor_review_id must be a bounded identifier")
         if not self._allowed(owner, "agent:review:materialize", successor_review_id):
-            raise SuccessorReviewMaterializationDenied("successor task materialization is not authorized")
+            raise PermissionError("successor task materialization is not authorized")
         proposal = self.store.get(owner_id=owner, successor_review_id=successor_review_id)
         if proposal.status != "approved_pending_task":
             raise SuccessorReviewMaterializationDenied("successor proposal is not approved for task creation")
