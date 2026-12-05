@@ -589,9 +589,7 @@ class SpecialistAgentCoordinator:
                         # Keep the roster available, but never invent workload state.
                         task = None
                     if task is not None:
-                        if task.state == "queued" and task.approved_by is None and any(
-                            step.get("requires_approval", True) is True for step in task.steps
-                        ):
+                        if task.approval_pending:
                             workload_state = "waiting_approval"
                         else:
                             workload_state = task.state
@@ -1186,11 +1184,7 @@ class SpecialistAgentCoordinator:
                     status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
                 else:
                     status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
-            elif task.state == "waiting_approval" or (
-                task.state == "queued" and task.approved_by is None and any(
-                    step.get("requires_approval", True) is True for step in task.steps
-                )
-            ):
+            elif task.state == "waiting_approval" or task.approval_pending:
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
                 status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
@@ -1394,7 +1388,8 @@ class SpecialistAgentCoordinator:
             cursor = db.execute(
                 """UPDATE agent_plan_subtasks SET task_id=?, status=?
                    WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'""",
-                (retried.task_id, retried.state, plan_id, subtask_id, original_task_id),
+                (retried.task_id, "waiting_approval" if retried.approval_pending else retried.state,
+                 plan_id, subtask_id, original_task_id),
             )
             attached = cursor.rowcount == 1
         if not attached:
