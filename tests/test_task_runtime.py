@@ -105,6 +105,10 @@ class TaskRuntimeTests(unittest.TestCase):
             name="coding", steps=self.steps,
             agent_execution_spec_id=spec.spec_id,
         )
+        executable = registry_runtime.approve(
+            actor_id="alice", task_id=executable.task_id,
+            session_id="owner-session-1", expected_version=executable.version,
+        )
         claimed = registry_runtime.claim_next_executable(
             actor_id="worker-a", worker_id="worker-a", lease_seconds=45,
         )
