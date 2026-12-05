@@ -75,6 +75,26 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
         self.assertFalse(self.authorizer("gate-worker", "task:complete", generic.run_id))
         self.assertFalse(self.authorizer("gate-worker", "task:lease:renew", generic.run_id))
 
+    def test_expired_or_malformed_lease_is_denied(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice",
+            idempotency_key="gate-worker-expired-lease",
+            name="coding",
+            steps=[{"name": "execute", "action": "emit", "argument": "run"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        claimed = self.worker_runtime.claim_next_executable(
+            actor_id="gate-worker", worker_id="gate-worker", lease_seconds=30,
+        )
+        self.assertEqual(claimed.task_id, task.task_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
+                ("not-a-timestamp", task.task_id),
+            )
+        self.assertFalse(self.authorizer("gate-worker", "task:read", task.task_id))
+        self.assertFalse(self.authorizer("gate-worker", "task:fail", task.task_id))
+
     def test_running_task_with_another_workers_lease_is_denied(self):
         task = self.owner_runtime.enqueue(
             actor_id="alice",
