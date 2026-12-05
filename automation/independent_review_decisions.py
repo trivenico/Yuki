@@ -120,7 +120,7 @@ class IndependentReviewDecisionStore:
 
     @staticmethod
     def _owner(value: str) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
             raise ValueError("owner_id must be bounded non-empty text.")
         return value.strip()
 

@@ -40,6 +40,10 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
             ReviewCriterionAssessment("coverage", second, ("evidence-2",), "The cited evidence covers the required scope."),
         )
 
+    def test_owner_rejects_embedded_nul(self):
+        with self.assertRaises(ValueError):
+            self.store.get(owner_id="owner\x00@example.com", review_id="review-1")
+
     def test_records_one_immutable_task_bound_decision(self):
         result = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
         self.assertEqual(result.outcome, "verified")
