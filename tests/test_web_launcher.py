@@ -33,6 +33,7 @@ class WebLauncherTests(unittest.TestCase):
             self.assertIsNone(app.app.mission_proposals)
             self.assertIsNone(app.app.mission_materializer)
             self.assertIsNone(app.app.delegation_loop)
+            self.assertIsNone(app.app.mission_runtime.worker_supervisor if app.app.mission_runtime else None)
             app.close()
 
 
@@ -71,6 +72,8 @@ class WebLauncherTests(unittest.TestCase):
             self.assertIsNotNone(app.app.mission_proposals)
             self.assertIsNotNone(app.app.mission_materializer)
             self.assertIsNone(app.app.delegation_loop)
+            self.assertIsNone(app.app.mission_runtime.worker_supervisor)
+            self.assertIsNone(app.app.mission_runtime.worker)
             self.assertTrue((Path(directory) / "missions.sqlite3").exists())
             app.close()
 
