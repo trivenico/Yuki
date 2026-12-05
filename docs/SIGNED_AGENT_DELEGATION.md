@@ -75,8 +75,19 @@ handler invocation. Do not simply permit nonce reuse.
 ## Current limitations
 
 - This PR adds the envelope signer, verifier, and durable replay store, plus
-  unit tests. It does not yet wire signing into coordinator task creation or
-  verification into `SpecialistTaskWorker`.
+  unit tests. `SpecialistTaskWorker` now exposes a trusted
+  `verify_delegation(task, agent_id)` callback that runs after the task is
+  claimed but before the specialist handler. Set
+  `require_signed_delegation=True` to fail closed when no callback is
+  configured. Parallel worker pools preserve this setting and callback.
+- The coordinator does not yet issue and persist envelopes automatically.
+  Production integration must provide a trusted resolver that looks up the
+  signed envelope by authoritative task ID and owner; do not pass envelopes
+  through untrusted task descriptions or worker arguments.
+- Existing worker construction remains in compatibility mode unless the host
+  explicitly enables `require_signed_delegation=True`. Deployments must turn
+  this on only after the trusted key registry and envelope issuance path are
+  configured.
 - The host must install the optional `cryptography` dependency (already listed
   in the production-storage and desktop extras).
 - The public-key resolver is a trusted integration boundary; this module does
