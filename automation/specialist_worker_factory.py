@@ -6,7 +6,7 @@ selected agent advertises at least one stable catalog capability ID.
 """
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Callable, Mapping
 
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.capability_catalog import CAPABILITIES
@@ -30,6 +30,7 @@ def build_registered_specialist_worker(
     agent_roles: Mapping[str, str],
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
+    claim_allowed: Callable[[], bool] | None = None,
 ) -> SpecialistTaskWorker:
     """Create a worker from enabled registry entries and explicit role mappings.
 
@@ -69,4 +70,5 @@ def build_registered_specialist_worker(
         worker_id=worker_id,
         service_actor_id=service_actor_id,
         handlers=handlers,
+        claim_allowed=claim_allowed,
     )
