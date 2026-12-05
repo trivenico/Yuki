@@ -346,3 +346,20 @@ Recommendations are advisory only. The endpoint and cockpit command never
 approve, dispatch, retry, reconcile, cancel, or otherwise mutate a task. Any
 suggested approval or retry must still use the existing explicit, version-bound
 user action.
+
+
+## JARVIS specialist operations
+
+The authenticated `GET /v1/specialists/operations` endpoint and cockpit
+`/specialists` command expose the registered specialist IDs, display names,
+enabled state, and capability labels. Workload counts are derived only from
+the authenticated owner's most recent bounded set of durable mission plans.
+They are not global worker metrics and must not be interpreted as total
+platform-wide utilization or performance. This avoids enumerating workflow
+tasks whose records do not independently carry an owner identity.
+
+The response is read-only. It does not expose specialist permissions,
+instructions, task descriptions, results, or event payloads, and it does not
+dispatch or mutate tasks. Workload is currently an owner-scoped mission
+snapshot; latency, quality, reliability, and cross-owner capacity metrics
+require a separately designed privacy-safe telemetry model.
