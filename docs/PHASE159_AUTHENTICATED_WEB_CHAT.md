@@ -17,15 +17,15 @@ Install the base dependencies and optional web server:
 python -m pip install -r requirements.txt -r requirements-web.txt
 ```
 
-Set a real provider credential (for example `OPENAI_API_KEY`) or configure a supported local provider. On first launch, bootstrap the administrator using environment variables:
+Set a real provider credential (for example `OPENAI_API_KEY`) or configure a supported local provider. On first launch, bootstrap the single owner using environment variables:
 
 ```bash
-export YUKI_BOOTSTRAP_ADMIN_USERNAME='your-admin'
-export YUKI_BOOTSTRAP_ADMIN_PASSWORD='use-a-long-unique-password'
+export YUKI_BOOTSTRAP_OWNER_USERNAME='your-admin'
+export YUKI_BOOTSTRAP_OWNER_PASSWORD='use-a-long-unique-password'
 python scripts/run_web.py
 ```
 
-Open `http://127.0.0.1:8000`. The bootstrap variables are only needed when creating the first administrator. Do not commit them or place them in `config.yaml`. Subsequent launches reuse the existing authentication database.
+Open `http://127.0.0.1:8000`. The bootstrap variables are only needed when creating the first owner. Do not commit them or place them in `config.yaml`. Subsequent launches reuse the existing single-owner authentication database.
 
 The launcher binds to loopback by default. Public binding is refused unless `YUKI_WEB_ALLOW_PUBLIC_BIND=true` is set. Only enable it behind a trusted TLS-terminating reverse proxy and add deployment-specific trusted-host validation, request rate limits, access logs, secret management, and network policy. The included launcher is a local MVP entry point, not a hardened internet-facing deployment.
 
