@@ -36,3 +36,8 @@ The resolver does not invoke a model, dispatch or approve tasks, persist decisio
 ## Validation
 
 Tests cover exact scope, task binding, worker identity, running lease state, and rejection before evidence reads. Tests were added but not run locally.
+
+
+## Current schema limitation
+
+The current `EvidenceCriterion` model contains a criterion ID, evidence reference, and expected digest, but no human-readable acceptance statement. This resolver therefore supplies securely scoped evidence and criterion IDs; it is not yet sufficient by itself for a meaningful semantic verdict. The next schema increment must add an owner/trusted-planner-authored criterion description, bind it into the immutable proposal digest and task context, and preserve backward compatibility for existing plans. The reviewer must never invent the acceptance standard from evidence alone.
