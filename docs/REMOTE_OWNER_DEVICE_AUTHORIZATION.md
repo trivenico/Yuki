@@ -317,8 +317,9 @@ accepts exactly `client_name`, a base64url Ed25519 `public_key`, and requested
 and fixed `/device/authorize` path; it never trusts request host headers. The
 response returns the one-time device and human codes, verification URI, expiry,
 and polling interval. Persisted records contain only hashes of both codes.
-Enrollment is throttled independently by canonical source IP (20/minute/source,
-600/minute globally by default) before request parsing. Deployments behind a
+Enrollment and signed redemption share a persistent source-IP quota (20 attempts/minute/source,
+600 attempts/minute globally by default) before request parsing. Both endpoints
+consume the same quota, so traffic on one reduces capacity available to the other. Deployments behind a
 proxy must inject a resolver that authenticates the immediate proxy peer before
 deriving the client IP. The enrollment route does not redeem credentials or
 grant access; owner approval and signed redemption remain separate steps.
