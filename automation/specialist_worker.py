@@ -213,7 +213,7 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         allowed_workflow_names: tuple[str, ...] | None = None,
         claim_allowed: Callable[[], bool] | None = None,
-        verify_delegation: Callable[[TaskRecord, str], None] | None = None,
+        verify_delegation: Callable[[object, str], tuple[str, str] | None] | None = None,
         require_signed_delegation: bool = False,
         execution_receipts: DelegationExecutionReceiptStore | None = None,
     ):
