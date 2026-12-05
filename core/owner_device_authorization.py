@@ -357,7 +357,7 @@ class OwnerDeviceAuthorizationStore:
             raise ValueError("request_path_invalid")
         if any(segment in (".", "..") for segment in path.split("/")):
             raise ValueError("request_path_invalid")
-        if re.search(r"%(?![0-9A-F]{2})", path) or re.search(r"%(?:2F|5C)", path):
+        if re.search(r"%(?![0-9A-F]{2})", path) or re.search(r"%(?:2E|2F|5C)", path):
             raise ValueError("request_path_invalid")
         return path
 
@@ -401,7 +401,7 @@ class OwnerDeviceAuthorizationStore:
         path = self._request_path(path)
         if not isinstance(body, bytes) or len(body) > 1_048_576:
             raise ValueError("request_body_invalid")
-        if required_scope not in _ALLOWED_SCOPES:
+        if not isinstance(required_scope, str) or required_scope not in _ALLOWED_SCOPES:
             raise ValueError("authorization_scope_invalid")
         now = self._now()
         issued_at = int(now.timestamp())
@@ -430,9 +430,13 @@ class OwnerDeviceAuthorizationStore:
     def verify_request(self, *, access_token: str, challenge_id: str, nonce: str,
                        issued_at: int, method: str, path: str, body: bytes,
                        required_scope: str, signature: bytes) -> OwnerGrantRecord:
-        if (not isinstance(access_token, str) or not 32 <= len(access_token) <= 256
+        if (not isinstance(access_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", access_token)
                 or not isinstance(signature, bytes) or len(signature) != 64
-                or not isinstance(body, bytes) or len(body) > 1_048_576):
+                or not isinstance(body, bytes) or len(body) > 1_048_576
+                or not isinstance(nonce, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", nonce)
+                or isinstance(issued_at, bool) or not isinstance(issued_at, int)
+                or not isinstance(required_scope, str) or required_scope not in _ALLOWED_SCOPES
+                or not isinstance(challenge_id, str) or not _ID.fullmatch(challenge_id)):
             raise OwnerDeviceAuthorizationError("authorization_not_available")
         try:
             path = self._request_path(path)
@@ -457,8 +461,7 @@ class OwnerDeviceAuthorizationStore:
                     or challenge["body_sha256"] != body_hash
                     or challenge["required_scope"] != required_scope
                     or challenge["issued_at"] != issued_at
-                    or not isinstance(nonce, str)
-                    or hashlib.sha256(nonce.encode("ascii", errors="ignore")).hexdigest() != challenge["nonce_hash"]
+                    or hashlib.sha256(nonce.encode("ascii")).hexdigest() != challenge["nonce_hash"]
                     or required_scope not in json.loads(grant["scopes_json"])
                     or abs(int(now.timestamp()) - issued_at) > _REQUEST_TTL):
                 raise OwnerDeviceAuthorizationError("authorization_not_available")
