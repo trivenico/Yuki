@@ -35,6 +35,26 @@ class YukiWebApplicationTests(unittest.TestCase):
         self.assertIn(b"Yuki", sent[1]["body"])
         self.assertEqual(api.calls, 0)
 
+    def test_security_headers_isolate_same_origin_web_shell(self):
+        sent = self.request(YukiWebApplication(_FakeAPI()), "/")
+        headers = dict(sent[0]["headers"])
+        self.assertEqual(headers[b"cross-origin-opener-policy"], b"same-origin")
+        self.assertEqual(headers[b"cross-origin-resource-policy"], b"same-origin")
+        self.assertEqual(headers[b"permissions-policy"], b"camera=(), microphone=(), geolocation=()")
+        self.assertEqual(headers[b"x-permitted-cross-domain-policies"], b"none")
+        policy = headers[b"content-security-policy"]
+        self.assertIn(b"object-src 'none'", policy)
+        self.assertIn(b"worker-src 'none'", policy)
+        self.assertNotIn(b"unsafe-inline", policy)
+        self.assertNotIn(b"unsafe-eval", policy)
+
+    def test_chat_script_avoids_html_string_injection_sinks(self):
+        sent = self.request(YukiWebApplication(_FakeAPI()), "/assets/chat.js")
+        script = sent[1]["body"]
+        for sink in (b"innerHTML", b"outerHTML", b"insertAdjacentHTML", b"document.write", b"eval(", b"new Function"):
+            self.assertNotIn(sink, script)
+        self.assertIn(b"textContent", script)
+
     def test_web_shell_contains_provider_status_indicator(self):
         sent = self.request(YukiWebApplication(_FakeAPI()), "/")
         self.assertIn(b'id="provider-label"', sent[1]["body"])
