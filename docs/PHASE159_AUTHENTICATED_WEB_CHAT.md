@@ -20,7 +20,7 @@ python -m pip install -r requirements.txt -r requirements-web.txt
 Set a real provider credential (for example `OPENAI_API_KEY`) or configure a supported local provider. On first launch, bootstrap the single owner using environment variables:
 
 ```bash
-export YUKI_BOOTSTRAP_OWNER_USERNAME='your-admin'
+export YUKI_BOOTSTRAP_OWNER_USERNAME='your-owner'
 export YUKI_BOOTSTRAP_OWNER_PASSWORD='use-a-long-unique-password'
 python scripts/run_web.py
 ```
