@@ -488,7 +488,8 @@ reference strings to a worker as if they were authorized evidence.
 ## Complete evidence-contract binding
 
 Independent-review proposal manifests include each acceptance criterion's
-identifier, stable evidence reference, and expected SHA-256 digest. The canonical
+identifier, stable evidence reference, expected SHA-256 digest, and owner-approved
+acceptance statement. The canonical
 proposal digest therefore changes if a criterion is renamed, points to a
 different artifact, or changes its expected content hash. Approval reloads the
 mission and compares the complete criterion tuples before advancing the
