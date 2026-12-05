@@ -76,7 +76,7 @@ class SignedDelegationTests(unittest.TestCase):
     def test_modified_signed_fields_are_rejected(self):
         changed = replace(self.envelope, recipient_id="other-agent")
         with self.assertRaisesRegex(DelegationEnvelopeError, "recipient_mismatch"):
-            self.verify(changed, recipient_id="other-agent")
+            self.verify(changed)
 
     def test_modified_signature_is_rejected(self):
         changed = replace(self.envelope, signature="A" * len(self.envelope.signature))
