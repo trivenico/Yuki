@@ -20,6 +20,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA = re.compile(r"^[a-f0-9]{64}$")
 _TASK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _STATES = frozenset({"verified", "failed", "inconclusive", "evidence_insufficient"})
+_MAX_CRITERIA = 20
 _MAX_RATIONALE = 1000
 
 
