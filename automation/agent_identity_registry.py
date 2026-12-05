@@ -52,6 +52,13 @@ class AgentIdentityRegistry:
                 CREATE TRIGGER IF NOT EXISTS trg_agent_key_no_delete
                 BEFORE DELETE ON agent_signing_keys
                 BEGIN SELECT RAISE(ABORT,'agent_key_delete_forbidden'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_key_state_transition
+                BEFORE UPDATE OF state ON agent_signing_keys
+                WHEN NOT (
+                    (OLD.state='retired' AND NEW.state IN ('active','revoked'))
+                    OR (OLD.state='active' AND NEW.state IN ('retired','revoked'))
+                )
+                BEGIN SELECT RAISE(ABORT,'agent_key_state_transition_invalid'); END;
             """)
 
     def _now(self) -> str:
