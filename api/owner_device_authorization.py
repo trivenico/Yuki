@@ -292,7 +292,9 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                         or scope.get("query_string", b"") != b""):
                     raise ValueError("proof_header_invalid")
                 signature = base64.b64decode(encoded_signature + "==", altchars=b"-_", validate=True)
-                if len(signature) != 64:
+                if (len(signature) != 64
+                        or base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=") != encoded_signature
+                        or str(int(issued_at_text)) != issued_at_text):
                     raise ValueError("proof_signature_invalid")
                 raw_body = await self._raw_body(receive, max_bytes=0)
                 owner_grant = await asyncio.to_thread(
