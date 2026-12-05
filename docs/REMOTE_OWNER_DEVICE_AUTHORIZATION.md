@@ -1,0 +1,145 @@
+# Remote owner device authorization
+
+## Status
+
+Design contract only. This document does not claim that a remote-owner authorization grant, browser approval screen, token endpoint, or desktop integration exists. The current desktop login and OCI owner session are separate trust domains.
+
+## Goal
+
+Allow the single human owner to authorize a trusted Yuki desktop installation to administer that owner's Yuki devices on one explicitly selected Yuki server. The desktop receives a narrowly scoped, independently revocable credential. It must never reuse or forward its local desktop session.
+
+This flow is for owner administration from a desktop client. Inference workers continue to use their separate Ed25519 device-proof protocol; an owner grant is not a substitute for worker identity or signed delegation.
+
+## Trust boundaries and invariants
+
+- The server origin is explicit and immutable for the lifetime of an authorization transaction. Credentials are scoped to that origin and must never be sent to another host after redirects.
+- The server's authenticated browser session is the only source of owner identity. The client cannot submit an owner ID, username, role, or permission set.
+- The browser approval page displays the requesting client name, server origin, requested scopes, public-key fingerprint, expiry, and a clear deny action.
+- Approval requires an authenticated owner session and an explicit confirmation action. Login alone, opening the verification page, polling, or silence is not approval.
+- The desktop creates its signing key locally in the OS credential store before requesting authorization. Only the public key and its fingerprint leave the desktop.
+- Authorization is bound to that public key. A copied device code without the corresponding private key cannot redeem or use the grant.
+- Access tokens are opaque, high-entropy, short-lived, stored server-side only as hashes, and accepted only with proof signed by the bound key.
+- Refresh tokens, if supported, rotate on every use. Reuse of a previous refresh token revokes the token family.
+- Grants are independently revocable by the owner and by the client. Revocation takes effect before any subsequent privileged operation.
+- Every approval, denial, token issuance, refresh, failed proof, and revocation is audit logged without storing raw codes, tokens, or private key material.
+- Rate limits apply by source network, authorization transaction, owner, and public-key fingerprint. Per-device limits alone are not sufficient for a public endpoint.
+- No account creation, tenant selection, organization role, or multi-owner administration is introduced.
+
+## Proposed protocol
+
+The API names below are proposed and are not implemented by this document.
+
+### 1. Begin authorization
+
+The desktop generates an Ed25519 keypair in the platform credential store and sends a request to the configured server:
+
+`POST /v1/owner/device-authorizations`
+
+The request includes a bounded display name, a 32-byte public key, and the exact requested scope set. The server returns:
+
+- a high-entropy `device_code` (secret; client keeps it only in memory),
+- a short human-enterable `user_code`,
+- a same-origin `verification_uri`,
+- `expires_in` and a minimum `interval`.
+
+The server stores only hashes of both codes, the public-key fingerprint, normalized origin, requested scopes, creation/expiry timestamps, and pending status. User codes must be short-lived, single-transaction, rate-limited, and resistant to online guessing. The server must not disclose whether an arbitrary user code exists.
+
+### 2. Owner approval in browser
+
+The desktop opens the returned same-origin verification URI. The browser requires a normal server owner session and asks the owner to enter or confirm the user code.
+
+The confirmation screen displays:
+- requesting client name;
+- canonical server origin;
+- public-key fingerprint (with a way to compare it to the desktop);
+- exact requested permissions in plain language;
+- expiry and a deny action.
+
+The owner explicitly approves or denies. The server derives the owner principal from the authenticated browser session and atomically transitions the authorization transaction from pending to approved or denied. Approval binds the grant to that owner and cannot be transferred.
+
+### 3. Poll and redeem
+
+The desktop polls:
+
+`POST /v1/owner/device-authorizations/token`
+
+It submits the device code and a fresh Ed25519 proof over a domain-separated canonical request containing the transaction identifier, server origin, HTTP method/path, request-body digest, timestamp, and nonce.
+
+Pending responses include a retry interval. Polling too quickly increases the interval or returns a rate-limit response. Expired, denied, consumed, mismatched, and unknown codes return indistinguishable external errors.
+
+On approval, the server atomically consumes the device code and issues a short-lived access token bound to the public-key fingerprint. The token is returned once and persisted by the desktop only in the OS credential store. The server stores only a token hash and grant metadata.
+
+### 4. Use the owner grant
+
+Every owner-administration request must include:
+- the opaque access token;
+- the bound key identifier;
+- a fresh one-time server challenge;
+- an Ed25519 signature over the method, exact path, canonical body digest, token identifier, challenge identifier, and server origin.
+
+The server verifies token hash, expiry, revocation, scope, key binding, challenge freshness and single use, signature, and owner binding before executing the operation. It rechecks grant status inside the same transaction as sensitive state changes where practical.
+
+Initial scopes should be limited to:
+- `devices:read`
+- `devices:pair`
+- `devices:revoke`
+
+Do not grant conversation access, arbitrary API administration, task execution, owner-account changes, or key export. Add a scope only with a concrete UI action and a separate threat review.
+
+### 5. Refresh and revoke
+
+Prefer short access-token lifetimes. If refresh is necessary, rotate refresh tokens transactionally, retain token-family lineage, and revoke the family on replay. Owner UI lists active grants with client name, origin, public-key fingerprint, scopes, creation/last-use/expiry timestamps, and revoke action.
+
+Revoking a grant invalidates its access and refresh tokens immediately. Device revocation remains a separate operation and invalidates worker authentication challenges. Revoking a device must not silently revoke or transfer an owner grant unless the binding policy explicitly says so.
+
+## Persistence and concurrency
+
+Use a dedicated authorization-grant store, not desktop `auth.sqlite3` and not the device-pairing token table. Required state includes:
+- authorization transaction ID and hashed device/user codes;
+- owner ID (only after browser approval);
+- canonical server origin;
+- public key and fingerprint;
+- requested and approved scopes;
+- transaction state and version;
+- created, approved, consumed, expires, last-polled timestamps;
+- token-family identifiers and hashed token values;
+- revocation timestamp and reason.
+
+Use SQLite transactions with `BEGIN IMMEDIATE` for single-use approval, redemption, refresh rotation, and revocation. Enforce valid state transitions and immutable binding fields with constraints/triggers. A transaction may transition only from pending to approved/denied/expired, and an approved device code may be redeemed once.
+
+## Desktop and Windows requirements
+
+- Use Windows Credential Manager through the existing explicit Windows key-store provider; never fall back to plaintext files or environment variables.
+- Store the owner grant separately from the device signing key and from local desktop login state.
+- Bind the grant to the server origin and public-key fingerprint. A changed origin requires a new authorization.
+- On logout, clear in-memory access tokens. Do not silently delete a still-valid grant unless the owner selected disconnect/revoke.
+- On Credential Manager failure, fail closed and explain that remote administration is unavailable.
+- Do not log codes, tokens, authorization headers, signatures, or private key bytes.
+
+## Required tests before enabling
+
+- Unknown, expired, denied, consumed, malformed and brute-forced user/device codes.
+- User-code collisions and concurrent approval/redeem races.
+- Cross-owner approval, token use and grant listing isolation.
+- Origin mismatch, redirect attempts, host confusion and wrong-key proof.
+- Wrong scope, scope escalation, revoked grant and expired token.
+- Challenge replay, signature replay, stale timestamp and altered method/path/body.
+- Refresh rotation, refresh replay and token-family revocation.
+- Revocation racing with a privileged operation.
+- Credential-store unavailable, interrupted enrollment and restart recovery.
+- No raw secret values in database rows, API responses, logs, traces or audit events.
+- End-to-end Windows and OCI integration tests using the real production auth composition.
+
+## Rollout gates
+
+1. Implement store and state-machine tests.
+2. Implement authenticated browser approval and anti-CSRF protection.
+3. Implement public begin/poll endpoints with network and transaction rate limits.
+4. Implement key-bound token issuance, proof verification, refresh and revocation.
+5. Add the owner-grant management UI and Windows credential-store integration.
+6. Wire the production application composition and explicitly use the single-owner auth service.
+7. Verify OCI TLS, trusted proxy/client-IP handling, database persistence, backup/restore and audit retention.
+8. Run all exact-head CI checks and Windows integration tests.
+9. Enable behind a disabled-by-default feature flag; no automatic migration or token issuance.
+
+Until all gates pass, remote device administration must continue to use an already authenticated owner session through the server's supported owner interface. Local desktop authentication is not remote owner authorization.
