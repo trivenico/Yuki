@@ -173,7 +173,7 @@ class TaskRuntimeTests(unittest.TestCase):
     def test_generic_claim_rejects_nul_byte_in_worker_id(self):
         task = self.create("nul-worker-id")
         with self.assertRaises(ValueError):
-            self.runtime.claim_next(actor_id="alice", worker_id="worker\\x00bad")
+            self.runtime.claim_next(actor_id="alice", worker_id="worker\x00bad")
         self.assertEqual(self.store.get(task.task_id).state, "queued")
 
     def test_executable_claim_rejects_registry_spec_drift(self):
