@@ -78,3 +78,9 @@ This single-owner product model does **not** mean one shared credential or unres
 - The system remains usable on a personal Windows machine and an owner-controlled OCI deployment without requiring a multi-tenant control plane.
 
 These are target architecture and acceptance criteria, not a claim that every bootstrap, device-enrollment, recovery, or memory-encryption workflow is already implemented.
+
+### Single-owner authentication implementation
+
+`core.auth.SingleOwnerAuthService` reuses Yuki's existing password hashing, lockout, opaque session-token hashing and session revocation implementation while enforcing the personal-product account policy. It supports one-time `bootstrap_owner`, rejects public `create_account`, and refuses to open a legacy database containing more than one account until an explicit migration policy is chosen. It does not silently select an owner or delete legacy accounts.
+
+This service is a policy primitive; the deployment composition must instantiate it instead of the general-purpose `BuiltInAuthService` for the single-owner JARVIS product path. The general-purpose service remains available for existing compatibility paths. Device pairing remains a separate owner-authenticated service: the host must derive `owner_id` from the authenticated session and must never accept it from an untrusted request body.
