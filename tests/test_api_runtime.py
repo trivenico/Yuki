@@ -199,7 +199,19 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
-    def test_invalid_dependencies_fail_before_store_creation(self):
+
+
+    def test_runtime_rejects_multi_account_auth_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            with self.assertRaisesRegex(TypeError, "SingleOwnerAuthService"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                )
+\n    def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "auth_service"):
                 build_conversation_runtime(
