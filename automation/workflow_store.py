@@ -349,6 +349,54 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(claimed)
 
+    def claim_next_executable(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
+        """Claim only queued runs with durable owner and registered-spec identity.
+
+        Generic workflow runs remain claimable through claim_next(), but cannot
+        accidentally consume a gate-first coding worker slot.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND owner_id IS NOT NULL AND agent_execution_spec_id IS NOT NULL "
+                "AND agent_execution_spec_sha256 IS NOT NULL "
+                "ORDER BY created_at, run_id LIMIT 100"
+            ).fetchall()
+            row = next((
+                candidate for candidate in rows
+                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                or (
+                    candidate["approved_by"] and candidate["approved_at"]
+                    and candidate["approved_session_hash"]
+                    and candidate["approval_digest"] == candidate["request_digest"]
+                )
+            ), None)
+            if row is None:
+                return None
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND owner_id IS NOT NULL
+                  AND agent_execution_spec_id IS NOT NULL
+                  AND agent_execution_spec_sha256 IS NOT NULL
+            """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("executable workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return self._row(claimed)
+
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
         lease_seconds: int = 60,
