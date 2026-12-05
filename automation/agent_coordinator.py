@@ -1177,15 +1177,20 @@ class SpecialistAgentCoordinator:
         # compensatable; require cancellation authority before creating it.
         if not self.runtime._allowed(actor_id, "task:cancel", original_task_id):
             raise PermissionError("task cancellation permission is required for safe retry.")
+        requires_approval = any(
+            step.get("requires_approval", True) is True for step in original.steps
+        )
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original_task_id,
             expected_version=expected_version,
         )
+        # A retry is a new execution and never inherits the original approval.
+        retry_status = "waiting_approval" if requires_approval else retried.state
         with self._connect() as db:
             cursor = db.execute(
                 """UPDATE agent_plan_subtasks SET task_id=?, status=?
                    WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'""",
-                (retried.task_id, retried.state, plan_id, subtask_id, original_task_id),
+                (retried.task_id, retry_status, plan_id, subtask_id, original_task_id),
             )
             attached = cursor.rowcount == 1
         if not attached:
