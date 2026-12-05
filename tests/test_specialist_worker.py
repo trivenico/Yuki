@@ -160,6 +160,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         thread.start()
         self.assertTrue(started.wait(timeout=3))
         worker.request_shutdown()
+        self.assertEqual(worker.health_snapshot().status, "stopping")
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(result), 1)
