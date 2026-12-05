@@ -302,7 +302,17 @@ class DockerGateContainerClient:
                 raise
             raise ExecutionGateDockerLifecycleError("created gate container failed daemon identity verification") from verification_error
 
-    def start(self, container: CreatedGateContainer) -> None:
+    def start(
+        self, *, container: CreatedGateContainer, expected_image: str,
+        expected_labels: dict[str, str],
+    ) -> None:
+        # Enforce daemon-authoritative image/label/state verification at the
+        # only transition that can start the gate. Callers cannot accidentally
+        # bypass verify_created_container() by invoking start() directly.
+        self.verify_created_container(
+            container=container, expected_image=expected_image,
+            expected_labels=expected_labels,
+        )
         if (
             not isinstance(container, CreatedGateContainer)
             or not _CONTAINER_NAME.fullmatch(container.name)
