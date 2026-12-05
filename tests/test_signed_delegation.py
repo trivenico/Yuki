@@ -30,9 +30,9 @@ class SignedDelegationTests(unittest.TestCase):
             str(Path(self.tmp.name) / "delegation.sqlite3")
         )
         self.verifier = Ed25519DelegationVerifier(
-            resolve_public_key=lambda issuer, key_id: (
+            resolve_public_key=lambda owner, issuer, key_id: (
                 self.private.public_key()
-                if (issuer, key_id) == ("jarvis", "jarvis-ed25519-v1")
+                if (owner, issuer, key_id) == ("owner-1", "jarvis", "jarvis-ed25519-v1")
                 else (_ for _ in ()).throw(KeyError("unknown key"))
             ),
             replay_store=self.replays, clock=lambda: self.now,
@@ -130,7 +130,7 @@ class SignedDelegationTests(unittest.TestCase):
             str(Path(self.tmp.name) / "delegation.sqlite3")
         )
         verifier = Ed25519DelegationVerifier(
-            resolve_public_key=lambda _issuer, _key_id: self.private.public_key(),
+            resolve_public_key=lambda _owner, _issuer, _key_id: self.private.public_key(),
             replay_store=second, clock=lambda: self.now,
         )
         with self.assertRaisesRegex(DelegationEnvelopeError, "replay"):
