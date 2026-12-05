@@ -657,7 +657,7 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["read_only"])
         self.assertFalse(data["dispatched"])
-        researcher = next(item for item in data["specialists"] if item["agent_id"] == "researcher")
+        researcher = next(item for item in data["specialists"] if item["agent_id"] == "research")
         self.assertEqual(researcher["workload"]["waiting_approval"], 1)
         self.assertNotIn("Private specialist workload", repr(data))
 
