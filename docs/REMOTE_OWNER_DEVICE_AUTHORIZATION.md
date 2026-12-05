@@ -275,3 +275,16 @@ malformed or ambiguous forwarding chains, and select only the address added by
 the trusted proxy. It must ignore forwarding headers from untrusted peers.
 Resolver errors fail closed with `503 poll_source_unavailable`. Do not provide
 a resolver that simply returns the first `X-Forwarded-For` value.
+
+
+### Configured canonical public origin
+
+The runtime accepts `owner_device_server_origin` as deployment configuration.
+When supplied, it is validated and canonicalized as an HTTPS origin before the
+owner-device adapter is mounted; request `Host`, `Forwarded`, and
+`X-Forwarded-Host` values are never consulted to establish this origin. The
+normalized value is exposed to the adapter as `canonical_server_origin` for
+the subsequent enrollment and signed-redemption routes. Omitting it leaves
+those future flows unconfigured; it does not infer an origin from an inbound
+request. This configuration boundary does not yet expose enrollment or
+redemption endpoints.
