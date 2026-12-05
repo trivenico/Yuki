@@ -15,6 +15,8 @@ import sqlite3
 import uuid
 from typing import Callable, Iterable
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _MAX_EVIDENCE_REFS = 20
@@ -51,10 +53,11 @@ class IndependentReviewProposalStore:
             raise ValueError("database_path must be non-empty text")
         if not callable(authorize):
             raise TypeError("trusted authorization callback required")
-        self.database_path = str(Path(database_path).expanduser())
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.database_path = prepare_private_sqlite_path(database_path)
         self.authorize = authorize
         with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS independent_review_proposals (
                     review_id TEXT PRIMARY KEY,
@@ -90,6 +93,7 @@ class IndependentReviewProposalStore:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
         return _Connection(db)
 
     def _allowed(self, owner_id: str, action: str, resource_id: str = "") -> bool:
