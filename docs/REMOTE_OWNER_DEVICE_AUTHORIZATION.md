@@ -20,6 +20,26 @@ The remote-device flow is **not yet production-ready**. A Windows Credential Man
 The current signed operation is read-only. Challenge verification consumes the challenge transactionally, but a later side effect in another database transaction is not atomic with grant revocation. Do not add remote mutations until authorization and mutation share a proven transaction boundary or a separately reviewed idempotent reconciliation protocol. The existing authenticated browser-session device-revocation route remains separate.
 
 
+### Agent signing-key rotation implementation
+
+The owner-scoped agent identity registry now supports a two-key Ed25519
+rotation flow. The owner first authorizes creation of a short-lived challenge
+(maximum ten minutes). Both the currently active key and the pre-registered
+replacement key must sign the same domain-separated canonical payload, which
+binds the owner, agent, old key ID, new key ID, and one-time challenge. The
+owner must explicitly confirm completion. Challenge consumption, old-key
+retirement, new-key activation, and an append-only rotation audit event commit
+in one SQLite transaction. Invalid proofs do not consume the challenge; a
+successful rotation does. The ordinary activation method refuses to replace
+an active key.
+
+This is currently a registry-level capability, not yet an exposed Windows or
+remote-owner API workflow. The desktop key store, owner UI/session flow, server
+deployment, key recovery UX, and end-to-end Windows/OCI validation still need
+integration before operational use. Compromise recovery without the old key
+requires a separate owner-controlled recovery protocol and is not provided by
+this two-key rotation flow.
+
 ### Windows key-storage security boundary
 
 The current `WindowsDeviceSigningKeyStore` uses the explicitly selected Windows
