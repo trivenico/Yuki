@@ -1,9 +1,10 @@
 """Authenticated owner controls for remote desktop authorization grants.
 
 This adapter exposes owner-session grant management, public device enrollment,
-proof-of-possession redemption, and a credential-free status poll. It does not
-accept a remote grant token as a bearer credential for privileged operations;
-challenge issuance and signed-request enforcement are not exposed here.
+proof-of-possession redemption, credential-free status polling, and grant-bound
+request challenge issuance. It does not accept a remote grant token as a bearer
+credential for privileged operations; signed-request route enforcement is not
+yet installed.
 """
 from __future__ import annotations
 
@@ -226,7 +227,9 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                     ) if encoded_body else b""
                 except (binascii.Error, ValueError):
                     raise ValueError("request_body_invalid") from None
-                if len(target_body) > 2048:
+                if len(target_body) > 2048 or (
+                    encoded_body and base64.urlsafe_b64encode(target_body).decode("ascii").rstrip("=") != encoded_body
+                ):
                     raise ValueError("request_body_invalid")
                 challenge = await asyncio.to_thread(
                     self.store.issue_request_challenge,
