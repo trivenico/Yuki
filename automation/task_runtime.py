@@ -412,6 +412,73 @@ class TaskRuntime:
         interrupted = self.store.recover_expired_with_events(actor_id=actor, limit=limit)
         return [self._record(run) for run in interrupted]
 
+    def inspect_delegation_execution(
+        self, *, actor_id: str, task_id: str, receipt_store,
+    ) -> dict[str, Any]:
+        """Return a redacted, owner-authorized view of a signed execution receipt.
+
+        This is inspection only: it never changes task/receipt state and never
+        reclaims a lease or replays a handler. The receipt and workflow journal
+        must share one SQLite database so the two views describe one authority.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "agent:delegation:reconcile", task_id):
+            raise PermissionError("delegation reconciliation inspection is not authorized.")
+        if not callable(getattr(receipt_store, "get", None)):
+            raise TypeError("receipt_store must provide get().")
+        from pathlib import Path
+        workflow_path = Path(self.store.database_path).resolve()
+        receipt_path = Path(receipt_store.database_path).resolve()
+        if workflow_path != receipt_path:
+            raise WorkflowConflict("workflow_and_delegation_journals_must_share_database")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        receipt = receipt_store.get(owner_id=actor, task_id=task_id)
+        if receipt is None:
+            raise KeyError("delegation execution receipt not found.")
+        if receipt.get("task_id") != task_id or receipt.get("owner_id") != actor:
+            raise WorkflowConflict("delegation_receipt_scope_mismatch")
+        if receipt.get("worker_id") != run.lease_owner and run.state == "running":
+            worker_matches = False
+        else:
+            worker_matches = receipt.get("worker_id") == run.lease_owner
+        lease_active = False
+        if run.state == "running" and run.lease_expires_at:
+            try:
+                lease_active = datetime.fromisoformat(run.lease_expires_at) > datetime.now(timezone.utc)
+            except (TypeError, ValueError):
+                raise WorkflowConflict("task_lease_timestamp_invalid") from None
+        events = self.store.list_task_events(task_id, limit=20)
+        return {
+            "task_id": task_id,
+            "task_state": run.state,
+            "task_version": run.version,
+            "lease_owner": run.lease_owner,
+            "lease_expires_at": run.lease_expires_at,
+            "lease_active": lease_active,
+            "receipt": {
+                "owner_id": receipt["owner_id"],
+                "task_id": receipt["task_id"],
+                "issuer_id": receipt["issuer_id"],
+                "audience": receipt["audience"],
+                "worker_id": receipt["worker_id"],
+                "worker_matches_task_lease": worker_matches,
+                "envelope_sha256": receipt["envelope_sha256"],
+                "state": receipt["state"],
+                "started_at": receipt["started_at"],
+                "finished_at": receipt["finished_at"],
+                "result_sha256": receipt["result_sha256"],
+                "error_code": receipt["error_code"],
+            },
+            "recent_events": [
+                {"sequence": event.sequence, "kind": event.kind, "created_at": event.created_at}
+                for event in events
+            ],
+            "resolution_required": receipt["state"] == "started",
+            "automatic_replay": False,
+        }
+
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:cancel", task_id):
