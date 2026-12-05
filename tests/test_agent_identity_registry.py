@@ -57,13 +57,19 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             owner_id="owner-1", agent_id="jarvis", key_id="key-v2",
             actor_id="owner-1", confirm=True,
         )
+        from cryptography.hazmat.primitives import serialization
+        def raw(public_key):
+            return public_key.public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
         self.assertEqual(
-            self.registry.resolve_public_key("owner-1", "jarvis", "key-v1"),
-            self.key1.public_key(),
+            raw(self.registry.resolve_public_key("owner-1", "jarvis", "key-v1")),
+            raw(self.key1.public_key()),
         )
         self.assertEqual(
-            self.registry.resolve_public_key("owner-1", "jarvis", "key-v2"),
-            self.key2.public_key(),
+            raw(self.registry.resolve_public_key("owner-1", "jarvis", "key-v2")),
+            raw(self.key2.public_key()),
         )
         self.assertEqual(
             [item["state"] for item in self.registry.inventory(
