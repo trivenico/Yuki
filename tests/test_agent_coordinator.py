@@ -153,11 +153,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         restarted = SpecialistAgentCoordinator(
             self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
         )
-        before = self.runtime.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         reconciled = restarted.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
         )
-        after = self.runtime.list_tasks(actor_id="alice")
+        after = self.store.list_runs()
         self.assertEqual(reconciled.subtasks[0].status, "failed")
         self.assertEqual(reconciled.subtasks[0].task_id, task_id)
         self.assertEqual(len(after), len(before))
@@ -174,7 +174,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             self.coordinator.reconcile_plan(actor_id="bob", plan_id=plan.plan_id)
-        self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
+        self.assertEqual(self.store.list_runs(), [])
 
     def test_task_created_after_subtask_cancellation_is_cancelled_not_attached(self):
         plan = self.coordinator.submit(
