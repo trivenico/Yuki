@@ -300,13 +300,20 @@ class SuccessorReviewDecisionStore:
             manifest = normalize_manifest(manifest_raw)
         except (SuccessorManifestError, TypeError, ValueError) as exc:
             raise SuccessorDecisionDenied("trusted successor manifest is invalid") from exc
+        successor_refs_for_binding = scope.get("successor_evidence_refs")
+        if (
+            not isinstance(successor_refs_for_binding, (tuple, list))
+            or any(not isinstance(ref, str) or not _ID.fullmatch(ref) for ref in successor_refs_for_binding)
+            or len(set(successor_refs_for_binding)) != len(successor_refs_for_binding)
+        ):
+            raise SuccessorDecisionDenied("approved successor evidence scope is invalid")
         binding = proposal_manifest_binding(
             owner_id=owner,
             plan_id=fields["plan_id"],
             subtask_id=fields["subtask_id"],
             executor_agent_id=fields["executor_agent_id"],
             reviewer_agent_id=reviewer,
-            evidence_refs=scope.get("successor_evidence_refs", ()),
+            evidence_refs=successor_refs_for_binding,
             supersedes_review_id=fields["supersedes_review_id"],
             supersedes_decision_digest=fields["supersedes_decision_digest"],
             source_task_id=source_task_id,
