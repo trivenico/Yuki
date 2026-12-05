@@ -104,6 +104,12 @@ class SignedDelegationTests(unittest.TestCase):
         with self.assertRaisesRegex(DelegationEnvelopeError, "audience_mismatch"):
             self.verify(audience="other-worker")
 
+    def test_permission_scope_must_match_authoritative_task_policy_exactly(self):
+        with self.assertRaisesRegex(DelegationEnvelopeError, "scope_mismatch"):
+            self.verify(expected_permission_scope=(
+                "agent:review:execute", "evidence:read",
+            ))
+
     def test_permission_scope_does_not_grant_unlisted_action(self):
         with self.assertRaisesRegex(DelegationEnvelopeError, "scope_mismatch"):
             self.verify(required_permission="system:admin")
