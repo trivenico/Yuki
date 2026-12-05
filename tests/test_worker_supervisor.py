@@ -8,6 +8,7 @@ from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from automation.worker_supervisor import WorkerSupervisor
+from automation.worker_health_store import WorkerHealthEventStore
 
 
 class WorkerSupervisorTests(unittest.TestCase):
@@ -47,6 +48,43 @@ class WorkerSupervisorTests(unittest.TestCase):
         )
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
+
+    def test_supervisor_journals_redacted_cycle_and_recovery_counts(self):
+        events = WorkerHealthEventStore(str(Path(self.tmp.name) / "worker-events.sqlite3"))
+        self.create_task("journal-recovery")
+        task = self.store.claim_next(worker_id="crashed-worker", lease_seconds=60)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.run_id,),
+            )
+        supervisor = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+            execution_permit=lambda: True, event_store=events, owner_id="alice",
+        )
+        report = supervisor.run_cycle()
+        self.assertEqual(report.status, "recovered")
+        recorded = events.list_for_owner(owner_id="alice")
+        self.assertEqual([event.kind for event in recorded],
+                         ["lease_recovered", "supervisor_cycle_completed"])
+        self.assertEqual(recorded[0].metadata, {"recovered_count": 1})
+        self.assertEqual(recorded[1].metadata["recovered_count"], 1)
+        self.assertNotIn(task.run_id, repr(recorded))
+
+    def test_journal_failure_degrades_telemetry_without_blocking_work(self):
+        class BrokenEventStore(WorkerHealthEventStore):
+            def append(self, **kwargs):
+                raise OSError("private storage diagnostic")
+
+        events = BrokenEventStore(str(Path(self.tmp.name) / "broken-events.sqlite3"))
+        task_id = self.create_task("journal-failure-does-not-block")
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+            execution_permit=lambda: True, event_store=events, owner_id="alice",
+        ).run_cycle()
+        self.assertTrue(report.telemetry_degraded)
+        self.assertEqual(report.status, "telemetry_degraded")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
 
     def test_cycle_processes_only_configured_batch(self):
         first = self.create_task("first")
