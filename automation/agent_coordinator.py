@@ -879,7 +879,7 @@ class SpecialistAgentCoordinator:
                         waiting = True
                         break
                     semantic_status = self._semantic_review_status(plan_id, dep_id)
-                    if semantic_status in {"failed", "evidence_insufficient"}:
+                    if semantic_status not in {"pending", "verified"}:
                         blocked = True
                         break
                     if semantic_status != "verified":
@@ -1042,7 +1042,7 @@ class SpecialistAgentCoordinator:
                     dependency_waiting_state = dep_state
                     break
                 if dep.acceptance_criteria:
-                    if dep.verification_status == "failed" or dep.semantic_review_status in {"failed", "evidence_insufficient"}:
+                    if dep.verification_status == "failed" or dep.semantic_review_status not in {"pending", "verified"}:
                         dependency_problem = dep.subtask_id
                     elif dep.verification_status != "verified" or dep.semantic_review_status != "verified":
                         dependency_waiting = dep.subtask_id
@@ -1089,7 +1089,7 @@ class SpecialistAgentCoordinator:
                 if item.acceptance_criteria and (
                     item.verification_status != "verified" or item.semantic_review_status != "verified"
                 ):
-                    if item.verification_status == "failed" or item.semantic_review_status in {"failed", "evidence_insufficient"}:
+                    if item.verification_status == "failed" or item.semantic_review_status in {"failed", "inconclusive", "evidence_insufficient"}:
                         status, reason, action = "failed", "acceptance_review_failed", "inspect_review_and_revise"
                     elif item.verification_status != "verified":
                         status, reason, action = "waiting", "acceptance_verification_pending", "verify_acceptance_evidence"
