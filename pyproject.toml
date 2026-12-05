@@ -55,7 +55,7 @@ include-package-data = true
 where = ["."]
 include = [
   "automation*", "companion*", "core*", "defense*", "evaluation*",
-  "hackback*", "knowledge*", "providers*", "skills*", "training*", "ui*", "voice*",
+  "hackback*", "knowledge*", "providers*", "quantum*", "skills*", "training*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]
 
