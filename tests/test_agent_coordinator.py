@@ -1043,15 +1043,17 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             outcome = self.coordinator.record_independent_review(
                 actor_id="alice", proposal=proposal, decision=decision,
             )
-        self.assertEqual(outcome, "verified")
-        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
-        self.assertEqual(final.subtasks[0].semantic_review_status, "verified")
-        self.assertEqual(
-            self.coordinator.record_independent_review(
-                actor_id="alice", proposal=proposal, decision=decision,
-            ),
-            "verified",
-        )
+            self.assertEqual(outcome, "verified")
+            final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+            self.assertEqual(final.subtasks[0].semantic_review_status, "verified")
+            # Idempotent replay must be checked while the authoritative task
+            # lookup remains available to the reconciliation path.
+            self.assertEqual(
+                self.coordinator.record_independent_review(
+                    actor_id="alice", proposal=proposal, decision=decision,
+                ),
+                "verified",
+            )
 
     def test_failed_semantic_review_does_not_unblock_dependent_subtasks(self):
         criterion = EvidenceCriterion(
