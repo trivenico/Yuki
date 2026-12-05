@@ -15,6 +15,7 @@ import shutil
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
@@ -154,13 +155,23 @@ class GateFirstDockerSandboxExecutor:
             execution_spec.to_dict(), ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")).hexdigest()
+        lease_expiry = getattr(task, "lease_expires_at", None)
+        try:
+            parsed_lease_expiry = datetime.fromisoformat(lease_expiry)
+        except (TypeError, ValueError):
+            parsed_lease_expiry = None
         if (
-            type(task_id) is not str or not task_id
+            type(worker_id) is not str or not worker_id
+            or type(task_id) is not str or not task_id
             or type(owner_id) is not str or not owner_id
             or getattr(task, "state", None) != "running"
             or getattr(task, "lease_owner", None) != worker_id
+            or parsed_lease_expiry is None
+            or parsed_lease_expiry.tzinfo is None
+            or parsed_lease_expiry <= datetime.now(timezone.utc)
             or getattr(task, "agent_execution_spec_id", None) != execution_spec.spec_id
             or getattr(task, "agent_execution_spec_sha256", None) != spec_digest
+            or not isinstance(profile, SandboxExecutionProfile)
             or profile.spec_id != execution_spec.spec_id
         ):
             raise GateFirstExecutionError("task lease or immutable execution specification is invalid")
