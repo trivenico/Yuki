@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
+import secrets
 import sqlite3
 from typing import Callable, Iterable
 
@@ -107,6 +108,47 @@ class ReviewSuccessorProposalStore:
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
                 ON independent_review_successors(owner_id, created_at DESC)
+            """)
+            db.executescript("""
+                CREATE TRIGGER IF NOT EXISTS trg_review_successor_immutable_fields
+                BEFORE UPDATE ON independent_review_successors
+                WHEN
+                    NEW.successor_review_id IS NOT OLD.successor_review_id OR
+                    NEW.owner_id IS NOT OLD.owner_id OR
+                    NEW.plan_id IS NOT OLD.plan_id OR
+                    NEW.subtask_id IS NOT OLD.subtask_id OR
+                    NEW.executor_agent_id IS NOT OLD.executor_agent_id OR
+                    NEW.reviewer_agent_id IS NOT OLD.reviewer_agent_id OR
+                    NEW.evidence_refs_json IS NOT OLD.evidence_refs_json OR
+                    NEW.manifest_digest IS NOT OLD.manifest_digest OR
+                    NEW.supersedes_review_id IS NOT OLD.supersedes_review_id OR
+                    NEW.supersedes_decision_digest IS NOT OLD.supersedes_decision_digest OR
+                    NEW.source_task_id IS NOT OLD.source_task_id OR
+                    NEW.mission_version IS NOT OLD.mission_version OR
+                    NEW.idempotency_key IS NOT OLD.idempotency_key OR
+                    NEW.created_at IS NOT OLD.created_at
+                BEGIN
+                    SELECT RAISE(ABORT, 'successor proposal fields are immutable');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_review_successor_status_transition
+                BEFORE UPDATE ON independent_review_successors
+                WHEN NOT (
+                    OLD.status = 'pending_approval' AND
+                    NEW.status = 'approved_pending_task' AND
+                    NEW.version = OLD.version + 1 AND
+                    OLD.approved_by IS NULL AND NEW.approved_by IS NOT NULL AND
+                    OLD.approved_at IS NULL AND NEW.approved_at IS NOT NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'invalid successor proposal transition');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_review_successor_no_delete
+                BEFORE DELETE ON independent_review_successors
+                BEGIN
+                    SELECT RAISE(ABORT, 'successor proposal records are immutable');
+                END;
             """)
 
     @contextmanager
@@ -268,7 +310,7 @@ class ReviewSuccessorProposalStore:
                     ):
                         return self._read(existing)
                     raise ReviewSuccessorConflict("idempotency key was used for a different successor proposal.")
-                successor_id = hashlib.sha256(f"{owner}:{idem}:{manifest}".encode("utf-8")).hexdigest()[:32]
+                successor_id = secrets.token_hex(16)
                 db.execute("""
                     INSERT INTO independent_review_successors(
                         successor_review_id, owner_id, plan_id, subtask_id,
