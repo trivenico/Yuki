@@ -44,3 +44,13 @@ Pair a worker by creating a challenge from the authenticated owner session, then
 ## Remaining production work
 
 This phase exposes the authenticated job transport; it does not by itself provide a hardened public deployment or complete remote-worker operations. Before internet-facing production, add deployment-specific request rate limits, trusted-host/origin controls, structured security telemetry, backup/restore verification, and operational monitoring. The worker process still needs supervised lifecycle management, bounded concurrency, health reporting, and end-to-end tests against a real local/remote model runtime. HTTPS is mandatory for non-loopback access.
+
+## Ed25519 worker authentication
+
+Pairing accepts an optional base64-encoded 32-byte Ed25519 public key in the owner-created pairing redemption request. When present, the service stores the public key and returns an empty `device_token`; key-enrolled devices cannot authenticate through the legacy bearer-token route.
+
+A key-enrolled worker obtains a fresh challenge with `POST /v1/devices/{device_id}/auth-challenges`. The response includes `challenge_id` and a base64-encoded `message`. For each worker operation, the client canonicalizes the JSON request body with sorted keys and compact separators, computes its SHA-256 digest, and constructs the context bytes as `UPPERCASE_METHOD + LF + PATH + LF + lowercase_hex_sha256`. It signs `message_bytes + NUL + HTTP + NUL + context_bytes` with its Ed25519 private key and sends the signature as base64 in `X-Yuki-Device-Signature`, alongside `X-Yuki-Device-ID` and `X-Yuki-Challenge-ID`.
+
+The server verifies the signature, consumes the challenge once, then rechecks that the signed device remains active inside the same SQLite transaction that claims or completes the inference job. The method, path, and canonical body digest are signed, preventing proof reuse for a different worker action or altered payload. Each HTTP operation requires a new challenge. Challenges expire, and outstanding challenge rows are bounded per device.
+
+Legacy devices without a public key continue using the documented bearer-token flow until owner-approved re-enrollment. This API integration provides Ed25519 proof of possession, not hardware attestation. The client must still keep private keys in protected OS/hardware storage and use HTTPS outside loopback.
