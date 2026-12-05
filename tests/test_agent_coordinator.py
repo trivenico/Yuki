@@ -952,7 +952,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ), evidence_manifest_digest="b" * 64,
         )
         decision = SimpleNamespace(
-            owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
+            owner_id="alice", review_id="review-123", reviewer_agent_id="reviewer",
             reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
             outcome="verified", decision_digest="c" * 64,
             assessments=(ReviewCriterionAssessment(
