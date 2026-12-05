@@ -59,6 +59,17 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
         self.assertEqual(resolved.content, content)
         self.assertEqual(resolved.metadata.sha256, digest)
 
+    def test_context_byte_budget_is_checked_before_content_resolution(self):
+        content = b"too much evidence"
+        item = self._register(content)
+        self.allowed_refs.add((item.evidence_ref, item.sha256))
+        with self.assertRaises(ReviewEvidenceInvalid):
+            self.store.resolve_for_review(
+                actor_id="owner-a", review_id="review-1",
+                evidence_ref=item.evidence_ref, expected_sha256=item.sha256,
+                max_bytes=len(content) - 1,
+            )
+
     def test_duplicate_registration_is_idempotent(self):
         self.assertEqual(self._register().evidence_ref, self._register().evidence_ref)
 

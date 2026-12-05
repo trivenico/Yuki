@@ -45,7 +45,8 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
         self.available = set()
         self.materializer = IndependentReviewTaskMaterializer(
             self.reviews, database_path=self.db_path,
-            authorize=lambda actor, action, resource: actor == "alice" and action == "agent:review:materialize",
+            authorize=lambda actor, action, resource: actor == "alice"
+            and action in {"agent:review:materialize", "agent:review:execute"},
             evidence_available=lambda actor, review_id, ref, digest: actor == "alice" and len(review_id) == 32 and (ref, digest) in self.available,
         )
 
@@ -86,6 +87,31 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
 
     def _get_real_task(self, actor_id, task_id):
         return TaskRuntime.get(self.runtime, actor_id=actor_id, task_id=task_id)
+
+    def test_task_binding_is_owner_and_manifest_scoped(self):
+        proposal = self.approved_review()
+        with patch.object(self.runtime, "get", side_effect=lambda actor_id, task_id: (
+            SimpleNamespace(state="succeeded") if task_id == "source-task-1"
+            else self._get_real_task(actor_id, task_id)
+        )):
+            task = self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
+        self.assertEqual(
+            self.materializer.get_task_id_for_review(
+                actor_id="alice", review_id=proposal.review_id,
+                manifest_digest=proposal.evidence_manifest_digest,
+            ),
+            task.task_id,
+        )
+        with self.assertRaises(ReviewTaskMaterializationDenied):
+            self.materializer.get_task_id_for_review(
+                actor_id="alice", review_id=proposal.review_id,
+                manifest_digest="0" * 64,
+            )
+        with self.assertRaises(ReviewTaskMaterializationDenied):
+            self.materializer.get_task_id_for_review(
+                actor_id="mallory", review_id=proposal.review_id,
+                manifest_digest=proposal.evidence_manifest_digest,
+            )
 
     def test_missing_evidence_prevents_task_creation(self):
         proposal = self.approved_review()

@@ -193,6 +193,34 @@ class IndependentReviewTaskMaterializer:
                 raise IndependentReviewConflict("review task materialization mapping conflicts with the approved scope")
         return self.runtime.get(actor_id=actor, task_id=task.task_id)
 
+    def get_task_id_for_review(
+        self, *, actor_id: str, review_id: str, manifest_digest: str,
+    ) -> str:
+        """Return the exact durable task binding for a trusted reviewer context resolver."""
+        actor = self._actor(actor_id)
+        if not isinstance(review_id, str) or not _ID.fullmatch(review_id):
+            raise ValueError("review_id must be a bounded identifier")
+        if not isinstance(manifest_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", manifest_digest):
+            raise ValueError("manifest_digest must be a lowercase SHA-256 digest")
+        try:
+            allowed = self._authorize(actor, "agent:review:execute", review_id) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise ReviewTaskMaterializationDenied("review task execution is not authorized")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT owner_id, task_id, manifest_digest FROM independent_review_task_materializations "
+                "WHERE review_id=? AND owner_id=?",
+                (review_id, actor),
+            ).fetchone()
+        if row is None or row[0] != actor or row[2] != manifest_digest:
+            raise ReviewTaskMaterializationDenied("approved reviewer task binding was not found")
+        task_id = row[1]
+        if not isinstance(task_id, str) or not task_id:
+            raise ReviewTaskMaterializationDenied("approved reviewer task binding is invalid")
+        return task_id
+
     def _source_task_id(self, actor: str, proposal) -> str:
         plan = self.coordinator.get_plan(actor_id=actor, plan_id=proposal.plan_id)
         subtask = next((item for item in plan.subtasks if item.subtask_id == proposal.subtask_id), None)
