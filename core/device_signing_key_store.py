@@ -39,6 +39,7 @@ class WindowsDeviceSigningKeyStore:
     """
 
     _PREFIX = "device.ed25519."
+    _PENDING_POINTER = "device.ed25519.pending.current"
     _PENDING = re.compile(r"pending_[0-9a-f]{32}")
     _DEVICE = re.compile(r"dev_[0-9a-f]{32}")
 
@@ -112,9 +113,37 @@ class WindowsDeviceSigningKeyStore:
             encoding=serialization.Encoding.Raw,
             format=serialization.PublicFormat.Raw,
         )
-        self._set(self._PREFIX + pending_id, self._encode_private(private_key))
+        credential_name = self._PREFIX + pending_id
+        self._set(credential_name, self._encode_private(private_key))
         # Read-after-write catches backend failures before a pairing request is sent.
-        self._decode_private(self._get(self._PREFIX + pending_id) or "")
+        self._decode_private(self._get(credential_name) or "")
+        try:
+            self._set(self._PENDING_POINTER, pending_id)
+            if self._get(self._PENDING_POINTER) != pending_id:
+                raise DeviceSigningKeyStoreError("pending_key_pointer_verification_failed")
+        except Exception:
+            try:
+                self._delete(credential_name)
+            except Exception:
+                pass
+            raise
+        return pending_id, public_key
+
+    def recover_pending_key(self) -> tuple[str, bytes] | None:
+        """Recover the outstanding enrollment handle after an app restart."""
+        pending_id = self._get(self._PENDING_POINTER)
+        if pending_id is None:
+            return None
+        if not isinstance(pending_id, str) or not self._PENDING.fullmatch(pending_id):
+            raise DeviceSigningKeyStoreError("pending_key_pointer_invalid")
+        encoded = self._get(self._PREFIX + pending_id)
+        if encoded is None:
+            raise DeviceSigningKeyStoreError("pending_key_credential_missing")
+        private_key = self._decode_private(encoded)
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
         return pending_id, public_key
 
     def bind_device(self, pending_id: str, device_id: str) -> None:
@@ -127,6 +156,11 @@ class WindowsDeviceSigningKeyStore:
         device_name = self._PREFIX + device_id
         encoded = self._get(pending_name)
         if encoded is None:
+            # A retry after the device credential was committed is successful.
+            existing = self._get(device_name)
+            if existing is not None:
+                self._decode_private(existing)
+                return
             raise DeviceSigningKeyStoreError("pending_device_key_not_found")
         self._decode_private(encoded)
         existing = self._get(device_name)
@@ -138,6 +172,8 @@ class WindowsDeviceSigningKeyStore:
         # Retain pending credential if deletion fails; retry is idempotent.
         if pending_name != device_name:
             self._delete(pending_name)
+        if self._get(self._PENDING_POINTER) == pending_id:
+            self._delete(self._PENDING_POINTER)
 
     def signer_for_device(self, device_id: str) -> Callable[[bytes], bytes]:
         """Return a callback that loads the OS-protected key only when signing."""
