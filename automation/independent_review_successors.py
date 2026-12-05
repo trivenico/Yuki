@@ -329,8 +329,7 @@ class ReviewSuccessorProposalStore:
                 or predecessor["decision_digest"] != row["supersedes_decision_digest"]
                 or predecessor["source_task_id"] != row["source_task_id"]
                 or predecessor["mission_version"] != row["mission_version"]
-                or predecessor["mission_version"] != row["mission_version"]
-                or set(row["evidence_refs_json"] and json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
+                or set(json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
             ):
                 raise ReviewSuccessorConflict("predecessor or fresh evidence scope changed.")
             cursor = db.execute("""
