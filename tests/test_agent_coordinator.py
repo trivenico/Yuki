@@ -282,6 +282,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
         self.assertIsNone(specialist["performance"]["completion_success_rate"])
         self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
+
     def test_independent_reviewer_preview_excludes_executor_and_never_creates_work(self):
         coordinator = SpecialistAgentCoordinator(
             self.runtime, self.db_path,
