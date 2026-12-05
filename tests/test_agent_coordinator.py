@@ -253,7 +253,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         approval_plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="diagnose-approval-plan",
-            subtasks=[SubtaskSpec("approval", "Another private task", ("research",))],
+            subtasks=[SubtaskSpec("approval", "Another private task", ("research",), requires_approval=True)],
         )
         queued = self.coordinator.advance(actor_id="alice", plan_id=approval_plan.plan_id)
         task_id = queued.subtasks[0].task_id
@@ -272,7 +272,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_executive_overview_is_bounded_redacted_owner_scoped_and_read_only(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="overview-first",
-            subtasks=[SubtaskSpec("review", "Secret objective", ("research",))],
+            subtasks=[SubtaskSpec("review", "Secret objective", ("research",), requires_approval=True)],
         )
         self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         report = self.coordinator.executive_overview(actor_id="alice")
@@ -289,7 +289,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_specialist_operations_uses_only_owner_missions_and_is_read_only(self):
         own = self.coordinator.submit(
             actor_id="alice", idempotency_key="specialist-ops-own",
-            subtasks=[SubtaskSpec("mine", "Private owner task", ("research",))],
+            subtasks=[SubtaskSpec("mine", "Private owner task", ("research",), requires_approval=True)],
         )
         self.coordinator.advance(actor_id="alice", plan_id=own.plan_id)
         original_authorizer = self.coordinator.authorize
@@ -1077,8 +1077,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
             actor == "bob" and action == "agent:read",
         )
-        with self.assertRaises(PermissionError):
-            other.list_plans(actor_id="bob")
+        # Listing is owner-scoped: an authenticated owner with no plans
+        # receives an empty collection rather than another owner's records.
+        self.assertEqual(other.list_plans(actor_id="bob"), ())
         plans = self.coordinator.list_plans(actor_id="alice", limit=1)
         self.assertEqual(len(plans), 1)
         self.assertEqual(plans[0].plan_id, second.plan_id)
