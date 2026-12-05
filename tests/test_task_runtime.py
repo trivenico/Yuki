@@ -36,6 +36,26 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([e.kind for e in events], ["task.created"])
         self.assertEqual(events[0].payload["step_count"], 1)
 
+    def test_authenticated_owner_and_execution_spec_are_persisted_and_immutable(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="identity-bound",
+            name="coding-task", steps=self.steps,
+            agent_execution_spec_id="coding-spec-v1",
+        )
+        self.assertEqual(task.owner_id, "alice")
+        self.assertEqual(task.agent_execution_spec_id, "coding-spec-v1")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.owner_id, "alice")
+        self.assertEqual(claimed.agent_execution_spec_id, "coding-spec-v1")
+        loaded = self.runtime.get(actor_id="alice", task_id=task.task_id)
+        self.assertEqual(loaded.owner_id, "alice")
+        self.assertEqual(loaded.agent_execution_spec_id, "coding-spec-v1")
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="identity-bound",
+                name="coding-task", steps=self.steps,
+                agent_execution_spec_id="different-spec",
+            )
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
         second = self.create("list-second")
