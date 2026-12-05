@@ -87,6 +87,9 @@ class ConversationRuntime:
         try:
             if self.mission_runtime is not None:
                 shutdown_complete = self.mission_runtime.shutdown()
+        except Exception:
+            shutdown_complete = False
+            raise
         finally:
             # Conversation/provider resources must close even if worker shutdown
             # itself raises unexpectedly. ASGI will surface the shutdown failure.
