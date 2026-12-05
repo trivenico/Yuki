@@ -289,3 +289,93 @@ class Ed25519DelegationVerifier:
             raise DelegationEnvelopeError("delegation_signature_invalid") from None
         if consume:
             self._replays.consume(envelope, now=now)
+
+
+class SignedDelegationStore:
+    """Owner/task-scoped immutable envelope registry for trusted worker lookup."""
+
+    def __init__(self, database_path: str):
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA busy_timeout=5000")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS signed_delegations (
+                    owner_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    envelope_json TEXT NOT NULL,
+                    envelope_sha256 TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_id,task_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_signed_delegation_no_update
+                BEFORE UPDATE ON signed_delegations
+                BEGIN SELECT RAISE(ABORT,'signed_delegation_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_signed_delegation_no_delete
+                BEFORE DELETE ON signed_delegations
+                BEGIN SELECT RAISE(ABORT,'signed_delegation_delete_forbidden'); END;
+            """)
+
+    def put(self, envelope: DelegationEnvelope, *, created_at: datetime) -> None:
+        if not isinstance(envelope, DelegationEnvelope):
+            raise DelegationEnvelopeError("invalid_delegation_envelope")
+        created = _aware(created_at, "created_at").isoformat()
+        encoded = _canonical(envelope.to_dict()).decode("utf-8")
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        try:
+            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+                db.execute("PRAGMA busy_timeout=5000")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute(
+                    "SELECT envelope_sha256 FROM signed_delegations "
+                    "WHERE owner_id=? AND task_id=?",
+                    (envelope.owner_id, envelope.task_id),
+                ).fetchone()
+                if existing is not None:
+                    if secrets.compare_digest(existing[0], digest):
+                        db.commit()
+                        return
+                    raise DelegationEnvelopeError("delegation_task_already_signed")
+                db.execute(
+                    "INSERT INTO signed_delegations "
+                    "(owner_id,task_id,envelope_json,envelope_sha256,created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (envelope.owner_id, envelope.task_id, encoded, digest, created),
+                )
+                db.commit()
+        except sqlite3.IntegrityError:
+            raise DelegationEnvelopeError("delegation_task_already_signed") from None
+
+    def get(self, *, owner_id: str, task_id: str) -> DelegationEnvelope:
+        owner_id = _identifier(owner_id, "owner_id")
+        task_id = _identifier(task_id, "task_id")
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            row = db.execute(
+                "SELECT envelope_json,envelope_sha256 FROM signed_delegations "
+                "WHERE owner_id=? AND task_id=?",
+                (owner_id, task_id),
+            ).fetchone()
+        if row is None:
+            raise DelegationEnvelopeError("signed_delegation_not_found")
+        try:
+            encoded = row[0]
+            if not secrets.compare_digest(
+                hashlib.sha256(encoded.encode("utf-8")).hexdigest(), row[1]
+            ):
+                raise ValueError("stored_envelope_digest_mismatch")
+            data = json.loads(encoded)
+            if not isinstance(data, dict) or set(data) != {
+                "schema_version","issuer_id","recipient_id","owner_id","task_id",
+                "action_id","permission_scope","payload_sha256","idempotency_key",
+                "audience","issued_at","expires_at","nonce","key_id","signature",
+            }:
+                raise ValueError("stored_envelope_schema_invalid")
+            data["permission_scope"] = tuple(data["permission_scope"])
+            envelope = DelegationEnvelope(**data)
+            if envelope.owner_id != owner_id or envelope.task_id != task_id:
+                raise ValueError("stored_envelope_scope_mismatch")
+            return envelope
+        except Exception:
+            raise DelegationEnvelopeError("stored_delegation_invalid") from None
