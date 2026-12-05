@@ -1,0 +1,78 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.cryptographic_audit import HMACSQLiteAuditLedger, AuditIntegrityError
+
+
+class TestKeys:
+    def __init__(self):
+        self.keys = {"audit-v1": b"k" * 32}
+        self.active = "audit-v1"
+
+    def current_integrity_key(self):
+        return self.active, self.keys[self.active]
+
+    def get_integrity_key(self, key_id):
+        return self.keys[key_id]
+
+
+class HMACSQLiteAuditLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.tmp.name) / "audit.sqlite3")
+        self.keys = TestKeys()
+        self.audit = HMACSQLiteAuditLedger(self.path, key_provider=self.keys)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_append_and_verify_across_instances(self):
+        self.audit.append({"action": "agent.task.completed", "task_id": "task-1"})
+        self.audit.append({"action": "agent.review.reconciled", "outcome": "verified"})
+        reopened = HMACSQLiteAuditLedger(self.path, key_provider=self.keys)
+        self.assertTrue(reopened.verify())
+        self.assertEqual(len(reopened.list_events()), 2)
+
+    def test_database_tampering_is_detected_without_integrity_key(self):
+        self.audit.append({"action": "task.created", "task_id": "task-1"})
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE cryptographic_audit_events SET event_json=? WHERE sequence=1",
+                       ('{"action":"task.deleted"}',))
+        self.assertFalse(self.audit.verify())
+
+    def test_event_deletion_and_update_are_blocked(self):
+        self.audit.append({"action": "task.created"})
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM cryptographic_audit_events WHERE sequence=1")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE cryptographic_audit_events SET event_json='{}' WHERE sequence=1")
+
+    def test_missing_historical_key_fails_verification(self):
+        self.audit.append({"action": "task.created"})
+        self.keys.keys.clear()
+        self.assertFalse(self.audit.verify())
+
+    def test_rejects_noncanonical_or_oversized_event(self):
+        with self.assertRaises(ValueError):
+            self.audit.append({"invalid": object()})
+        with self.assertRaises(ValueError):
+            self.audit.append({"payload": "x" * 9000})
+
+    def test_rejects_weak_key_provider_material(self):
+        class WeakKeys:
+            def current_integrity_key(self):
+                return "weak", b"short"
+            def get_integrity_key(self, key_id):
+                return b"short"
+        weak = HMACSQLiteAuditLedger(
+            str(Path(self.tmp.name) / "weak.sqlite3"), key_provider=WeakKeys(),
+        )
+        with self.assertRaises(AuditIntegrityError):
+            weak.append({"action": "task.created"})
+
+
+if __name__ == "__main__":
+    unittest.main()
