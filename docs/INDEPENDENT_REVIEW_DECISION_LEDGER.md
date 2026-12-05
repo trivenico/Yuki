@@ -13,6 +13,7 @@ The store requires:
 - exact match between caller and the live reviewer assigned to the review;
 - authoritative reviewer TaskRuntime state `succeeded`;
 - one assessment for every approved criterion, with no extras;
+- the exact owner-approved acceptance statement repeated in each assessment;
 - evidence references that include the approved reference for each criterion;
 - bounded rationale text and a bounded criterion count.
 
@@ -22,7 +23,7 @@ The overall outcome is derived from criterion outcomes, not supplied by the mode
 - otherwise `inconclusive` if any criterion remains unresolved;
 - otherwise `verified`.
 
-A SHA-256 decision digest binds owner, review, reviewer, task, approved manifest digest, outcome, and canonical assessments. Repeating the exact decision is idempotent; a different decision for the same review conflicts. There is no update or delete API.
+A SHA-256 decision digest binds owner, review, reviewer, task, approved manifest digest (which includes each acceptance statement), outcome, and canonical assessments. The store independently compares each submitted assessment statement with the approved criterion statement. Repeating the exact decision is idempotent; a different decision for the same review conflicts. There is no update or delete API.
 
 ## Important limitation
 
