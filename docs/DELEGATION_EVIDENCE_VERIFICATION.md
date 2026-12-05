@@ -121,6 +121,13 @@ task and dispatches nothing. The preview is deliberately not an approval or
 a durable assignment; the live registry and owner policy must be checked again
 when a future approval operation is implemented.
 
+The JARVIS cockpit now exposes a mission objective form, renders the
+proposed subtask DAG and live specialist assignment preview using text-only DOM
+updates, and lets the owner explicitly save that draft as a pending-review
+proposal. Saving reuses the existing owner-scoped proposal API and does not
+approve or execute it. Provider failures return an opaque unavailable response;
+the browser does not receive provider exception details.
+
 The authenticated `POST /v1/mission-drafts` endpoint now invokes an injected
 provider-backed draft generator and performs a second strict validation at the
 API boundary. It then asks the live coordinator for a read-only assignment
