@@ -85,3 +85,25 @@ def canonical_manifest_digest(*, binding: dict, manifest: Iterable[tuple]) -> st
         ensure_ascii=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+def proposal_manifest_binding(
+    *, owner_id: str, plan_id: str, subtask_id: str,
+    executor_agent_id: str, reviewer_agent_id: str,
+    evidence_refs: Iterable[str], supersedes_review_id: str,
+    supersedes_decision_digest: str, source_task_id: str,
+    mission_version: int,
+) -> dict:
+    """Build the single canonical metadata envelope used by proposal stages."""
+    refs = tuple(sorted(evidence_refs))
+    return {
+        "owner_id": owner_id,
+        "plan_id": plan_id,
+        "subtask_id": subtask_id,
+        "executor_agent_id": executor_agent_id,
+        "reviewer_agent_id": reviewer_agent_id,
+        "evidence_refs": refs,
+        "supersedes_review_id": supersedes_review_id,
+        "supersedes_decision_digest": supersedes_decision_digest,
+        "source_task_id": source_task_id,
+        "mission_version": mission_version,
+    }
