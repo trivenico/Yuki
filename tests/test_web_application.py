@@ -9,7 +9,7 @@ class _FakeAPI:
 
     async def __call__(self, scope, receive, send):
         self.calls += 1
-        await send({"type": "http.response.start", "status": 404, "headers": []})
+        await send({"type": "http.response.start", "status": 404, "headers": [(b"x-frame-options", b"SAMEORIGIN")]})
         await send({"type": "http.response.body", "body": b"not found"})
 
 
@@ -106,6 +106,10 @@ class YukiWebApplicationTests(unittest.TestCase):
         self.assertEqual(self.request(app, "/v1/conversations")[0]["status"], 404)
         self.assertEqual(api.calls, 1)
         self.assertEqual(self.request(app, "/", "POST")[0]["status"], 405)
+        delegated = self.request(app, "/v1/unknown")
+        delegated_headers = dict(delegated[0]["headers"])
+        self.assertEqual(delegated_headers[b"x-frame-options"], b"DENY")
+        self.assertEqual(delegated_headers[b"cross-origin-opener-policy"], b"same-origin")
 
 
 if __name__ == "__main__":
