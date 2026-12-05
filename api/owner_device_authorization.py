@@ -1,10 +1,10 @@
-"""Authenticated owner controls for remote desktop authorization grants.
+"""Authenticated owner controls and signed remote-device operations.
 
 This adapter exposes owner-session grant management, public device enrollment,
-proof-of-possession redemption, credential-free status polling, and grant-bound
-request challenge issuance. It does not accept a remote grant token as a bearer
-credential for privileged operations; signed-request route enforcement is not
-yet installed.
+proof-of-possession redemption, credential-free status polling, grant-bound
+challenge issuance, and a narrowly allow-listed signed read operation.
+Browser-session device inventory requests continue through the wrapped API;
+remote bearer-token requests require the owner-grant request proof.
 """
 from __future__ import annotations
 
