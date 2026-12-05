@@ -31,7 +31,7 @@ def run_dashboard(
             with Vertical():
                 yield Label("Yuki supervision console · sensitive actions remain approval-gated")
                 yield RichLog(id="log", wrap=True, markup=False)
-                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /timeline PLAN_ID · /tasks · /events TASK_ID", id="command")
+                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /timeline PLAN_ID · /diagnose PLAN_ID · /tasks · /events TASK_ID", id="command")
             yield Footer()
         def on_mount(self):
             self.query_one("#log", RichLog).write("Dashboard ready. No background actions are running.")
@@ -217,7 +217,7 @@ def run_dashboard(
                     except Exception:
                         log.write("Plan cancellation failed; inspect current task states before retrying.")
                     return
-                log.write("Usage: /plans | /plan PLAN_ID | /timeline PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
+                log.write("Usage: /plans | /plan PLAN_ID | /timeline PLAN_ID | /diagnose PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
                 return
             if command.startswith("/approve "):
                 parts = command.split()
