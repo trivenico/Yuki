@@ -868,6 +868,49 @@ class SpecialistAgentCoordinator:
             "dispatched": False,
         }
 
+    def executive_overview(self, *, actor_id: str, limit: int = 25) -> dict[str, object]:
+        """Return a bounded, owner-scoped, redacted overview of recent missions."""
+        if type(limit) is not int or not 1 <= limit <= 25:
+            raise ValueError("limit must be between 1 and 25.")
+        plans = self.list_plans(actor_id=actor_id, limit=limit)
+        summaries: list[dict[str, object]] = []
+        attention: list[dict[str, object]] = []
+        totals: dict[str, int] = {}
+        for plan in plans:
+            report = self.diagnose_plan(actor_id=actor_id, plan_id=plan.plan_id)
+            counts = dict(report["summary"])
+            for status, count in counts.items():
+                totals[status] = totals.get(status, 0) + int(count)
+            items = list(report["diagnoses"])
+            summaries.append({
+                "plan_id": plan.plan_id,
+                "created_at": plan.created_at,
+                "subtask_count": len(items),
+                "status_counts": counts,
+            })
+            for item in items:
+                if item["recommended_action"] == "no_action":
+                    continue
+                attention.append({
+                    "plan_id": plan.plan_id,
+                    "subtask_id": item["subtask_id"],
+                    "specialist_id": item["specialist_id"],
+                    "task_id": item["task_id"],
+                    "status": item["status"],
+                    "reason_code": item["reason_code"],
+                    "recommended_action": item["recommended_action"],
+                    "blocking_subtask_id": item["blocking_subtask_id"],
+                    "task_version": item["task_version"],
+                })
+        return {
+            "plans": tuple(summaries),
+            "attention": tuple(attention[:100]),
+            "summary": totals,
+            "plan_count": len(summaries),
+            "read_only": True,
+            "dispatched": False,
+        }
+
     def mission_timeline(
         self, *, actor_id: str, plan_id: str, limit: int = 100,
     ) -> tuple[dict[str, object], ...]:

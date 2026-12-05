@@ -108,6 +108,35 @@ def render_mission_timeline(coordinator, actor_id: str, plan_id: str, *, limit: 
     return "\n".join(lines)
 
 
+def render_jarvis_overview(coordinator, actor_id: str, *, limit: int = 25) -> str:
+    """Render bounded executive mission status without private task content."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    report = coordinator.executive_overview(actor_id=actor_id, limit=limit)
+    lines = ["JARVIS executive overview (read-only):"]
+    if not report["plans"]:
+        lines.append("No active or recent missions.")
+    for plan in report["plans"]:
+        counts = ", ".join(
+            f"{key}={value}" for key, value in sorted(plan["status_counts"].items())
+        ) or "no subtasks"
+        lines.append(f"{plan['plan_id']} | subtasks={plan['subtask_count']} | {counts}")
+    lines.append("Needs attention:")
+    if not report["attention"]:
+        lines.append("Nothing currently requires attention.")
+    for item in report["attention"]:
+        task = f" | task={item['task_id']}@v{item['task_version']}" if item["task_id"] else ""
+        blocker = f" | blocked_by={item['blocking_subtask_id']}" if item["blocking_subtask_id"] else ""
+        lines.append(
+            f"{item['plan_id']} / {item['subtask_id']} | {item['status']} | "
+            f"{item['reason_code']} | next={item['recommended_action']}{blocker}{task}"
+        )
+    totals = ", ".join(f"{key}={value}" for key, value in sorted(report["summary"].items()))
+    lines.append(f"Totals: {totals or 'no subtasks'}")
+    lines.append("No actions were taken.")
+    return "\n".join(lines)
+
+
 def render_mission_diagnostics(coordinator, actor_id: str, plan_id: str) -> str:
     """Render fixed, redacted reason codes and recommendations for a mission."""
     if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():

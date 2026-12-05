@@ -314,6 +314,19 @@ reconciles work. It is an operational history view, not a substitute for
 authoritative task state or acceptance-evidence verification.
 
 
+## JARVIS executive mission overview
+
+The owner-authenticated `GET /v1/agent-plans/overview` endpoint and cockpit
+`/overview` command aggregate up to 25 recent owner-scoped plans. The response
+contains per-plan state counts and a bounded attention list with fixed reason
+codes, recommended-action identifiers, task versions, and dependency blockers.
+It intentionally omits mission descriptions, task prompts, results, event
+payloads, and raw errors.
+
+The overview uses the same read-only diagnosis projection as the individual
+mission diagnostics endpoint. It does not dispatch, approve, retry, reconcile,
+cancel, or mutate any task. Actions remain separate and permission-bound.
+
 ## Read-only mission diagnosis
 
 The owner-authenticated `GET /v1/agent-plans/{plan_id}/diagnostics`

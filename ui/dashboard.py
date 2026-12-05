@@ -7,7 +7,7 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
 from ui.task_views import (
-    render_agent_plan, render_agent_plans, render_mission_diagnostics, render_mission_timeline, render_task_events, render_task_summaries,
+    render_agent_plan, render_agent_plans, render_jarvis_overview, render_mission_diagnostics, render_mission_timeline, render_task_events, render_task_summaries,
 )
 
 
@@ -31,7 +31,7 @@ def run_dashboard(
             with Vertical():
                 yield Label("Yuki supervision console · sensitive actions remain approval-gated")
                 yield RichLog(id="log", wrap=True, markup=False)
-                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /timeline PLAN_ID · /diagnose PLAN_ID · /tasks · /events TASK_ID", id="command")
+                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /overview · /timeline PLAN_ID · /diagnose PLAN_ID · /tasks · /events TASK_ID", id="command")
             yield Footer()
         def on_mount(self):
             self.query_one("#log", RichLog).write("Dashboard ready. No background actions are running.")
@@ -71,6 +71,17 @@ def run_dashboard(
                     log.write("Review the task, then approve it with /approve TASK_ID VERSION APPROVE.")
                 except Exception:
                     log.write("Task creation failed or the requested specialist is unavailable.")
+                return
+            if command == "/overview":
+                if coordinator is None or actor_id is None:
+                    log.write("Executive mission overview is not configured.")
+                    return
+                try:
+                    log.write(render_jarvis_overview(coordinator, actor_id))
+                except PermissionError:
+                    log.write("Executive mission overview is not authorized.")
+                except Exception:
+                    log.write("Executive mission overview unavailable; inspect individual plans.")
                 return
             if command == "/plans":
                 if coordinator is None or actor_id is None:
@@ -217,7 +228,7 @@ def run_dashboard(
                     except Exception:
                         log.write("Plan cancellation failed; inspect current task states before retrying.")
                     return
-                log.write("Usage: /plans | /plan PLAN_ID | /timeline PLAN_ID | /diagnose PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
+                log.write("Usage: /overview | /plans | /plan PLAN_ID | /timeline PLAN_ID | /diagnose PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
                 return
             if command.startswith("/approve "):
                 parts = command.split()

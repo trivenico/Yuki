@@ -196,6 +196,23 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.coordinator.diagnose_plan(actor_id="bob", plan_id=approval_plan.plan_id)
 
+    def test_executive_overview_is_bounded_redacted_owner_scoped_and_read_only(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="overview-first",
+            subtasks=[SubtaskSpec("review", "Secret objective", ("research",))],
+        )
+        self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        report = self.coordinator.executive_overview(actor_id="alice")
+        self.assertEqual(report["plan_count"], 1)
+        self.assertEqual(report["attention"][0]["reason_code"], "approval_required")
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["dispatched"])
+        self.assertNotIn("Secret objective", repr(report))
+        with self.assertRaises(PermissionError):
+            self.coordinator.executive_overview(actor_id="mallory")
+        with self.assertRaises(ValueError):
+            self.coordinator.executive_overview(actor_id="alice", limit=26)
+
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",
