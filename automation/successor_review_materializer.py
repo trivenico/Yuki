@@ -165,6 +165,7 @@ class SuccessorReviewMaterializer:
                 or not isinstance(acceptance_statement, str) or not acceptance_statement.strip()
                 or len(acceptance_statement) > 1000
                 or "\x00" in acceptance_statement
+                or any(ord(ch) < 32 and ch not in "\\n\\t" for ch in acceptance_statement)
             ):
                 raise SuccessorReviewMaterializationDenied("successor manifest entry is invalid")
             manifest.append((criterion_id, evidence_ref, expected_digest, acceptance_statement))
