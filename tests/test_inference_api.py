@@ -178,6 +178,10 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             (b"x-yuki-challenge-id", issued["challenge_id"].encode("ascii")),
             (b"x-yuki-device-signature", base64.b64encode(signature)),
         ]
+        mismatch_status, mismatch_body = self.request(
+            "POST", "/v1/inference/worker/jobs/claim", payload, extra_headers=headers
+        )
+        self.assertEqual((mismatch_status, mismatch_body["error"]), (401, "invalid_device_proof"))
         status, claimed = self.request(
             "POST", "/v1/inference/claim", payload, extra_headers=headers
         )
