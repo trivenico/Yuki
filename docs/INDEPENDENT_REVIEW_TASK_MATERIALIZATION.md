@@ -7,7 +7,7 @@ The materializer converts an owner-approved independent-review proposal into one
 - Requires the dedicated agent:review:materialize authorization action.
 - Requires proposal status approved_pending_task.
 - Rechecks the owner-scoped source mission, authoritative succeeded task, executor identity, exact criterion/reference/hash manifest, and current enabled reviewer capability.
-- Calls a trusted evidence-availability resolver for every exact (reference, digest) pair. It does not read or copy evidence bytes.
+- Calls the evidence store’s metadata-only has_for_review check for every exact (review ID, reference, digest) tuple. Availability checks do not load or copy evidence bytes.
 - Uses a stable TaskRuntime idempotency key so retry after a crash cannot create a second reviewer task.
 - Creates a distinct task assigned to the review specialist's registered action and sets requires_approval=true.
 - Task argument contains only bounded routing metadata, the review ID, the approved manifest digest, and untrusted-evidence handling instructions. It does not contain evidence references, hashes, source task descriptions, original prompts, or evidence bytes; the future worker must load the approved manifest through a trusted review service.
@@ -19,4 +19,4 @@ No approval of the new reviewer task, worker dispatch, evidence-byte delivery, r
 
 ## Validation
 
-Tests cover separate waiting-approval task creation, idempotent retries, missing evidence, unapproved proposals, and disabled reviewers. Tests are added but have not been run locally.
+Tests cover separate queued approval-gated task creation, idempotent retries, missing evidence, unapproved proposals, and disabled reviewers. Tests are added but have not been run locally.
