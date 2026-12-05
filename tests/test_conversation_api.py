@@ -104,7 +104,7 @@ class ConversationAPITests(unittest.TestCase):
             runtime, str(root / "agent-plans.sqlite"),
             [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
             authorize=lambda actor, action, resource: (
-                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+                actor == self.user.user_id and action in {"agent:plan", "agent:read", "agent:dispatch"}
             ),
         )
         plan = coordinator.submit(
@@ -139,7 +139,7 @@ class ConversationAPITests(unittest.TestCase):
         coordinator = SpecialistAgentCoordinator(
             runtime, str(root / "agent-plans-list.sqlite"),
             [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
-            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read"},
+            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read", "agent:dispatch"},
         )
         plan = coordinator.submit(
             actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
@@ -605,6 +605,70 @@ class ConversationAPITests(unittest.TestCase):
         status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "agent_plan_forbidden")
+
+    def test_agent_plan_reconcile_requires_confirmation_and_never_dispatches(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-reconcile",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        path = f"/v1/agent-plans/{plan.plan_id}/reconcile"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["reconciled"])
+        self.assertFalse(data["dispatched"])
+        self.assertFalse(data["retried"])
+        self.assertEqual(data["plan"]["subtasks"][0]["status"], "pending")
+
+    def test_agent_plan_retry_requires_confirmation_and_creates_fresh_approval_gated_task(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-retry",
+            subtasks=[SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                requires_approval=True,
+            )],
+        )
+        queued = coordinator.advance(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        original_id = queued.subtasks[0].task_id
+        original = coordinator.runtime.get(actor_id=self.user.user_id, task_id=original_id)
+        coordinator.runtime.approve(
+            actor_id=self.user.user_id, task_id=original_id,
+            session_id="api-session", expected_version=original.version,
+        )
+        claimed = coordinator.runtime.store.claim_next(worker_id="api-worker", lease_seconds=60)
+        failed = coordinator.runtime.fail(
+            actor_id=self.user.user_id, task_id=original_id,
+            expected_version=claimed.version, error_code="provider_timeout",
+        )
+        coordinator.reconcile_plan(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        self.app.agent_coordinator = coordinator
+        path = f"/v1/agent-plans/{plan.plan_id}/subtasks/collect/retry"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request(
+            "POST", path,
+            {"confirm": True, "expected_version": failed.version - 1},
+            self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        status, data, _ = self.request(
+            "POST", path,
+            {"confirm": True, "expected_version": failed.version},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["retried"])
+        self.assertFalse(data["dispatched"])
+        self.assertNotEqual(data["task_id"], original_id)
+        self.assertEqual(data["state"], "waiting_approval")
 
     def _mission_test_coordinator(self):
         root = Path(self.tempdir.name)
