@@ -94,6 +94,23 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(proposal.status, "pending_approval")
 
+    def test_legacy_criterion_without_approved_statement_is_not_reviewable(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="legacy-review-plan",
+            subtasks=[SubtaskSpec(
+                "research", "Collect sources", ("research",),
+                acceptance_criteria=(EvidenceCriterion("report", "artifact-report", "a" * 64),),
+            )],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
+                ("legacy-source-task", plan.plan_id, "research"),
+            )
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+            with self.assertRaises(IndependentReviewConflict):
+                self.reviews.propose(actor_id="alice", plan_id=plan.plan_id, subtask_id="research")
+
     def test_proposal_rejects_nonterminal_authoritative_task(self):
         plan = self.succeeded_plan()
         with patch.object(
