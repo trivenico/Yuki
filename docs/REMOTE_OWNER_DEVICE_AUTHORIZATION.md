@@ -15,9 +15,30 @@ The optional owner-device API adapter is implemented and mounted only when expli
 - A signed, read-only remote device inventory operation at `GET /v1/devices`, limited to the server-owned `devices:read` scope and an allow-listed response projection.
 - Browser-session requests to `GET /v1/devices` continue to the existing session-authenticated API. Requests presenting bearer or proof headers enter the signed protocol and fail closed; they never fall back to browser-session authentication.
 
-The remote-device flow is **not yet production-ready**. The browser verification experience, Windows Credential Manager and signing-key integration, refresh-token lifecycle, signed remote device mutations, OCI/Windows end-to-end validation, and operational abuse monitoring remain incomplete. The optional adapter requires explicit runtime configuration and a canonical HTTPS server origin.
+The remote-device flow is **not yet production-ready**. A Windows Credential Manager-backed Ed25519 key-store adapter and crash-recoverable local enrollment-key lifecycle exist, but the desktop owner-enrollment/bootstrap composition, persistent owner-grant credential lifecycle, real Windows runtime validation, refresh-token lifecycle, signed remote device mutations, OCI/Windows end-to-end validation, and operational abuse monitoring remain incomplete. The optional server adapter requires explicit runtime configuration and a canonical HTTPS server origin.
 
 The current signed operation is read-only. Challenge verification consumes the challenge transactionally, but a later side effect in another database transaction is not atomic with grant revocation. Do not add remote mutations until authorization and mutation share a proven transaction boundary or a separately reviewed idempotent reconciliation protocol. The existing authenticated browser-session device-revocation route remains separate.
+
+
+### Windows key-storage security boundary
+
+The current `WindowsDeviceSigningKeyStore` uses the explicitly selected Windows
+Credential Manager backend to persist an Ed25519 private-key seed as a generic
+credential. This provides operating-system-managed, user-context-protected
+storage at rest; it is **not** a non-exportable CNG/TPM key. The application
+retrieves the credential into its process when signing, so malware running as
+the same Windows user or code execution inside Yuki can potentially obtain the
+key material. The current adapter exposes a signer callback rather than a
+private-key export API, but that API boundary is not hardware isolation.
+
+Do not describe this implementation as TPM-backed, hardware-attested, or
+non-exportable. A future CNG/TPM-backed signer should keep private key material
+inside the platform cryptographic provider and expose only sign/public-key
+operations. Native Windows integration tests and a threat-model review are
+required before enabling remote owner administration.
+
+The protocol design notes below are historical requirements; the implemented
+routes and current rollout status are listed in the status section above.
 
 ## Goal
 
