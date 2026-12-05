@@ -177,9 +177,9 @@ class SuccessorReviewDecisionStore:
                 raise ValueError("unsupported criterion status")
             if not isinstance(item.evidence_refs, tuple) or not item.evidence_refs:
                 raise ValueError("each assessment must cite approved evidence")
-            refs = tuple(sorted(set(self._id(x, "evidence_ref") for x in item.evidence_refs)))
-            if expected[cid][0] not in refs:
-                raise ValueError("assessment omits its approved evidence reference")
+            refs = tuple(self._id(x, "evidence_ref") for x in item.evidence_refs)
+            if len(set(refs)) != len(refs) or refs != (expected[cid][0],):
+                raise ValueError("assessment evidence references must exactly match the approved criterion evidence")
             if item.acceptance_statement != expected[cid][1]:
                 raise ValueError("assessment does not bind the exact approved acceptance statement")
             if (
@@ -274,7 +274,14 @@ class SuccessorReviewDecisionStore:
             raise SuccessorDecisionDenied("predecessor evidence scope is unavailable")
         if set(x[1] for x in manifest) & set(predecessor_refs):
             raise SuccessorDecisionDenied("successor decision must cite fresh evidence")
-        if set(x[1] for x in manifest) != set(scope.get("successor_evidence_refs", ())):
+        successor_refs = scope.get("successor_evidence_refs")
+        if not isinstance(successor_refs, (tuple, list)):
+            raise SuccessorDecisionDenied("approved successor evidence scope is unavailable")
+        if (
+            any(not isinstance(ref, str) or not _ID.fullmatch(ref) for ref in successor_refs)
+            or len(set(successor_refs)) != len(successor_refs)
+            or set(x[1] for x in manifest) != set(successor_refs)
+        ):
             raise SuccessorDecisionDenied("successor evidence scope does not match its approved proposal")
         try:
             state = self._task_state(reviewer, task_id)
