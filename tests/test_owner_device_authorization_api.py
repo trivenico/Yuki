@@ -121,3 +121,15 @@ def test_owner_management_rejects_duplicate_authorization_headers(tmp_path):
         ],
     }, receive, send))
     assert next(item for item in sent if item["type"] == "http.response.start")["status"] == 401
+
+def test_owner_code_verification_is_rate_limited_across_requests(tmp_path):
+    auth, token, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    payload = {"user_code": "AAAA-BBBB-CCCC", "scopes": ["devices:read"], "confirm": True}
+    for _ in range(10):
+        status, _ = request(api, "/v1/owner-device/authorizations/approve",
+                            method="POST", token=token, payload=payload)
+        assert status == 404
+    status, body = request(api, "/v1/owner-device/authorizations/approve",
+                           method="POST", token=token, payload=payload)
+    assert status == 429 and body == {"error": "owner_code_rate_limited"}
