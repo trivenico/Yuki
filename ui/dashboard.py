@@ -72,9 +72,7 @@ def run_dashboard(
                 except Exception:
                     log.write("Task creation failed or the requested specialist is unavailable.")
                 return
-            if command == "/plan" or command.startswith("/plan "):
-
-                if command == "/timeline" or command.startswith("/timeline "):
+            if command == "/timeline" or command.startswith("/timeline "):
                 parts = command.split()
                 if len(parts) != 2 or coordinator is None or actor_id is None:
                     log.write("Usage: /timeline PLAN_ID")
@@ -86,6 +84,8 @@ def run_dashboard(
                 except Exception:
                     log.write("Mission timeline unavailable; reload the plan and task state.")
                 return
+            if command == "/plan" or command.startswith("/plan "):
+
             if command == "/plans":
                     if coordinator is None or actor_id is None:
                         log.write("Plan monitoring is not configured.")
