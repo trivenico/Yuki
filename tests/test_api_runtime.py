@@ -67,7 +67,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                         "generate": lambda self, prompt: "safe output",
                     })()
                 })(),
-                agent_roles={agent.agent_id: "coding" for agent in specialists if agent.agent_id == "code-review"},
+                agent_roles={agent.agent_id: "coding" for agent in specialists if agent.agent_id == "code-reviewer"},
             )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
