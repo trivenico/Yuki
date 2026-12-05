@@ -43,12 +43,17 @@ from automation.successor_review_reconciliation import SuccessorReviewReconciler
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(
+        self, app: Any, application: ConversationApplicationRuntime,
+        mission_runtime: SingleOwnerMissionRuntime | None = None,
+    ):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
+        self.mission_runtime = mission_runtime
         self.store = application.store
         self._closed = False
+        self._shutdown_complete: bool | None = None
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -65,12 +70,21 @@ class ConversationRuntime:
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
-    def close(self) -> None:
-        """Close backend resources once during graceful application shutdown."""
+    def close(self) -> bool:
+        """Signal specialist shutdown, then close backend resources once.
+
+        Returns False when a handler did not stop within the bounded wait. The
+        handler remains signalled and its lease is left for normal expiry recovery.
+        """
         if self._closed:
-            return
+            return self._shutdown_complete is not False
+        shutdown_complete = (
+            True if self.mission_runtime is None else self.mission_runtime.shutdown()
+        )
         self.application.close()
         self._closed = True
+        self._shutdown_complete = shutdown_complete
+        return shutdown_complete
 
 
 def build_conversation_runtime(
@@ -265,7 +279,7 @@ def build_conversation_runtime(
                 canonical_server_origin=owner_device_server_origin,
                 device_pairing=device_pairing,
             )
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, mission_runtime=mission_runtime)
     except Exception:
         application.close()
         raise
