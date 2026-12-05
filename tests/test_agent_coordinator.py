@@ -127,6 +127,28 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         self.assertTrue(enabled.enabled)
 
+    def test_task_created_after_subtask_cancellation_is_cancelled_not_attached(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-dispatch-race",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        queued = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="late-enqueue",
+            name="agent-research-collect",
+            steps=[{"name": "collect", "action": "emit", "argument": "safe"}],
+        )
+        attached = self.coordinator._attach_task_if_active(
+            actor_id="alice", plan_id=plan.plan_id,
+            subtask_id="collect", task=queued,
+        )
+        self.assertFalse(attached)
+        persisted = self.runtime.get(actor_id="alice", task_id=queued.task_id)
+        self.assertEqual(persisted.state, "cancelled")
+        refreshed = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(refreshed.subtasks[0].status, "cancelled")
+        self.assertIsNone(refreshed.subtasks[0].task_id)
+
     def test_dispatch_observes_agent_disabled_by_another_instance(self):
         plan = self.coordinator.submit(actor_id="alice", idempotency_key="external-disable", subtasks=[
             SubtaskSpec("collect", "Collect sources", ("research",)),
