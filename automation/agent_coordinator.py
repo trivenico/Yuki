@@ -300,6 +300,13 @@ class SpecialistAgentCoordinator:
                     or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$", criterion.evidence_ref)
                     or not isinstance(criterion.expected_sha256, str)
                     or not re.fullmatch(r"^[a-f0-9]{64}$", criterion.expected_sha256)
+                    or (criterion.acceptance_statement is not None and (
+                        not isinstance(criterion.acceptance_statement, str)
+                        or not criterion.acceptance_statement.strip()
+                        or len(criterion.acceptance_statement) > 1000
+                        or "\x00" in criterion.acceptance_statement
+                        or any(ord(char) < 32 and char not in "\n\t" for char in criterion.acceptance_statement)
+                    ))
                 ):
                     raise AgentPlanError("acceptance criteria contain invalid or duplicate evidence identifiers/digests.")
                 seen_criteria.add(criterion.criterion_id)
