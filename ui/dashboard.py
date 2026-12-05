@@ -72,6 +72,15 @@ def run_dashboard(
                 except Exception:
                     log.write("Task creation failed or the requested specialist is unavailable.")
                 return
+            if command == "/plans":
+                if coordinator is None or actor_id is None:
+                    log.write("Plan monitoring is not configured.")
+                    return
+                try:
+                    log.write(render_agent_plans(coordinator, actor_id))
+                except Exception:
+                    log.write("Plan listing failed or is not authorized.")
+                return
             if command == "/timeline" or command.startswith("/timeline "):
                 parts = command.split()
                 if len(parts) != 2 or coordinator is None or actor_id is None:
@@ -86,15 +95,6 @@ def run_dashboard(
                 return
             if command == "/plan" or command.startswith("/plan "):
 
-            if command == "/plans":
-                if coordinator is None or actor_id is None:
-                    log.write("Plan monitoring is not configured.")
-                    return
-                try:
-                    log.write(render_agent_plans(coordinator, actor_id))
-                except Exception:
-                    log.write("Plan listing failed or is not authorized.")
-                return
                 if command.startswith("/plan execute "):
                     parts = command.split()
                     if len(parts) != 4 or parts[3] != "EXECUTE" or delegation_loop is None or actor_id is None:
