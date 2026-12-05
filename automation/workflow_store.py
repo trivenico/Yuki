@@ -279,12 +279,21 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
+    def claim_next(
+        self, *, worker_id: str, lease_seconds: int = 60,
+        workflow_names: tuple[str, ...] | None = None,
+    ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if workflow_names is not None:
+            if (not isinstance(workflow_names, tuple) or not 1 <= len(workflow_names) <= 100
+                    or any(not isinstance(name, str) or not name.strip() or len(name) > _MAX_NAME_CHARS
+                           or "\x00" in name for name in workflow_names)
+                    or len(set(workflow_names)) != len(workflow_names)):
+                raise ValueError("workflow_names must be a unique tuple of 1-100 bounded names.")
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
@@ -292,10 +301,18 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
+            if workflow_names is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "ORDER BY created_at, run_id LIMIT 100"
+                ).fetchall()
+            else:
+                placeholders = ",".join("?" for _ in workflow_names)
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    f"AND workflow_name IN ({placeholders}) ORDER BY created_at, run_id LIMIT 100",
+                    workflow_names,
+                ).fetchall()
             row = next((
                 candidate for candidate in rows
                 if not self._requires_approval(json.loads(candidate["definition_json"]))

@@ -16,6 +16,9 @@ import sqlite3
 from threading import RLock
 from typing import Callable, Iterable
 
+from automation.delegation_verifier import (
+    CriterionResult, DelegationEvidenceVerifier, EvidenceCriterion, VerificationReport,
+)
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.workflow_engine import WorkflowEngine
 from automation.workflow_store import WorkflowConflict
@@ -48,6 +51,7 @@ class SubtaskSpec:
     depends_on: tuple[str, ...] = ()
     requires_approval: bool = True
     required_permissions: tuple[str, ...] = ()
+    acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,10 @@ class PlannedSubtask:
     requires_approval: bool
     task_id: str | None
     status: str
+    acceptance_criteria: tuple[EvidenceCriterion, ...] = ()
+    verification_status: str = "unverified"
+    verification_report: VerificationReport | None = None
+    verification_history: tuple[VerificationReport, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,6 +90,7 @@ class SpecialistAgentCoordinator:
         *,
         authorize: Callable[[str, str, str], bool],
         max_subtasks: int = _MAX_SUBTASKS,
+        evidence_resolver: Callable[[str], bytes] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -95,6 +104,9 @@ class SpecialistAgentCoordinator:
         self.database_path = str(Path(database_path).expanduser())
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.authorize = authorize
+        if evidence_resolver is not None and not callable(evidence_resolver):
+            raise TypeError("evidence_resolver must be callable or None.")
+        self.evidence_resolver = evidence_resolver
         self.max_subtasks = max_subtasks
         self._agent_lock = RLock()
         agent_map: dict[str, SpecialistAgent] = {}
@@ -109,6 +121,7 @@ class SpecialistAgentCoordinator:
                 CREATE TABLE IF NOT EXISTS agent_plans (
                     plan_id TEXT PRIMARY KEY,
                     idempotency_key TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL DEFAULT '',
                     request_digest TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )
@@ -125,14 +138,46 @@ class SpecialistAgentCoordinator:
                     requires_approval INTEGER NOT NULL,
                     task_id TEXT,
                     status TEXT NOT NULL,
+                    acceptance_criteria_json TEXT NOT NULL DEFAULT "[]",
                     PRIMARY KEY(plan_id, subtask_id),
                     FOREIGN KEY(plan_id) REFERENCES agent_plans(plan_id) ON DELETE CASCADE
                 )
             """)
+            plan_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "owner_id" not in plan_columns:
+                # Existing plans have no trustworthy creator metadata. Mark them
+                # unowned and deny access rather than guessing an owner.
+                db.execute("ALTER TABLE agent_plans ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plan_subtasks)")}
             if "permissions_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
+            if "acceptance_criteria_json" not in columns:
+                db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN acceptance_criteria_json TEXT NOT NULL DEFAULT "[]"')
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_verifications (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('verified','failed','inconclusive')),
+                    report_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_verification_history (
+                    verification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('verified','failed','inconclusive')),
+                    report_json TEXT NOT NULL,
+                    report_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(plan_id, subtask_id, report_digest),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
                     agent_id TEXT PRIMARY KEY,
@@ -241,6 +286,23 @@ class SpecialistAgentCoordinator:
                 raise AgentPlanError("required_permissions must be bounded permission identifiers.")
             if len(set(item.required_permissions)) != len(item.required_permissions):
                 raise AgentPlanError("required permissions must be unique.")
+            if not isinstance(item.acceptance_criteria, tuple) or len(item.acceptance_criteria) > 20:
+                raise AgentPlanError("acceptance_criteria must be a tuple containing at most 20 items.")
+            seen_criteria: set[str] = set()
+            for criterion in item.acceptance_criteria:
+                if not isinstance(criterion, EvidenceCriterion):
+                    raise AgentPlanError("acceptance criteria must be trusted EvidenceCriterion values.")
+                if (
+                    not isinstance(criterion.criterion_id, str)
+                    or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$", criterion.criterion_id)
+                    or criterion.criterion_id in seen_criteria
+                    or not isinstance(criterion.evidence_ref, str)
+                    or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$", criterion.evidence_ref)
+                    or not isinstance(criterion.expected_sha256, str)
+                    or not re.fullmatch(r"^[a-f0-9]{64}$", criterion.expected_sha256)
+                ):
+                    raise AgentPlanError("acceptance criteria contain invalid or duplicate evidence identifiers/digests.")
+                seen_criteria.add(criterion.criterion_id)
         for item in items:
             if any(dep not in ids for dep in item.depends_on):
                 raise AgentPlanError(f"subtask {item.subtask_id} references an unknown dependency.")
@@ -263,7 +325,8 @@ class SpecialistAgentCoordinator:
             {"subtask_id": i.subtask_id, "description": i.description.strip(),
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
-             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval}
+             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "acceptance_criteria": [asdict(c) for c in i.acceptance_criteria]}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         if len(json.dumps(canonical, ensure_ascii=False).encode("utf-8")) > _MAX_PLAN_BYTES:
@@ -390,13 +453,89 @@ class SpecialistAgentCoordinator:
             # Deterministic least-overprovisioned match, then stable ID tie-break.
             return sorted(candidates, key=lambda a: (len(a.capabilities - needed), a.agent_id))[0]
 
+    @staticmethod
+    def _matches_existing_request(db: sqlite3.Connection, plan_id: str, items: tuple[SubtaskSpec, ...]) -> bool:
+        """Compare caller intent to persisted plan without re-routing existing work."""
+        rows = db.execute(
+            "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
+            (plan_id,),
+        ).fetchall()
+        if len(rows) != len(items):
+            return False
+        expected = {
+            item.subtask_id: {
+                "description": item.description.strip(),
+                "capabilities": sorted(item.required_capabilities),
+                "permissions": sorted(item.required_permissions),
+                "dependencies": sorted(item.depends_on),
+                "requires_approval": item.requires_approval,
+                "acceptance_criteria": [asdict(c) for c in item.acceptance_criteria],
+            }
+            for item in items
+        }
+        for row in rows:
+            value = expected.get(row["subtask_id"])
+            if value is None:
+                return False
+            try:
+                actual = {
+                    "description": row["description"],
+                    "capabilities": json.loads(row["capabilities_json"]),
+                    "permissions": json.loads(row["permissions_json"]),
+                    "dependencies": json.loads(row["dependencies_json"]),
+                    "requires_approval": bool(row["requires_approval"]),
+                    "acceptance_criteria": json.loads(row["acceptance_criteria_json"]),
+                }
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return False
+            if actual != value:
+                return False
+        return True
+
+    def preview_assignments(
+        self, *, actor_id: str, subtasks: Iterable[SubtaskSpec],
+    ) -> tuple[dict, ...]:
+        """Validate a proposed mission against one fresh, enabled registry snapshot.
+
+        This is read-only: it creates no plan or TaskRuntime task and dispatches
+        no specialist. Approval must repeat this validation against live policy.
+        """
+        if not self._allowed(actor_id, "agent:plan", ""):
+            raise PermissionError("agent planning is not authorized.")
+        items = self._validate_subtasks(subtasks, self.max_subtasks)
+        self._refresh_agent_registry()
+        assignments = []
+        for item in items:
+            agent = self._route(item)
+            assignments.append({
+                "subtask_id": item.subtask_id,
+                "agent_id": agent.agent_id,
+                "agent_name": agent.name,
+                "capabilities": tuple(sorted(set(item.required_capabilities))),
+                "approval_required": item.requires_approval,
+            })
+        return tuple(assignments)
+
     def submit(self, *, actor_id: str, idempotency_key: str, subtasks: Iterable[SubtaskSpec]) -> AgentPlan:
         if not self._allowed(actor_id, "agent:plan", ""):
             raise PermissionError("agent planning is not authorized.")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200 or "\x00" in idempotency_key:
             raise ValueError("idempotency_key must be non-empty bounded text.")
         items = self._validate_subtasks(subtasks, self.max_subtasks)
-        # Use one registry snapshot for the whole plan to avoid mixed-version routing.
+        key = idempotency_key.strip()
+        # Replays return the original durable assignment even if an operator has
+        # since changed the specialist registry. Compare intent before re-routing.
+        with self._connect() as db:
+            existing = db.execute(
+                "SELECT plan_id, owner_id FROM agent_plans WHERE idempotency_key=?", (key,)
+            ).fetchone()
+            if existing is not None:
+                if existing["owner_id"] != actor_id.strip():
+                    raise PermissionError("agent plan belongs to a different owner.")
+                if not self._matches_existing_request(db, existing["plan_id"], items):
+                    raise WorkflowConflict("idempotency key was already used for a different agent plan.")
+                return self._read_plan(db, existing["plan_id"])
+        # Use one registry snapshot for each new plan to avoid mixed-version routing.
         self._refresh_agent_registry()
         assignments = {item.subtask_id: self._route(item) for item in items}
         canonical = [
@@ -404,6 +543,7 @@ class SpecialistAgentCoordinator:
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
              "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "acceptance_criteria": [asdict(c) for c in i.acceptance_criteria],
              "agent_id": assignments[i.subtask_id].agent_id,
              "action": assignments[i.subtask_id].action}
             for i in sorted(items, key=lambda x: x.subtask_id)
@@ -417,22 +557,25 @@ class SpecialistAgentCoordinator:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)).fetchone()
             if existing:
-                if existing["request_digest"] != digest:
+                if existing["owner_id"] != actor_id.strip():
+                    raise PermissionError("agent plan belongs to a different owner.")
+                if not self._matches_existing_request(db, existing["plan_id"], items):
                     raise WorkflowConflict("idempotency key was already used for a different agent plan.")
                 return self._read_plan(db, existing["plan_id"])
-            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at) VALUES (?, ?, ?, ?)",
-                       (plan_id, key, digest, now))
+            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, owner_id, request_digest, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (plan_id, key, actor_id.strip(), digest, now))
             for item in items:
                 agent = assignments[item.subtask_id]
                 db.execute("""
                     INSERT INTO agent_plan_subtasks(
                         plan_id, subtask_id, agent_id, description, capabilities_json, permissions_json,
-                        dependencies_json, requires_approval, task_id, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
+                        dependencies_json, requires_approval, task_id, status, acceptance_criteria_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?)
                 """, (plan_id, item.subtask_id, agent.agent_id, item.description.strip(),
                       json.dumps(sorted(item.required_capabilities)),
                       json.dumps(sorted(item.required_permissions)),
-                      json.dumps(list(item.depends_on)), int(item.requires_approval)))
+                      json.dumps(list(item.depends_on)), int(item.requires_approval),
+                      json.dumps([asdict(c) for c in item.acceptance_criteria], sort_keys=True)))
             return self._read_plan(db, plan_id)
 
     def advance(self, *, actor_id: str, plan_id: str) -> AgentPlan:
@@ -449,6 +592,8 @@ class SpecialistAgentCoordinator:
             plan = db.execute("SELECT * FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
             if plan is None:
                 raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             plan_key = plan["idempotency_key"]
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)
@@ -478,6 +623,16 @@ class SpecialistAgentCoordinator:
                 if dep_task.state != "succeeded":
                     waiting = True
                     break
+                if dep["acceptance_criteria_json"] != "[]":
+                    verification_status = self._verification_status(plan_id, dep_id)
+                    if verification_status == "failed":
+                        blocked = True
+                        break
+                    if verification_status != "verified":
+                        # A dependent task cannot consume work whose declared
+                        # evidence contract has not been independently verified.
+                        waiting = True
+                        break
                 dependency_states.append(dep_task.state)
                 if isinstance(dep_task.result, dict):
                     output = dep_task.result.get("output")
@@ -545,6 +700,8 @@ class SpecialistAgentCoordinator:
                 state = task.state
             if state != row["status"]:
                 self._set_subtask(plan_id, row["subtask_id"], status=state)
+            if task.state == "succeeded" and row["acceptance_criteria_json"] != "[]":
+                self._verify_completed_subtask(actor_id, plan_id, row, task)
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
@@ -558,10 +715,12 @@ class SpecialistAgentCoordinator:
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             plan = db.execute(
-                "SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+                "SELECT plan_id, owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)
             ).fetchone()
             if plan is None:
                 raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
                 (plan_id,),
@@ -600,6 +759,90 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def _verification_status(self, plan_id: str, subtask_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT status FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
+            ).fetchone()
+        return None if row is None else row["status"]
+
+    def _verify_completed_subtask(self, actor_id: str, plan_id: str, row: dict, task: TaskRecord) -> None:
+        """Verify only journaled artifacts after authoritative task success."""
+        criteria = tuple(EvidenceCriterion(**item) for item in json.loads(row["acceptance_criteria_json"]))
+        if not criteria:
+            return
+        if self.evidence_resolver is None:
+            report = VerificationReport(
+                "inconclusive",
+                tuple(CriterionResult(c.criterion_id, "inconclusive", c.evidence_ref, None,
+                                      "verifier_unavailable") for c in criteria),
+            )
+        else:
+            events = self.runtime.events(actor_id=actor_id, task_id=task.task_id, limit=100)
+            approved_refs = {
+                event.payload.get("reference")
+                for event in events
+                if event.kind == "task.artifact"
+                and isinstance(event.payload, dict)
+                and isinstance(event.payload.get("reference"), str)
+            }
+            def resolve_approved(reference: str) -> bytes:
+                if reference not in approved_refs:
+                    raise KeyError("evidence reference was not recorded by this task.")
+                return self.evidence_resolver(reference)
+            report = DelegationEvidenceVerifier(resolve_approved).verify(criteria)
+        serialized = {
+            "status": report.status,
+            "criteria": [asdict(item) for item in report.criteria],
+        }
+        report_json = json.dumps(serialized, sort_keys=True, separators=(",", ":"))
+        report_digest = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute(
+                """INSERT OR IGNORE INTO agent_subtask_verification_history(
+                    plan_id, subtask_id, status, report_json, report_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)""",
+                (plan_id, row["subtask_id"], report.status, report_json, report_digest, created_at),
+            )
+            db.execute(
+                """INSERT INTO agent_subtask_verifications(
+                    plan_id, subtask_id, status, report_json, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(plan_id, subtask_id) DO UPDATE SET
+                    status=excluded.status, report_json=excluded.report_json,
+                    created_at=excluded.created_at""",
+                (plan_id, row["subtask_id"], report.status,
+                 report_json, created_at),
+            )
+
+    @staticmethod
+    def _read_verification_history(db: sqlite3.Connection, plan_id: str, subtask_id: str) -> tuple[VerificationReport, ...]:
+        rows = db.execute(
+            "SELECT report_json FROM agent_subtask_verification_history WHERE plan_id=? AND subtask_id=? ORDER BY verification_id",
+            (plan_id, subtask_id),
+        ).fetchall()
+        reports = []
+        for row in rows:
+            payload = json.loads(row["report_json"])
+            reports.append(VerificationReport(payload["status"], tuple(CriterionResult(**item) for item in payload["criteria"])))
+        return tuple(reports)
+
+    @staticmethod
+    def _read_verification_report(db: sqlite3.Connection, plan_id: str, subtask_id: str) -> VerificationReport | None:
+        row = db.execute(
+            "SELECT report_json FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+            (plan_id, subtask_id),
+        ).fetchone()
+        if row is None:
+            return None
+        payload = json.loads(row["report_json"])
+        return VerificationReport(
+            payload["status"],
+            tuple(CriterionResult(**item) for item in payload["criteria"]),
+        )
+
     def _set_subtask(self, plan_id: str, subtask_id: str, *, status: str, task_id: str | None = None) -> None:
         with self._connect() as db:
             if task_id is None:
@@ -613,13 +856,31 @@ class SpecialistAgentCoordinator:
                     (task_id, status, plan_id, subtask_id),
                 )
 
+    def list_plans(self, *, actor_id: str, limit: int = 25) -> tuple[AgentPlan, ...]:
+        """List only the authenticated owner's most recently created plans."""
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50.")
+        if not self._allowed(actor_id, "agent:read", ""):
+            raise PermissionError("agent plan listing is not authorized.")
+        owner = actor_id.strip()
+        if not owner:
+            raise PermissionError("a plan owner is required.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT plan_id FROM agent_plans WHERE owner_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+            return tuple(self._read_plan(db, row["plan_id"]) for row in rows)
+
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
         if not self._allowed(actor_id, "agent:read", plan_id):
             raise PermissionError("agent plan read is not authorized.")
         with self._connect() as db:
-            row = db.execute("SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
+            row = db.execute("SELECT plan_id, owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
             if row is None:
                 raise KeyError("agent plan not found.")
+            if row["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
             return self._read_plan(db, plan_id)
 
     @staticmethod
@@ -634,6 +895,19 @@ class SpecialistAgentCoordinator:
                 required_permissions=tuple(json.loads(s["permissions_json"])),
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
+                acceptance_criteria=tuple(EvidenceCriterion(**item) for item in json.loads(s["acceptance_criteria_json"])),
+                verification_status=(
+                    db.execute(
+                        "SELECT status FROM agent_subtask_verifications WHERE plan_id=? AND subtask_id=?",
+                        (plan_id, s["subtask_id"]),
+                    ).fetchone() or {"status": "unverified"}
+                )["status"],
+                verification_report=SpecialistAgentCoordinator._read_verification_report(
+                    db, plan_id, s["subtask_id"],
+                ),
+                verification_history=SpecialistAgentCoordinator._read_verification_history(
+                    db, plan_id, s["subtask_id"],
+                ),
             ) for s in subtasks),
         )
 

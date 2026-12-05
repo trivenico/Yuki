@@ -1,0 +1,159 @@
+# Delegated task evidence verification
+
+Yuki must not equate a specialist worker's `succeeded` task state with proof that
+the user's goal was achieved. The delegation loop therefore reports
+`all_tasks_succeeded_unverified` until a separate verifier has evaluated
+acceptance criteria.
+
+## Current integrity verifier
+
+`automation.delegation_verifier.DelegationEvidenceVerifier` is a bounded,
+deterministic verifier for exact artifact identity. A trusted planner/owner
+supplies one to twenty criteria, each containing a stable criterion ID, an
+approved evidence reference, and an expected SHA-256 digest. A trusted injected
+resolver retrieves bytes for that reference; the verifier computes the digest
+and returns `verified`, `failed`, or `inconclusive`.
+
+- A report is verified only if every criterion has an exact digest match.
+- A mismatch is failed.
+- Missing, invalid, oversized or unavailable evidence is inconclusive.
+- No model is asked to certify its own output.
+- The verifier itself performs no filesystem, network, shell, model or tool
+  access; the injected resolver is a separate trusted boundary.
+- Criteria must come from a trusted acceptance contract, not from the specialist
+  whose work is being checked.
+
+**Important limitation:** a digest match proves that retrieved bytes match the
+predeclared artifact digest. It does not prove that the artifact is correct,
+safe, complete, or semantically satisfies a broad natural-language goal.
+Successful execution without acceptance criteria remains explicitly unverified.
+
+## Current integration boundary
+
+Typed acceptance criteria are persisted with each plan subtask. The coordinator
+runs the deterministic verifier only after TaskRuntime reports execution
+success, and only resolves evidence references already recorded in that task's
+artifact event journal. Reports are persisted in SQLite, restored with the
+plan, and retained in append-only, digest-deduplicated history. A later retry
+does not erase earlier failed or inconclusive reports.
+
+Dependent work with declared acceptance criteria is dispatched only after the
+dependency's report is verified. Failed evidence blocks dependents; unavailable
+or inconclusive evidence keeps them waiting. Approval-required tasks are never
+approved by the delegation loop.
+
+The authenticated cockpit exposes owner-scoped plan listing and plan detail.
+The list endpoint returns at most 25 of the owner's newest plans; the
+coordinator also supports a bounded limit up to 50. These endpoints are
+read-only and do not approve, dispatch, retry, or mutate work.
+
+## Remaining verification limits
+
+The current verifier proves exact artifact identity/integrity, not semantic
+correctness. A production host must inject a trusted resolver that enforces
+its own bounded reads and access controls. The resolver is not derived from
+model output. Mission listing and detail are monitoring surfaces; conversational
+mission proposal, explicit plan review, approval, and controlled execution
+remain separate capabilities and must not be conflated.
+ 
+## Durable plan ownership
+
+Specialist plans are bound to the actor that created them. Read, dispatch, cancellation, and idempotent replay all verify the persisted owner in addition to the host authorization callback. Legacy rows created before owner metadata existed are marked unowned and fail closed; the migration does not guess an owner from task names or ambient runtime state.
+
+## Trusted plan acceptance criteria
+
+Each durable specialist subtask may now carry up to twenty typed exact-artifact criteria. Criteria are validated before persistence, included in the canonical idempotency digest, stored in SQLite, and restored on plan reads/restarts. Changing or removing a criterion while reusing an idempotency key is therefore a payload conflict. Older rows migrate to an empty criteria list and remain explicitly unverified. This schema change does not yet execute verification or claim semantic goal completion; the independent evidence resolver and report persistence are still integration work.
+
+## Idempotency under registry changes
+
+An idempotent replay compares the submitted task intent and trusted acceptance contract with the persisted plan before consulting the current specialist registry. It returns the original agent assignment even if that specialist has since been disabled. A changed request under the same idempotency key remains a conflict. New plans still route against the current enabled registry.
+
+## Coordinator verification lifecycle
+
+The coordinator accepts an optional trusted evidence resolver. After (and only after) TaskRuntime reports a subtask as succeeded, the coordinator reads that task's authorized event journal and builds an allow-list from its `task.artifact` references. The resolver is invoked only for acceptance-criterion references present in that allow-list. The resulting deterministic digest report is persisted in a separate SQLite table and restored with the plan. Missing resolver configuration produces an inconclusive report; an unjournaled reference never reaches the resolver. A task can therefore be execution-succeeded while its acceptance verification is failed or inconclusive. Digest matches prove exact artifact identity only, not semantic correctness.
+
+A downstream subtask cannot dispatch when a dependency has declared acceptance criteria until that dependency's report is `verified`. A failed upstream contract blocks dependents; an inconclusive contract keeps them waiting so an operator can resolve the evidence source and retry verification. A plain TaskRuntime `succeeded` state is not sufficient to unlock dependent work when acceptance criteria exist.
+
+## Authenticated cockpit read API
+
+When the host injects a configured specialist coordinator, authenticated owners can retrieve a plan through `GET /v1/agent-plans/{plan_id}`. The API derives the actor from the authenticated session and delegates owner plus `agent:read` enforcement to the coordinator. The response contains the plan's specialist assignments, task states, acceptance criteria, and persisted verification report. An unconfigured host returns a service-unavailable response; cross-owner or policy-denied access returns forbidden; unknown plans return not found. The endpoint is read-only and does not approve, dispatch, retry, or otherwise mutate work.
+
+
+## Append-only verification history
+
+Every distinct verification report is retained in an append-only SQLite history table,
+bound to its plan and subtask and deduplicated by a SHA-256 digest of the canonical
+report. The latest report remains available for dependency gating, while the full
+ordered history is returned with the plan for operator review. Rechecking an
+inconclusive or failed artifact after the evidence source is repaired therefore
+does not erase the earlier result. Identical repeated reports do not create
+duplicate history entries.
+
+
+## Non-executable mission proposals
+
+`automation.mission_proposals.MissionProposalStore` stores authenticated,
+owner-scoped mission proposals separately from executable specialist plans.
+The API accepts a bounded objective, summary, and up to twenty typed subtasks.
+It validates identifiers, required capabilities/permissions, dependency
+references and acyclic dependency ordering using the coordinator's plan
+validator. Proposal creation does not consult the agent registry, route a
+specialist, create a TaskRuntime task, or dispatch work.
+
+Untrusted mission drafts pass through `automation/mission_intelligence.py`
+before registry routing. The parser enforces an exact schema, bounded text and
+collections, valid task identifiers and dependency graph, and rejects unknown
+fields such as caller-supplied owners or task IDs. It forcibly marks every
+subtask as approval-required even if a model proposes a lower setting. This is
+The provider-backed `generate_mission_draft` adapter now asks the configured
+text provider for strict JSON with no tools exposed, parses the result through
+this same boundary, and replaces every model-supplied permission set using an
+injected host-owned permission policy. Provider output is capped; malformed
+JSON and invalid policy output fail closed. This adapter is currently a library
+boundary: it is not yet wired to the chat/API or cockpit, does not persist
+proposals, and does not establish which host permission policy should be used.
+
+Before persistence, the authenticated proposal API asks the coordinator for
+a read-only routing preview. The coordinator refreshes its specialist registry
+from SQLite and verifies that every requested capability and permission can
+be satisfied by an enabled specialist. This check creates no plan or workflow
+task and dispatches nothing. The preview is deliberately not an approval or
+a durable assignment; the live registry and owner policy must be checked again
+when a future approval operation is implemented.
+
+The JARVIS cockpit now exposes a mission objective form, renders the
+proposed subtask DAG and live specialist assignment preview using text-only DOM
+updates, and lets the owner explicitly save that draft as a pending-review
+proposal. Saving reuses the existing owner-scoped proposal API and does not
+approve or execute it. Provider failures return an opaque unavailable response;
+the browser does not receive provider exception details.
+
+The authenticated `POST /v1/mission-drafts` endpoint now invokes an injected
+provider-backed draft generator and performs a second strict validation at the
+API boundary. It then asks the live coordinator for a read-only assignment
+preview and returns the proposed draft plus assignments for user review. The
+endpoint does not persist a proposal or create a workflow task. The original
+authenticated request objective remains authoritative; model output cannot
+rewrite the user's goal. The embedding runtime must explicitly inject the
+generator (including its host-owned permission policy); otherwise the endpoint
+returns planner-unavailable.
+
+Proposals are persisted as `pending_review` and can be listed only by
+their authenticated owner. Idempotency keys are unique per owner; an identical
+replay returns the original proposal and a changed payload conflicts. The API
+rejects unknown JSON fields, including caller-supplied task IDs. Model-generated
+acceptance evidence is not accepted through this boundary; trusted evidence
+contracts must be attached through a separate owner-controlled path.
+
+Each proposal exposes its SHA-256 content digest as a review fingerprint.
+The authenticated owner can retrieve one proposal through
+`GET /v1/mission-proposals/{proposal_id}`; the detail lookup is owner-scoped
+and returns the same immutable digest stored with the canonical objective,
+summary and normalized subtask graph. The cockpit displays a short fingerprint
+for visual confirmation. A future approval request must submit the full digest
+and compare it atomically with the stored proposal before any plan is created.
+
+This is intentionally only the proposal and review foundation. There is no
+approval or run endpoint yet. Approval must re-check the live owner, policy and
+specialist registry, then create a durable plan through the coordinator; a
+separate explicit execution action must remain distinct from proposal creation.

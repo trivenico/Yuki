@@ -227,6 +227,316 @@
     if (!(data.messages || []).length) showWelcome();
     $("messages").scrollTop = $("messages").scrollHeight;
   };
+  const loadMissionActivity = async () => {
+    const panel = $("mission-panel");
+    if (!panel) return;
+    const list = $("mission-list");
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/agent-plans");
+      const plans = Array.isArray(data.plans) ? data.plans : [];
+      if (!plans.length) {
+        const empty = document.createElement("p");
+        empty.className = "mission-empty";
+        empty.textContent = "No specialist missions yet. Missions appear here when JARVIS delegates work.";
+        list.append(empty);
+        return;
+      }
+      plans.forEach((plan) => {
+        const card = document.createElement("article");
+        card.className = "mission-card";
+        const heading = document.createElement("div");
+        heading.className = "mission-card-heading";
+        const title = document.createElement("strong");
+        title.textContent = "Mission " + plan.plan_id.slice(0, 8);
+        const completed = (plan.subtasks || []).filter((task) => task.status === "succeeded").length;
+        const total = (plan.subtasks || []).length;
+        const count = document.createElement("span");
+        count.textContent = completed + " / " + total + " execution complete";
+        heading.append(title, count);
+        card.append(heading);
+        (plan.subtasks || []).forEach((task) => {
+          const row = document.createElement("div");
+          row.className = "mission-task";
+          const name = document.createElement("strong");
+          name.textContent = task.subtask_id + " · " + task.agent_id;
+          const execution = document.createElement("span");
+          execution.textContent = "Execution: " + task.status;
+          const verification = document.createElement("span");
+          verification.textContent = "Evidence: " + (task.verification_status || "unverified");
+          verification.dataset.state = task.verification_status || "unverified";
+          const criteria = document.createElement("span");
+          const criterionCount = (task.acceptance_criteria || []).length;
+          const historyCount = (task.verification_history || []).length;
+          criteria.textContent = criterionCount ? criterionCount + " acceptance criteria · " +
+            historyCount + " verification records" : "No acceptance criteria · not independently verified";
+          row.append(name, execution, verification, criteria);
+          const report = task.verification_report;
+          if (report && Array.isArray(report.criteria)) {
+            report.criteria.forEach((item) => {
+              const evidence = document.createElement("small");
+              evidence.textContent = item.criterion_id + ": " + item.status + " · " + item.reason;
+              row.append(evidence);
+            });
+          }
+          card.append(row);
+        });
+        list.append(card);
+      });
+    } catch (error) {
+      const unavailable = document.createElement("p");
+      unavailable.className = "mission-empty";
+      unavailable.textContent = error.message === "agent_coordination_unavailable" ?
+        "Mission coordination is not configured on this Yuki host." : "Mission activity unavailable: " + error.message;
+      list.append(unavailable);
+    }
+  };
+
+  const loadMissionProposals = async () => {
+    const list = $("proposal-list");
+    if (!list) return;
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/mission-proposals");
+      const proposals = Array.isArray(data.proposals) ? data.proposals : [];
+      if (!proposals.length) {
+        const empty = document.createElement("p");
+        empty.className = "mission-empty";
+        empty.textContent = "No proposed missions awaiting review.";
+        list.append(empty);
+        return;
+      }
+      proposals.forEach((proposal) => {
+        const card = document.createElement("article");
+        card.className = "mission-card";
+        const heading = document.createElement("div");
+        heading.className = "mission-card-heading";
+        const title = document.createElement("strong");
+        title.textContent = proposal.objective;
+        const status = document.createElement("span");
+        status.textContent = proposal.status.replaceAll("_", " ");
+        heading.append(title, status);
+        const summary = document.createElement("p");
+        summary.className = "mission-caption";
+        summary.textContent = proposal.summary;
+        card.append(heading, summary);
+        if (typeof proposal.proposal_digest === "string" && /^[a-f0-9]{64}$/.test(proposal.proposal_digest)) {
+          const fingerprint = document.createElement("small");
+          fingerprint.className = "mission-caption";
+          fingerprint.textContent = "Review fingerprint: " + proposal.proposal_digest.slice(0, 16);
+          card.append(fingerprint);
+        }
+        (proposal.subtasks || []).forEach((task) => {
+          const row = document.createElement("div");
+          row.className = "mission-task";
+          const name = document.createElement("strong");
+          name.textContent = task.subtask_id + " · " + task.description;
+          const detail = document.createElement("span");
+          detail.textContent = "Capabilities: " + (task.required_capabilities || []).join(", ") +
+            " · Approval required: " + (task.requires_approval ? "yes" : "no");
+          const dependencies = document.createElement("small");
+          dependencies.textContent = "Dependencies: " + ((task.depends_on || []).join(", ") || "none");
+          row.append(name, detail, dependencies);
+          card.append(row);
+        });
+        const notice = document.createElement("p");
+        notice.className = "mission-caption";
+        notice.textContent = "Proposal only. No specialist has been dispatched.";
+        card.append(notice);
+        list.append(card);
+      });
+    } catch (error) {
+      const unavailable = document.createElement("p");
+      unavailable.className = "mission-empty";
+      unavailable.textContent = error.message === "mission_proposals_unavailable" ?
+        "Mission proposal storage is not configured on this Yuki host." :
+        "Proposed missions unavailable: " + error.message;
+      list.append(unavailable);
+    }
+  };
+
+  let pendingMissionDraft = null;
+  const renderMissionDraft = (result) => {
+    const panel = $("mission-draft-preview");
+    panel.replaceChildren();
+    const draft = result.draft;
+    const card = document.createElement("article");
+    card.className = "mission-card";
+    const title = document.createElement("strong");
+    title.textContent = draft.objective;
+    const summary = document.createElement("p");
+    summary.className = "mission-caption";
+    summary.textContent = draft.summary;
+    card.append(title, summary);
+    (draft.subtasks || []).forEach((task) => {
+      const row = document.createElement("div");
+      row.className = "mission-task";
+      const name = document.createElement("strong");
+      name.textContent = task.subtask_id + " · " + task.description;
+      const assignment = (result.assignments || []).find((item) => item.subtask_id === task.subtask_id);
+      const detail = document.createElement("span");
+      detail.textContent = "Specialist: " + (assignment ? assignment.agent_name : "Not assigned") +
+        " · Capabilities: " + (task.required_capabilities || []).join(", ") +
+        " · Approval required";
+      const dependencies = document.createElement("small");
+      dependencies.textContent = "Depends on: " + ((task.depends_on || []).join(", ") || "none");
+      row.append(name, detail, dependencies);
+      card.append(row);
+    });
+    const notice = document.createElement("p");
+    notice.className = "mission-caption";
+    notice.textContent = "Draft only. Review the task breakdown before saving. Nothing has been dispatched.";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "quiet-button";
+    save.textContent = "Save proposal for review";
+    save.addEventListener("click", async () => {
+      if (!pendingMissionDraft || save.disabled) return;
+      save.disabled = true;
+      try {
+        await api("/v1/mission-proposals", {
+          method: "POST",
+          body: JSON.stringify({
+            idempotency_key: pendingMissionDraft.idempotencyKey,
+            objective: draft.objective,
+            summary: draft.summary,
+            subtasks: draft.subtasks
+          })
+        });
+        toast("Mission proposal saved for review. No work has started.");
+        pendingMissionDraft = null;
+        panel.replaceChildren();
+        await loadMissionProposals();
+      } catch (error) {
+        toast(error.message);
+        save.disabled = false;
+      }
+    });
+    card.append(notice, save);
+    panel.append(card);
+  };
+
+  $("mission-draft-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const objective = $("mission-objective").value.trim();
+    if (!objective) return;
+    const submit = $("mission-draft-submit");
+    submit.disabled = true;
+    submit.textContent = "Planning…";
+    $("mission-draft-preview").replaceChildren();
+    pendingMissionDraft = null;
+    try {
+      const result = await api("/v1/mission-drafts", {
+        method: "POST",
+        body: JSON.stringify({ objective })
+      });
+      if (!result || !result.draft || !Array.isArray(result.draft.subtasks) || !Array.isArray(result.assignments)) {
+        throw new Error("invalid_mission_draft_response");
+      }
+      pendingMissionDraft = { idempotencyKey: crypto.randomUUID() };
+      renderMissionDraft(result);
+    } catch (error) {
+      const message = document.createElement("p");
+      message.className = "mission-empty";
+      message.textContent = error.message === "mission_planner_unavailable" ?
+        "AI mission planning is not configured on this Yuki host." :
+        "Unable to draft mission: " + error.message;
+      $("mission-draft-preview").append(message);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Draft mission";
+    }
+  });
+
+  const loadLearningControl = async () => {
+    const panel = $("learning-panel");
+    if (!panel || !state.user || state.user.role !== "admin") { if (panel) panel.hidden = true; return; }
+    panel.hidden = false;
+    const statusNode = $("learning-state");
+    const proposalsNode = $("learning-proposals");
+    const reviewsNode = $("learning-reviews");
+    statusNode.textContent = "Loading learning controls…";
+    proposalsNode.replaceChildren(); reviewsNode.replaceChildren();
+    try {
+      const [control, proposalData, reviewData] = await Promise.all([
+        api("/v1/learning/control"), api("/v1/learning/proposals"), api("/v1/learning/reviews")
+      ]);
+      statusNode.textContent = control.paused ? "Learning is paused" : "Learning is enabled";
+      statusNode.dataset.paused = control.paused ? "true" : "false";
+      $("pause-learning").disabled = Boolean(control.paused);
+      $("resume-learning").disabled = !control.paused;
+      const proposalsTitle = document.createElement("p");
+      proposalsTitle.className = "learning-subheading"; proposalsTitle.textContent = "IMPROVEMENT PROPOSALS";
+      proposalsNode.append(proposalsTitle);
+      const proposals = proposalData.proposals || [];
+      if (!proposals.length) {
+        const empty = document.createElement("p"); empty.className = "learning-empty";
+        empty.textContent = "No improvement proposals yet."; proposalsNode.append(empty);
+      }
+      proposals.forEach((proposal) => {
+        const row = document.createElement("article"); row.className = "learning-card";
+        const title = document.createElement("strong"); title.textContent = proposal.task_type + " workflow";
+        const detail = document.createElement("span");
+        detail.textContent = proposal.failure_count + " failures / " + proposal.sample_count + " outcomes · " +
+          Math.round(proposal.failure_rate * 100) + "% failure rate · " + proposal.status;
+        const recommendation = document.createElement("p"); recommendation.textContent = proposal.recommendation;
+        row.append(title, detail, recommendation);
+        if (proposal.status === "proposed") {
+          const dismiss = document.createElement("button"); dismiss.type = "button";
+          dismiss.className = "learning-button danger-action"; dismiss.textContent = "Dismiss proposal";
+          dismiss.addEventListener("click", async () => {
+            if (!window.confirm("Dismiss this recommendation? This does not approve or reject a code or model change.")) return;
+            dismiss.disabled = true;
+            try {
+              await api("/v1/learning/proposals/" + encodeURIComponent(proposal.proposal_id) + "/dismiss", {
+                method: "POST", body: JSON.stringify({ confirm: true })
+              });
+              toast("Proposal dismissed."); await loadLearningControl();
+            } catch (error) { toast(error.message); dismiss.disabled = false; }
+          });
+          row.append(dismiss);
+        }
+        proposalsNode.append(row);
+      });
+      const reviewsTitle = document.createElement("p");
+      reviewsTitle.className = "learning-subheading"; reviewsTitle.textContent = "SPECIALIST REVIEWS";
+      reviewsNode.append(reviewsTitle);
+      const reviews = reviewData.reviews || [];
+      if (!reviews.length) {
+        const empty = document.createElement("p"); empty.className = "learning-empty";
+        empty.textContent = "No specialist reviews yet."; reviewsNode.append(empty);
+      }
+      reviews.forEach((packet) => {
+        const row = document.createElement("article"); row.className = "learning-card";
+        const title = document.createElement("strong"); title.textContent = "Review " + packet.status;
+        const detail = document.createElement("span"); detail.textContent = packet.reviews.length + " of " + packet.required_reviewers.length + " specialists reported";
+        row.append(title, detail);
+        packet.reviews.forEach((review) => {
+          const opinion = document.createElement("p");
+          opinion.textContent = review.reviewer_role + ": " + review.verdict + " · " + review.findings.join(", ");
+          row.append(opinion);
+        });
+        reviewsNode.append(row);
+      });
+    } catch (error) {
+      statusNode.textContent = error.message === "learning_control_unavailable" ?
+        "Learning controls are not configured on this Yuki host." : "Unable to load learning controls.";
+      $("pause-learning").disabled = true; $("resume-learning").disabled = true;
+    }
+  };
+  const setLearningPaused = async (paused) => {
+    const action = paused ? "pause" : "resume";
+    const message = paused ? "Pause new background learning and specialist task claims?" :
+      "Resume background learning and allow approved specialist tasks to be claimed?";
+    if (!window.confirm(message)) return;
+    $("pause-learning").disabled = true; $("resume-learning").disabled = true;
+    try {
+      await api("/v1/learning/" + action, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      toast(paused ? "Learning paused." : "Learning resumed.");
+      await loadLearningControl();
+    } catch (error) { toast(error.message); await loadLearningControl(); }
+  };
+
   const newConversation = async () => {
     const data = await api("/v1/conversations", { method: "POST", body: JSON.stringify({ title: "New conversation" }) });
     state.active = data.conversation_id; state.version = data.version || 0;
@@ -286,7 +596,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await loadMissionActivity(); await loadMissionProposals(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -313,6 +623,10 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-learning").addEventListener("click", () => loadLearningControl());
+  $("refresh-missions").addEventListener("click", () => { loadMissionActivity(); loadMissionProposals(); });
+  $("pause-learning").addEventListener("click", () => setLearningPaused(true));
+  $("resume-learning").addEventListener("click", () => setLearningPaused(false));
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -329,7 +643,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadLearningControl(); await loadMissionActivity(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };

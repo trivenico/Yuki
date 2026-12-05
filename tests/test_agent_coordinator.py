@@ -39,6 +39,64 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
 
+    def test_preview_assignments_checks_live_capabilities_permissions_and_never_dispatches(self):
+        before = self.store.list_runs()
+        preview = self.coordinator.preview_assignments(
+            actor_id="alice",
+            subtasks=(
+                SubtaskSpec("research", "Collect public sources", ("research",), required_permissions=("web:read",)),
+                SubtaskSpec("write", "Prepare the report", ("write",), required_permissions=("artifact:write",)),
+            ),
+        )
+        self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
+        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.preview_assignments(
+                actor_id="alice",
+                subtasks=(SubtaskSpec("unsupported", "Unsupported", ("root_shell",)),),
+            )
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.preview_assignments(
+                actor_id="alice",
+                subtasks=(SubtaskSpec("permission", "Missing permission", ("research",),
+                                      required_permissions=("admin:root",)),),
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.preview_assignments(
+                actor_id="mallory",
+                subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
+            )
+        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+
+    def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
+        permissive = lambda actor, action, resource: action in {
+            "agent:plan", "agent:dispatch", "agent:read", "agent:cancel",
+        }
+        owner = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=permissive,
+        )
+        outsider = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=permissive,
+        )
+        plan = owner.submit(actor_id="alice", idempotency_key="owner-bound-plan", subtasks=[
+            SubtaskSpec("collect", "Collect public evidence", ("research",)),
+        ])
+
+        with self.assertRaises(PermissionError):
+            outsider.get_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.advance(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.cancel_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            outsider.submit(actor_id="bob", idempotency_key="owner-bound-plan", subtasks=[
+                SubtaskSpec("collect", "Collect public evidence", ("research",)),
+            ])
+
+        # The owner retains normal access after denied cross-owner attempts.
+        self.assertEqual(owner.get_plan(actor_id="alice", plan_id=plan.plan_id).plan_id, plan.plan_id)
+
     def test_runtime_agent_registration_requires_authorization_and_valid_manifest(self):
         specialist = SpecialistAgent(
             "translator", "Translation specialist", frozenset({"translate"}), "emit",
@@ -240,6 +298,164 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("a", "A", ("unknown-capability",)),
             ])
 
+    def test_idempotent_replay_preserves_original_assignment_after_agent_disabled(self):
+        items = [SubtaskSpec(
+            "collect", "Collect public evidence", ("research",),
+            required_permissions=("web:read",),
+        )]
+        first = self.coordinator.submit(
+            actor_id="alice", idempotency_key="replay-after-disable", subtasks=items,
+        )
+        self.coordinator.set_agent_enabled(
+            actor_id="alice", agent_id="research", enabled=False,
+        )
+        replay = self.coordinator.submit(
+            actor_id="alice", idempotency_key="replay-after-disable", subtasks=items,
+        )
+        self.assertEqual(replay.plan_id, first.plan_id)
+        self.assertEqual(replay.subtasks[0].agent_id, first.subtasks[0].agent_id)
+
+    def test_acceptance_criteria_are_validated_persisted_and_restored(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        expected = hashlib.sha256(b"approved artifact").hexdigest()
+        criterion = EvidenceCriterion("artifact", "evidence-1", expected)
+        plan = self.coordinator.submit(actor_id="alice", idempotency_key="criteria-persist", subtasks=[
+            SubtaskSpec("write", "Write approved artifact", ("write",), acceptance_criteria=(criterion,)),
+        ])
+        self.assertEqual(plan.subtasks[0].acceptance_criteria, (criterion,))
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        restored = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(restored.subtasks[0].acceptance_criteria, (criterion,))
+
+        with self.assertRaises(WorkflowConflict):
+            restarted.submit(actor_id="alice", idempotency_key="criteria-persist", subtasks=[
+                SubtaskSpec("write", "Write approved artifact", ("write",)),
+            ])
+
+    def test_completed_task_verifies_only_evidence_referenced_in_its_event_journal(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        evidence = b"approved artifact"
+        digest = hashlib.sha256(evidence).hexdigest()
+        resolver_calls = []
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda reference: resolver_calls.append(reference) or evidence,
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verify-journaled", subtasks=[
+            SubtaskSpec(
+                "write", "Write approved artifact", ("write",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("artifact", "artifact-ref", digest),),
+            ),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, task_id)
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            artifact_type="document", reference="artifact-ref",
+        )
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=artifact.version,
+            worker_id="worker-a", result={"output": "Artifact created"},
+        )
+
+        completed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(completed.subtasks[0].status, "succeeded")
+        self.assertEqual(completed.subtasks[0].verification_status, "verified")
+        self.assertEqual(completed.subtasks[0].verification_report.status, "verified")
+        self.assertEqual(resolver_calls, ["artifact-ref"])
+
+    def test_dependency_waits_until_upstream_acceptance_is_verified(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        digest = hashlib.sha256(b"expected").hexdigest()
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: b"expected",
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verified-dependency-gate", subtasks=[
+            SubtaskSpec(
+                "collect", "Collect evidence", ("research",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("source", "missing-ref", digest),),
+            ),
+            SubtaskSpec(
+                "write", "Write report", ("write",), depends_on=("collect",),
+                requires_approval=False,
+            ),
+        ])
+        first = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.runtime.complete(
+            actor_id="alice", task_id=by_id["collect"].task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            result={"output": "Collected evidence"},
+        )
+        observed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        by_id = {item.subtask_id: item for item in observed.subtasks}
+        self.assertEqual(by_id["collect"].status, "succeeded")
+        self.assertEqual(by_id["collect"].verification_status, "inconclusive")
+        self.assertIsNone(by_id["write"].task_id)
+        self.assertEqual(by_id["write"].status, "pending")
+
+    def test_unjournaled_evidence_reference_is_inconclusive_without_resolver_access(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        resolver_calls = []
+        digest = hashlib.sha256(b"approved artifact").hexdigest()
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda reference: resolver_calls.append(reference) or b"approved artifact",
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verify-unrecorded", subtasks=[
+            SubtaskSpec(
+                "write", "Write approved artifact", ("write",), requires_approval=False,
+                acceptance_criteria=(EvidenceCriterion("artifact", "not-recorded", digest),),
+            ),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            worker_id="worker-a", result={"output": "Trust me, it is complete"},
+        )
+        completed = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(completed.subtasks[0].verification_status, "inconclusive")
+        self.assertEqual(completed.subtasks[0].verification_report.criteria[0].reason,
+                         "evidence_unavailable")
+        self.assertEqual(resolver_calls, [])
+
+    def test_acceptance_criteria_reject_invalid_and_duplicate_contracts(self):
+        from automation.delegation_verifier import EvidenceCriterion
+
+        digest = "a" * 64
+        invalid = (
+            EvidenceCriterion("bad id!", "evidence", digest),
+            EvidenceCriterion("duplicate", "evidence-a", digest),
+            EvidenceCriterion("duplicate", "evidence-b", digest),
+        )
+        for index, criterion in enumerate(invalid):
+            with self.subTest(index=index):
+                with self.assertRaises(AgentPlanError):
+                    self.coordinator.submit(
+                        actor_id="alice", idempotency_key=f"bad-criteria-{index}",
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                    )
+
     def test_idempotency_and_payload_conflict(self):
         items = [SubtaskSpec("a", "A", ("research",))]
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
@@ -277,6 +493,72 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                         [SpecialistAgent("unsafe", "Unsafe", frozenset({"research"}), action)],
                         authorize=self.agent_auth,
                     )
+
+
+    def test_verification_history_preserves_distinct_reports_across_rechecks_and_restart(self):
+        import hashlib
+        from automation.delegation_verifier import EvidenceCriterion
+
+        self.grants.update({"task:artifact", "task:complete"})
+        expected = hashlib.sha256(b"approved").hexdigest()
+        observed = {"content": b"incorrect"}
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: observed["content"],
+        )
+        plan = coordinator.submit(actor_id="alice", idempotency_key="verification-history", subtasks=[
+            SubtaskSpec("write", "Write artifact", ("write",), requires_approval=False,
+                        acceptance_criteria=(EvidenceCriterion("artifact", "artifact-ref", expected),)),
+        ])
+        queued = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        claimed = self.store.claim_next(worker_id="worker-history")
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            artifact_type="document", reference="artifact-ref",
+        )
+        self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=artifact.version,
+            worker_id="worker-history", result={"output": "created"},
+        )
+        first = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(first.subtasks[0].verification_status, "failed")
+        self.assertEqual(len(first.subtasks[0].verification_history), 1)
+
+        observed["content"] = b"approved"
+        second = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(second.subtasks[0].verification_status, "verified")
+        self.assertEqual([item.status for item in second.subtasks[0].verification_history],
+                         ["failed", "verified"])
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+            evidence_resolver=lambda _reference: b"approved",
+        )
+        restored = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual([item.status for item in restored.subtasks[0].verification_history],
+                         ["failed", "verified"])
+
+
+    def test_plan_listing_is_owner_scoped_bounded_and_newest_first(self):
+        first = self.coordinator.submit(actor_id="alice", idempotency_key="list-first", subtasks=[
+            SubtaskSpec("a", "First mission", ("research",)),
+        ])
+        second = self.coordinator.submit(actor_id="alice", idempotency_key="list-second", subtasks=[
+            SubtaskSpec("b", "Second mission", ("write",)),
+        ])
+        other = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
+            actor == "bob" and action == "agent:read",
+        )
+        with self.assertRaises(PermissionError):
+            other.list_plans(actor_id="bob")
+        plans = self.coordinator.list_plans(actor_id="alice", limit=1)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0].plan_id, second.plan_id)
+        self.assertNotEqual(plans[0].plan_id, first.plan_id)
+        with self.assertRaises(ValueError):
+            self.coordinator.list_plans(actor_id="alice", limit=51)
 
 
 if __name__ == "__main__":

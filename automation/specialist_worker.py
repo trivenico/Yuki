@@ -38,6 +38,58 @@ _SPECIALIST_INSTRUCTIONS = {
         "summary, evidence supplied, risks, open questions, and recommended next steps. "
         "Do not invent evidence or claim unperformed actions."
     ),
+    "security": (
+        "Act as a security reviewer. Assess only the supplied proposal evidence and fixed rubric. "
+        "Return exactly one JSON object with keys verdict and findings. verdict must be pass, concerns, or block. "
+        "findings must be an array of unique allow-listed codes: none, missing_evidence, scope_too_broad, "
+        "privacy_risk, permission_risk, compatibility_risk, insufficient_tests, weak_evaluation, "
+        "rollback_gap, operational_risk. Use [\"none\"] only with pass; never include none otherwise. "
+        "Do not add prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "architecture": (
+        "Act as a software architecture reviewer. Assess boundaries, compatibility and maintainability "
+        "using only supplied evidence and fixed rubric. Return exactly one JSON object with keys verdict "
+        "and findings, using verdict pass, concerns, or block and unique finding codes from: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "evaluation": (
+        "Act as an evaluation specialist. Assess measurable success criteria, test coverage and rollback "
+        "evidence using only supplied material. Return exactly one JSON object with keys verdict and findings, "
+        "using verdict pass, concerns, or block and unique finding codes from: none, missing_evidence, "
+        "scope_too_broad, privacy_risk, permission_risk, compatibility_risk, insufficient_tests, "
+        "weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_security": (
+        "Review security, privacy and permission boundaries. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_architecture": (
+        "Review architecture, boundaries and compatibility. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_testing": (
+        "Review test coverage, regressions and failure handling. Return exactly one JSON object with keys verdict "
+        "and findings. verdict is pass, concerns, or block. findings is a unique array using only: none, "
+        "missing_evidence, scope_too_broad, privacy_risk, permission_risk, compatibility_risk, "
+        "insufficient_tests, weak_evaluation, rollback_gap, operational_risk. Use [\"none\"] only with pass. "
+        "No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
+    "proposal_evaluation": (
+        "Review measurable evaluation criteria, evidence quality and rollback readiness. Return exactly one "
+        "JSON object with keys verdict and findings. verdict is pass, concerns, or block. findings is a unique "
+        "array using only: none, missing_evidence, scope_too_broad, privacy_risk, permission_risk, "
+        "compatibility_risk, insufficient_tests, weak_evaluation, rollback_gap, operational_risk. "
+        "Use [\"none\"] only with pass. No prose, markdown fences, extra keys, tools, or unsupported claims."
+    ),
 }
 
 
@@ -155,6 +207,8 @@ class SpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
+        allowed_workflow_names: tuple[str, ...] | None = None,
+        claim_allowed: Callable[[], bool] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -174,10 +228,23 @@ class SpecialistTaskWorker:
         self.runtime = runtime
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
+        if allowed_workflow_names is not None and (
+            not isinstance(allowed_workflow_names, tuple)
+            or not 1 <= len(allowed_workflow_names) <= 100
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 100
+                   or "\x00" in name for name in allowed_workflow_names)
+            or len(set(allowed_workflow_names)) != len(allowed_workflow_names)
+        ):
+            raise ValueError("allowed_workflow_names must be a unique tuple of bounded workflow names.")
+        if claim_allowed is not None and not callable(claim_allowed):
+            raise TypeError("claim_allowed must be callable")
         self.handlers = validated
+        self.allowed_workflow_names = allowed_workflow_names
+        self.claim_allowed = claim_allowed or (lambda: True)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        allowed_workflow_names: tuple[str, ...] | None = None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -189,6 +256,27 @@ class SpecialistTaskWorker:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100.")
+        if allowed_workflow_names is not None and (
+            not isinstance(allowed_workflow_names, tuple)
+            or not 1 <= len(allowed_workflow_names) <= 100
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 100
+                   or "\x00" in name for name in allowed_workflow_names)
+            or len(set(allowed_workflow_names)) != len(allowed_workflow_names)
+        ):
+            raise ValueError("allowed_workflow_names must be a unique bounded tuple")
+        if allowed_workflow_names is not None and self.allowed_workflow_names is not None:
+            effective_workflow_names = tuple(
+                name for name in allowed_workflow_names
+                if name in self.allowed_workflow_names
+            )
+            if not effective_workflow_names:
+                return ()
+        else:
+            effective_workflow_names = (
+                allowed_workflow_names
+                if allowed_workflow_names is not None
+                else self.allowed_workflow_names
+            )
         pool_token = uuid4().hex[:12]
         suffix = f".pool-{pool_token}-{max_workers - 1}"
         if len(self.worker_id) + len(suffix) > 200:
@@ -203,6 +291,8 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
+                allowed_workflow_names=effective_workflow_names,
+                claim_allowed=self.claim_allowed,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -220,7 +310,11 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        if self.claim_allowed() is not True:
+            return None
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, workflow_names=self.allowed_workflow_names,
+        )
         if claimed is None:
             return None
 

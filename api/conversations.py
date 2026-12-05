@@ -20,6 +20,14 @@ from core.conversation_store import (
     ConversationNotFound,
     ConversationError,
 )
+from dataclasses import asdict
+from learning.control_plane import LearningControlPlane
+from learning.improvement_proposals import ImprovementProposalStore
+from learning.proposal_review import ProposalReviewEngine
+from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordinator, SubtaskSpec
+from automation.mission_proposals import MissionProposalStore
+from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
+from automation.workflow_store import WorkflowConflict
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -36,6 +44,12 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        learning_control: LearningControlPlane | None = None,
+        improvement_proposals: ImprovementProposalStore | None = None,
+        proposal_reviews: ProposalReviewEngine | None = None,
+        agent_coordinator: SpecialistAgentCoordinator | None = None,
+        mission_proposals: MissionProposalStore | None = None,
+        mission_draft_generator: Callable[[str], MissionDraft] | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -52,6 +66,29 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
+        if any(item is not None for item in learning_dependencies) and not all(
+            item is not None for item in learning_dependencies
+        ):
+            raise ValueError("learning control, proposal store and review engine must be configured together")
+        if learning_control is not None and not isinstance(learning_control, LearningControlPlane):
+            raise TypeError("learning_control must be a LearningControlPlane")
+        if improvement_proposals is not None and not isinstance(improvement_proposals, ImprovementProposalStore):
+            raise TypeError("improvement_proposals must be an ImprovementProposalStore")
+        if proposal_reviews is not None and not isinstance(proposal_reviews, ProposalReviewEngine):
+            raise TypeError("proposal_reviews must be a ProposalReviewEngine")
+        self.learning_control = learning_control
+        self.improvement_proposals = improvement_proposals
+        if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+        self.agent_coordinator = agent_coordinator
+        if mission_proposals is not None and not isinstance(mission_proposals, MissionProposalStore):
+            raise TypeError("mission_proposals must be a MissionProposalStore")
+        self.mission_proposals = mission_proposals
+        if mission_draft_generator is not None and not callable(mission_draft_generator):
+            raise TypeError("mission_draft_generator must be callable")
+        self.mission_draft_generator = mission_draft_generator
+        self.proposal_reviews = proposal_reviews
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -92,6 +129,218 @@ class YukiConversationAPI:
             user, _ = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if method == "GET" and path == "/v1/learning/control":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.learning_control is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                try:
+                    status = await asyncio.to_thread(self.learning_control.status, actor_id=user.user_id)
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
+                return await self._respond(send, 200, status)
+
+            dismiss_match = re.fullmatch(r"/v1/learning/proposals/([A-Za-z0-9-]{28})/dismiss", path)
+            if dismiss_match and method == "POST":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.improvement_proposals is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:dismiss",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
+                dismissed = await asyncio.to_thread(
+                    self.improvement_proposals.dismiss, dismiss_match.group(1), actor_id=user.user_id,
+                )
+                return await self._respond(send, 200, {"proposal": asdict(dismissed)})
+
+            if method == "GET" and path == "/v1/learning/proposals":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.improvement_proposals is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:read",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
+                proposals = await asyncio.to_thread(self._list_learning_proposals)
+                return await self._respond(send, 200, {"proposals": proposals})
+
+            if method == "GET" and path == "/v1/learning/reviews":
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.proposal_reviews is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                try:
+                    await asyncio.to_thread(
+                        self.learning_control.authorize_action,
+                        actor_id=user.user_id, action="learning:read",
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
+                packets = await asyncio.to_thread(self.proposal_reviews.list_packets, limit=100)
+                return await self._respond(send, 200, {"reviews": [asdict(packet) for packet in packets]})
+
+            if method == "POST" and path in {"/v1/learning/pause", "/v1/learning/resume"}:
+                if user.role != "admin":
+                    return await self._respond(send, 403, {"error": "administrator_required"})
+                if self.learning_control is None:
+                    return await self._respond(send, 503, {"error": "learning_control_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                action = self.learning_control.pause if path.endswith("/pause") else self.learning_control.resume
+                try:
+                    status = await asyncio.to_thread(action, actor_id=user.user_id)
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "learning_control_forbidden"})
+                return await self._respond(send, 200, status)
+
+            if method == "POST" and path == "/v1/mission-drafts":
+                if self.mission_draft_generator is None:
+                    return await self._respond(send, 503, {"error": "mission_planner_unavailable"})
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"objective"} or not isinstance(payload.get("objective"), str):
+                    return await self._respond(send, 400, {"error": "invalid_mission_draft_request"})
+                try:
+                    draft = await asyncio.to_thread(self.mission_draft_generator, payload["objective"])
+                    if not isinstance(draft, MissionDraft):
+                        raise ValueError("mission planner returned an invalid draft")
+                    # Re-validate the generated object at the API boundary; this
+                    # endpoint only previews and never persists or dispatches it.
+                    draft = parse_untrusted_mission_draft({
+                        "objective": payload["objective"].strip(),
+                        "summary": draft.summary,
+                        "subtasks": [{
+                            "subtask_id": item.subtask_id,
+                            "description": item.description,
+                            "required_capabilities": list(item.required_capabilities),
+                            "required_permissions": list(item.required_permissions),
+                            "depends_on": list(item.depends_on),
+                            "requires_approval": True,
+                        } for item in draft.subtasks],
+                    })
+                    assignments = await asyncio.to_thread(
+                        self.agent_coordinator.preview_assignments,
+                        actor_id=user.user_id, subtasks=draft.subtasks,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_planning_forbidden"})
+                except (ValueError, AgentPlanError, TypeError):
+                    return await self._respond(send, 422, {"error": "mission_draft_unavailable"})
+                except Exception:
+                    # Provider/runtime failures are deliberately opaque to callers.
+                    return await self._respond(send, 503, {"error": "mission_planner_failed"})
+                return await self._respond(send, 200, {
+                    "draft": asdict(draft),
+                    "assignments": assignments,
+                    "requires_user_review": True,
+                    "persisted": False,
+                })
+
+            if method == "POST" and path == "/v1/mission-proposals":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                required = {"idempotency_key", "objective", "summary", "subtasks"}
+                if set(payload) != required:
+                    return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
+                try:
+                    draft = parse_untrusted_mission_draft({
+                        "objective": payload["objective"],
+                        "summary": payload["summary"],
+                        "subtasks": payload["subtasks"],
+                    })
+                    parsed = draft.subtasks
+                    await asyncio.to_thread(
+                        self.agent_coordinator.preview_assignments,
+                        actor_id=user.user_id, subtasks=parsed,
+                    )
+                    proposal = await asyncio.to_thread(
+                        self.mission_proposals.create,
+                        owner_id=user.user_id,
+                        idempotency_key=payload["idempotency_key"],
+                        objective=draft.objective,
+                        summary=draft.summary,
+                        subtasks=parsed,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "mission_proposal_conflict"})
+                except (ValueError, AgentPlanError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
+                return await self._respond(send, 201, {"proposal": asdict(proposal)})
+
+            mission_proposal_match = re.fullmatch(r"/v1/mission-proposals/([a-f0-9]{32})", path)
+            if mission_proposal_match and method == "GET":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.mission_proposals.get,
+                        owner_id=user.user_id,
+                        proposal_id=mission_proposal_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"proposal": asdict(proposal)})
+
+            if method == "GET" and path == "/v1/mission-proposals":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                try:
+                    proposals = await asyncio.to_thread(
+                        self.mission_proposals.list_for_owner,
+                        owner_id=user.user_id, limit=25,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_proposal_forbidden"})
+                return await self._respond(send, 200, {"proposals": [asdict(item) for item in proposals]})
+
+            if method == "GET" and path == "/v1/agent-plans":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    plans = await asyncio.to_thread(
+                        self.agent_coordinator.list_plans,
+                        actor_id=user.user_id, limit=25,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
+                return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
+
+            agent_plan_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})", path)
+            if agent_plan_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    plan = await asyncio.to_thread(
+                        self.agent_coordinator.get_plan,
+                        actor_id=user.user_id, plan_id=agent_plan_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                return await self._respond(send, 200, {"plan": asdict(plan)})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
@@ -262,6 +511,12 @@ class YukiConversationAPI:
         except Exception:
             # Never leak credentials, provider output, SQL, or internal traces.
             return await self._respond(send, 500, {"error": "internal_error"})
+
+    def _list_learning_proposals(self):
+        """Return bounded proposal summaries without raw experience records."""
+        pending = self.improvement_proposals.list_proposals(status="proposed", limit=100)
+        dismissed = self.improvement_proposals.list_proposals(status="dismissed", limit=100)
+        return [asdict(item) for item in pending + dismissed]
 
     async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
         """Run synchronous generation off-loop and emit bounded SSE events."""

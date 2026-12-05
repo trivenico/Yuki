@@ -40,6 +40,19 @@
             <p class="integration-empty">Loading connected services…</p>
           </div>
         </section>
+        <section id="learning-panel" class="learning-panel" aria-labelledby="learning-heading" hidden>
+          <div class="learning-heading">
+            <span id="learning-heading" class="section-label">LEARNING CONTROL</span>
+            <button id="refresh-learning" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="learning-state" class="learning-state" aria-live="polite">Loading learning status…</div>
+          <div class="learning-actions">
+            <button id="pause-learning" class="learning-button danger-action" type="button">Pause learning</button>
+            <button id="resume-learning" class="learning-button" type="button">Resume learning</button>
+          </div>
+          <div id="learning-proposals" class="learning-list" aria-live="polite"></div>
+          <div id="learning-reviews" class="learning-list" aria-live="polite"></div>
+        </section>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">
@@ -52,6 +65,22 @@
           <div><span class="status-dot"></span><span id="connection-label">Connected</span></div>
           <span id="provider-label" class="provider-label">Checking model…</span><label class="provider-control" for="provider-select">Model <select id="provider-select" aria-label="Active Yuki model provider" hidden></select></label><span class="topbar-brand">YUKI AI</span>
         </header>
+        <section id="mission-panel" class="mission-panel" aria-labelledby="mission-heading">
+          <div class="mission-heading">
+            <div><span id="mission-heading" class="section-label">MISSION ACTIVITY</span><p class="mission-caption">Specialist execution and independently checked evidence</p></div>
+            <button id="refresh-missions" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="mission-list" class="mission-list" aria-live="polite"><p class="mission-empty">Loading missions…</p></div>
+          <form id="mission-draft-form" class="mission-draft-form">
+            <label for="mission-objective">Ask JARVIS to plan a mission</label>
+            <textarea id="mission-objective" rows="2" maxlength="4000" placeholder="Describe the outcome you want Yuki to achieve…" required></textarea>
+            <button id="mission-draft-submit" class="quiet-button" type="submit">Draft mission</button>
+          </form>
+          <div id="mission-draft-preview" class="mission-list" aria-live="polite"></div>
+
+          <div class="proposal-heading"><span class="section-label">PROPOSED MISSIONS</span><span class="mission-caption">Review-only · no execution authorization</span></div>
+          <div id="proposal-list" class="mission-list" aria-live="polite"><p class="mission-empty">Loading proposals…</p></div>
+        </section>
         <div id="messages" class="messages" aria-live="polite">
           <div class="welcome">
             <div class="brand-mark">雪</div>

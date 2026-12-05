@@ -12,6 +12,14 @@ from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from learning.control_plane import LearningControlPlane
+from learning.improvement_proposals import ImprovementProposalStore
+from learning.proposal_review import ProposalReviewEngine
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.task_runtime import TaskRuntime
+from automation.mission_proposals import MissionProposalStore
+from automation.mission_intelligence import MissionDraft
+from automation.workflow_store import WorkflowRunStore
 
 
 class _NoApprovals:
@@ -33,7 +41,26 @@ class ConversationAPITests(unittest.TestCase):
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
         loop = AgentExecutionLoop(model, protocol, stream_model=lambda **kwargs: iter([{'type': 'text_delta', 'text': 'Hello '}, {'type': 'text_delta', 'text': 'from Yuki'}]))
         service = ConversationService(ConversationStore(root / "conversations.sqlite"), loop)
-        self.app = YukiConversationAPI(self.auth, service)
+        self.proposals = ImprovementProposalStore(root / "proposals.json")
+        proposal = self.proposals.generate({
+            "contains_conversation_content": False,
+            "by_task_type": {"coding": {"success": 2, "failure": 4, "partial": 0, "user_corrected": 0}},
+        })[0]
+        self.reviews = ProposalReviewEngine(
+            root / "reviews.json", self.proposals,
+            authorize=lambda reviewer, role, packet: reviewer == "reviewer-" + role,
+        )
+        self.packet = self.reviews.create_packet(proposal.proposal_id)
+        self.learning_control = LearningControlPlane(
+            root / "learning-control.json",
+            authorize=lambda actor, action: actor == self.user.user_id and action in {
+                "learning:read", "learning:pause", "learning:resume", "learning:dismiss",
+            },
+        )
+        self.app = YukiConversationAPI(
+            self.auth, service, learning_control=self.learning_control,
+            improvement_proposals=self.proposals, proposal_reviews=self.reviews,
+        )
 
     def tearDown(self):
         self.tempdir.cleanup()
@@ -64,6 +91,159 @@ class ConversationAPITests(unittest.TestCase):
             response_headers = dict(messages[0]["headers"])
             return status, data, response_headers
         return asyncio.run(run())
+
+    def test_authenticated_agent_plan_endpoint_returns_owner_scoped_verification_activity(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/" + plan.plan_id, token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["plan"]["plan_id"], plan.plan_id)
+        self.assertEqual(data["plan"]["subtasks"][0]["subtask_id"], "collect")
+        self.assertEqual(data["plan"]["subtasks"][0]["verification_status"], "unverified")
+        self.assertIsNone(data["plan"]["subtasks"][0]["verification_report"])
+
+        self.auth.create_account("regular-user", "a-secure-user-password")
+        regular = self.auth.authenticate("regular-user", "a-secure-user-password")
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/" + plan.plan_id, token=regular.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "agent_plan_forbidden")
+
+    def test_agent_plan_list_endpoint_returns_only_authenticated_owner_plans(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-list.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-list.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read"},
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["plan_id"] for item in data["plans"]], [plan.plan_id])
+        self.auth.create_account("list-other", "a-secure-user-password")
+        other = self.auth.authenticate("list-other", "a-secure-user-password")
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["plans"] if "plans" in data else [], [])
+
+    def test_agent_plan_endpoint_reports_unconfigured_host(self):
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/12345678-1234-1234-1234-123456789012",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "agent_coordination_unavailable")
+
+    def test_learning_control_center_lists_safe_proposal_and_review_summaries(self):
+        status, control, _ = self.request("GET", "/v1/learning/control", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertTrue(control["paused"])
+        status, proposals, _ = self.request("GET", "/v1/learning/proposals", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(proposals["proposals"]), 1)
+        self.assertNotIn("prompt", proposals["proposals"][0])
+        status, reviews, _ = self.request("GET", "/v1/learning/reviews", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(reviews["reviews"][0]["packet_id"], self.packet.packet_id)
+
+    def test_admin_can_dismiss_proposal_with_explicit_confirmation(self):
+        proposal = self.proposals.list_proposals()[0]
+        path = "/v1/learning/proposals/" + proposal.proposal_id + "/dismiss"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        status, data, _ = self.request("POST", path, {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposal"]["status"], "dismissed")
+
+    def test_learning_pause_and_resume_require_explicit_admin_confirmation(self):
+        status, data, _ = self.request("POST", "/v1/learning/resume", {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request("POST", "/v1/learning/resume", {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertFalse(data["paused"])
+        status, data, _ = self.request("POST", "/v1/learning/pause", {"confirm": True}, self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["paused"])
+
+    def test_regular_user_cannot_read_or_change_learning_controls(self):
+        self.auth.create_account("regular-user", "a-secure-user-password")
+        session = self.auth.authenticate("regular-user", "a-secure-user-password")
+        for method, path, payload in (
+            ("GET", "/v1/learning/control", None),
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/pause", {"confirm": True}),
+            ("POST", "/v1/learning/resume", {"confirm": True}),
+        ):
+            with self.subTest(path=path, method=method):
+                status, data, _ = self.request(method, path, payload, session.token)
+                self.assertEqual(status, 403)
+                self.assertEqual(data["error"], "administrator_required")
+
+    def test_learning_control_policy_denial_is_forbidden_not_internal_error(self):
+        self.app.learning_control = LearningControlPlane(
+            Path(self.tempdir.name) / "denied-learning-control.json",
+            authorize=lambda actor, action: False,
+        )
+        status, data, _ = self.request("GET", "/v1/learning/control", token=self.issued.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "learning_control_forbidden")
+        status, data, _ = self.request(
+            "POST", "/v1/learning/pause", {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "learning_control_forbidden")
+        for method, path, payload in (
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/proposals/" + self.proposals.list_proposals()[0].proposal_id + "/dismiss",
+             {"confirm": True}),
+        ):
+            status, data, _ = self.request(method, path, payload, self.issued.token)
+            self.assertEqual(status, 403)
+            self.assertEqual(data["error"], "learning_control_forbidden")
+
+    def test_learning_endpoints_report_unconfigured_host(self):
+        self.app.learning_control = None
+        self.app.improvement_proposals = None
+        self.app.proposal_reviews = None
+        for method, path, payload in (
+            ("GET", "/v1/learning/control", None),
+            ("GET", "/v1/learning/proposals", None),
+            ("GET", "/v1/learning/reviews", None),
+            ("POST", "/v1/learning/pause", {"confirm": True}),
+        ):
+            status, data, _ = self.request(method, path, payload, self.issued.token)
+            self.assertEqual(status, 503)
+            self.assertEqual(data["error"], "learning_control_unavailable")
 
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
@@ -206,6 +386,192 @@ class ConversationAPITests(unittest.TestCase):
             self.issued.token,
         )
         self.assertEqual(status, 400)
+
+    def test_agent_plan_list_endpoint_is_authenticated_and_owner_scoped(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-list.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-list.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=self.issued.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["plan_id"] for item in data["plans"]], [plan.plan_id])
+
+        self.auth.create_account("mission-other-user", "a-secure-user-password")
+        other = self.auth.authenticate("mission-other-user", "a-secure-user-password")
+        status, data, _ = self.request("GET", "/v1/agent-plans", token=other.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "agent_plan_forbidden")
+
+    def _mission_test_coordinator(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "mission-workflows.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        return SpecialistAgentCoordinator(
+            runtime, str(root / "mission-agents.sqlite"),
+            [SpecialistAgent(
+                "researcher", "Research Specialist", frozenset({"research"}),
+                "emit", permissions=frozenset({"web:read"}),
+            )],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+
+    def test_authenticated_mission_draft_endpoint_returns_read_only_preview(self):
+        root = Path(self.tempdir.name)
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        self.app.mission_draft_generator = lambda objective: MissionDraft(
+            objective="Model substituted objective",
+            summary="Research public sources and prepare a report",
+            subtasks=(SubtaskSpec(
+                "research", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=True,
+            ),),
+        )
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts",
+            {"objective": "Prepare a market landscape report"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["draft"]["objective"], "Prepare a market landscape report")
+        self.assertEqual(data["assignments"][0]["agent_id"], "researcher")
+        self.assertTrue(data["draft"]["subtasks"][0]["requires_approval"])
+        self.assertTrue(data["requires_user_review"])
+        self.assertFalse(data["persisted"])
+        self.assertEqual(list((root / "mission-proposals.sqlite").parent.glob("mission-proposals.sqlite*")), [])
+
+    def test_mission_draft_endpoint_requires_authentication_and_planner(self):
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts", {"objective": "Prepare a report"},
+        )
+        self.assertEqual(status, 401)
+        self.app.mission_draft_generator = lambda objective: None
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts", {"objective": "Prepare a report"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "agent_coordination_unavailable")
+
+    def test_mission_proposal_api_persists_review_only_proposals_for_owner(self):
+        root = Path(self.tempdir.name)
+        store = MissionProposalStore(
+            str(root / "mission-proposals.sqlite"),
+            authorize=lambda actor, action, resource: (
+                action in {"mission:propose", "mission:read"}
+            ),
+        )
+        self.app.mission_proposals = store
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        payload = {
+            "idempotency_key": "api-proposal-1",
+            "objective": "Prepare a market landscape report",
+            "summary": "Research public sources, then prepare a report",
+            "subtasks": [{
+                "subtask_id": "research",
+                "description": "Collect public sources",
+                "required_capabilities": ["research"],
+                "required_permissions": ["web:read"],
+                "depends_on": [],
+                "requires_approval": False,
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        proposal = data["proposal"]
+        self.assertEqual(proposal["status"], "pending_review")
+        self.assertTrue(proposal["subtasks"][0]["requires_approval"])
+        self.assertEqual(proposal["owner_id"], self.user.user_id)
+        self.assertIsNone(proposal["subtasks"][0].get("task_id"))
+
+        status, data, _ = self.request(
+            "GET", "/v1/mission-proposals", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposals"][0]["proposal_id"], proposal["proposal_id"])
+        self.assertEqual(data["proposals"][0]["proposal_digest"], proposal["proposal_digest"])
+
+        status, detail, _ = self.request(
+            "GET", f"/v1/mission-proposals/{proposal['proposal_id']}",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(detail["proposal"]["proposal_digest"], proposal["proposal_digest"])
+
+        self.auth.create_account("mission-other-user", "a-secure-user-password")
+        other = self.auth.authenticate("mission-other-user", "a-secure-user-password")
+        status, hidden, _ = self.request(
+            "GET", f"/v1/mission-proposals/{proposal['proposal_id']}",
+            token=other.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(hidden, {"error": "not_found"})
+
+    def test_mission_proposal_api_rejects_unavailable_specialist_capability(self):
+        root = Path(self.tempdir.name)
+        self.app.mission_proposals = MissionProposalStore(
+            str(root / "mission-proposals-unavailable.sqlite"),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        payload = {
+            "idempotency_key": "api-proposal-unavailable",
+            "objective": "Perform an unsupported operation",
+            "summary": "The requested capability is not registered",
+            "subtasks": [{
+                "subtask_id": "unsupported", "description": "Do an unsupported operation",
+                "required_capabilities": ["admin_shell"], "required_permissions": [],
+                "depends_on": [], "requires_approval": True,
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_mission_proposal"})
+        self.assertEqual(self.app.mission_proposals.list_for_owner(
+            owner_id=self.user.user_id
+        ), ())
+
+    def test_mission_proposal_api_rejects_untrusted_or_extra_fields(self):
+        root = Path(self.tempdir.name)
+        self.app.mission_proposals = MissionProposalStore(
+            str(root / "mission-proposals-invalid.sqlite"),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        payload = {
+            "idempotency_key": "api-proposal-extra",
+            "objective": "Run a task",
+            "summary": "Try to inject a task id",
+            "subtasks": [{
+                "subtask_id": "research", "description": "Research",
+                "required_capabilities": ["research"], "required_permissions": [],
+                "depends_on": [], "requires_approval": False, "task_id": "attacker-task",
+            }],
+        }
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_mission_proposal"})
 
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
