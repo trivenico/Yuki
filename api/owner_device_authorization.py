@@ -97,6 +97,13 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 if set(payload) != {"user_code", "scopes", "confirm"} or payload.get("confirm") is not True:
                     await self._respond(send, 400, {"error": "invalid_request"})
                     return
+                allowed = await asyncio.to_thread(
+                    self.store.allow_owner_code_attempt, authenticated_owner_id=user.user_id,
+                )
+                if not allowed:
+                    await self._respond(send, 429, {"error": "owner_code_rate_limited"},
+                                        extra_headers=[(b"retry-after", b"60")])
+                    return
                 await asyncio.to_thread(
                     self.store.approve, user_code=payload["user_code"],
                     authenticated_owner_id=user.user_id,
@@ -107,6 +114,13 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
             if method == "POST" and path == _DENY_PATH:
                 if set(payload) != {"user_code", "confirm"} or payload.get("confirm") is not True:
                     await self._respond(send, 400, {"error": "invalid_request"})
+                    return
+                allowed = await asyncio.to_thread(
+                    self.store.allow_owner_code_attempt, authenticated_owner_id=user.user_id,
+                )
+                if not allowed:
+                    await self._respond(send, 429, {"error": "owner_code_rate_limited"},
+                                        extra_headers=[(b"retry-after", b"60")])
                     return
                 await asyncio.to_thread(
                     self.store.deny, user_code=payload["user_code"],
@@ -167,7 +181,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         return payload
 
     @staticmethod
-    async def _respond(send, status, payload):
+    async def _respond(send, status, payload, *, extra_headers=None):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         await send({
             "type": "http.response.start", "status": status,
@@ -176,6 +190,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 (b"content-length", str(len(body)).encode("ascii")),
                 (b"cache-control", b"no-store"),
                 (b"x-content-type-options", b"nosniff"),
+                *(extra_headers or []),
             ],
         })
         await send({"type": "http.response.body", "body": body})
