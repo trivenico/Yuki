@@ -415,6 +415,12 @@ class OwnerDeviceAuthorizationStore:
             """, (hashlib.sha256(access_token.encode("ascii")).hexdigest(), origin, _stamp(now))).fetchone()
             if grant is None or required_scope not in json.loads(grant["scopes_json"]):
                 raise OwnerDeviceAuthorizationError("authorization_not_available")
+            recent = db.execute("""
+                SELECT COUNT(*) FROM owner_request_challenges
+                WHERE grant_id=? AND issued_at>?
+            """, (grant["grant_id"], issued_at - 60)).fetchone()[0]
+            if recent >= 30:
+                raise OwnerDeviceAuthorizationError("request_challenge_rate_limited")
             db.execute("DELETE FROM owner_request_challenges WHERE expires_at<? OR consumed_at IS NOT NULL",
                        (_stamp(now - timedelta(minutes=5)),))
             db.execute("""
