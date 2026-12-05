@@ -440,3 +440,25 @@ still enabled and has review capability, confirm the executor/reviewer
 separation, independently authorize every evidence reference, and require a
 separate execution boundary. Semantic review outcomes must remain distinct
 from exact-digest integrity checks.
+
+
+## Live-state review proposal coordination
+
+`automation.independent_review_coordinator.IndependentReviewCoordinator`
+connects the proposal store to the existing mission coordinator. Proposal
+creation requires an owner-readable mission subtask whose coordinator status is
+succeeded, an attached task whose authoritative TaskRuntime state is also
+succeeded, at least one declared acceptance-evidence reference, and a reviewer
+from the existing enabled review/verification candidate list. The executor
+cannot review its own subtask.
+
+Approval repeats the owner-scoped mission lookup, authoritative task-state
+check, executor comparison, evidence-reference comparison, and live reviewer
+registry validation immediately before the digest/version-bound store
+transition. Disabling or removing the reviewer after proposal creation blocks
+approval and leaves the proposal pending.
+
+This adapter still stops at `approved_pending_task`. It does not create or
+dispatch a review task. Evidence-reference resolution and authorization remain
+a separate trusted boundary; a later materializer must not pass arbitrary
+reference strings to a worker as if they were authorized evidence.
