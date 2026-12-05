@@ -29,3 +29,36 @@ approve tasks, or dispatch workers. Those remain separate owner-authorized
 operations. The trusted scope callback is responsible for proving that the
 review task was materialized for this exact approved successor and that the
 authenticated worker identity maps to the assigned reviewer.
+
+
+## Owner reconciliation and active-pointer transition
+
+`SuccessorReviewReconciler` loads the owner-scoped approved proposal and
+immutable decision from their stores. Before touching mission state it calls a
+trusted deterministic evidence verifier. That verifier must resolve the
+approved evidence through the owner-scoped evidence store, verify exact
+content digests, and bind the manifest to the proposal's mission version.
+
+The coordinator then rechecks:
+
+- the mission's monotonic `mission_version` still equals the version bound by
+  the proposal
+- source and reviewer tasks are authoritatively succeeded
+- the reviewer remains enabled, review-capable and distinct from the executor
+- all current acceptance criteria are assessed exactly once with exact
+  owner-approved statements
+- assessment evidence references exactly cover the approved fresh evidence set
+- the active pointer still names the exact predecessor review and digest, and
+  the predecessor outcome remains eligible for correction
+
+Only an outcome of `verified` can advance the active pointer. In one SQLite
+transaction the coordinator appends the successor decision to immutable
+history and compare-and-swaps the active pointer from the exact predecessor to
+the successor. The pointer update increments the mission version. Failed,
+inconclusive, evidence-insufficient, stale or unverified successors remain
+recorded but cannot replace the predecessor or unblock dependent work.
+
+The authenticated owner endpoint is
+`POST /v1/independent-reviews/successors/{successor_review_id}/reconcile`
+with the exact body `{"confirm": true}`. It returns only a safe reconciliation
+projection and never approves a task or dispatches work.
