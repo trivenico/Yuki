@@ -210,3 +210,15 @@ def test_owner_authorization_canonicalizes_https_origins(value, expected):
 def test_owner_authorization_rejects_malformed_origin_authorities(value):
     with pytest.raises(ValueError):
         _origin(value)
+
+def test_non_ascii_device_code_is_rejected_without_encoding_error(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.redeem(device_code="é" * 32, signature=b"0" * 64)
+    with pytest.raises(ValueError, match="device_code_invalid"):
+        owner_authorization_proof_bytes(
+            transaction_id=pending.transaction_id,
+            device_code="é" * 32,
+            server_origin="https://yuki.example",
+        )
+    assert store.poll(device_code=pending.device_code)["status"] == "authorization_pending"
