@@ -71,6 +71,20 @@ class AgentIdentityRegistry:
                 CREATE TRIGGER IF NOT EXISTS trg_agent_rotation_event_no_update
                 BEFORE UPDATE ON agent_key_rotation_events
                 BEGIN SELECT RAISE(ABORT,'agent_rotation_event_immutable'); END;
+                CREATE TABLE IF NOT EXISTS agent_key_revocation_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_agent_revocation_event_no_update
+                BEFORE UPDATE ON agent_key_revocation_events
+                BEGIN SELECT RAISE(ABORT,'agent_revocation_event_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_revocation_event_no_delete
+                BEFORE DELETE ON agent_key_revocation_events
+                BEGIN SELECT RAISE(ABORT,'agent_revocation_event_immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS trg_agent_rotation_event_no_delete
                 BEFORE DELETE ON agent_key_rotation_events
                 BEGIN SELECT RAISE(ABORT,'agent_rotation_event_immutable'); END;
@@ -375,6 +389,11 @@ class AgentIdentityRegistry:
             )
             if cursor.rowcount != 1:
                 raise AgentIdentityError("signing_key_not_found_or_already_revoked")
+            db.execute(
+                "INSERT INTO agent_key_revocation_events "
+                "(owner_id,agent_id,key_id,actor_id,occurred_at) VALUES (?,?,?,?,?)",
+                (owner_id, agent_id, key_id, actor_id, self._now()),
+            )
             # A revoked source or target invalidates any in-flight rotation.
             db.execute(
                 "DELETE FROM agent_key_rotations WHERE owner_id=? AND agent_id=? "
