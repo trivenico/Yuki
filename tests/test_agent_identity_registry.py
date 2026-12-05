@@ -13,7 +13,8 @@ from automation.agent_identity_registry import AgentIdentityError, AgentIdentity
 from automation.signed_delegation import (
     DelegationEnvelopeError, DelegationReplayStore,
     Ed25519DelegationSigner, Ed25519DelegationVerifier,
-    SignedDelegationStore, build_worker_delegation_verifier,
+    SignedDelegationStore, DelegationExecutionReceiptStore,
+    build_worker_delegation_verifier,
 )
 
 
@@ -202,11 +203,14 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             envelope_store=envelopes, identity_registry=self.registry,
             replay_store=replay, owner_for_task=lambda task_id: "owner-1",
             permission_scope_for_task=lambda task_id: ("web:read",),
+            execution_receipts=DelegationExecutionReceiptStore(
+                str(Path(self.tmp.name) / "receipts.sqlite3")
+            ),
             clock=lambda: now,
         )
         task = type("Task", (), {"task_id": "task-123", "steps": steps})()
         callback(task, "research")
-        with self.assertRaisesRegex(DelegationEnvelopeError, "replay"):
+        with self.assertRaisesRegex(DelegationEnvelopeError, "already_started"):
             callback(task, "research")
 
     def test_worker_verifier_rejects_owner_from_untrusted_task_context(self):
@@ -235,6 +239,9 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             replay_store=DelegationReplayStore(str(Path(self.tmp.name) / "replay.sqlite3")),
             owner_for_task=lambda task_id: "owner-2",
             permission_scope_for_task=lambda task_id: ("web:read",),
+            execution_receipts=DelegationExecutionReceiptStore(
+                str(Path(self.tmp.name) / "receipts.sqlite3")
+            ),
             clock=lambda: now,
         )
         task = type("Task", (), {"task_id": "task-123", "steps": steps})()
