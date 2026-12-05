@@ -46,7 +46,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
         self.materializer = IndependentReviewTaskMaterializer(
             self.reviews, database_path=self.db_path,
             authorize=lambda actor, action, resource: actor == "alice" and action == "agent:review:materialize",
-            evidence_available=lambda actor, review_id, ref, digest: actor == "alice" and review_id.startswith("review") and (ref, digest) in self.available,
+            evidence_available=lambda actor, review_id, ref, digest: actor == "alice" and len(review_id) == 32 and (ref, digest) in self.available,
         )
 
     def approved_review(self):
