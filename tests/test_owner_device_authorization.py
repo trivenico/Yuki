@@ -167,3 +167,13 @@ def test_device_poll_status_is_minimal_and_rate_limit_persists(tmp_path):
     for _ in range(29):
         second.poll(device_code=pending.device_code)
     assert store.poll(device_code=pending.device_code)["status"] == "slow_down"
+
+def test_unknown_device_code_polls_do_not_create_rate_limit_rows(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    for index in range(25):
+        guessed = f"unknown-device-code-{index:04d}".ljust(32, "x")
+        with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+            store.poll(device_code=guessed)
+    with store._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM owner_authorization_poll_attempts").fetchone()[0] == 0
+    assert store.poll(device_code=pending.device_code)["status"] == "authorization_pending"
