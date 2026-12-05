@@ -931,7 +931,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(pending.subtasks[0].verification_status, "verified")
         self.assertEqual(pending.subtasks[0].semantic_review_status, "pending")
-        diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+            diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(diagnosis["diagnoses"][0]["reason_code"], "independent_review_pending")
 
         proposal = SimpleNamespace(
@@ -992,7 +993,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 (plan.plan_id, "research", "review-456", "writer", "task-reviewer-456", "b" * 64,
                  "failed", "c" * 64, "{}", "2026-12-05T00:00:00+00:00"),
             )
-        result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None)):
+            result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         dependent = next(item for item in result.subtasks if item.subtask_id == "write")
         self.assertIsNone(dependent.task_id)
         self.assertEqual(dependent.status, "blocked")
