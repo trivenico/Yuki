@@ -143,7 +143,9 @@ class WindowsDeviceSigningKeyStore:
             raise DeviceSigningKeyStoreError("pending_key_pointer_invalid")
         encoded = self._get(self._PREFIX + pending_id)
         if encoded is None:
-            raise DeviceSigningKeyStoreError("pending_key_credential_missing")
+            # A crash during explicit cleanup may leave only the non-secret pointer.
+            self._delete(self._PENDING_POINTER)
+            return None
         private_key = self._decode_private(encoded)
         public_key = private_key.public_key().public_bytes(
             encoding=serialization.Encoding.Raw,
