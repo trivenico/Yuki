@@ -161,9 +161,12 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                challenge = await asyncio.to_thread(
-                    self.pairing.create_pairing_challenge, user.user_id
-                )
+                try:
+                    challenge = await asyncio.to_thread(
+                        self.pairing.create_pairing_challenge, user.user_id
+                    )
+                except DevicePairingRateLimitError:
+                    return await self._respond(send, 429, {"error": "pairing_challenge_rate_limited"})
                 return await self._respond(send, 201, {
                     "code": challenge.code, "expires_at": challenge.expires_at,
                 })
