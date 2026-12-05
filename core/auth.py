@@ -241,6 +241,35 @@ class BuiltInAuthService:
             ).fetchall()]
 
 
+class SingleOwnerAuthService(BuiltInAuthService):
+    """Single-human-owner authentication policy for the personal Yuki product.
+
+    Reuses the hardened session/password implementation while removing public
+    account creation. The first owner is bootstrapped exactly once; an existing
+    multi-account database is rejected rather than silently selecting an owner.
+    """
+
+    def __init__(self, database_path, **kwargs):
+        super().__init__(database_path, **kwargs)
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) FROM auth_users").fetchone()[0]
+        if count > 1:
+            raise RuntimeError(
+                "single_owner_auth_requires_explicit_multi_user_migration"
+            )
+
+    def create_account(self, username, password):
+        raise PermissionError("public_account_creation_disabled_single_owner")
+
+    def bootstrap_admin(self, username, password):
+        """Compatibility entry point; creates the sole owner, never another admin."""
+        return super().bootstrap_admin(username, password)
+
+    def bootstrap_owner(self, username, password):
+        """Explicit first-run enrollment for the one human owner."""
+        return super().bootstrap_admin(username, password)
+
+
 class _Connection:
     def __init__(self, connection):
         self.connection = connection
