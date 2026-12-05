@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
 from automation.agent_coordinator import SpecialistAgent
 from automation.mission_runtime import build_single_owner_mission_runtime
+from automation.initial_specialists import build_initial_specialist_cohort
 
 
 class _NoApprovals:
@@ -54,9 +55,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             root = Path(directory)
             auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             auth.bootstrap_owner("owner", "a-long-test-password")
-            specialists, _roles = __import__(
-                "automation.initial_specialists", fromlist=["build_initial_specialist_cohort"]
-            ).build_initial_specialist_cohort()
+            specialists, roles = build_initial_specialist_cohort()
             mission = build_single_owner_mission_runtime(
                 auth_service=auth,
                 database_path=str(root / "missions.sqlite"),
@@ -67,7 +66,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                         "generate": lambda self, prompt: "safe output",
                     })()
                 })(),
-                agent_roles={agent.agent_id: "coding" for agent in specialists if agent.agent_id == "code-reviewer"},
+                agent_roles=roles,
             )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
