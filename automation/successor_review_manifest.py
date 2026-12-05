@@ -86,6 +86,7 @@ def canonical_manifest_digest(*, binding: dict, manifest: Iterable[tuple]) -> st
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+
 def proposal_manifest_binding(
     *, owner_id: str, plan_id: str, subtask_id: str,
     executor_agent_id: str, reviewer_agent_id: str,
