@@ -1652,9 +1652,7 @@ class SpecialistAgentCoordinator:
             or getattr(decision, "manifest_digest", None) != getattr(proposal, "manifest_digest", None)
             or getattr(decision, "supersedes_review_id", None) != getattr(proposal, "supersedes_review_id", None)
             or getattr(decision, "supersedes_decision_digest", None) != getattr(proposal, "supersedes_decision_digest", None)
-            or getattr(decision, "outcome", None) not in {
-                "verified", "failed", "inconclusive", "evidence_insufficient",
-            }
+            or getattr(decision, "outcome", None) != "verified"
             or not re.fullmatch(r"[a-f0-9]{64}", str(getattr(decision, "decision_digest", "")))
         ):
             raise AgentPlanError("successor decision does not match the approved proposal scope.")
