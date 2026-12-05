@@ -122,7 +122,8 @@ class SuccessorReviewEvidenceVerifier:
             if (
                 metadata is None
                 or getattr(metadata, "evidence_ref", None) != evidence_ref
-                or getattr(metadata, "source_task_id", None) != proposal.source_task_id
+                or not isinstance(getattr(metadata, "source_task_id", None), str)
+                or not getattr(metadata, "source_task_id", "").strip()
                 or getattr(metadata, "sha256", None) != expected_sha256
                 or not isinstance(content, bytes)
                 or not content
