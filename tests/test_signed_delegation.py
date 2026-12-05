@@ -12,6 +12,7 @@ except ImportError:
 from automation.signed_delegation import (
     DelegationEnvelopeError, DelegationReplayStore,
     Ed25519DelegationSigner, Ed25519DelegationVerifier,
+    SignedDelegationStore,
 )
 
 
@@ -140,6 +141,39 @@ class SignedDelegationTests(unittest.TestCase):
                 action_id="independent-review", audience="yuki-specialist-worker",
                 required_permission="agent:review:execute", payload=self.payload,
             )
+
+    def test_signed_envelope_store_round_trips_owner_scoped_record(self):
+        store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
+        store.put(self.envelope, created_at=self.now)
+        loaded = store.get(owner_id="owner-1", task_id="task-123")
+        self.assertEqual(loaded, self.envelope)
+        store.put(self.envelope, created_at=self.now)
+
+    def test_signed_envelope_store_rejects_conflicting_task_signature(self):
+        store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
+        store.put(self.envelope, created_at=self.now)
+        replacement = self.issue()
+        with self.assertRaisesRegex(DelegationEnvelopeError, "already_signed"):
+            store.put(replacement, created_at=self.now)
+
+    def test_signed_envelope_store_is_owner_scoped_and_immutable(self):
+        store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
+        store.put(self.envelope, created_at=self.now)
+        with self.assertRaisesRegex(DelegationEnvelopeError, "not_found"):
+            store.get(owner_id="owner-2", task_id="task-123")
+        import sqlite3
+        with sqlite3.connect(store.database_path) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "UPDATE signed_delegations SET envelope_json='{}' "
+                    "WHERE owner_id=? AND task_id=?",
+                    ("owner-1", "task-123"),
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "delete_forbidden"):
+                db.execute(
+                    "DELETE FROM signed_delegations WHERE owner_id=? AND task_id=?",
+                    ("owner-1", "task-123"),
+                )
 
     def test_preview_verification_does_not_consume_nonce(self):
         self.verify(consume=False)
