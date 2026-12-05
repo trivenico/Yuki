@@ -74,7 +74,7 @@ class DevicePairingError(PermissionError):
 
 
 class DevicePairingRateLimitError(DevicePairingError):
-    """A device exceeded a bounded challenge-issuance rate."""
+    """An owner or device exceeded a bounded challenge-issuance rate."""
 
 
 class DevicePairingService:
@@ -144,6 +144,15 @@ class DevicePairingService:
         now = _now()
         expires = now + timedelta(seconds=self.pairing_ttl_seconds)
         with self._connect() as db:
+            # Serialize issuance so concurrent owner requests cannot race the limit.
+            db.execute("BEGIN IMMEDIATE")
+            cutoff = _stamp(now - timedelta(seconds=60))
+            recent = db.execute(
+                "SELECT COUNT(*) FROM device_pairing_challenges WHERE owner_id=? AND created_at>?",
+                (owner_id, cutoff),
+            ).fetchone()[0]
+            if recent >= 10:
+                raise DevicePairingRateLimitError("Owner pairing challenge rate limit exceeded.")
             db.execute(
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
