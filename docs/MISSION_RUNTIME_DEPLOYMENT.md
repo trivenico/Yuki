@@ -31,10 +31,11 @@ mounted. Enabling this flag with zero or multiple owner records fails startup.
 ## Read-only mission control
 
 `GET /v1/tasks` returns at most 50 recent task summaries, including lifecycle
-state, version, attempts, timestamps and lease metadata. It intentionally omits
-workflow definitions, step arguments, results, and error payloads. The endpoint
-requires the authenticated owner and the dedicated `task:list` authorization.
-It does not execute, approve, cancel, or mutate tasks.
+state, version, attempts, timestamps and lease metadata. `GET /v1/tasks/{id}`
+returns the same redacted metadata for one task and additionally requires the
+`task:read` capability. Both endpoints intentionally omit workflow definitions,
+step arguments, results, and error payloads. They do not execute, approve,
+cancel, or mutate tasks.
 
 ## Execution is a separate future gate
 
