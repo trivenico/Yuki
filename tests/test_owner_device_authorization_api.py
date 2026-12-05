@@ -190,6 +190,7 @@ def test_device_poll_rejects_missing_content_type_and_duplicate_json_keys(
         "type": "http", "method": "POST",
         "path": "/v1/owner-device/authorizations/poll",
         "headers": headers, "query_string": b"",
+        "client": ("192.0.2.10", 43210),
     }, receive, send))
     start = next(item for item in sent if item["type"] == "http.response.start")
     assert start["status"] == expected_status
