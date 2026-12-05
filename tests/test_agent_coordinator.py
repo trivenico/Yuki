@@ -501,9 +501,10 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         retried_id = retried_plan.subtasks[0].task_id
         self.assertNotEqual(retried_id, original_id)
-        self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
+        self.assertEqual(retried_plan.subtasks[0].status, "queued")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        self.assertEqual(fresh.state, "queued")
+        self.assertIsNone(self.store.claim_next(worker_id="worker-before-approval"))
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
@@ -878,16 +879,20 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         digest = "a" * 64
         invalid = (
-            EvidenceCriterion("bad id!", "evidence", digest),
-            EvidenceCriterion("duplicate", "evidence-a", digest),
-            EvidenceCriterion("duplicate", "evidence-b", digest),
+            (EvidenceCriterion("bad id!", "evidence", digest),),
+            (EvidenceCriterion("missing-ref", "not a valid ref", digest),),
+            (EvidenceCriterion("missing-digest", "evidence", "not-a-digest"),),
+            (
+                EvidenceCriterion("duplicate", "evidence-a", digest),
+                EvidenceCriterion("duplicate", "evidence-b", digest),
+            ),
         )
-        for index, criterion in enumerate(invalid):
+        for index, criteria in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(AgentPlanError):
                     self.coordinator.submit(
                         actor_id="alice", idempotency_key=f"bad-criteria-{index}",
-                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=criteria)],
                     )
 
     def test_idempotency_and_payload_conflict(self):
@@ -998,7 +1003,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(pending.subtasks[0].verification_status, "verified")
         self.assertEqual(pending.subtasks[0].semantic_review_status, "pending")
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", version=1, steps=(), approved_by=None)):
             diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(diagnosis["diagnoses"][0]["reason_code"], "independent_review_pending")
 
