@@ -217,6 +217,8 @@ class SpecialistWorkerTests(unittest.TestCase):
             name="agent-code-review-task",
             steps=[{"name":"review","action":"emit","argument":"Review this","requires_approval":False}],
         )
+        # Workflow IDs must satisfy the signed-delegation identifier contract.
+        self.assertRegex(task.task_id, r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$")
         payload = json.dumps(
             task.steps, sort_keys=True, separators=(",", ":"),
             ensure_ascii=False, allow_nan=False,
