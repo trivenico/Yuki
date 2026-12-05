@@ -21,6 +21,24 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             lockout_seconds=30,
         )
 
+    def test_login_rate_limit_is_persistent_case_insensitive_and_resets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            for _ in range(3):
+                self.assertTrue(auth.allow_login_attempt("Owner", max_attempts=3, window_seconds=60, now_epoch=1000))
+            self.assertFalse(auth.allow_login_attempt("owner", max_attempts=3, window_seconds=60, now_epoch=1001))
+            reopened = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            self.assertFalse(reopened.allow_login_attempt("OWNER", max_attempts=3, window_seconds=60, now_epoch=1002))
+            self.assertTrue(reopened.allow_login_attempt("owner", max_attempts=3, window_seconds=60, now_epoch=1060))
+
+    def test_login_rate_limit_rejects_invalid_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaises(ValueError):
+                auth.allow_login_attempt("owner", max_attempts=0)
+            with self.assertRaises(ValueError):
+                auth.allow_login_attempt("owner", window_seconds=0)
+
     def test_first_admin_bootstrap_is_one_time_and_signup_is_least_privilege(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         self.assertIn("users:manage", admin.permissions)
