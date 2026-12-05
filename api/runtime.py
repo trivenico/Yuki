@@ -32,6 +32,7 @@ from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
+from automation.mission_runtime import SingleOwnerMissionRuntime
 from automation.delegation_loop import DelegationLoop
 from automation.independent_review_reconciliation import IndependentReviewReconciler
 from automation.independent_review_successors import ReviewSuccessorProposalStore
@@ -97,6 +98,7 @@ def build_conversation_runtime(
     learning_control: LearningControlPlane | None = None,
     improvement_proposals: ImprovementProposalStore | None = None,
     proposal_reviews: ProposalReviewEngine | None = None,
+    mission_runtime: SingleOwnerMissionRuntime | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     mission_proposals: MissionProposalStore | None = None,
     mission_draft_generator: Callable[[str], Any] | None = None,
@@ -114,6 +116,20 @@ def build_conversation_runtime(
     """
     if not isinstance(auth_service, SingleOwnerAuthService):
         raise TypeError("auth_service must be a SingleOwnerAuthService.")
+    if mission_runtime is not None:
+        if not isinstance(mission_runtime, SingleOwnerMissionRuntime):
+            raise TypeError("mission_runtime must be a SingleOwnerMissionRuntime")
+        if any(item is not None for item in (
+            agent_coordinator, mission_proposals, mission_materializer, delegation_loop,
+        )):
+            raise ValueError("mission_runtime cannot be combined with individual mission services")
+        users = auth_service.list_users()
+        if len(users) != 1 or users[0].user_id != mission_runtime.authorizer.owner_id:
+            raise ValueError("mission_runtime must use the API's authenticated single owner")
+        agent_coordinator = mission_runtime.coordinator
+        mission_proposals = mission_runtime.proposals
+        mission_materializer = mission_runtime.materializer
+        delegation_loop = mission_runtime.delegation_loop
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if owner_device_authorization is not None and not isinstance(owner_device_authorization, OwnerDeviceAuthorizationStore):
