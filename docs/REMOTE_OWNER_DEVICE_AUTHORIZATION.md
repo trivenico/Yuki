@@ -2,7 +2,11 @@
 
 ## Status
 
-Design contract only. This document does not claim that a remote-owner authorization grant, browser approval screen, token endpoint, or desktop integration exists. The current desktop login and OCI owner session are separate trust domains.
+The repository contains the SQLite authorization-grant store, Ed25519-bound one-time redemption logic, owner approval/denial and grant revocation, single-use signed-request challenge verification, authenticated owner-management routes, and an unauthenticated status-only polling route.
+
+The end-to-end remote device flow is **not production-ready or enabled by default**. Public enrollment and HTTP redemption are not exposed; the browser verification experience, signed-request challenge/proof middleware, Windows Credential Manager client integration, configured-origin runtime wiring, source-network abuse controls, and OCI/Windows end-to-end validation remain incomplete. The optional API adapter is mounted only when explicitly configured.
+
+This document describes the intended protocol and security gates. Do not treat the existing store-level proof verifier as evidence that privileged HTTP operations are already protected by it. The current desktop login and OCI owner session remain separate trust domains.
 
 ## Goal
 
