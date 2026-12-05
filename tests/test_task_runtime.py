@@ -457,6 +457,22 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.complete(actor_id="alice", task_id=task.task_id,
                 expected_version=claimed.version, worker_id="worker-a", result={})
 
+    def test_malformed_or_naive_lease_cannot_complete_task(self):
+        for index, expiry in enumerate(("not-a-timestamp", "2999-01-01T00:00:00")):
+            task = self.create(f"invalid-complete-lease-{index}")
+            claimed = self.claim(task)
+            with self.store._connect() as db:
+                db.execute(
+                    "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
+                    (expiry, task.task_id),
+                )
+            with self.assertRaises(WorkflowConflict):
+                self.runtime.complete(
+                    actor_id="alice", task_id=task.task_id,
+                    expected_version=claimed.version, worker_id="worker-a", result={},
+                )
+            self.assertEqual(self.store.get(task.task_id).state, "running")
+
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()
         cancelled = self.runtime.cancel(actor_id="alice", task_id=task.task_id,
