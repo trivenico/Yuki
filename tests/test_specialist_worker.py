@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
@@ -173,7 +174,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         receipt = receipts.get(owner_id="alice", task_id=task.task_id)
         self.assertEqual(receipt["state"], "completed")
         self.assertEqual(receipt["worker_id"], "worker-a")
-        with sqlite3.connect(shared_journal) as db:
+        with closing(sqlite3.connect(shared_journal)) as db:
             nonce_count = db.execute(
                 "SELECT COUNT(*) FROM delegation_nonces WHERE task_id=?",
                 (task.task_id,),
@@ -244,7 +245,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         receipt = receipts.get(owner_id="alice", task_id=task.task_id)
         self.assertEqual(receipt["state"], "failed")
         self.assertEqual(receipt["worker_id"], "worker-a")
-        with sqlite3.connect(shared_journal) as db:
+        with closing(sqlite3.connect(shared_journal)) as db:
             nonce_count = db.execute(
                 "SELECT COUNT(*) FROM delegation_nonces WHERE task_id=?",
                 (task.task_id,),
