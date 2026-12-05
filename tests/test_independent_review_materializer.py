@@ -9,7 +9,7 @@ from unittest.mock import patch
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.delegation_verifier import EvidenceCriterion
 from automation.independent_review_coordinator import IndependentReviewCoordinator
-from automation.independent_review_store import IndependentReviewProposalStore
+from automation.independent_review_store import IndependentReviewConflict, IndependentReviewProposalStore
 from automation.independent_review_materializer import (
     IndependentReviewTaskMaterializer, ReviewTaskMaterializationDenied,
 )
@@ -82,7 +82,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
             self.assertEqual(task.name, f"review-reviewer-{proposal.review_id[:16]}")
             again = self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
         self.assertEqual(task.task_id, again.task_id)
-        self.assertEqual(task.state, "waiting_approval")
+        self.assertEqual(task.state, "queued")
 
     def _get_real_task(self, actor_id, task_id):
         return TaskRuntime.get(self.runtime, actor_id=actor_id, task_id=task_id)
@@ -109,7 +109,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
             )
         with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
             proposal = self.reviews.propose(actor_id="alice", plan_id=plan.plan_id, subtask_id="research")
-        with self.assertRaises(Exception):
+        with self.assertRaises(IndependentReviewConflict):
             self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
 
     def test_disabled_reviewer_prevents_task_creation(self):
