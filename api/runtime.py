@@ -114,6 +114,7 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    task_runtime = None
     if not isinstance(auth_service, SingleOwnerAuthService):
         raise TypeError("auth_service must be a SingleOwnerAuthService.")
     if mission_runtime is not None:
@@ -130,6 +131,7 @@ def build_conversation_runtime(
         mission_proposals = mission_runtime.proposals
         mission_materializer = mission_runtime.materializer
         delegation_loop = mission_runtime.delegation_loop
+        task_runtime = mission_runtime.task_runtime
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if owner_device_authorization is not None and not isinstance(owner_device_authorization, OwnerDeviceAuthorizationStore):
@@ -229,6 +231,7 @@ def build_conversation_runtime(
             mission_draft_generator=mission_draft_generator,
             mission_materializer=mission_materializer,
             delegation_loop=delegation_loop,
+            task_runtime=task_runtime,
             independent_review_reconciler=independent_review_reconciler,
             review_successor_store=review_successor_store,
             successor_review_materializer=successor_review_materializer,
