@@ -78,6 +78,26 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(summary.state, "queued")
         self.assertFalse(hasattr(summary, "steps"))
         self.assertFalse(hasattr(summary, "result"))
+        gated = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="dashboard-approval-pending",
+            name="gated-review",
+            steps=[{"name": "review", "action": "emit", "argument": "private",
+                    "requires_approval": True}],
+        )
+        gated_summary = next(
+            item for item in self.runtime.list_task_summaries(actor_id="alice", state="queued", limit=10)
+            if item.task_id == gated.task_id
+        )
+        self.assertTrue(gated_summary.approval_pending)
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=gated.task_id, session_id="dashboard-session",
+            expected_version=gated.version,
+        )
+        approved_summary = next(
+            item for item in self.runtime.list_task_summaries(actor_id="alice", state="queued", limit=10)
+            if item.task_id == gated.task_id
+        )
+        self.assertFalse(approved_summary.approval_pending)
         with self.assertRaises(PermissionError):
             self.runtime.list_task_summaries(actor_id="supervisor")
 
