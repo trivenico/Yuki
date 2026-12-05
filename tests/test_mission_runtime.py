@@ -58,6 +58,18 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
             report = runtime.worker_supervisor.run_cycle()
             self.assertTrue(report.idle)
             self.assertEqual(report.status, "disabled")
+            events = runtime.worker_event_store.list_for_owner(
+                owner_id=runtime.authorizer.owner_id,
+            )
+            self.assertEqual([event.kind for event in events], ["worker_configured"])
+            self.assertTrue(runtime.shutdown())
+            events = runtime.worker_event_store.list_for_owner(
+                owner_id=runtime.authorizer.owner_id,
+            )
+            self.assertEqual(
+                [event.kind for event in events],
+                ["worker_configured", "worker_stopping", "worker_stopped"],
+            )
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.recover_expired(
                     actor_id=runtime.authorizer.WORKER_PRINCIPAL_ID,
