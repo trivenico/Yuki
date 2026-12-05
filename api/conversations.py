@@ -466,9 +466,24 @@ class YukiConversationAPI:
                     return await self._respond(send, 409, {"error": "task_version_conflict"})
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_task_approval"})
+                approved_subtask = next(
+                    item for item in refreshed.subtasks
+                    if item.subtask_id == subtask_id
+                )
                 return await self._respond(send, 200, {
-                    "task": asdict(approved),
-                    "plan": asdict(refreshed),
+                    "task": {
+                        "task_id": approved.task_id,
+                        "state": approved.state,
+                        "version": approved.version,
+                        "attempts": approved.attempts,
+                        "updated_at": approved.updated_at,
+                    },
+                    "subtask": {
+                        "subtask_id": approved_subtask.subtask_id,
+                        "agent_id": approved_subtask.agent_id,
+                        "status": approved_subtask.status,
+                        "task_id": approved_subtask.task_id,
+                    },
                     "approved": True,
                     "session_bound": True,
                     "dispatched": False,
