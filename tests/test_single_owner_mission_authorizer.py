@@ -39,6 +39,17 @@ class SingleOwnerMissionAuthorizerTests(unittest.TestCase):
             self.assertFalse(policy.authorize_task_runtime(worker, ["task:complete"], "task-1"))
             self.assertTrue(policy.authorize_task_runtime(policy.owner_id, "task:approve", "task-1"))
 
+    def test_recovery_authority_is_separate_from_worker_execution(self):
+        with tempfile.TemporaryDirectory() as root:
+            policy = SingleOwnerMissionAuthorizer(self._owner(root))
+            worker = policy.WORKER_PRINCIPAL_ID
+            supervisor = policy.SUPERVISOR_PRINCIPAL_ID
+            self.assertFalse(policy.authorize_task_runtime(worker, "task:recover", ""))
+            self.assertTrue(policy.authorize_task_runtime(supervisor, "task:recover", ""))
+            self.assertFalse(policy.authorize_task_runtime(supervisor, "task:complete", "task-1"))
+            self.assertFalse(policy.authorize_task_runtime(supervisor, "task:create", ""))
+            self.assertFalse(policy.authorize_task_runtime(supervisor, "task:recover", "\\x00"))
+
     def test_rejects_multi_user_auth_service_type(self):
         with tempfile.TemporaryDirectory() as root:
             auth = BuiltInAuthService(str(Path(root) / "auth.sqlite"), password_iterations=100_000)
