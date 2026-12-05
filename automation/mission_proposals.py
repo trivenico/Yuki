@@ -96,6 +96,10 @@ class MissionProposalStore:
                     FOREIGN KEY(proposal_id) REFERENCES mission_proposals(proposal_id)
                 )
             """)
+            approval_columns = {row["name"] for row in db.execute("PRAGMA table_info(mission_approvals)")}
+            for column in ("plan_id", "materialized_at"):
+                if column not in approval_columns:
+                    db.execute("ALTER TABLE mission_approvals ADD COLUMN " + column + " TEXT")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -166,7 +170,7 @@ class MissionProposalStore:
             """, (proposal_id, owner, key, digest, objective, summary,
                   json.dumps(payload, ensure_ascii=False, sort_keys=True), created_at))
             return self._read(db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p LEFT JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
                 (proposal_id,),
@@ -179,7 +183,7 @@ class MissionProposalStore:
             raise PermissionError("mission proposal listing is not authorized")
         with self._connect() as db:
             rows = db.execute("""
-                SELECT p.*, a.proposal_digest AS approval_digest
+                SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                 FROM mission_proposals p LEFT JOIN mission_approvals a
                 ON a.proposal_id=p.proposal_id WHERE p.owner_id=?
                 ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?
@@ -191,7 +195,7 @@ class MissionProposalStore:
             raise PermissionError("mission proposal read is not authorized")
         with self._connect() as db:
             row = db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p LEFT JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id
                    WHERE p.proposal_id=? AND p.owner_id=?""",
@@ -247,7 +251,7 @@ class MissionProposalStore:
                     (pid, owner, digest, owner, approved_at, plan_key),
                 )
             approved = db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
                 (pid,),
