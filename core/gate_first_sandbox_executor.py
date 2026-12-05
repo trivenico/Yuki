@@ -254,8 +254,11 @@ class GateFirstDockerSandboxExecutor:
             # authorized argv in the same gate PID. This is the first safe
             # point to publish task.sandbox.started.
             if lifecycle_callback is not None:
-                lifecycle_callback("task.sandbox.started", container.container_id, None)
+                # The workload has crossed the gate-release boundary. Mark the
+                # lifecycle as active before attempting to journal the start so
+                # a failed start-event write triggers a terminal failure attempt.
                 lifecycle_started = True
+                lifecycle_callback("task.sandbox.started", container.container_id, None)
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task lease was cancelled after gate release")
             result = self.post_exec_monitor(
