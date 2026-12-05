@@ -7,7 +7,7 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
 from ui.task_views import (
-    render_agent_plan, render_agent_plans, render_mission_timeline, render_task_events, render_task_summaries,
+    render_agent_plan, render_agent_plans, render_mission_diagnostics, render_mission_timeline, render_task_events, render_task_summaries,
 )
 
 
@@ -80,6 +80,18 @@ def run_dashboard(
                     log.write(render_agent_plans(coordinator, actor_id))
                 except Exception:
                     log.write("Plan listing failed or is not authorized.")
+                return
+            if command == "/diagnose" or command.startswith("/diagnose "):
+                parts = command.split()
+                if len(parts) != 2 or coordinator is None or actor_id is None:
+                    log.write("Usage: /diagnose PLAN_ID")
+                    return
+                try:
+                    log.write(render_mission_diagnostics(coordinator, actor_id, parts[1]))
+                except PermissionError:
+                    log.write("Mission diagnosis is not authorized.")
+                except Exception:
+                    log.write("Mission diagnosis unavailable; inspect the plan and task state.")
                 return
             if command == "/timeline" or command.startswith("/timeline "):
                 parts = command.split()
