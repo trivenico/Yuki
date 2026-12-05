@@ -46,7 +46,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
         self.materializer = IndependentReviewTaskMaterializer(
             self.reviews, database_path=self.db_path,
             authorize=lambda actor, action, resource: actor == "alice" and action == "agent:review:materialize",
-            evidence_available=lambda actor, ref, digest: actor == "alice" and (ref, digest) in self.available,
+            evidence_available=lambda actor, review_id, ref, digest: actor == "alice" and review_id.startswith("review") and (ref, digest) in self.available,
         )
 
     def approved_review(self):
@@ -116,7 +116,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
         proposal = self.approved_review()
         self.coordinator.set_agent_enabled(actor_id="alice", agent_id="reviewer", enabled=False)
         with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
-            with self.assertRaises(Exception):
+            with self.assertRaises(IndependentReviewConflict):
                 self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
 
 
