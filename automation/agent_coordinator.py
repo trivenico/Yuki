@@ -69,6 +69,7 @@ class PlannedSubtask:
     verification_status: str = "unverified"
     verification_report: VerificationReport | None = None
     verification_history: tuple[VerificationReport, ...] = ()
+    semantic_review_status: str = "pending"
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,22 @@ class SpecialistAgentCoordinator:
                     subtask_id TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('verified','failed','inconclusive')),
                     report_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_semantic_reviews (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    review_id TEXT NOT NULL UNIQUE,
+                    reviewer_agent_id TEXT NOT NULL,
+                    reviewer_task_id TEXT NOT NULL UNIQUE,
+                    manifest_digest TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('verified','failed','inconclusive','evidence_insufficient')),
+                    decision_digest TEXT NOT NULL UNIQUE,
+                    decision_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     PRIMARY KEY(plan_id, subtask_id),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
@@ -859,8 +876,11 @@ class SpecialistAgentCoordinator:
                         blocked = True
                         break
                     if verification_status != "verified":
-                        # A dependent task cannot consume work whose declared
-                        # evidence contract has not been independently verified.
+                        waiting = True
+                        break
+                    if self._semantic_review_status(plan_id, dep_id) != "verified":
+                        # Hash integrity is necessary but never sufficient for
+                        # semantic completion or downstream delegation.
                         waiting = True
                         break
                 dependency_states.append(dep_task.state)
@@ -1058,11 +1078,16 @@ class SpecialistAgentCoordinator:
             elif task.state == "running":
                 status, reason, action = "running", "specialist_work_in_progress", "monitor_task"
             elif task.state == "succeeded":
-                if item.acceptance_criteria and item.verification_status != "verified":
+                if item.acceptance_criteria and (
+                    item.verification_status != "verified" or item.semantic_review_status != "verified"
+                ):
                     if item.verification_status == "failed":
                         status, reason, action = "failed", "acceptance_verification_failed", "review_evidence_and_revise"
                     else:
+                        if item.verification_status != "verified":
                         status, reason, action = "waiting", "acceptance_verification_pending", "verify_acceptance_evidence"
+                    else:
+                        status, reason, action = "waiting", "independent_review_pending", "complete_independent_review"
                 elif item.acceptance_criteria:
                     status, reason, action = "succeeded", "verified_complete", "no_action"
                 else:
@@ -1317,6 +1342,92 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def _semantic_review_status(self, plan_id: str, subtask_id: str) -> str:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
+            ).fetchone()
+        return "pending" if row is None else row["outcome"]
+
+    def record_independent_review(
+        self, *, actor_id: str, proposal, decision,
+    ) -> str:
+        """Apply one immutable, succeeded-reviewer decision to an owner mission.
+
+        This is the only path that advances semantic review state. Deterministic
+        artifact hash verification remains separately recorded and is not enough
+        to unblock dependent work.
+        """
+        actor = actor_id.strip() if isinstance(actor_id, str) else ""
+        if not actor or not self._allowed(actor, "agent:review:reconcile", proposal.plan_id):
+            raise PermissionError("independent review reconciliation is not authorized.")
+        if (
+            getattr(proposal, "owner_id", None) != actor
+            or getattr(proposal, "status", None) != "approved_pending_task"
+            or getattr(decision, "owner_id", None) != actor
+            or getattr(decision, "review_id", None) != proposal.review_id
+            or getattr(decision, "reviewer_agent_id", None) != proposal.reviewer_agent_id
+            or getattr(decision, "manifest_digest", None) != proposal.evidence_manifest_digest
+            or getattr(decision, "outcome", None) not in {"verified", "failed", "inconclusive", "evidence_insufficient"}
+        ):
+            raise AgentPlanError("review decision does not match the approved owner/reviewer/manifest scope.")
+        plan = self.get_plan(actor_id=actor, plan_id=proposal.plan_id)
+        subtask = next((item for item in plan.subtasks if item.subtask_id == proposal.subtask_id), None)
+        if (
+            subtask is None or subtask.status != "succeeded" or not subtask.task_id
+            or subtask.agent_id != proposal.executor_agent_id
+        ):
+            raise AgentPlanError("source mission task is no longer eligible for review reconciliation.")
+        source_task = self.runtime.get(actor_id=actor, task_id=subtask.task_id)
+        reviewer_task = self.runtime.get(actor_id=actor, task_id=decision.reviewer_task_id)
+        if source_task.state != "succeeded" or reviewer_task.state != "succeeded":
+            raise AgentPlanError("source and independent reviewer tasks must both be authoritatively succeeded.")
+        expected_manifest = tuple(sorted(
+            (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
+            for item in subtask.acceptance_criteria
+        ))
+        if expected_manifest != proposal.evidence_manifest:
+            raise AgentPlanError("current mission acceptance contract differs from the approved review manifest.")
+        assessments = tuple(getattr(decision, "assessments", ()))
+        expected = {item[0]: (item[1], item[3]) for item in expected_manifest}
+        if len(assessments) != len(expected):
+            raise AgentPlanError("review decision does not assess every approved criterion.")
+        for item in assessments:
+            scope = expected.get(item.criterion_id)
+            if (
+                scope is None or item.acceptance_statement != scope[1]
+                or scope[0] not in item.evidence_refs
+            ):
+                raise AgentPlanError("review assessment is not bound to the exact approved criterion and evidence.")
+        canonical = json.dumps({
+            "review_id": decision.review_id, "reviewer_agent_id": decision.reviewer_agent_id,
+            "reviewer_task_id": decision.reviewer_task_id, "manifest_digest": decision.manifest_digest,
+            "outcome": decision.outcome, "decision_digest": decision.decision_digest,
+            "assessments": [asdict(item) for item in assessments],
+        }, sort_keys=True, separators=(",", ":"))
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT decision_digest, outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                (proposal.plan_id, proposal.subtask_id),
+            ).fetchone()
+            if existing is not None:
+                if existing["decision_digest"] == decision.decision_digest:
+                    return existing["outcome"]
+                raise AgentPlanError("a semantic review is already applied; a superseding review workflow is required.")
+            db.execute("""INSERT INTO agent_subtask_semantic_reviews(
+                plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                manifest_digest, outcome, decision_digest, decision_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+                proposal.plan_id, proposal.subtask_id, proposal.review_id,
+                decision.reviewer_agent_id, decision.reviewer_task_id,
+                decision.manifest_digest, decision.outcome, decision.decision_digest,
+                canonical, created_at,
+            ))
+        return decision.outcome
+
     def _verification_status(self, plan_id: str, subtask_id: str) -> str | None:
         with self._connect() as db:
             row = db.execute(
@@ -1492,6 +1603,12 @@ class SpecialistAgentCoordinator:
                 verification_history=SpecialistAgentCoordinator._read_verification_history(
                     db, plan_id, s["subtask_id"],
                 ),
+                semantic_review_status=(
+                    db.execute(
+                        "SELECT outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                        (plan_id, s["subtask_id"]),
+                    ).fetchone() or {"outcome": "pending"}
+                )["outcome"],
             ) for s in subtasks),
         )
 
