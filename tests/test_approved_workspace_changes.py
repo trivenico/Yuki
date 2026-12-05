@@ -236,8 +236,8 @@ class ApprovedTestRunnerTests(unittest.TestCase):
 
     def test_output_capture_is_bounded(self):
         (self.root / "test_sample.py").write_text(
-            "import unittest\\nclass T(unittest.TestCase):\\n"
-            " def test_noisy(self): print('X' * 200000)\\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_noisy(self): print('X' * 200000)\n",
             encoding="utf-8",
         )
         result = self.runner().run(principal=self.principal, test_module="test_sample")
@@ -252,9 +252,9 @@ class ApprovedTestRunnerTests(unittest.TestCase):
             f"open({str(marker)!r}, 'w', encoding='utf-8').write('survived')"
         )
         (self.root / "test_sample.py").write_text(
-            "import subprocess, sys, time, unittest\\n"
-            "class T(unittest.TestCase):\\n"
-            f" def test_spawn(self): subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(10)\\n",
+            "import subprocess, sys, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            f" def test_spawn(self): subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(10)\n",
             encoding="utf-8",
         )
         result = self.runner(timeout=1).run(principal=self.principal, test_module="test_sample")
