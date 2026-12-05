@@ -273,6 +273,21 @@ class DevicePairingService:
             last_seen = _stamp(_now())
             db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL", (last_seen, device_id))
         return PairedDevice(device_id, row["owner_id"], row["name"], row["created_at"], last_seen)
+    def authenticate_signed_device_in_transaction(self, db, device_id: str) -> PairedDevice | None:
+        """Recheck a cryptographic device's active status inside a caller transaction."""
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            return None
+        row = db.execute(
+            "SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL",
+            (device_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        now = _stamp(_now())
+        db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL", (now, device_id))
+        updated = db.execute("SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL", (device_id,)).fetchone()
+        return self._device(updated) if updated is not None else None
+
     def owns_active_device_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
