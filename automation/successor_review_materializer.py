@@ -96,7 +96,7 @@ class SuccessorReviewMaterializer:
 
     @staticmethod
     def _owner(value: str) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
             raise ValueError("owner_id must be bounded non-empty text")
         return value.strip()
 
@@ -163,7 +163,7 @@ class SuccessorReviewMaterializer:
                 or not isinstance(expected_digest, str) or not _SHA256.fullmatch(expected_digest)
                 or not isinstance(acceptance_statement, str) or not acceptance_statement.strip()
                 or len(acceptance_statement) > 1000
-                or "\\x00" in acceptance_statement
+                or "\x00" in acceptance_statement
             ):
                 raise SuccessorReviewMaterializationDenied("successor manifest entry is invalid")
             manifest.append((criterion_id, evidence_ref, expected_digest, acceptance_statement))
