@@ -224,6 +224,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(fresh.state, "waiting_approval")
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
+        timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
+        self.assertTrue(any(item["task_id"] == original_id for item in timeline))
+        self.assertTrue(any(item.get("retry_of") == original_id for item in timeline))
 
     def test_retry_subtask_rejects_stale_version_and_successful_task(self):
         self.grants.add("task:retry")
