@@ -95,3 +95,26 @@ def test_start_never_launches_container_when_daemon_identity_mismatches(tmp_path
     assert len(calls) == 1
     assert calls[0][1] == "inspect"
     assert removed == [{"container_id": CONTAINER.container_id}]
+
+
+def test_remove_container_uses_full_daemon_id_and_verifies_absence(tmp_path):
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "rm":
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        if argv[1] == "inspect":
+            return SimpleNamespace(
+                returncode=1,
+                stdout=b"",
+                stderr=(CONTAINER.container_id + ": no such container").encode(),
+            )
+        raise AssertionError("unexpected Docker command")
+
+    client = _client(tmp_path, runner)
+    assert client.remove_container(container_id=CONTAINER.container_id) is True
+    assert calls == [
+        [client.docker_binary, "rm", "-f", CONTAINER.container_id],
+        [client.docker_binary, "inspect", "--type", "container", CONTAINER.container_id],
+    ]
