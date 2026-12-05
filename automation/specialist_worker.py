@@ -20,6 +20,14 @@ _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
+class SpecialistExecutionCancelled(RuntimeError):
+    """A cooperative specialist stop that must not produce a success result."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__("specialist execution cancelled")
+
+
 class SpecialistCancellationToken:
     """Thread-safe cooperative stop signal for explicitly cancellation-aware handlers."""
 
@@ -474,7 +482,7 @@ class SpecialistTaskWorker:
                 ),
             )
             return completed
-        except Exception:
+        except Exception as exc:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
@@ -485,7 +493,12 @@ class SpecialistTaskWorker:
             failed = self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
-                error_code="specialist_handler_failed",
+                error_code=(
+                    "worker_shutdown" if isinstance(exc, SpecialistExecutionCancelled)
+                    and exc.reason == "worker_shutdown"
+                    else "worker_lease_lost" if isinstance(exc, SpecialistExecutionCancelled)
+                    else "specialist_handler_failed"
+                ),
                 execution_receipt=(
                     {"owner_id": receipt_context[0], "envelope_sha256": receipt_context[1]}
                     if receipt_context is not None else None
@@ -500,6 +513,10 @@ class SpecialistTaskWorker:
 
         def heartbeat() -> None:
             while not stop.wait(self.heartbeat_interval_seconds):
+                if self._shutdown_event.is_set():
+                    token.cancel("worker_shutdown")
+                    stop.set()
+                    return
                 try:
                     self.runtime.heartbeat_lease(
                         actor_id=self.service_actor_id,
@@ -530,7 +547,7 @@ class SpecialistTaskWorker:
         if self._shutdown_event.is_set():
             token.cancel("worker_shutdown")
         if token.is_cancelled:
-            raise RuntimeError(token.reason or "specialist execution cancelled")
+            raise SpecialistExecutionCancelled(token.reason or "lease_lost")
         return output
 
     @staticmethod
