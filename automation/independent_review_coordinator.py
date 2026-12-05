@@ -39,6 +39,9 @@ class IndependentReviewCoordinator:
             raise KeyError("mission subtask not found")
         if subtask.status != "succeeded" or not subtask.task_id:
             raise IndependentReviewConflict("only succeeded subtasks with an attached task can be reviewed")
+        task = self.coordinator.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+        if task.state != "succeeded":
+            raise IndependentReviewConflict("authoritative task is not in the succeeded state")
         refs = tuple(sorted({item.evidence_ref for item in subtask.acceptance_criteria}))
         if not refs:
             raise ValueError("subtask has no declared evidence references for independent review")
@@ -77,6 +80,9 @@ class IndependentReviewCoordinator:
         )
         if subtask is None or subtask.status != "succeeded" or not subtask.task_id:
             raise IndependentReviewConflict("source mission subtask is no longer reviewable")
+        task = self.coordinator.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+        if task.state != "succeeded":
+            raise IndependentReviewConflict("authoritative task is no longer succeeded")
         if subtask.agent_id != proposal.executor_agent_id:
             raise IndependentReviewConflict("source executor changed")
         current_refs = tuple(sorted({item.evidence_ref for item in subtask.acceptance_criteria}))
