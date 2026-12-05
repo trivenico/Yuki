@@ -209,6 +209,8 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         allowed_workflow_names: tuple[str, ...] | None = None,
         claim_allowed: Callable[[], bool] | None = None,
+        verify_delegation: Callable[[TaskRecord, str], None] | None = None,
+        require_signed_delegation: bool = False,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -238,9 +240,17 @@ class SpecialistTaskWorker:
             raise ValueError("allowed_workflow_names must be a unique tuple of bounded workflow names.")
         if claim_allowed is not None and not callable(claim_allowed):
             raise TypeError("claim_allowed must be callable")
+        if verify_delegation is not None and not callable(verify_delegation):
+            raise TypeError("verify_delegation must be callable")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool")
+        if require_signed_delegation and verify_delegation is None:
+            raise ValueError("signed_delegation_verifier_required")
         self.handlers = validated
         self.allowed_workflow_names = allowed_workflow_names
         self.claim_allowed = claim_allowed or (lambda: True)
+        self.verify_delegation = verify_delegation
+        self.require_signed_delegation = require_signed_delegation
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -325,6 +335,28 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 error_code="unknown_specialist",
+            )
+
+        if self.verify_delegation is not None:
+            try:
+                # Trusted host integration resolves the envelope from authoritative
+                # task state, verifies signature/scope/audience and consumes nonce.
+                # This runs after claim but before any specialist handler invocation.
+                self.verify_delegation(claimed, agent_id)
+            except Exception:
+                current = self.runtime.store.get(claimed.run_id)
+                if current is None or current.state != "running" or current.lease_owner != self.worker_id:
+                    raise
+                return self.runtime.fail(
+                    actor_id=self.service_actor_id, task_id=claimed.run_id,
+                    expected_version=current.version, worker_id=self.worker_id,
+                    error_code="delegation_verification_failed",
+                )
+        elif self.require_signed_delegation:
+            return self.runtime.fail(
+                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                expected_version=claimed.version, worker_id=self.worker_id,
+                error_code="delegation_verification_unavailable",
             )
 
         try:
