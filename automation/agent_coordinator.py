@@ -439,6 +439,57 @@ class SpecialistAgentCoordinator:
                 for agent in sorted(self.agents.values(), key=lambda item: item.agent_id)
             )
 
+    def specialist_operations(self, *, actor_id: str, plan_limit: int = 50) -> dict[str, object]:
+        """Return a safe specialist roster with workload from this owner's plans only.
+
+        Workflow task rows do not carry independent owner identity. Workload is
+        therefore derived exclusively from owner-scoped durable mission plans;
+        this intentionally avoids global task enumeration and cross-owner leaks.
+        """
+        if type(plan_limit) is not int or not 1 <= plan_limit <= 50:
+            raise ValueError("plan_limit must be between 1 and 50.")
+        specialists = self.list_agents(actor_id=actor_id)
+        plans = self.list_plans(actor_id=actor_id, limit=plan_limit)
+        workload: dict[str, dict[str, int]] = {
+            item["agent_id"]: {
+                "total": 0, "pending": 0, "queued": 0, "running": 0,
+                "waiting_approval": 0, "succeeded": 0, "failed": 0,
+                "cancelled": 0, "blocked": 0,
+            }
+            for item in specialists
+        }
+        for plan in plans:
+            for subtask in plan.subtasks:
+                counts = workload.get(subtask.agent_id)
+                if counts is None:
+                    continue
+                counts["total"] += 1
+                workload_state = subtask.status
+                if subtask.task_id:
+                    try:
+                        task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+                    except KeyError:
+                        task = None
+                    if task is not None:
+                        workload_state = (
+                            "waiting_approval" if task.approval_pending else task.state
+                        )
+                if workload_state in counts:
+                    counts[workload_state] += 1
+        roster = tuple({
+            **item,
+            "workload": workload[item["agent_id"]],
+            "workload_scope": "owner_recent_missions",
+        } for item in specialists)
+        return {
+            "specialists": roster,
+            "specialist_count": len(roster),
+            "plan_count": len(plans),
+            "plan_limit": plan_limit,
+            "read_only": True,
+            "dispatched": False,
+        }
+
     def _route(self, subtask: SubtaskSpec) -> SpecialistAgent:
         needed = set(subtask.required_capabilities)
         needed_permissions = set(subtask.required_permissions)
@@ -821,7 +872,7 @@ class SpecialistAgentCoordinator:
                     status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
                 else:
                     status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
-            elif task.state == "waiting_approval":
+            elif task.state == "waiting_approval" or getattr(task, "approval_pending", False):
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
                 status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
@@ -1000,26 +1051,32 @@ class SpecialistAgentCoordinator:
                 raise KeyError("agent plan subtask not found.")
             original_task_id = row["task_id"]
             status = row["status"]
-        if status not in {"failed"} or not original_task_id:
+        if not original_task_id:
             raise ValueError("only a failed mission subtask with an attached task can be retried.")
         original = self.runtime.get(actor_id=actor_id, task_id=original_task_id)
         if original.version != expected_version:
             raise WorkflowConflict("task version changed; reload before retrying.")
+        if status != "failed":
+            raise ValueError("only a failed mission subtask with an attached task can be retried.")
         if original.state not in {"failed", "interrupted"}:
             raise ValueError("the authoritative task is not retryable.")
         # A failed compare-and-set after creating the replacement must be
         # compensatable; require cancellation authority before creating it.
         if not self.runtime._allowed(actor_id, "task:cancel", original_task_id):
             raise PermissionError("task cancellation permission is required for safe retry.")
+        requires_approval = any(
+            step.get("requires_approval", True) is True for step in original.steps
+        )
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original_task_id,
             expected_version=expected_version,
         )
+        retry_status = "waiting_approval" if requires_approval else retried.state
         with self._connect() as db:
             cursor = db.execute(
                 """UPDATE agent_plan_subtasks SET task_id=?, status=?
                    WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'""",
-                (retried.task_id, retried.state, plan_id, subtask_id, original_task_id),
+                (retried.task_id, retry_status, plan_id, subtask_id, original_task_id),
             )
             attached = cursor.rowcount == 1
         if not attached:

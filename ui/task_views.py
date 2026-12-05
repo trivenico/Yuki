@@ -137,6 +137,32 @@ def render_jarvis_overview(coordinator, actor_id: str, *, limit: int = 25) -> st
     return "\n".join(lines)
 
 
+def render_specialist_operations(coordinator, actor_id: str, *, plan_limit: int = 50) -> str:
+    """Render registered specialists and owner-scoped mission workload."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    report = coordinator.specialist_operations(actor_id=actor_id, plan_limit=plan_limit)
+    lines = ["JARVIS specialist operations (read-only):"]
+    if not report["specialists"]:
+        lines.append("No specialists are registered.")
+    for item in report["specialists"]:
+        workload = ", ".join(
+            f"{key}={value}" for key, value in sorted(item["workload"].items()) if value
+        ) or "no mission workload"
+        state = "enabled" if item["enabled"] else "disabled"
+        capabilities = ", ".join(item["capabilities"]) or "none"
+        lines.append(
+            f"{item['agent_id']} | {item['name']} | {state} | "
+            f"capabilities={capabilities} | {workload}"
+        )
+    lines.append(
+        f"Workload scope: {report['workload_scope']} "
+        f"({report['plan_count']} of up to {report['plan_limit']} recent plans)."
+    )
+    lines.append("No tasks were dispatched or changed.")
+    return "\n".join(lines)
+
+
 def render_mission_diagnostics(coordinator, actor_id: str, plan_id: str) -> str:
     """Render fixed, redacted reason codes and recommendations for a mission."""
     if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
