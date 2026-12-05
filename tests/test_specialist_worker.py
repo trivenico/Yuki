@@ -74,6 +74,46 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertIsNone(worker.run_once())
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_health_snapshot_distinguishes_disabled_and_permitted_worker(self):
+        disabled = SpecialistTaskWorker(
+            self.runtime, worker_id="disabled-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda _: "unused"},
+        )
+        snapshot = disabled.health_snapshot()
+        self.assertEqual(snapshot.status, "disabled")
+        self.assertFalse(snapshot.execution_permit_configured)
+        self.assertEqual(snapshot.active_handler_count, 0)
+        enabled = self.worker({"code-review": lambda _: "unused"})
+        snapshot = enabled.health_snapshot()
+        self.assertEqual(snapshot.status, "idle")
+        self.assertTrue(snapshot.execution_permit_configured)
+        self.assertEqual(snapshot.handler_count, 1)
+        self.assertIsNone(snapshot.last_heartbeat_at)
+
+    def test_health_snapshot_reports_active_handler_and_clears_after_completion(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        worker = self.worker({
+            "code-review": lambda _: (started.set(), release.wait(timeout=3), "done")[-1],
+        })
+        results = []
+        thread = Thread(target=lambda: results.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        active = worker.health_snapshot()
+        self.assertEqual(active.status, "busy")
+        self.assertEqual(active.active_handler_count, 1)
+        self.assertEqual(active.worker_id, "worker-a")
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        idle = worker.health_snapshot()
+        self.assertEqual(idle.status, "idle")
+        self.assertEqual(idle.active_handler_count, 0)
+        self.assertEqual(results[0].task_id, task_id)
+
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
         result = self.worker({"code-review": lambda text: "reviewed: " + text}).run_once()
