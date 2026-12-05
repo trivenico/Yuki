@@ -415,3 +415,28 @@ task, does not expose the work description or artifact contents, and does not
 change the plan's verification status. A future review-execution workflow must
 create an explicitly approved, separately auditable task and independently
 validate reviewer permissions and evidence access.
+
+
+## Digest-bound independent review proposals
+
+`automation.independent_review_store.IndependentReviewProposalStore` adds a
+separate, owner-scoped approval record for a second specialist to review a
+completed subtask. The proposal binds the plan/subtask, original executor,
+distinct reviewer ID, and a sorted allow-list of stable evidence references
+into a canonical SHA-256 manifest. Evidence bytes and task descriptions are
+not copied into this record.
+
+Proposal creation is idempotent for the same owner, subtask, reviewer, and
+evidence manifest. Approval or rejection requires the full manifest digest and
+the observed proposal version; stale versions and changed evidence scopes
+conflict. Approval records the owner and timestamp and advances the version
+to `approved_pending_task`.
+
+This is intentionally a proposal/approval boundary only. It does not create a
+TaskRuntime task, dispatch a reviewer, fetch evidence, grant reviewer
+permissions, or update the mission's existing deterministic verification
+status. A later task-creation operation must revalidate that the reviewer is
+still enabled and has review capability, confirm the executor/reviewer
+separation, independently authorize every evidence reference, and require a
+separate execution boundary. Semantic review outcomes must remain distinct
+from exact-digest integrity checks.
