@@ -176,6 +176,33 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.claim_next(actor_id="alice", worker_id="worker\x00bad")
         self.assertEqual(self.store.get(task.task_id).state, "queued")
 
+    def test_executable_claim_requires_worker_identity_to_match_actor(self):
+        spec = AgentExecutionSpec(
+            spec_id="coder-claim-identity-v1", role="coder",
+            instructions="Execute only through gate-first worker",
+            capabilities=("sandbox.execute",), approval_policy="not_requested",
+        )
+        registry = {spec.spec_id: spec}
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: actor == "worker-a" and action == "task:claim",
+            execution_spec_resolver=registry.get,
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="claim-identity-bound",
+            name="coding", steps=self.steps, agent_execution_spec_id=spec.spec_id,
+        )
+        with self.assertRaises(PermissionError):
+            runtime.claim_next_executable(
+                actor_id="worker-a", worker_id="different-worker",
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+        claimed = runtime.claim_next_executable(
+            actor_id="worker-a", worker_id="worker-a",
+        )
+        self.assertEqual(claimed.task_id, task.task_id)
+        self.assertEqual(claimed.lease_owner, "worker-a")
+
     def test_executable_claim_rejects_registry_spec_drift(self):
         original = AgentExecutionSpec(
             spec_id="coder-drift-v1", role="coder",
