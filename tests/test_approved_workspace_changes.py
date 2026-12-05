@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.approved_workspace_changes import (
@@ -97,6 +98,35 @@ class ApprovedWorkspaceChangesTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             broken.apply(principal=self.principal, changes=[self.change()])
         self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\n")
+
+    def test_rollback_restores_original_file_mode(self):
+        second = self.root / "second.py"
+        second.write_text("SECOND = 1\\n", encoding="utf-8")
+        os.chmod(self.file, 0o640)
+        os.chmod(second, 0o604)
+        first_change = self.change()
+        second_change = FileChange(
+            "second.py", hashlib.sha256(second.read_bytes()).hexdigest(), "SECOND = 2\\n"
+        )
+        service = self.service(allowed=("sample.py", "second.py"))
+        real_replace = os.replace
+        calls = 0
+
+        def fail_second_replace(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated second-file replacement failure")
+            return real_replace(source, destination)
+
+        with patch("automation.approved_workspace_changes.os.replace", side_effect=fail_second_replace):
+            with self.assertRaises(WorkspaceChangeError):
+                service.apply(principal=self.principal, changes=[first_change, second_change])
+
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "SECOND = 1\\n")
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(second.stat().st_mode & 0o777, 0o604)
 
     def test_duplicate_paths_and_excessive_changes_rejected(self):
         change = self.change()
