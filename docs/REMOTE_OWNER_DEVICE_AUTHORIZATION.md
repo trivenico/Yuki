@@ -9,6 +9,7 @@ The optional owner-device API adapter is implemented and mounted only when expli
 - Public, source-rate-limited Ed25519 redemption at `POST /v1/owner-device/authorizations/redeem`; the access token is returned once and only its hash is persisted.
 - Status-only device polling.
 - Authenticated owner grant listing and explicit-confirmation grant revocation.
+- Transactional, owner-scoped, append-only audit events for grant issuance and owner revocation; raw credentials and private key material are excluded.
 - Grant-bound, one-time challenge issuance at `POST /v1/owner-device/grants/challenge`.
 - A signed, read-only remote device inventory operation at `GET /v1/devices`, limited to the server-owned `devices:read` scope and an allow-listed response projection.
 - Browser-session requests to `GET /v1/devices` continue to the existing session-authenticated API. Requests presenting bearer or proof headers enter the signed protocol and fail closed; they never fall back to browser-session authentication.
