@@ -49,6 +49,35 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertTrue(runtime._closed)
 
+    def test_runtime_shutdown_stops_composed_mission_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth.bootstrap_owner("owner", "a-long-test-password")
+            specialists, _roles = __import__(
+                "automation.initial_specialists", fromlist=["build_initial_specialist_cohort"]
+            ).build_initial_specialist_cohort()
+            mission = build_single_owner_mission_runtime(
+                auth_service=auth,
+                database_path=str(root / "missions.sqlite"),
+                agents=specialists,
+                provider_manager=type("ProviderManager", (), {
+                    "create_selected_adapter": lambda self: type("Provider", (), {
+                        "is_available": lambda self: True,
+                        "generate": lambda self, prompt: "safe output",
+                    })()
+                })(),
+                agent_roles={agent.agent_id: "coding" for agent in specialists if agent.agent_id == "code-review"},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), mission_runtime=mission,
+            )
+            self.assertIs(runtime.mission_runtime, mission)
+            self.assertTrue(runtime.close())
+            self.assertIsNone(mission.worker.run_once())
+            self.assertTrue(runtime.close())
+
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
