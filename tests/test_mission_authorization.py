@@ -1,11 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
+from dataclasses import replace
 
 from core.auth import BuiltInAuthService, SingleOwnerAuthService
 from core.mission_authorization import SingleOwnerMissionAuthorizer
 from automation.agent_coordinator import SpecialistAgent
 from automation.mission_runtime import build_single_owner_mission_runtime
+from automation.workflow_store import WorkflowRunStore
 
 
 class SingleOwnerMissionAuthorizerTests(unittest.TestCase):
@@ -82,6 +84,24 @@ class SingleOwnerMissionRuntimeCompositionTests(unittest.TestCase):
             self.assertFalse(services.authorizer.authorize_task_runtime(
                 "untrusted-model", "task:complete", "task-123"
             ))
+
+    def test_composition_rejects_mismatched_shared_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = SingleOwnerAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            auth.bootstrap_owner("owner@example.com", "a-long-test-password")
+            services = build_single_owner_mission_runtime(
+                auth_service=auth,
+                database_path=str(Path(directory) / "yuki.sqlite"),
+                agents=(SpecialistAgent(
+                    "researcher", "Research specialist",
+                    frozenset({"research"}), "emit",
+                ),),
+            )
+            other_store = WorkflowRunStore(str(Path(directory) / "other.sqlite"))
+            with self.assertRaisesRegex(ValueError, "share the composed workflow_store"):
+                replace(services, workflow_store=other_store)
 
     def test_composition_requires_reviewed_agent_definitions(self):
         with tempfile.TemporaryDirectory() as directory:
