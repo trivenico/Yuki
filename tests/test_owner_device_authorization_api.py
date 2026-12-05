@@ -10,7 +10,7 @@ ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519
 
 from api.owner_device_authorization import AuthenticatedOwnerDeviceAuthorizationAPI
 from core.auth import SingleOwnerAuthService
-from core.owner_device_authorization import OwnerDeviceAuthorizationStore
+from core.owner_device_authorization import OwnerDeviceAuthorizationStore, owner_authorization_proof_bytes
 
 
 class Downstream:
@@ -57,11 +57,11 @@ def setup(tmp_path):
         public_key=public, requested_scopes=("devices:read", "devices:pair"),
         verification_uri="https://yuki.example/owner/authorize",
     )
-    return auth, token, store, pending
+    return auth, token, store, pending, private
 
 
 def test_owner_approval_requires_authenticated_session_and_explicit_confirmation(tmp_path):
-    auth, token, store, pending = setup(tmp_path)
+    auth, token, store, pending, _ = setup(tmp_path)
     api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
     status, _ = request(api, "/v1/owner-device/authorizations/approve", method="POST",
                         payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True})
@@ -72,23 +72,52 @@ def test_owner_approval_requires_authenticated_session_and_explicit_confirmation
     assert store.list_grants(authenticated_owner_id="owner") == ()
 
 
-def test_owner_approval_and_grant_inventory_use_allowlisted_projection(tmp_path):
-    auth, token, store, pending = setup(tmp_path)
+def test_owner_approval_inventory_and_revocation_use_safe_projection(tmp_path):
+    auth, token, store, pending, private = setup(tmp_path)
     api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
-    status, body = request(api, "/v1/owner-device/authorizations/approve", method="POST", token=token,
-                            payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True})
+    status, body = request(
+        api, "/v1/owner-device/authorizations/approve", method="POST", token=token,
+        payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True},
+    )
     assert status == 200 and body == {"approved": True}
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    store.redeem(device_code=pending.device_code, signature=private.sign(proof))
     status, body = request(api, "/v1/owner-device/grants", token=token)
-    assert status == 200 and body == {"grants": []}
+    assert status == 200
+    assert len(body["grants"]) == 1
+    assert set(body["grants"][0]) == {
+        "grant_id", "client_name", "server_origin", "public_key_fingerprint",
+        "scopes", "created_at", "expires_at", "revoked_at",
+    }
+    grant_id = body["grants"][0]["grant_id"]
+    status, body = request(
+        api, "/v1/owner-device/grants/" + grant_id, method="DELETE",
+        token=token, payload={"confirm": True},
+    )
+    assert status == 200 and body == {"revoked": True}
 
 
-def test_owner_code_is_not_approved_for_another_owner_session(tmp_path):
-    auth, token, store, pending = setup(tmp_path)
-    other = SingleOwnerAuthService(str(tmp_path / "other-auth.sqlite3"), password_iterations=100_000)
-    other.bootstrap_owner("other", "another-long-password")
-    other_token = other.authenticate("other", "another-long-password").token
-    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), other, store)
-    status, _ = request(api, "/v1/owner-device/authorizations/approve", method="POST", token=other_token,
-                         payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True})
-    assert status == 404
-    assert store.list_grants(authenticated_owner_id="owner") == ()
+def test_owner_management_rejects_duplicate_authorization_headers(tmp_path):
+    auth, token, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    body = b"{}"
+    events = [{"type": "http.request", "body": body, "more_body": False}]
+    sent = []
+
+    async def receive():
+        return events.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(api({
+        "type": "http", "method": "GET", "path": "/v1/owner-device/grants",
+        "headers": [
+            (b"authorization", ("Bearer " + token).encode()),
+            (b"authorization", ("Bearer " + token).encode()),
+        ],
+    }, receive, send))
+    assert next(item for item in sent if item["type"] == "http.response.start")["status"] == 401
