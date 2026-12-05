@@ -194,7 +194,7 @@ class DelegationReplayStore:
     def consume(self, envelope: DelegationEnvelope, *, now: datetime) -> None:
         consumed = _aware(now, "consumed_at").isoformat()
         try:
-            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
@@ -305,7 +305,7 @@ class SignedDelegationStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA busy_timeout=5000")
@@ -333,7 +333,7 @@ class SignedDelegationStore:
         encoded = _canonical(envelope.to_dict()).decode("utf-8")
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         try:
-            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
@@ -360,7 +360,7 @@ class SignedDelegationStore:
     def get(self, *, owner_id: str, task_id: str) -> DelegationEnvelope:
         owner_id = _identifier(owner_id, "owner_id")
         task_id = _identifier(task_id, "task_id")
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             row = db.execute(
                 "SELECT envelope_json,envelope_sha256 FROM signed_delegations "
                 "WHERE owner_id=? AND task_id=?",
@@ -483,7 +483,7 @@ class DelegationExecutionReceiptStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA busy_timeout=5000")
@@ -543,7 +543,7 @@ class DelegationExecutionReceiptStore:
         encoded = _canonical(envelope.to_dict())
         digest = hashlib.sha256(encoded).hexdigest()
         try:
-            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
@@ -590,7 +590,7 @@ class DelegationExecutionReceiptStore:
         if error_code is not None:
             error_code = _identifier(error_code, "error_code")
         timestamp = _aware(finished_at, "finished_at").isoformat()
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -608,7 +608,7 @@ class DelegationExecutionReceiptStore:
     def get(self, *, owner_id: str, task_id: str) -> dict[str, object] | None:
         owner_id = _identifier(owner_id, "owner_id")
         task_id = _identifier(task_id, "task_id")
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.row_factory = sqlite3.Row
             row = db.execute(
                 "SELECT owner_id,task_id,issuer_id,audience,nonce,envelope_sha256,"
