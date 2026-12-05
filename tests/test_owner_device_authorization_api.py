@@ -549,3 +549,27 @@ def test_challenge_endpoint_rejects_wrong_scope_and_unconfigured_origin(tmp_path
                  "body":"","required_scope":"devices:revoke"},
     )
     assert status == 404 and body == {"error":"authorization_not_available"}
+
+def test_challenge_endpoint_surfaces_persistent_rate_limit(tmp_path):
+    auth, _, store, pending, private = setup(tmp_path)
+    store.approve(user_code=pending.user_code, authenticated_owner_id="owner",
+                  approved_scopes=["devices:read"], confirm=True)
+    signature = private.sign(owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    ))
+    grant = store.redeem(device_code=pending.device_code, signature=signature)
+    def limited(**kwargs):
+        raise OwnerDeviceAuthorizationError("request_challenge_rate_limited")
+    store.issue_request_challenge = limited
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    status, body = request(
+        api, "/v1/owner-device/grants/challenge", method="POST",
+        payload={"access_token":grant.access_token,"method":"GET","path":"/v1/devices",
+                 "body":"","required_scope":"devices:read"},
+    )
+    assert status == 429
+    assert body == {"error":"request_challenge_rate_limited"}
+
