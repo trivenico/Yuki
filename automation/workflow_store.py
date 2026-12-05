@@ -233,7 +233,7 @@ class WorkflowRunStore:
                 if existing["request_digest"] != digest:
                     raise WorkflowConflict("idempotency key was already used for a different workflow.")
                 return self._row(existing)
-            run_id = secrets.token_urlsafe(18)
+            run_id = "run-" + secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
