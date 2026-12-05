@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -330,22 +331,34 @@ class ApprovedTestRunner:
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(self.root),
                "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
         start = time.monotonic()
-        try:
-            result = subprocess.run(
+        timed_out = False
+        # Spool output to disk so a noisy test cannot exhaust worker memory.
+        # On POSIX, isolate the process group and kill descendants on timeout;
+        # killing only the unittest parent can leave spawned test processes alive.
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            process = subprocess.Popen(
                 [sys.executable, "-m", "unittest", test_module, "-v"],
                 cwd=str(self.root), env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.timeout_seconds,
-                check=False, shell=False,
+                stdout=stdout_file, stderr=stderr_file, shell=False,
+                start_new_session=(os.name == "posix"),
             )
-            timed_out = False
-            exit_code = result.returncode
-            stdout = result.stdout[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = result.stderr[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            stdout = (exc.stdout or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = (exc.stderr or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
+            try:
+                process.wait(timeout=self.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                process.wait()
+            exit_code = 124 if timed_out else process.returncode
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout = stdout_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+            stderr = stderr_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
         duration = round(time.monotonic() - start, 3)
         self._record(principal.actor_id, "tests.run", "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed"), run_digest, test_module)
         return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)
