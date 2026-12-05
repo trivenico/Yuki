@@ -244,6 +244,7 @@ def build_conversation_runtime(
                 app, auth_service, owner_device_authorization,
                 poll_peer_resolver=owner_device_poll_peer_resolver,
                 canonical_server_origin=owner_device_server_origin,
+                device_pairing=device_pairing,
             )
         return ConversationRuntime(app, application)
     except Exception:
