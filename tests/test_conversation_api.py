@@ -1223,6 +1223,13 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 201)
         proposal = created["proposal"]
+        status, status_data, _ = self.request(
+            "GET", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(status_data["proposal"]["status"], "pending_approval")
+        self.assertNotIn("evidence_refs", status_data["proposal"])
         self.assertNotIn("evidence_refs", proposal)
         self.assertFalse(created["task_created"])
         status, approved, _ = self.request(
