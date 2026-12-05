@@ -285,6 +285,8 @@ class SpecialistTaskWorker:
             raise TypeError("_shutdown_event must be a threading Event or None.")
         self.cancellable_handlers = frozenset(cancellable_handlers)
         self._shutdown_event = _shutdown_event or Event()
+        self._active_tokens: set[SpecialistCancellationToken] = set()
+        self._active_tokens_lock = Lock()
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
@@ -328,6 +330,9 @@ class SpecialistTaskWorker:
     def request_shutdown(self) -> None:
         """Stop claiming new work and signal active cancellation-aware handlers."""
         self._shutdown_event.set()
+        with self._active_tokens_lock:
+            for token in tuple(self._active_tokens):
+                token.cancel("worker_shutdown")
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -510,6 +515,8 @@ class SpecialistTaskWorker:
         """Run a handler while periodically extending its still-live lease."""
         stop = Event()
         token = SpecialistCancellationToken()
+        with self._active_tokens_lock:
+            self._active_tokens.add(token)
 
         def heartbeat() -> None:
             while not stop.wait(self.heartbeat_interval_seconds):
@@ -542,6 +549,8 @@ class SpecialistTaskWorker:
         finally:
             stop.set()
             thread.join(timeout=self.heartbeat_interval_seconds + 1)
+            with self._active_tokens_lock:
+                self._active_tokens.discard(token)
         if thread.is_alive():
             token.cancel("lease_lost")
         if self._shutdown_event.is_set():
