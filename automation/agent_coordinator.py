@@ -639,13 +639,19 @@ class SpecialistAgentCoordinator:
                 counts["total"] += 1
                 workload_state = subtask.status
                 if subtask.task_id:
-                    task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
-                    if task.state == "queued" and task.approved_by is None and any(
-                        step.get("requires_approval", True) is True for step in task.steps
-                    ):
-                        workload_state = "waiting_approval"
-                    else:
-                        workload_state = task.state
+                    try:
+                        task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+                    except KeyError:
+                        # Legacy/manual mission rows can outlive their task journal entry.
+                        # Keep the roster available, but never invent workload state.
+                        task = None
+                    if task is not None:
+                        if task.state == "queued" and task.approved_by is None and any(
+                            step.get("requires_approval", True) is True for step in task.steps
+                        ):
+                            workload_state = "waiting_approval"
+                        else:
+                            workload_state = task.state
                 if workload_state in counts:
                     counts[workload_state] += 1
         performance: dict[str, dict[str, object]] = {}
