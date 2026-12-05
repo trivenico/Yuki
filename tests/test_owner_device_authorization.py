@@ -241,3 +241,15 @@ def test_poll_source_rate_limit_rejects_non_ip_peer_addresses(tmp_path, peer_ip)
     store, _, _, _ = setup_request(tmp_path)
     with pytest.raises(ValueError, match="poll_source_invalid"):
         store.allow_poll_source_attempt(peer_ip=peer_ip)
+
+def test_poll_source_rate_limit_enforces_global_ceiling(tmp_path):
+    store, _, _, _ = setup_request(tmp_path)
+    assert store.allow_poll_source_attempt(
+        peer_ip="192.0.2.1", max_attempts=10, max_total_attempts=2,
+    )
+    assert store.allow_poll_source_attempt(
+        peer_ip="192.0.2.2", max_attempts=10, max_total_attempts=2,
+    )
+    assert store.allow_poll_source_attempt(
+        peer_ip="192.0.2.3", max_attempts=10, max_total_attempts=2,
+    ) is False
