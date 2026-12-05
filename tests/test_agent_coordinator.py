@@ -283,7 +283,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertIsNone(specialist["performance"]["completion_success_rate"])
         self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
     def test_adaptive_recommendation_uses_verified_history_and_never_assigns(self):
-        plans = []
         for index, agent_id, task_status, verification in (
             (1, "research", "failed", "failed"),
             (2, "research", "failed", "failed"),
@@ -304,7 +303,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                     "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
                     (plan.plan_id, "work", verification, "{\\"status\\":\\""+verification+"\\",\\"criteria\\":[]}", f"2026-12-05T00:00:0{index}+00:00"),
                 )
-        before = self.store.list_runs(actor_id="alice")
+        before = self.store.list_runs()
         result = self.coordinator.recommend_specialists(
             actor_id="alice",
             subtasks=(SubtaskSpec("new-work", "Do not expose this description", ("research",)),),
