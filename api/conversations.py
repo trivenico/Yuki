@@ -135,7 +135,7 @@ class YukiConversationAPI:
                 await asyncio.to_thread(self.auth.revoke_session, token)
                 return await self._respond(send, 200, {"logged_out": True})
 
-            user, _ = await self._principal(scope)
+            user, session_id = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
 
@@ -415,6 +415,64 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
                 return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
+
+            task_approval_match = re.fullmatch(
+                r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/subtasks/([A-Za-z0-9_.-]{1,100})/approve",
+                path,
+            )
+            if task_approval_match and method == "POST":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm", "expected_version"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                expected_version = payload.get("expected_version")
+                if type(expected_version) is not int or expected_version < 1:
+                    return await self._respond(send, 400, {"error": "invalid_expected_version"})
+                plan_id, subtask_id = task_approval_match.groups()
+                try:
+                    plan = await asyncio.to_thread(
+                        self.agent_coordinator.get_plan,
+                        actor_id=user.user_id, plan_id=plan_id,
+                    )
+                    subtask = next((item for item in plan.subtasks if item.subtask_id == subtask_id), None)
+                    if subtask is None:
+                        return await self._respond(send, 404, {"error": "agent_subtask_not_found"})
+                    if not subtask.task_id or not subtask.requires_approval:
+                        return await self._respond(send, 409, {"error": "task_not_approval_pending"})
+                    task = await asyncio.to_thread(
+                        self.agent_coordinator.runtime.get,
+                        actor_id=user.user_id, task_id=subtask.task_id,
+                    )
+                    if task.state != "queued" or not any(
+                        isinstance(step, dict) and step.get("requires_approval") is True
+                        for step in task.steps
+                    ):
+                        return await self._respond(send, 409, {"error": "task_not_approval_pending"})
+                    approved = await asyncio.to_thread(
+                        self.agent_coordinator.runtime.approve,
+                        actor_id=user.user_id, task_id=subtask.task_id,
+                        session_id=session_id, expected_version=expected_version,
+                    )
+                    refreshed = await asyncio.to_thread(
+                        self.agent_coordinator.get_plan,
+                        actor_id=user.user_id, plan_id=plan_id,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_approval_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "task_version_conflict"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_approval"})
+                return await self._respond(send, 200, {
+                    "task": asdict(approved),
+                    "plan": asdict(refreshed),
+                    "approved": True,
+                    "session_bound": True,
+                    "dispatched": False,
+                })
 
             agent_plan_execute_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/execute", path)
             if agent_plan_execute_match and method == "POST":
