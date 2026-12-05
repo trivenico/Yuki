@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.cryptographic_audit import HMACSQLiteAuditLedger, AuditIntegrityError
+from core.cryptographic_audit import (
+    HMACSQLiteAuditLedger, AuditIntegrityError, AuditIdempotencyConflict,
+)
 
 
 class TestKeys:
@@ -34,6 +36,38 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
         reopened = HMACSQLiteAuditLedger(self.path, key_provider=self.keys)
         self.assertTrue(reopened.verify())
         self.assertEqual(len(reopened.list_events()), 2)
+
+    def test_append_is_idempotent_for_same_event_id_and_payload(self):
+        event = {
+            "event_id": "successor-approved:review-123:2",
+            "action": "independent_review.successor_approved",
+            "resource": "review-123",
+        }
+        first = self.audit.append(event)
+        replay = self.audit.append(event)
+
+        self.assertEqual(first, replay)
+        self.assertEqual(len(self.audit.list_events()), 1)
+        self.assertTrue(self.audit.verify())
+
+    def test_append_rejects_event_id_reuse_with_different_payload(self):
+        self.audit.append({
+            "event_id": "decision-event-1",
+            "action": "successor_review.decision",
+            "outcome": "verified",
+        })
+        with self.assertRaises(AuditIdempotencyConflict):
+            self.audit.append({
+                "event_id": "decision-event-1",
+                "action": "successor_review.decision",
+                "outcome": "failed",
+            })
+        self.assertEqual(len(self.audit.list_events()), 1)
+        self.assertTrue(self.audit.verify())
+
+    def test_append_rejects_malformed_event_id(self):
+        with self.assertRaisesRegex(ValueError, "invalid_audit_event_id"):
+            self.audit.append({"event_id": "bad event id", "action": "task.created"})
 
     def test_chain_verifies_across_integrity_key_rotation(self):
         self.audit.append({"action": "task.created", "task_id": "task-1"})
