@@ -312,6 +312,8 @@ class WorkflowRunStore:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
+        if not callable(spec_validator):
+            raise ValueError("a trusted execution-spec validator is required.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         now_dt = datetime.now(timezone.utc)
@@ -325,15 +327,30 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE state='queued' "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
-                    candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
-                    and candidate["approval_digest"] == candidate["request_digest"]
+            row = None
+            for candidate in rows:
+                # Re-resolve the immutable spec against the trusted registry at
+                # claim time; persisted IDs/digests alone are not authority.
+                try:
+                    spec_is_current = spec_validator(
+                        candidate["agent_execution_spec_id"],
+                        candidate["agent_execution_spec_sha256"],
+                    ) is True
+                except Exception:
+                    spec_is_current = False
+                if not spec_is_current:
+                    continue
+                approval_is_valid = (
+                    not self._requires_approval(json.loads(candidate["definition_json"]))
+                    or (
+                        candidate["approved_by"] and candidate["approved_at"]
+                        and candidate["approved_session_hash"]
+                        and candidate["approval_digest"] == candidate["request_digest"]
+                    )
                 )
-            ), None)
+                if approval_is_valid:
+                    row = candidate
+                    break
             if row is None:
                 return None
             updated = db.execute("""
@@ -349,7 +366,7 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(claimed)
 
-    def claim_next_executable(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
+    def claim_next_executable(self, *, worker_id: str, spec_validator: Callable[[str, str], bool], lease_seconds: int = 60) -> WorkflowRun | None:
         """Claim only queued runs with durable owner and registered-spec identity.
 
         Generic workflow runs remain claimable through claim_next(), but cannot
