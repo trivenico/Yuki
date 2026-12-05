@@ -20,6 +20,10 @@ from automation.independent_review_successors import (
 )
 from automation.task_runtime import TaskRuntime
 from core.sqlite_file_security import prepare_private_sqlite_path
+from automation.successor_review_manifest import (
+    SuccessorManifestError, canonical_manifest_digest, normalize_manifest,
+    proposal_manifest_binding,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -148,33 +152,38 @@ class SuccessorReviewMaterializer:
 
     def _resolve_manifest(self, owner: str, proposal: ReviewSuccessorProposal) -> tuple:
         try:
-            raw = tuple(self._manifest_resolver(owner, proposal))
+            raw = self._manifest_resolver(owner, proposal)
+            manifest = normalize_manifest(raw)
         except Exception as exc:
-            raise SuccessorReviewMaterializationDenied("approved successor manifest is unavailable") from exc
-        if not 1 <= len(raw) <= _MAX_CRITERIA:
-            raise SuccessorReviewMaterializationDenied("successor manifest must contain 1-20 criteria")
-        manifest = []
-        for item in raw:
-            if not isinstance(item, (tuple, list)) or len(item) != 4:
-                raise SuccessorReviewMaterializationDenied("successor manifest entry is malformed")
-            criterion_id, evidence_ref, expected_digest, acceptance_statement = item
-            if (
-                not isinstance(criterion_id, str) or not _ID.fullmatch(criterion_id)
-                or not isinstance(evidence_ref, str) or not _ID.fullmatch(evidence_ref)
-                or not isinstance(expected_digest, str) or not _SHA256.fullmatch(expected_digest)
-                or not isinstance(acceptance_statement, str) or not acceptance_statement.strip()
-                or len(acceptance_statement) > 1000
-                or "\x00" in acceptance_statement
-                or any(ord(ch) < 32 and ch not in "\n\t" for ch in acceptance_statement)
-            ):
-                raise SuccessorReviewMaterializationDenied("successor manifest entry is invalid")
-            manifest.append((criterion_id, evidence_ref, expected_digest, acceptance_statement))
-        if len({item[0] for item in manifest}) != len(manifest):
-            raise SuccessorReviewMaterializationDenied("successor criterion IDs must be unique")
+            raise SuccessorReviewMaterializationDenied(
+                "approved successor manifest is unavailable or malformed"
+            ) from exc
+        if manifest != proposal.evidence_manifest:
+            raise SuccessorReviewMaterializationDenied(
+                "resolved successor manifest differs from the owner-approved contract"
+            )
         refs = tuple(sorted({item[1] for item in manifest}))
         if refs != proposal.evidence_refs:
-            raise SuccessorReviewMaterializationDenied("successor evidence references changed")
-        return tuple(sorted(manifest))
+            raise SuccessorReviewMaterializationDenied(
+                "successor evidence references changed"
+            )
+        binding = proposal_manifest_binding(
+            owner_id=proposal.owner_id,
+            plan_id=proposal.plan_id,
+            subtask_id=proposal.subtask_id,
+            executor_agent_id=proposal.executor_agent_id,
+            reviewer_agent_id=proposal.reviewer_agent_id,
+            evidence_refs=proposal.evidence_refs,
+            supersedes_review_id=proposal.supersedes_review_id,
+            supersedes_decision_digest=proposal.supersedes_decision_digest,
+            source_task_id=proposal.source_task_id,
+            mission_version=proposal.mission_version,
+        )
+        if canonical_manifest_digest(binding=binding, manifest=manifest) != proposal.manifest_digest:
+            raise SuccessorReviewMaterializationDenied(
+                "approved successor manifest digest verification failed"
+            )
+        return manifest
 
     def materialize(self, *, owner_id: str, successor_review_id: str):
         owner = self._owner(owner_id)
