@@ -88,14 +88,24 @@ handler invocation. Do not simply permit nonce reuse.
   claimed but before the specialist handler. Set
   `require_signed_delegation=True` to fail closed when no callback is
   configured. Parallel worker pools preserve this setting and callback.
-- The coordinator does not yet issue and persist envelopes automatically.
-  Production integration must provide a trusted resolver that looks up the
-  signed envelope by authoritative task ID and owner; do not pass envelopes
-  through untrusted task descriptions or worker arguments.
-- Existing worker construction remains in compatibility mode unless the host
-  explicitly enables `require_signed_delegation=True`. Deployments must turn
-  this on only after the trusted key registry and envelope issuance path are
-  configured.
+- `SpecialistAgentCoordinator` can now issue and persist envelopes during
+  task materialization when configured with an owner-scoped signer resolver
+  and `SignedDelegationStore`. It signs the exact canonical task-step payload,
+  action, specialist recipient, owner, permission scope, task ID and stable
+  idempotency key. On retry it reuses the existing immutable envelope rather
+  than generating a new nonce/signature.
+- Configure the coordinator with `require_signed_delegation=True` to reject
+  missing signer/store configuration. The worker host must separately provide
+  a trusted `verify_delegation(task, agent_id)` callback and set
+  `require_signed_delegation=True`. That callback must resolve task ownership
+  from trusted coordinator/task state, load the envelope from
+  `SignedDelegationStore`, reconstruct the exact task-step bytes, resolve the
+  public key through `AgentIdentityRegistry.resolve_public_key`, and call
+  `Ed25519DelegationVerifier.verify_and_consume` with the expected recipient,
+  action, audience and permission.
+- Never pass envelopes through untrusted task descriptions, model output or
+  worker arguments. Do not enable signed-only workers until both issuance and
+  trusted verification callbacks are configured.
 - The host must install the optional `cryptography` dependency (already listed
   in the production-storage and desktop extras).
 - The owner-scoped public-key registry and revocation lifecycle are now
