@@ -37,3 +37,24 @@ a retry uses the same TaskRuntime idempotency key and recovers the same task.
 This increment does not record a successor decision, change the active review
 pointer, reconcile mission status, approve the task or dispatch a worker.
 Those remain separate authenticated and auditable transitions.
+
+
+## Authenticated owner API
+
+When both the proposal store and materializer are explicitly injected into the
+conversation runtime, the authenticated owner API exposes:
+
+- `POST /v1/independent-reviews/successors` with the predecessor review ID,
+  selected reviewer ID, fresh evidence references, idempotency key and
+  `confirm: true`. Executor, owner, predecessor digest and mission version are
+  derived by trusted server-side resolvers, never accepted from the request.
+- `POST /v1/independent-reviews/successors/{successor_review_id}/approve`
+  with the expected proposal digest, version and `confirm: true`.
+- `POST /v1/independent-reviews/successors/{successor_review_id}/materialize`
+  with `confirm: true`.
+
+The API derives owner identity from the authenticated session. Proposal
+responses omit evidence references and raw decision data. Materialization
+responses expose only task ID, queued state, version and the approval-required
+flag; they never expose task definitions or evidence context. A task is not
+approved or dispatched by these endpoints.
