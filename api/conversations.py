@@ -265,6 +265,40 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
+            task_cancel_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/cancel", path)
+            if method == "POST" and task_cancel_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm", "expected_version"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_and_version_required"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.task_runtime.cancel_pending,
+                        actor_id=user.user_id,
+                        task_id=task_cancel_match.group(1),
+                        expected_version=payload["expected_version"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_cancel_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "task_version_conflict"})
+                except WorkflowTransitionError:
+                    return await self._respond(send, 409, {"error": "task_not_cancellable"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_cancellation"})
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "task_cancellation_unavailable"})
+                return await self._respond(send, 200, {
+                    "task_id": task.task_id,
+                    "state": task.state,
+                    "version": task.version,
+                    "cancelled": task.state == "cancelled",
+                    "execution_stopped": False,
+                })
+
             task_events_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/events", path)
             if method == "GET" and task_events_match:
                 if self.task_runtime is None:
