@@ -52,6 +52,41 @@ class OSKeyringOAuthKeyProviderTests(unittest.TestCase):
         self.assertEqual(self.provider.get_key(old_id), old_key)
         self.assertEqual(set(self.provider.key_ids()), {old_id, new_id})
 
+    def test_integrity_rotation_retains_historical_keys(self):
+        self.provider.initialize()
+        old_id, old_key = self.provider.current_integrity_key()
+        new_id = self.provider.rotate_integrity_key()
+        active_id, active_key = self.provider.current_integrity_key()
+
+        self.assertEqual(old_id, "hmac-v1")
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(active_id, new_id)
+        self.assertNotEqual(active_key, old_key)
+        self.assertEqual(self.provider.get_integrity_key(old_id), old_key)
+        self.assertEqual(self.provider.get_integrity_key(new_id), active_key)
+
+        restarted = OSKeyringOAuthKeyProvider(service_name="test-yuki", backend=self.backend)
+        self.assertEqual(restarted.current_integrity_key(), (new_id, active_key))
+        self.assertEqual(restarted.get_integrity_key(old_id), old_key)
+
+    def test_missing_historical_integrity_key_fails_closed(self):
+        self.provider.initialize()
+        old_id, _ = self.provider.current_integrity_key()
+        new_id = self.provider.rotate_integrity_key()
+        self.backend.values.pop((self.provider._service, self.provider._HMAC_PREFIX + old_id))
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "historical_integrity_key_unavailable"):
+            self.provider.get_integrity_key(old_id)
+        self.assertEqual(self.provider.current_integrity_key()[0], new_id)
+
+    def test_integrity_rotation_write_failure_keeps_old_key_active(self):
+        self.provider.initialize()
+        old_id, old_key = self.provider.current_integrity_key()
+        self.backend.fail_writes = True
+        with self.assertRaisesRegex(OAuthOSKeyStoreError, "write_failed"):
+            self.provider.rotate_integrity_key()
+        self.backend.fail_writes = False
+        self.assertEqual(self.provider.current_integrity_key(), (old_id, old_key))
+
     def test_missing_active_key_fails_closed_without_replacement(self):
         self.provider.initialize()
         self.backend.values.pop((self.provider._service, self.provider._USERNAME_ACTIVE))
