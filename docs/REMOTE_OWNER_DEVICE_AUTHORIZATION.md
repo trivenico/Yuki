@@ -151,28 +151,47 @@ Until all gates pass, remote device administration must continue to use an alrea
 
 ## Canonical proof format (normative requirement)
 
-The implementation must not sign ad-hoc concatenated strings or an implementation-dependent JSON serialization. Define one versioned canonical byte format and use it identically in the desktop signer and server verifier.
+The current store implementation defines the request-proof format in
+`OwnerDeviceAuthorizationStore.request_proof_bytes`. The server-issued
+challenge supplies the nonce; clients must not invent or replace it. The
+server reconstructs the signed payload from the persisted challenge and the
+actual request.
 
-For each privileged request, construct a UTF-8 canonical JSON object with exactly these keys, sorted lexicographically and serialized with no insignificant whitespace, UTF-8 strings, no NaN/Infinity, and no duplicate keys:
+The current version-1 canonical UTF-8 JSON object contains exactly these keys,
+sorted lexicographically and serialized without insignificant whitespace,
+using UTF-8, no NaN/Infinity, and no duplicate keys:
 
-- `version`: integer protocol version (initially `1`);
+- `version`: integer protocol version (`1`);
 - `domain`: fixed string `YUKI-OWNER-GRANT-REQUEST-ED25519`;
-- `server_origin`: normalized HTTPS origin (scheme, lowercase host, effective port; no path, query, fragment, userinfo, or trailing-dot ambiguity);
-- `grant_id`: opaque non-secret grant identifier;
-- `token_id`: opaque identifier for the presented access-token record (never the raw token);
-- `challenge_id`: fresh server-issued challenge identifier;
-- `nonce`: fresh client-generated 32-byte nonce encoded as unpadded base64url;
-- `issued_at`: UTC Unix time in integer seconds;
+- `server_origin`: normalized HTTPS origin from deployment configuration;
+- `grant_id`: opaque grant identifier;
+- `challenge_id`: server-issued single-use challenge identifier;
+- `nonce`: server-issued nonce returned with that challenge, encoded as
+  unpadded base64url;
+- `issued_at`: challenge issue time as UTC Unix seconds;
 - `method`: uppercase HTTP method;
-- `path`: exact normalized path including the API version, with no query string;
-- `body_sha256`: lowercase hexadecimal SHA-256 of the exact transmitted body bytes;
-- `scope`: exact required scope for this operation.
+- `path`: canonical ASCII origin-form path, without query or fragment;
+- `body_sha256`: lowercase hexadecimal SHA-256 of the exact request body;
+- `required_scope`: exact scope bound to the challenge.
 
-The Ed25519 signature is over the canonical UTF-8 bytes prefixed by the fixed byte domain separator `YUKI-OWNER-GRANT-REQUEST-ED25519\\x00`. The server must independently reconstruct the canonical object from the authenticated request and stored grant state; it must not trust client-supplied values for origin, grant owner, token ID, scope, method, path, body digest, or challenge state.
+The Ed25519 signature covers the canonical UTF-8 bytes prefixed by the fixed
+byte domain separator `YUKI-OWNER-GRANT-REQUEST-ED25519\\x00`. The
+implementation does not currently include a separate `token_id` field or
+client-generated nonce. Do not implement a desktop signer from an earlier,
+different draft of this format; use the store's canonical helper as the
+protocol source of truth until a versioned client SDK is added.
 
-Reject duplicate JSON keys, invalid UTF-8, non-canonical path encodings, unexpected content types, oversized bodies, and any mismatch between the signed body digest and the exact bytes received. Do not normalize a request differently at a reverse proxy and in the application; configure trusted proxy handling explicitly and derive the external origin only from a fixed deployment configuration, not arbitrary `Host` or forwarded headers.
+Reject duplicate JSON keys, invalid UTF-8, non-canonical path encodings,
+unexpected content types, oversized bodies, and any mismatch between the
+signed body digest and the exact bytes received. Derive external origin only
+from fixed deployment configuration, never arbitrary `Host` or forwarded
+headers.
 
-Challenge consumption and the privileged mutation must be serialized so a challenge cannot authorize two concurrent requests. Where the protected operation uses another database, define an explicit idempotency/reconciliation protocol rather than claiming cross-database atomicity.
+Challenge verification consumes the challenge in one SQLite write
+transaction. This alone does not make a subsequent operation in another
+transaction atomic with revocation. Protected mutations must share an
+authorization transaction or use an explicit idempotency/reconciliation
+protocol; do not claim cross-database atomicity.
 
 ## Token and refresh details
 
