@@ -552,7 +552,7 @@ class ConversationAPITests(unittest.TestCase):
             }
         )
         self.app.independent_review_reconciler = reconciler
-        path = "/v1/independent-reviews/review-123/reconcile"
+        path = "/v1/independent-reviews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reconcile"
 
         status, data, _ = self.request("POST", path, {"confirm": False}, token=self.issued.token)
         self.assertEqual(status, 400)
@@ -568,11 +568,11 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["reconciled"])
         self.assertFalse(data["dispatched"])
-        self.assertEqual(calls, [{"actor_id": self.user.user_id, "review_id": "review-123"}])
+        self.assertEqual(calls, [{"actor_id": self.user.user_id, "review_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}])
 
     def test_independent_review_reconciliation_unavailable_is_not_silent(self):
         status, data, _ = self.request(
-            "POST", "/v1/independent-reviews/review-123/reconcile",
+            "POST", "/v1/independent-reviews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reconcile",
             {"confirm": True}, token=self.issued.token,
         )
         self.assertEqual(status, 503)
