@@ -73,6 +73,10 @@ class DevicePairingError(PermissionError):
     """Generic invalid/expired/reused pairing or device credential."""
 
 
+class DevicePairingRateLimitError(DevicePairingError):
+    """A device exceeded a bounded challenge-issuance rate."""
+
+
 class DevicePairingService:
     """Issue one-time pairing codes and authenticate legacy or signed devices."""
 
@@ -238,10 +242,16 @@ class DevicePairingService:
         nonce = secrets.token_bytes(32)
         expires = now + timedelta(seconds=ttl_seconds)
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL", (device_id,)).fetchone()
             if row is None:
                 raise DevicePairingError("Invalid device identity.")
-            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND (expires_at<=? OR challenge_id IN (SELECT challenge_id FROM device_auth_challenges WHERE device_id=? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT -1 OFFSET 9))", (device_id, _stamp(now), device_id))
+            cutoff = _stamp(now - timedelta(seconds=60))
+            recent = db.execute("SELECT COUNT(*) FROM device_auth_challenges WHERE device_id=? AND created_at>?", (device_id, cutoff)).fetchone()[0]
+            if recent >= 20:
+                raise DevicePairingRateLimitError("Device challenge rate limit exceeded.")
+            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND expires_at<=?", (device_id, _stamp(now)))
+            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND challenge_id IN (SELECT challenge_id FROM device_auth_challenges WHERE device_id=? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT -1 OFFSET 9)", (device_id, device_id))
             db.execute("INSERT INTO device_auth_challenges(challenge_id,device_id,challenge,created_at,expires_at) VALUES(?,?,?,?,?)", (challenge_id, device_id, nonce, _stamp(now), _stamp(expires)))
         message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + nonce
         return DeviceAuthChallenge(challenge_id, message, _stamp(expires))
