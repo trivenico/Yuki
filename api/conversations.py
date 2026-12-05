@@ -241,6 +241,9 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "mission_planning_forbidden"})
                 except (ValueError, AgentPlanError, TypeError):
                     return await self._respond(send, 422, {"error": "mission_draft_unavailable"})
+                except Exception:
+                    # Provider/runtime failures are deliberately opaque to callers.
+                    return await self._respond(send, 503, {"error": "mission_planner_failed"})
                 return await self._respond(send, 200, {
                     "draft": asdict(draft),
                     "assignments": assignments,
