@@ -7,9 +7,11 @@
 
 The repository now documents a concrete first-session path for the existing Windows/local CLI in [First personal Yuki session](FIRST_PERSONAL_YUKI_SESSION.md). The path covers Python installation, provider selection, explicit provider connectivity testing, and persistent text chat. It deliberately states that this CLI chat has an empty tool registry: it cannot execute skills, control the PC, or dispatch specialist agents. This is a developer-preview workflow, not a Gate A release.
 
-At the latest observed checkpoint, PR #1422 (`missions/successor-review-decision-ledger-v1`) remained open and draft. Its then-current head was `698b917f64ad9623d8fe4fad35c3147b830e22e2`; 21 checks were queued and no completed failures were reported. A fully queued check set is **pending**, not passing. Re-check the exact latest commit before using CI as release evidence. The branch is part of a stacked draft-PR sequence and has not been merged into `main`.
+At the latest observed checkpoint, PR #1422 (`missions/successor-review-decision-ledger-v1`) remained open and draft. Its exact head was `86648b466a4e218f93b9eac2a267d784f490bf7b`; 20 of 62 reported check runs had completed successfully, 42 remained queued or in progress, and no completed failures were reported. This is partial progress, **not a green CI result**. The branch is part of a stacked draft-PR sequence and has not been merged into `main`.
 
 No local Windows acceptance run or real provider test has been performed through the repository connector. No release gate is marked complete by adding setup documentation. The previous 20 November workstream estimates below are historical estimates and have not been recalculated for this checkpoint.
+
+The latest CI snapshot is attached to one exact branch head only; every new commit creates a new validation target. The successful checks include selected task-runtime, authorized-read-tools, engineering-workflow, supervised-worker, desktop Qt smoke, installed-CLI compatibility and audit jobs. Platform matrices and the remaining full test suite must finish before the PR can be called green.
 
 ## What the percentage means
 
