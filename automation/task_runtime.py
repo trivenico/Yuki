@@ -209,6 +209,35 @@ class TaskRuntime:
         )
         return self._record(approved)
 
+    def cancel_pending(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
+        """Cancel only work that has not been claimed by a worker.
+
+        Running tasks are deliberately excluded: changing their state would not
+        stop an in-flight handler or revoke side effects already in progress.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:cancel", task_id):
+            raise PermissionError("task cancellation is not authorized.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.version != expected_version:
+            raise WorkflowConflict("task version changed; reload before cancelling.")
+        if run.state not in {"queued", "waiting_approval"}:
+            raise WorkflowTransitionError("only unclaimed pending tasks can be cancelled.")
+        cancelled = self.store.transition_with_event(
+            task_id,
+            expected_version=expected_version,
+            to_state="cancelled",
+            error_code="owner_cancelled",
+            event_kind="task.cancelled",
+            actor_id=actor,
+            event_payload={"state_version": expected_version + 1, "reason": "owner_cancelled"},
+        )
+        return self._record(cancelled)
+
     def revoke_session_approvals(self, session_id: str) -> list[TaskRecord]:
         """Cancel queued tasks whose approval was granted by the exact revoked session."""
         import hashlib
