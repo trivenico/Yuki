@@ -71,14 +71,14 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
         self.available.add(("artifact-report", "a" * 64))
         return proposal
 
-    def test_materializes_separate_waiting_approval_task(self):
+    def test_materializes_separate_queued_approval_gated_task(self):
         proposal = self.approved_review()
         with patch.object(self.runtime, "get", side_effect=lambda actor_id, task_id: (
             SimpleNamespace(state="succeeded") if task_id == "source-task-1"
             else self._get_real_task(actor_id, task_id)
         )):
             task = self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
-            self.assertEqual(task.state, "waiting_approval")
+            self.assertEqual(task.state, "queued")
             self.assertEqual(task.name, f"review-reviewer-{proposal.review_id[:16]}")
             again = self.materializer.materialize(actor_id="alice", review_id=proposal.review_id)
         self.assertEqual(task.task_id, again.task_id)
