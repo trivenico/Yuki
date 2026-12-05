@@ -55,7 +55,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -73,7 +73,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -307,7 +307,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         recommendations = coordinator.recommend_independent_reviewers(
             actor_id="alice", plan_id=plan.plan_id,
         )
@@ -321,7 +321,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(result["review_task_created"])
         self.assertFalse(result["assignment_changed"])
         self.assertFalse(result["dispatched"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
         with self.assertRaises(PermissionError):
             coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
 
