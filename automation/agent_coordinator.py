@@ -790,6 +790,10 @@ class SpecialistAgentCoordinator:
             raise WorkflowConflict("task version changed; reload before retrying.")
         if original.state not in {"failed", "interrupted"}:
             raise ValueError("the authoritative task is not retryable.")
+        # A failed compare-and-set after creating the replacement must be
+        # compensatable; require cancellation authority before creating it.
+        if not self.runtime._allowed(actor_id, "task:cancel", original_task_id):
+            raise PermissionError("task cancellation permission is required for safe retry.")
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original_task_id,
             expected_version=expected_version,
