@@ -228,10 +228,12 @@ class Ed25519DelegationVerifier:
 
     def verify_and_consume(
         self, envelope: DelegationEnvelope, *, recipient_id: str,
-        owner_id: str, task_id: str, action_id: str,
+        owner_id: str, task_id: str, action_id: str, audience: str,
         required_permission: str, payload: bytes, consume: bool = True,
     ) -> None:
-        if not isinstance(envelope, DelegationEnvelope) or envelope.schema_version != 1:
+        if (not isinstance(envelope, DelegationEnvelope)
+                or type(envelope.schema_version) is not int
+                or envelope.schema_version != 1):
             raise DelegationEnvelopeError("unsupported_delegation_envelope")
         if envelope.recipient_id != _identifier(recipient_id, "recipient_id"):
             raise DelegationEnvelopeError("delegation_recipient_mismatch")
@@ -241,6 +243,14 @@ class Ed25519DelegationVerifier:
             raise DelegationEnvelopeError("delegation_task_mismatch")
         if envelope.action_id != _identifier(action_id, "action_id"):
             raise DelegationEnvelopeError("delegation_action_mismatch")
+        if envelope.audience != _identifier(audience, "audience"):
+            raise DelegationEnvelopeError("delegation_audience_mismatch")
+        if (not isinstance(envelope.permission_scope, tuple)
+                or not envelope.permission_scope or len(envelope.permission_scope) > 32
+                or tuple(sorted(set(envelope.permission_scope))) != envelope.permission_scope
+                or any(not isinstance(item, str) or not _ID.fullmatch(item)
+                       for item in envelope.permission_scope)):
+            raise DelegationEnvelopeError("invalid_permission_scope")
         if required_permission not in envelope.permission_scope:
             raise DelegationEnvelopeError("delegation_scope_mismatch")
         if not _HEX.fullmatch(envelope.payload_sha256) or not secrets.compare_digest(
