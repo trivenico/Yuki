@@ -21,7 +21,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
         self.workflow = WorkflowRunStore(self.db)
         self.runtime = TaskRuntime(
             self.workflow,
-            authorize=lambda actor, action, resource: actor == "owner-1" and action in {"task:create", "task:read"},
+            authorize=lambda actor, action, resource: actor == "owner-1" and action in {"task:create", "task:read", "task:list"},
         )
         self.scope = {
             "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
