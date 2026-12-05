@@ -206,7 +206,7 @@ The store now also supports challenge-bound Ed25519 proof-of-possession for indi
 - Each challenge is single-use, expires after 60 seconds, and is bound server-side to the grant, configured origin, HTTP method, canonical path, SHA-256 request-body digest, scope, and issue time.
 - The desktop signs a versioned canonical JSON payload with a distinct request domain separator. The server reconstructs that payload from stored challenge state and the actual request, then verifies it with the enrolled Ed25519 public key.
 - Challenge consumption and verification are serialized in one SQLite write transaction. Replayed, expired, altered, wrong-key, revoked-grant, wrong-scope, and mismatched request attempts fail closed.
-- Request paths are constrained to unambiguous ASCII origin-form paths; query strings, fragments, dot segments, repeated slashes, encoded separators, and backslashes are rejected.
+- Request paths are constrained to unambiguous ASCII origin-form paths; query strings, fragments, dot segments, repeated slashes, percent-encoded paths, and backslashes are rejected.
 
 The store methods are not yet connected to HTTP middleware or application routes. The API layer must pass the configured canonical origin (never an untrusted Host/Forwarded value), hash the exact raw request body bytes, and verify before any side effect. The store applies a per-grant issuance limit; the API still needs endpoint-level abuse controls and monitoring. This implementation does not yet provide refresh-token rotation or a Windows credential-store client. No privileged endpoint should be considered protected until middleware integration and end-to-end tests are complete.
 
