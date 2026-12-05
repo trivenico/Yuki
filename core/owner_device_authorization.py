@@ -415,7 +415,7 @@ class OwnerDeviceAuthorizationStore:
                 raise OwnerDeviceAuthorizationError("authorization_not_available")
             recent = db.execute("""
                 SELECT COUNT(*) FROM owner_request_challenges
-                WHERE grant_id=? AND issued_at>?
+                WHERE grant_id=? AND issued_at>=?
             """, (grant["grant_id"], issued_at - 60)).fetchone()[0]
             if recent >= 30:
                 raise OwnerDeviceAuthorizationError("request_challenge_rate_limited")
