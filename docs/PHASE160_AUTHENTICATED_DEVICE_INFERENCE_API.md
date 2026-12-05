@@ -81,3 +81,11 @@ The native desktop currently authenticates against its local profile database (`
 Consequently, the Windows key-store and signed worker transport can be composed locally, but automatic desktop-to-OCI enrollment is not complete. The desktop needs a separately established remote-owner session before it can call owner-only pairing, inventory, or revocation endpoints. That remote session must be acquired through an explicit secure authorization flow, stored separately in the OS credential manager, scoped to the configured Yuki server, and independently revocable. Do not solve this by copying local session rows, sharing SQLite databases across machines, accepting an owner ID from the desktop, or reusing a local token.
 
 The current API does not yet expose a dedicated desktop remote-owner authorization/device-code flow. Until that is implemented and reviewed, enrollment against a remote OCI server must use an already authenticated owner session from that server's supported owner interface. Local desktop sign-in alone does not authorize remote device administration.
+
+
+Owner-created pairing codes are also rate-limited: at most 10 are issued per
+owner in a rolling 60-second window. Issuance is serialized with SQLite
+`BEGIN IMMEDIATE`, and excess requests receive HTTP 429
+(`pairing_challenge_rate_limited`). This prevents an authenticated desktop
+session from generating an unbounded stream of enrollment credentials. The
+limit is independent of the per-device signed-auth challenge limit.
