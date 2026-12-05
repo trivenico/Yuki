@@ -21,6 +21,16 @@ from automation.workflow_store import WorkflowConflict
 
 
 @dataclass(frozen=True)
+class MissionApprovalIntent:
+    proposal_id: str
+    owner_id: str
+    proposal_digest: str
+    approver_id: str
+    approved_at: str
+    plan_idempotency_key: str
+
+
+@dataclass(frozen=True)
 class MissionProposal:
     proposal_id: str
     owner_id: str
@@ -69,6 +79,19 @@ class MissionProposalStore:
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_mission_proposals_owner_created
                 ON mission_proposals(owner_id, created_at DESC)
+            """)
+            # Approval is a separate durable intent. It deliberately does not
+            # create an agent plan or workflow task in this transaction.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_approvals (
+                    proposal_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    proposal_digest TEXT NOT NULL,
+                    approver_id TEXT NOT NULL,
+                    approved_at TEXT NOT NULL,
+                    plan_idempotency_key TEXT NOT NULL UNIQUE,
+                    FOREIGN KEY(proposal_id) REFERENCES mission_proposals(proposal_id)
+                )
             """)
 
     def _connect(self):
@@ -120,7 +143,10 @@ class MissionProposalStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT * FROM mission_proposals WHERE owner_id=? AND idempotency_key=?",
+                """SELECT p.*, a.proposal_digest AS approval_digest
+                   FROM mission_proposals p LEFT JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id
+                   WHERE p.owner_id=? AND p.idempotency_key=?""",
                 (owner, key),
             ).fetchone()
             if existing is not None:
@@ -137,7 +163,10 @@ class MissionProposalStore:
             """, (proposal_id, owner, key, digest, objective, summary,
                   json.dumps(payload, ensure_ascii=False, sort_keys=True), created_at))
             return self._read(db.execute(
-                "SELECT * FROM mission_proposals WHERE proposal_id=?", (proposal_id,)
+                """SELECT p.*, a.proposal_digest AS approval_digest
+                   FROM mission_proposals p LEFT JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
+                (proposal_id,),
             ).fetchone())
 
     def list_for_owner(self, *, owner_id: str, limit: int = 25) -> tuple[MissionProposal, ...]:
@@ -147,8 +176,10 @@ class MissionProposalStore:
             raise PermissionError("mission proposal listing is not authorized")
         with self._connect() as db:
             rows = db.execute("""
-                SELECT * FROM mission_proposals WHERE owner_id=?
-                ORDER BY created_at DESC, rowid DESC LIMIT ?
+                SELECT p.*, a.proposal_digest AS approval_digest
+                FROM mission_proposals p LEFT JOIN mission_approvals a
+                ON a.proposal_id=p.proposal_id WHERE p.owner_id=?
+                ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?
             """, (owner_id.strip(), limit)).fetchall()
             return tuple(self._read(row) for row in rows)
 
@@ -157,12 +188,92 @@ class MissionProposalStore:
             raise PermissionError("mission proposal read is not authorized")
         with self._connect() as db:
             row = db.execute(
-                "SELECT * FROM mission_proposals WHERE proposal_id=? AND owner_id=?",
+                """SELECT p.*, a.proposal_digest AS approval_digest
+                   FROM mission_proposals p LEFT JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id
+                   WHERE p.proposal_id=? AND p.owner_id=?""",
                 (proposal_id, owner_id.strip()),
             ).fetchone()
             if row is None:
                 raise KeyError("mission proposal not found")
             return self._read(row)
+
+    def approve(
+        self, *, owner_id: str, proposal_id: str, expected_digest: str,
+    ) -> MissionProposal:
+        """Atomically record owner approval for one exact proposal revision.
+
+        The returned status is approved_pending_plan. Materializing a specialist
+        plan is a separate idempotent operation and is intentionally not done here.
+        """
+        if not self._allowed(owner_id, "mission:approve"):
+            raise PermissionError("mission approval is not authorized")
+        owner = self._text(owner_id, "owner_id", 200)
+        pid = self._text(proposal_id, "proposal_id", 64)
+        digest = self._text(expected_digest, "expected_digest", 64)
+        if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise ValueError("expected_digest must be a SHA-256 hex digest")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM mission_proposals WHERE proposal_id=? AND owner_id=?",
+                (pid, owner),
+            ).fetchone()
+            if row is None:
+                raise KeyError("mission proposal not found")
+            if row["request_digest"] != digest:
+                raise WorkflowConflict("mission proposal changed since it was reviewed")
+            existing = db.execute(
+                "SELECT * FROM mission_approvals WHERE proposal_id=?", (pid,)
+            ).fetchone()
+            if existing is not None:
+                if existing["proposal_digest"] != digest or existing["owner_id"] != owner:
+                    raise WorkflowConflict("mission approval conflicts with the recorded revision")
+            else:
+                if row["status"] != "pending_review":
+                    raise WorkflowConflict("mission proposal is not awaiting review")
+                approved_at = datetime.now(timezone.utc).isoformat()
+                plan_key = "mission-approved-" + hashlib.sha256(
+                    (pid + "\\0" + digest).encode("utf-8")
+                ).hexdigest()
+                db.execute(
+                    """INSERT INTO mission_approvals(
+                        proposal_id, owner_id, proposal_digest, approver_id,
+                        approved_at, plan_idempotency_key
+                    ) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (pid, owner, digest, owner, approved_at, plan_key),
+                )
+            approved = db.execute(
+                """SELECT p.*, a.proposal_digest AS approval_digest
+                   FROM mission_proposals p JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
+                (pid,),
+            ).fetchone()
+            return self._read(approved)
+
+    def get_approval_intent(
+        self, *, owner_id: str, proposal_id: str,
+    ) -> MissionApprovalIntent:
+        """Return the durable plan-materialization intent to trusted workers."""
+        if not self._allowed(owner_id, "mission:read"):
+            raise PermissionError("mission approval intent read is not authorized")
+        owner = self._text(owner_id, "owner_id", 200)
+        pid = self._text(proposal_id, "proposal_id", 64)
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT a.* FROM mission_approvals a
+                   JOIN mission_proposals p ON p.proposal_id=a.proposal_id
+                   WHERE a.proposal_id=? AND a.owner_id=? AND p.owner_id=?""",
+                (pid, owner, owner),
+            ).fetchone()
+            if row is None:
+                raise KeyError("mission approval intent not found")
+            return MissionApprovalIntent(
+                proposal_id=row["proposal_id"], owner_id=row["owner_id"],
+                proposal_digest=row["proposal_digest"], approver_id=row["approver_id"],
+                approved_at=row["approved_at"],
+                plan_idempotency_key=row["plan_idempotency_key"],
+            )
 
     @staticmethod
     def _read(row: sqlite3.Row) -> MissionProposal:
@@ -180,9 +291,10 @@ class MissionProposalStore:
         return MissionProposal(
             proposal_id=row["proposal_id"], owner_id=row["owner_id"],
             idempotency_key=row["idempotency_key"], objective=row["objective"],
-            summary=row["summary"], status=row["status"],
+            summary=row["summary"],
             created_at=row["created_at"], proposal_digest=row["request_digest"],
             subtasks=subtasks,
+            status=("approved_pending_plan" if row["approval_digest"] is not None else row["status"]),
         )
 
 

@@ -287,6 +287,53 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_mission_proposal"})
                 return await self._respond(send, 201, {"proposal": asdict(proposal)})
 
+            mission_approval_match = re.fullmatch(r"/v1/mission-proposals/([a-f0-9]{32})/approve", path)
+            if mission_approval_match and method == "POST":
+                if self.mission_proposals is None:
+                    return await self._respond(send, 503, {"error": "mission_proposals_unavailable"})
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"proposal_digest", "confirm"}
+                        or payload.get("confirm") is not True
+                        or not isinstance(payload.get("proposal_digest"), str)):
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    # Load only the authenticated owner's proposal, then refresh
+                    # specialist routing and policy before recording approval.
+                    current = await asyncio.to_thread(
+                        self.mission_proposals.get,
+                        owner_id=user.user_id,
+                        proposal_id=mission_approval_match.group(1),
+                    )
+                    if current.proposal_digest != payload["proposal_digest"]:
+                        raise WorkflowConflict("proposal digest changed")
+                    await asyncio.to_thread(
+                        self.agent_coordinator.preview_assignments,
+                        actor_id=user.user_id, subtasks=current.subtasks,
+                    )
+                    approved = await asyncio.to_thread(
+                        self.mission_proposals.approve,
+                        owner_id=user.user_id,
+                        proposal_id=current.proposal_id,
+                        expected_digest=payload["proposal_digest"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_approval_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "mission_proposal_conflict"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "mission_capabilities_changed"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_mission_approval"})
+                return await self._respond(send, 200, {
+                    "proposal": asdict(approved),
+                    "plan_materialization_pending": True,
+                    "dispatched": False,
+                })
+
             mission_proposal_match = re.fullmatch(r"/v1/mission-proposals/([a-f0-9]{32})", path)
             if mission_proposal_match and method == "GET":
                 if self.mission_proposals is None:
