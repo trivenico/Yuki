@@ -206,3 +206,33 @@ def test_signed_request_challenge_rejects_noncanonical_origin(tmp_path):
             method="GET", path="/api/devices", body=b"",
             required_scope="devices:read",
         )
+
+
+def test_failed_signature_does_not_consume_valid_challenge(tmp_path):
+    store, private, grant, _ = create_grant(tmp_path)
+    challenge, body, _ = challenge_and_signature(store, private, grant)
+    attacker = ed25519.Ed25519PrivateKey.generate()
+    proof = store.request_proof_bytes(
+        grant_id=grant.grant_id, challenge_id=challenge.challenge_id,
+        nonce=challenge.nonce, server_origin=grant.server_origin,
+        method="POST", path="/api/devices/pair",
+        body_sha256=hashlib.sha256(body).hexdigest(),
+        required_scope="devices:pair", issued_at=challenge.issued_at,
+    )
+    invalid_signature = attacker.sign(proof)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.verify_request(
+            access_token=grant.access_token, challenge_id=challenge.challenge_id,
+            nonce=challenge.nonce, issued_at=challenge.issued_at, method="POST",
+            path="/api/devices/pair", body=body, required_scope="devices:pair",
+            signature=invalid_signature,
+        )
+
+    valid_signature = private.sign(proof)
+    result = store.verify_request(
+        access_token=grant.access_token, challenge_id=challenge.challenge_id,
+        nonce=challenge.nonce, issued_at=challenge.issued_at, method="POST",
+        path="/api/devices/pair", body=body, required_scope="devices:pair",
+        signature=valid_signature,
+    )
+    assert result.grant_id == grant.grant_id
