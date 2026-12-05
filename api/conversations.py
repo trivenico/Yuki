@@ -28,7 +28,7 @@ from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordina
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
-from automation.workflow_store import WorkflowConflict
+from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -427,7 +427,7 @@ class YukiConversationAPI:
                 if set(payload) != {"confirm", "expected_version"} or payload.get("confirm") is not True:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 expected_version = payload.get("expected_version")
-                if type(expected_version) is not int or expected_version < 1:
+                if type(expected_version) is not int or expected_version < 0:
                     return await self._respond(send, 400, {"error": "invalid_expected_version"})
                 plan_id, subtask_id = task_approval_match.groups()
                 try:
@@ -462,7 +462,7 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "task_approval_forbidden"})
                 except KeyError:
                     return await self._respond(send, 404, {"error": "agent_plan_not_found"})
-                except WorkflowConflict:
+                except (WorkflowConflict, WorkflowTransitionError):
                     return await self._respond(send, 409, {"error": "task_version_conflict"})
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_task_approval"})
