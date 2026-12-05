@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from threading import Barrier, Event, Lock, Thread
@@ -172,6 +173,17 @@ class SpecialistWorkerTests(unittest.TestCase):
         receipt = receipts.get(owner_id="alice", task_id=task.task_id)
         self.assertEqual(receipt["state"], "completed")
         self.assertEqual(receipt["worker_id"], "worker-a")
+        with sqlite3.connect(shared_journal) as db:
+            nonce_count = db.execute(
+                "SELECT COUNT(*) FROM delegation_nonces WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()[0]
+            receipt_count = db.execute(
+                "SELECT COUNT(*) FROM delegation_execution_receipts WHERE owner_id=? AND task_id=?",
+                ("alice", task.task_id),
+            ).fetchone()[0]
+        self.assertEqual(nonce_count, 1)
+        self.assertEqual(receipt_count, 1)
         self.assertEqual(receipt["result_sha256"], hashlib.sha256(
             json.dumps(result.result, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False, allow_nan=False).encode("utf-8")
