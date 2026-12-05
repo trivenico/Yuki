@@ -31,7 +31,7 @@ class DelegationEnvelopeError(ValueError):
 
 
 class PublicKeyResolver(Protocol):
-    def __call__(self, issuer_id: str, key_id: str): ...
+    def __call__(self, owner_id: str, issuer_id: str, key_id: str): ...
 
 
 @dataclass(frozen=True)
