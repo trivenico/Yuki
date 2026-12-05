@@ -1196,15 +1196,30 @@ class ConversationAPITests(unittest.TestCase):
             review_successor_store=store,
             successor_review_materializer=materializer,
         )
+        create_payload = {
+            "supersedes_review_id": "review-old",
+            "reviewer_agent_id": "reviewer",
+            "evidence_refs": ["fresh-evidence"],
+            "idempotency_key": "api-successor-1",
+            "confirm": False,
+        }
+        status, rejected, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            create_payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(rejected, {"error": "explicit_confirmation_required"})
+        self.auth.create_account("other-user", "a-secure-other-password")
+        other = self.auth.authenticate("other-user", "a-secure-other-password")
+        status, forbidden, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            {**create_payload, "confirm": True}, other.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(forbidden, {"error": "successor_review_forbidden"})
         status, created, _ = self.request(
             "POST", "/v1/independent-reviews/successors",
-            {
-                "supersedes_review_id": "review-old",
-                "reviewer_agent_id": "reviewer",
-                "evidence_refs": ["fresh-evidence"],
-                "idempotency_key": "api-successor-1",
-                "confirm": True,
-            }, self.issued.token,
+            {**create_payload, "confirm": True}, self.issued.token,
         )
         self.assertEqual(status, 201)
         proposal = created["proposal"]
