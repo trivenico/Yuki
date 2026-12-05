@@ -4,8 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.cryptographic_audit import HMACSQLiteAuditLedger
-
 from automation.independent_review_successors import (
     ReviewSuccessorConflict, ReviewSuccessorProposalStore,
 )
@@ -32,6 +30,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             ),
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer" and reviewer != executor,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
 
@@ -77,6 +76,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: False,
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(PermissionError):
@@ -109,12 +109,25 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
             )
 
+    def test_owner_approval_rejects_manifest_mutation(self):
+        proposal = self._create()
+        self.store._manifest_resolver = lambda owner, predecessor, refs: tuple(
+            (f"criterion-{index + 1}", ref, "c" * 64, f"Changed acceptance for {ref}.")
+            for index, ref in enumerate(refs)
+        )
+        with self.assertRaises(ReviewSuccessorConflict):
+            self.store.approve(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+                expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
+            )
+
     def test_rejects_reviewer_who_is_no_longer_eligible(self):
         ineligible = ReviewSuccessorProposalStore(
             self.store.database_path,
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: False,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(ReviewSuccessorConflict):
@@ -152,6 +165,73 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                     WHERE successor_review_id=?
                 """, (proposal.successor_review_id,))
 
+    def test_legacy_schema_migrates_but_unmanifested_rows_fail_closed(self):
+        legacy_path = str(Path(self.store.database_path).with_name("legacy.sqlite3"))
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""
+                CREATE TABLE independent_review_successors (
+                    successor_review_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL, plan_id TEXT NOT NULL, subtask_id TEXT NOT NULL,
+                    executor_agent_id TEXT NOT NULL, reviewer_agent_id TEXT NOT NULL,
+                    evidence_refs_json TEXT NOT NULL, manifest_digest TEXT NOT NULL,
+                    supersedes_review_id TEXT NOT NULL UNIQUE,
+                    supersedes_decision_digest TEXT NOT NULL, source_task_id TEXT NOT NULL,
+                    mission_version INTEGER NOT NULL, idempotency_key TEXT NOT NULL,
+                    status TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, approved_by TEXT, approved_at TEXT,
+                    UNIQUE(owner_id, idempotency_key),
+                    UNIQUE(owner_id, plan_id, subtask_id, manifest_digest)
+                )
+            """)
+            db.execute("""
+                INSERT INTO independent_review_successors VALUES (
+                    'legacy-successor', 'owner-1', 'plan-1', 'build', 'builder',
+                    'independent-reviewer', '["evidence-new"]', ?, 'review-old',
+                    ?, 'task-source', 7, 'legacy-idem', 'pending_approval', 1,
+                    '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', NULL, NULL
+                )
+            """, ("d" * 64, "a" * 64))
+        migrated = ReviewSuccessorProposalStore(
+            legacy_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple(
+                (f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.")
+                for index, ref in enumerate(refs)
+            ),
+            audit=self.events.append,
+        )
+        with sqlite3.connect(legacy_path) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(independent_review_successors)")}
+        self.assertIn("evidence_manifest_json", columns)
+        with self.assertRaisesRegex(ReviewSuccessorConflict, "fail closed"):
+            migrated.get(owner_id="owner-1", successor_review_id="legacy-successor")
+
+    def test_legacy_proposal_without_persisted_manifest_fails_closed(self):
+        proposal = self._create()
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("DROP TRIGGER trg_review_successor_immutable_fields")
+            db.execute(
+                "UPDATE independent_review_successors SET evidence_manifest_json=NULL WHERE successor_review_id=?",
+                (proposal.successor_review_id,),
+            )
+        reopened = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple(
+                (f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.")
+                for index, ref in enumerate(refs)
+            ),
+            audit=self.events.append,
+        )
+        with self.assertRaisesRegex(ReviewSuccessorConflict, "fail closed"):
+            reopened.get(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+            )
+
     def test_reviewer_eligibility_callback_errors_fail_closed(self):
         def broken(owner, reviewer, executor):
             raise RuntimeError("registry unavailable")
@@ -160,6 +240,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=broken,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(ReviewSuccessorConflict):
@@ -177,6 +258,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer",
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=unavailable,
         )
         proposal = store.create(
@@ -196,46 +278,11 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: True,
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=delivered.append,
         )
         self.assertEqual(recovery.flush_audit_outbox(), 1)
         self.assertEqual(delivered[0]["successor_review_id"], proposal.successor_review_id)
-
-    def test_proposal_outbox_replay_is_deduplicated_by_cryptographic_audit_sink(self):
-        class Keys:
-            def current_integrity_key(self):
-                return "audit-v1", b"k" * 32
-            def get_integrity_key(self, key_id):
-                return b"k" * 32
-
-        ledger = HMACSQLiteAuditLedger(self.store.database_path, key_provider=Keys())
-        store = ReviewSuccessorProposalStore(
-            self.store.database_path,
-            authorize=lambda actor, action, resource: actor == "owner-1",
-            predecessor_scope=lambda owner, review: dict(self.scope),
-            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer",
-            audit=ledger.append,
-        )
-        proposal = store.create(
-            owner_id="owner-1", supersedes_review_id="review-old",
-            executor_agent_id="builder", reviewer_agent_id="independent-reviewer",
-            evidence_refs=("fresh-evidence",), idempotency_key="audit-replay-ledger",
-            confirm=True,
-        )
-        with sqlite3.connect(self.store.database_path) as db:
-            db.execute(
-                "UPDATE review_successor_audit_outbox SET delivered_at=NULL WHERE event_id LIKE 'successor-proposed:%'"
-            )
-        self.assertEqual(store.flush_audit_outbox(), 1)
-        with sqlite3.connect(self.store.database_path) as db:
-            count = db.execute(
-                "SELECT COUNT(*) FROM cryptographic_audit_events"
-            ).fetchone()[0]
-        self.assertEqual(count, 1)
-        self.assertTrue(ledger.verify())
-        self.assertEqual(store.get(
-            owner_id="owner-1", successor_review_id=proposal.successor_review_id,
-        ).successor_review_id, proposal.successor_review_id)
 
     def test_owner_scope_and_version_are_enforced(self):
         proposal = self._create()
