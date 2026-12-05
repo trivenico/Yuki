@@ -1037,13 +1037,14 @@ class SpecialistAgentCoordinator:
                     dependency_waiting = dep.subtask_id
                     dependency_waiting_state = dep_state
                     break
-                if dep.acceptance_criteria and dep.verification_status != "verified":
-                    if dep.verification_status == "failed":
+                if dep.acceptance_criteria:
+                    if dep.verification_status == "failed" or dep.semantic_review_status == "failed":
                         dependency_problem = dep.subtask_id
-                    else:
+                    elif dep.verification_status != "verified" or dep.semantic_review_status != "verified":
                         dependency_waiting = dep.subtask_id
                         dependency_waiting_state = dep_state
-                    break
+                    if dependency_problem or dependency_waiting:
+                        break
 
             task = self.runtime.get(actor_id=actor_id, task_id=item.task_id) if item.task_id else None
             reason = "ready_to_dispatch"
@@ -1081,10 +1082,9 @@ class SpecialistAgentCoordinator:
                 if item.acceptance_criteria and (
                     item.verification_status != "verified" or item.semantic_review_status != "verified"
                 ):
-                    if item.verification_status == "failed":
-                        status, reason, action = "failed", "acceptance_verification_failed", "review_evidence_and_revise"
-                    else:
-                        if item.verification_status != "verified":
+                    if item.verification_status == "failed" or item.semantic_review_status == "failed":
+                        status, reason, action = "failed", "acceptance_review_failed", "inspect_review_and_revise"
+                    elif item.verification_status != "verified":
                         status, reason, action = "waiting", "acceptance_verification_pending", "verify_acceptance_evidence"
                     else:
                         status, reason, action = "waiting", "independent_review_pending", "complete_independent_review"
