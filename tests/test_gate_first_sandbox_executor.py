@@ -206,6 +206,25 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     assert session_arguments[0]["expected_command"] == profile.command
     assert list(private_root.iterdir()) == []
 
+    # If the start journal write fails after the workload crosses the gate
+    # release boundary, the executor must still attempt a terminal failure.
+    start_write_events = []
+    def fail_start_journal(kind, container_id, result):
+        start_write_events.append((kind, container_id, result))
+        if kind == "task.sandbox.started":
+            raise RuntimeError("start journal unavailable")
+
+    with pytest.raises(RuntimeError, match="start journal unavailable"):
+        executor.execute(
+            task=task, worker_id="worker-1", execution_spec=spec,
+            profile=profile, lifecycle_callback=fail_start_journal,
+        )
+    assert [event[0] for event in start_write_events] == [
+        "task.sandbox.started", "task.sandbox.failed",
+    ]
+    assert all(event[1] == container.container_id for event in start_write_events)
+    assert list(private_root.iterdir()) == []
+
 def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
     calls = []
     def runner(argv, **kwargs):
