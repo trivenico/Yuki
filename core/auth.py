@@ -106,12 +106,15 @@ class BuiltInAuthService:
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
             db.execute("""
-                CREATE TABLE IF NOT EXISTS auth_login_rate_limits (
-                    username_digest TEXT PRIMARY KEY,
-                    window_started REAL NOT NULL,
-                    attempts INTEGER NOT NULL CHECK(attempts >= 0)
+                CREATE TABLE IF NOT EXISTS auth_login_attempts (
+                    username_digest TEXT NOT NULL,
+                    attempted_at REAL NOT NULL
                 )
             """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_window "
+                "ON auth_login_attempts(username_digest,attempted_at)"
+            )
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -167,10 +170,10 @@ class BuiltInAuthService:
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"])
 
     def allow_login_attempt(self, username, *, max_attempts=10, window_seconds=60, now_epoch=None):
-        """Persistent per-username throttle before expensive password verification.
+        """Apply a persistent rolling-window gate before expensive password hashing.
 
-        This is a targeted-account control. Public deployments still need edge
-        source-network limits because usernames can be varied by an attacker.
+        The username is stored only as a digest. This targeted-account control
+        complements (but does not replace) source-network limits at the edge.
         """
         if not isinstance(username, str) or len(username) > 128:
             username = ""
@@ -180,28 +183,23 @@ class BuiltInAuthService:
             raise ValueError("window_seconds must be between 1 and 3600")
         now = float(now_epoch if now_epoch is not None else _utcnow().timestamp())
         digest = hashlib.sha256(username.casefold().encode("utf-8")).hexdigest()
+        cutoff = now - window_seconds
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM auth_login_attempts WHERE attempted_at <= ?", (cutoff,))
             row = db.execute(
-                "SELECT window_started, attempts FROM auth_login_rate_limits WHERE username_digest=?",
-                (digest,),
+                "SELECT COUNT(*) AS attempts FROM auth_login_attempts WHERE username_digest=? AND attempted_at>?",
+                (digest, cutoff),
             ).fetchone()
-            if row is None or now - row["window_started"] >= window_seconds or now < row["window_started"]:
-                db.execute(
-                    "INSERT INTO auth_login_rate_limits(username_digest,window_started,attempts) VALUES(?,?,1) "
-                    "ON CONFLICT(username_digest) DO UPDATE SET window_started=excluded.window_started,attempts=1",
-                    (digest, now),
-                )
-                allowed = True
-            elif row["attempts"] >= max_attempts:
+            if row["attempts"] >= max_attempts:
                 allowed = False
             else:
                 db.execute(
-                    "UPDATE auth_login_rate_limits SET attempts=attempts+1 WHERE username_digest=?",
-                    (digest,),
+                    "INSERT INTO auth_login_attempts(username_digest,attempted_at) VALUES(?,?)",
+                    (digest, now),
                 )
                 allowed = True
-            db.execute("DELETE FROM auth_login_rate_limits WHERE window_started < ?", (now - 86400,))
+            db.execute("DELETE FROM auth_login_attempts WHERE attempted_at < ?", (now - 86400,))
             return allowed
 
     def authenticate(self, username, password):
