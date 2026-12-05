@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from contextlib import closing
-import hashlib, json, secrets, sqlite3
+import hashlib, json, re, secrets, sqlite3
 from pathlib import Path
 from typing import Callable, FrozenSet
 from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, SandboxExecutionResult, run_sandboxed_task
@@ -77,6 +77,14 @@ def execute_approved_coding_task(
         raise CodingTaskExecutionError("coding task does not exist or is invalid") from exc
     if task.state != "approved":
         raise CodingTaskExecutionError("task must be explicitly approved before execution")
+    if (
+        type(image) is not str
+        or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[0-9a-f]{64}",
+            image,
+        )
+    ):
+        raise CodingTaskExecutionError("execution image must be pinned by an immutable sha256 digest")
     if not task.patch_sha256 or not task_store.patch_integrity_ok(task_id):
         raise CodingTaskExecutionError("approved task must have an intact reviewed patch")
     task_workspace, requested_workspace = str(Path(task.workspace).resolve()), str(Path(workspace).resolve())
