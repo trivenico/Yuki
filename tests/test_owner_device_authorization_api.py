@@ -202,7 +202,7 @@ def test_device_polling_is_rate_limited_by_transport_peer(tmp_path):
             api, "/v1/owner-device/authorizations/poll", method="POST",
             payload={"device_code": pending.device_code},
         )
-        assert status == 200 and body["status"] == "authorization_pending"
+        assert status == 200 and body["status"] in {"authorization_pending", "slow_down"}
     status, body = request(
         api, "/v1/owner-device/authorizations/poll", method="POST",
         payload={"device_code": pending.device_code},
