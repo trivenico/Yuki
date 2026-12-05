@@ -69,7 +69,9 @@ handler invocation. Do not simply permit nonce reuse.
 - Publish only public keys through the owner-scoped
   `AgentIdentityRegistry` in `automation/agent_identity_registry.py`.
 - Registering, activating, and revoking keys requires a trusted authorization
-  callback and explicit confirmation.
+  callback and explicit confirmation. SQLite enforces allowed lifecycle
+  transitions; revocation is terminal and key material/identity rows cannot be
+  updated or deleted through ordinary database operations.
 - Use immutable versioned key IDs; retain retired public keys for verification
   while valid envelopes may still need verification. Revoked keys fail closed.
 - Activate a replacement key explicitly; never silently regenerate missing
