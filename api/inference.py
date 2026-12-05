@@ -215,8 +215,7 @@ class AuthenticatedInferenceAPI:
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
 
-    @staticmethod
-    def _verify_signed_request(scope, method, path, payload):
+    def _verify_signed_request(self, scope, method, path, payload):
         headers = {k.lower(): v for k, v in scope.get("headers", [])
                    if isinstance(k, bytes) and isinstance(v, bytes)}
         device_id = headers.get(b"x-yuki-device-id")
