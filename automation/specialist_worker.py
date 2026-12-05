@@ -224,17 +224,17 @@ class SpecialistTaskWorker:
         if claimed is None:
             return None
 
-        agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        agent_id = self._agent_id(claimed.name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
         if handler is None:
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 error_code="unknown_specialist",
             )
 
         try:
-            if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
+            if len(claimed.steps) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
