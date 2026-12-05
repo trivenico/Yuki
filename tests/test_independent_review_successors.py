@@ -30,6 +30,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             ),
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer" and reviewer != executor,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
 
@@ -75,6 +76,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: False,
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(PermissionError):
@@ -113,6 +115,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: False,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(ReviewSuccessorConflict):
@@ -158,6 +161,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=broken,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=self.events.append,
         )
         with self.assertRaises(ReviewSuccessorConflict):
@@ -175,6 +179,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1",
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer",
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=unavailable,
         )
         proposal = store.create(
@@ -194,6 +199,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             authorize=lambda actor, action, resource: True,
             predecessor_scope=lambda owner, review: dict(self.scope),
             reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple((f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.") for index, ref in enumerate(refs)),
             audit=delivered.append,
         )
         self.assertEqual(recovery.flush_audit_outbox(), 1)
