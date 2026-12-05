@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from threading import BoundedSemaphore, Condition, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -15,6 +16,7 @@ from uuid import uuid4
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.signed_delegation import DelegationExecutionReceiptStore
 from automation.specialist_result import SpecialistResult
+from automation.workflow_store import WorkflowConflict
 
 _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
@@ -514,21 +516,34 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
-            failed = self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=current.version, worker_id=self.worker_id,
-                error_code=(
-                    "worker_shutdown" if isinstance(exc, SpecialistExecutionCancelled)
-                    and exc.reason == "worker_shutdown"
-                    else "worker_lease_lost" if isinstance(exc, SpecialistExecutionCancelled)
-                    else "specialist_handler_failed"
-                ),
-                execution_receipt=(
-                    {"owner_id": receipt_context[0], "envelope_sha256": receipt_context[1]}
-                    if receipt_context is not None else None
-                ),
-            )
-            return failed
+            try:
+                failed = self.runtime.fail(
+                    actor_id=self.service_actor_id, task_id=claimed.run_id,
+                    expected_version=current.version, worker_id=self.worker_id,
+                    error_code=(
+                        "worker_shutdown" if isinstance(exc, SpecialistExecutionCancelled)
+                        and exc.reason == "worker_shutdown"
+                        else "worker_lease_lost" if isinstance(exc, SpecialistExecutionCancelled)
+                        else "specialist_handler_failed"
+                    ),
+                    execution_receipt=(
+                        {"owner_id": receipt_context[0], "envelope_sha256": receipt_context[1]}
+                        if receipt_context is not None else None
+                    ),
+                )
+                return failed
+            except WorkflowConflict:
+                latest = self.runtime.store.get(claimed.run_id)
+                if latest is None:
+                    return None
+                if latest.state != "running" or latest.lease_owner != self.worker_id:
+                    return self.runtime._record(latest)
+                if (latest.lease_expires_at is not None
+                        and datetime.fromisoformat(latest.lease_expires_at) <= datetime.now(timezone.utc)):
+                    # Do not mutate or replay an expired lease. Supervisor recovery
+                    # will journal it as interrupted once the owner is gone.
+                    return None
+                raise
 
     def _invoke_with_heartbeat(self, claimed, handler, argument: str, *, cancellation_aware: bool) -> str:
         """Run a handler while periodically extending its still-live lease."""
