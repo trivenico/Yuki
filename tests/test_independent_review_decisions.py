@@ -57,6 +57,15 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         with self.assertRaises(IndependentReviewDecisionConflict):
             self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments(first="failed"))
 
+    def test_assessment_must_repeat_exact_approved_statement(self):
+        assessments = list(self._assessments())
+        assessments[0] = ReviewCriterionAssessment(
+            "accuracy", "verified", ("evidence-1",), "Evidence supports it.",
+            "A different criterion statement.",
+        )
+        with self.assertRaises(ValueError):
+            self.store.record(reviewer_agent_id="reviewer-1", review_id="review-tampered", assessments=assessments)
+
     def test_task_must_be_succeeded(self):
         self.task_state = "running"
         with self.assertRaises(IndependentReviewDecisionDenied):
