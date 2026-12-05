@@ -723,13 +723,19 @@ class WorkflowRunStore:
             )
             if to_state == "cancelled":
                 # Cancellation and receipt interruption are one journal commit;
-                # a worker returning from an in-flight handler cannot overwrite it.
-                db.execute(
-                    "UPDATE delegation_execution_receipts SET state='interrupted',"
-                    "finished_at=?,error_code='task_cancelled_during_execution' "
-                    "WHERE task_id=? AND state='started'",
-                    (now, run_id),
-                )
+                # older deployments without the optional receipt table remain
+                # fully compatible with ordinary task cancellation.
+                has_receipts = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='delegation_execution_receipts'"
+                ).fetchone()
+                if has_receipts:
+                    db.execute(
+                        "UPDATE delegation_execution_receipts SET state='interrupted',"
+                        "finished_at=?,error_code='task_cancelled_during_execution' "
+                        "WHERE task_id=? AND state='started'",
+                        (now, run_id),
+                    )
             if execution_receipt is not None:
                 receipt_state = "completed" if to_state == "succeeded" else "failed"
                 result_digest = (
