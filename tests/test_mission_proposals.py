@@ -114,6 +114,12 @@ class MissionProposalStoreTests(unittest.TestCase):
         )
         self.assertEqual(approved.status, "approved_pending_plan")
         self.assertEqual(approved.proposal_digest, proposal.proposal_digest)
+        intent = self.store.get_approval_intent(
+            owner_id="alice", proposal_id=proposal.proposal_id,
+        )
+        self.assertEqual(intent.proposal_digest, proposal.proposal_digest)
+        self.assertEqual(intent.approver_id, "alice")
+        self.assertTrue(intent.plan_idempotency_key.startswith("mission-approved-"))
         self.assertEqual(self.store.approve(
             owner_id="alice", proposal_id=proposal.proposal_id,
             expected_digest=proposal.proposal_digest,
@@ -125,6 +131,9 @@ class MissionProposalStoreTests(unittest.TestCase):
         self.assertEqual(restarted.get(
             owner_id="alice", proposal_id=proposal.proposal_id
         ).status, "approved_pending_plan")
+        self.assertEqual(restarted.get_approval_intent(
+            owner_id="alice", proposal_id=proposal.proposal_id,
+        ), intent)
 
     def test_approval_is_owner_scoped_and_requires_separate_permission(self):
         proposal = self.store.create(
