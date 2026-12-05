@@ -232,3 +232,21 @@ worker until those tasks are separately approved. The API reports
 `awaiting_approval` distinctly and always labels the result as not yet
 verified; a worker's success is not represented as mission completion.
 Cancellation remains available through the separate explicit cancel endpoint.
+
+
+## Version-bound specialist task approval
+
+The authenticated
+`POST /v1/agent-plans/{plan_id}/subtasks/{subtask_id}/approve` endpoint
+requires exactly `{"confirm": true, "expected_version": N}`. The API resolves
+the subtask through the owner-scoped plan, verifies that a runtime task exists
+and its definition explicitly requires approval, then delegates to
+TaskRuntime's `task:approve` authorization and atomic version check.
+
+Approval is bound to the current authenticated session (only a hash of the
+session identifier is persisted by the workflow store). Stale versions and
+concurrent state changes return a conflict; the client must reload the task
+before retrying. Approval records an audit event but does not itself invoke a
+worker. A separately configured bounded delegation loop or worker may consume
+the approved task under its own authorization and lease checks. Session
+revocation can cancel queued work approved by that session.
