@@ -351,6 +351,7 @@ class OwnerDeviceAuthorizationStore:
 
     def allow_poll_source_attempt(self, *, peer_ip: str,
                                   max_attempts: int = 120,
+                                  max_total_attempts: int = 6000,
                                   window_seconds: int = 60) -> bool:
         """Persistently throttle poll traffic by the ASGI peer address.
 
@@ -365,6 +366,8 @@ class OwnerDeviceAuthorizationStore:
             raise ValueError("poll_source_invalid") from None
         if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
                 or not 1 <= max_attempts <= 1000
+                or isinstance(max_total_attempts, bool) or not isinstance(max_total_attempts, int)
+                or not 1 <= max_total_attempts <= 100000
                 or isinstance(window_seconds, bool) or not isinstance(window_seconds, int)
                 or not 1 <= window_seconds <= 3600):
             raise ValueError("poll_source_rate_limit_invalid")
@@ -382,7 +385,11 @@ class OwnerDeviceAuthorizationStore:
                 "WHERE source_hash=? AND attempted_at>=?",
                 (source_hash, issued_at - window_seconds),
             ).fetchone()[0]
-            if attempts >= max_attempts:
+            total_attempts = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_poll_sources WHERE attempted_at>=?",
+                (issued_at - window_seconds,),
+            ).fetchone()[0]
+            if attempts >= max_attempts or total_attempts >= max_total_attempts:
                 return False
             db.execute(
                 "INSERT INTO owner_authorization_poll_sources(source_hash,attempted_at) "
