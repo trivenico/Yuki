@@ -213,6 +213,33 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.coordinator.executive_overview(actor_id="alice", limit=26)
 
+    def test_specialist_operations_uses_only_owner_missions_and_is_read_only(self):
+        own = self.coordinator.submit(
+            actor_id="alice", idempotency_key="specialist-ops-own",
+            subtasks=[SubtaskSpec("mine", "Private owner task", ("research",))],
+        )
+        self.coordinator.advance(actor_id="alice", plan_id=own.plan_id)
+        other = self.coordinator.submit(
+            actor_id="bob", idempotency_key="specialist-ops-other",
+            subtasks=[SubtaskSpec("theirs", "Other owner's task", ("research",))],
+        )
+        self.coordinator.advance(actor_id="bob", plan_id=other.plan_id)
+
+        report = self.coordinator.specialist_operations(actor_id="alice")
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["dispatched"])
+        self.assertEqual(report["plan_count"], 1)
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "researcher")
+        self.assertEqual(specialist["workload"]["total"], 1)
+        self.assertEqual(specialist["workload"]["waiting_approval"], 1)
+        self.assertEqual(specialist["workload_scope"], "owner_recent_missions")
+        self.assertNotIn("Private owner task", repr(report))
+        self.assertNotIn("Other owner's task", repr(report))
+        with self.assertRaises(PermissionError):
+            self.coordinator.specialist_operations(actor_id="mallory")
+        with self.assertRaises(ValueError):
+            self.coordinator.specialist_operations(actor_id="alice", plan_limit=51)
+
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",
