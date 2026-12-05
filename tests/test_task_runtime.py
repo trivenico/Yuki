@@ -128,6 +128,38 @@ class TaskRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(self.store.get(generic.task_id).state, "queued")
 
+    def test_generic_worker_cannot_claim_execution_spec_bound_task(self):
+        spec = AgentExecutionSpec(
+            spec_id="coder-isolated-v1", role="coder",
+            instructions="Execute only through gate-first worker",
+            capabilities=("sandbox.execute",),
+        )
+        registry_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and action in self.grants
+            ),
+            execution_spec_resolver={spec.spec_id: spec}.get,
+        )
+        executable = registry_runtime.enqueue(
+            actor_id="alice", idempotency_key="isolated-executable",
+            name="coding", steps=self.steps,
+            agent_execution_spec_id=spec.spec_id,
+        )
+        generic = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="ordinary-generic",
+            name="ordinary", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="legacy-specialist")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.run_id, generic.task_id)
+        self.assertEqual(self.store.get(executable.task_id).state, "queued")
+
+        # A generic worker must not drain the executable queue when no
+        # ordinary workflow is waiting.
+        self.assertIsNone(self.store.claim_next(worker_id="legacy-specialist"))
+        self.assertEqual(self.store.get(executable.task_id).state, "queued")
+
     def test_executable_claim_rejects_registry_spec_drift(self):
         original = AgentExecutionSpec(
             spec_id="coder-drift-v1", role="coder",
