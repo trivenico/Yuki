@@ -97,6 +97,26 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                 assessments=self.assessments,
             )
 
+    def test_rejects_unapproved_extra_evidence_references(self):
+        extra = (SuccessorCriterionAssessment(
+            "criterion-1", "verified", ("fresh-evidence", "attacker-evidence"),
+            "The artifact satisfies the owner-approved criterion.",
+            "The delivered artifact meets the approved acceptance criterion.",
+        ),)
+        with self.assertRaisesRegex(ValueError, "exactly match"):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=extra,
+            )
+
+    def test_rejects_malformed_approved_evidence_scope(self):
+        self.scope["successor_evidence_refs"] = "fresh-evidence"
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
     def test_rejects_executor_as_reviewer(self):
         self.scope["reviewer_agent_id"] = "builder"
         with self.assertRaises(SuccessorDecisionDenied):
