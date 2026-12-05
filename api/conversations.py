@@ -616,6 +616,31 @@ class YukiConversationAPI:
                     "dispatched": False,
                 })
 
+            agent_plan_timeline_match = re.fullmatch(
+                r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/timeline", path,
+            )
+            if agent_plan_timeline_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    events = await asyncio.to_thread(
+                        self.agent_coordinator.mission_timeline,
+                        actor_id=user.user_id,
+                        plan_id=agent_plan_timeline_match.group(1),
+                        limit=100,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_timeline_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_timeline_request"})
+                return await self._respond(send, 200, {
+                    "events": list(events), "limit": 100,
+                    "truncated": len(events) == 100,
+                    "dispatched": False,
+                })
+
             agent_plan_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})", path)
             if agent_plan_match and method == "GET":
                 if self.agent_coordinator is None:
