@@ -196,15 +196,14 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             str(Path(self.tmp.name) / "envelopes.sqlite3")
         )
         envelopes.put(envelope, created_at=now)
-        replay = DelegationReplayStore(
-            str(Path(self.tmp.name) / "replay.sqlite3")
-        )
+        shared_journal = str(Path(self.tmp.name) / "delegation-journal.sqlite3")
+        replay = DelegationReplayStore(shared_journal)
         callback = build_worker_delegation_verifier(
             envelope_store=envelopes, identity_registry=self.registry,
             replay_store=replay, owner_for_task=lambda task_id: "owner-1",
             permission_scope_for_task=lambda task_id: ("web:read",),
             execution_receipts=DelegationExecutionReceiptStore(
-                str(Path(self.tmp.name) / "receipts.sqlite3")
+                shared_journal
             ),
             clock=lambda: now,
         )
@@ -234,13 +233,14 @@ class AgentIdentityRegistryTests(unittest.TestCase):
         )
         envelopes = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
         envelopes.put(envelope, created_at=now)
+        shared_journal = str(Path(self.tmp.name) / "delegation-journal.sqlite3")
         callback = build_worker_delegation_verifier(
             envelope_store=envelopes, identity_registry=self.registry,
-            replay_store=DelegationReplayStore(str(Path(self.tmp.name) / "replay.sqlite3")),
+            replay_store=DelegationReplayStore(shared_journal),
             owner_for_task=lambda task_id: "owner-2",
             permission_scope_for_task=lambda task_id: ("web:read",),
             execution_receipts=DelegationExecutionReceiptStore(
-                str(Path(self.tmp.name) / "receipts.sqlite3")
+                shared_journal
             ),
             clock=lambda: now,
         )
