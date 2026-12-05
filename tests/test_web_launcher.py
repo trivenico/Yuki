@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from api.runtime import ConversationRuntime
+from api.runtime import ConversationRuntime\nfrom core.auth import SingleOwnerAuthService
 from scripts import run_web
 
 
@@ -24,7 +24,7 @@ class WebLauncherTests(unittest.TestCase):
             }), patch.object(run_web, "create_provider", return_value=_Provider()):
                 app = run_web.create_app()
             self.assertIsInstance(app, ConversationRuntime)
-            self.assertTrue((Path(directory) / "auth.sqlite3").exists())
+            self.assertTrue((Path(directory) / "auth.sqlite3").exists())\n            self.assertIsInstance(app.app.auth, SingleOwnerAuthService)
             self.assertTrue(callable(app.app.provider_selector))
             self.assertTrue(callable(app.app.provider_catalog))
             app.close()
