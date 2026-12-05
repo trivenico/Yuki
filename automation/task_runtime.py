@@ -189,6 +189,10 @@ class TaskRuntime:
                 updated_at=run.updated_at,
                 lease_owner=run.lease_owner,
                 lease_expires_at=run.lease_expires_at,
+                approval_pending=(
+                    run.approved_by is None
+                    and any(step.get("requires_approval", True) is True for step in run.definition)
+                ),
             )
             for run in runs
         ]
