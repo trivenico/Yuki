@@ -19,7 +19,7 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         self.manifest = (("accuracy", "evidence-1", "a" * 64), ("coverage", "evidence-2", "b" * 64))
         self.scope = {
             "owner_id": "owner-1", "reviewer_agent_id": "reviewer-1",
-            "reviewer_task_id": "review-task-1",
+            "reviewer_task_id": "task_abc-123",
             "manifest_digest": hashlib.sha256(b"manifest").hexdigest(),
             "evidence_manifest": self.manifest,
         }
