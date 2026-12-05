@@ -98,9 +98,9 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
                 provider_manager=FakeProviderManager(),
                 agent_roles={"reviewer": "coding"},
             )
-            runtime.worker_event_store = BrokenEventStore(
+            object.__setattr__(runtime, "worker_event_store", BrokenEventStore(
                 str(Path(root) / "broken-events.sqlite3"),
-            )
+            ))
             self.assertTrue(runtime.shutdown())
             self.assertTrue(runtime.worker.shutdown_requested)
 
