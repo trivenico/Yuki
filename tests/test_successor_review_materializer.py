@@ -65,7 +65,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
             live_scope=lambda owner, proposal: dict(self.scope),
             reviewer_info=lambda owner, reviewer: {
                 "agent_id": reviewer, "enabled": True,
-                "capabilities": ["review"], "action": "run_review",
+                "capabilities": ["review"], "action": "emit",
             },
             manifest_resolver=lambda owner, proposal: self.manifest,
             evidence_available=lambda owner, review, ref, digest: (
@@ -81,7 +81,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
         self.assertEqual(task.state, "queued")
         self.assertEqual(len(task.steps), 1)
         self.assertTrue(task.steps[0]["requires_approval"])
-        self.assertEqual(task.steps[0]["action"], "run_review")
+        self.assertEqual(task.steps[0]["action"], "emit")
         argument = json.loads(task.steps[0]["argument"])
         self.assertEqual(argument["supersedes_review_id"], "review-old")
         self.assertEqual(argument["manifest_digest"], self.proposal.manifest_digest)
@@ -110,7 +110,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
 
     def test_rejects_disabled_or_unqualified_reviewer(self):
         self.materializer._reviewer_info = lambda owner, reviewer: {
-            "agent_id": reviewer, "enabled": False, "capabilities": ["research"], "action": "run_review",
+            "agent_id": reviewer, "enabled": False, "capabilities": ["research"], "action": "emit",
         }
         with self.assertRaises(SuccessorReviewMaterializationDenied):
             self.materializer.materialize(
