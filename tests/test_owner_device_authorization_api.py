@@ -148,8 +148,8 @@ def test_device_polling_returns_only_status_and_requires_no_owner_session(tmp_pa
 
 
 def test_device_polling_slows_down_after_persistent_rate_limit(tmp_path):
-    _, _, store, pending, _ = setup(tmp_path)
-    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), None, store)
+    auth, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
     for _ in range(30):
         status, body = request(
             api, "/v1/owner-device/authorizations/poll", method="POST",
