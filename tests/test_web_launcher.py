@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from api.runtime import ConversationRuntime\nfrom core.auth import SingleOwnerAuthService
+from api.runtime import ConversationRuntime
+from core.auth import SingleOwnerAuthService
 from scripts import run_web
 
 
@@ -24,10 +25,29 @@ class WebLauncherTests(unittest.TestCase):
             }), patch.object(run_web, "create_provider", return_value=_Provider()):
                 app = run_web.create_app()
             self.assertIsInstance(app, ConversationRuntime)
-            self.assertTrue((Path(directory) / "auth.sqlite3").exists())\n            self.assertIsInstance(app.app.auth, SingleOwnerAuthService)
+            self.assertTrue((Path(directory) / "auth.sqlite3").exists())
+            self.assertIsInstance(app.app.auth, SingleOwnerAuthService)
             self.assertTrue(callable(app.app.provider_selector))
             self.assertTrue(callable(app.app.provider_catalog))
             app.close()
+
+
+    def test_repeated_owner_bootstrap_environment_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {
+                "YUKI_BOOTSTRAP_OWNER_USERNAME": "single.owner",
+                "YUKI_BOOTSTRAP_OWNER_PASSWORD": "A sufficiently long owner password 8!",
+            }
+            with patch.dict("os.environ", environment), patch.object(
+                run_web, "load_config", return_value={
+                    "workspace": directory, "storage_backend": "sqlite",
+                    "provider": "openai",
+                }
+            ), patch.object(run_web, "create_provider", return_value=_Provider()):
+                first = run_web.create_app()
+                second = run_web.create_app()
+            first.close()
+            second.close()
 
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
