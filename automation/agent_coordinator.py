@@ -1435,7 +1435,15 @@ class SpecialistAgentCoordinator:
                     if event.kind == "task.created" and isinstance(event.payload, dict)
                     else None
                 )
-                    if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
+                    # Task IDs are opaque runtime identifiers, not agent-plan
+                    # identifiers. Validate their bounded shape without imposing
+                    # the coordinator's stricter public subtask-ID grammar.
+                    if (
+                        isinstance(retry_of, str)
+                        and retry_of
+                        and len(retry_of) <= 200
+                        and "\\x00" not in retry_of
+                    ):
                         item["retry_of"] = retry_of
                         if retry_of not in seen:
                             pending.append((retry_of, depth + 1))
