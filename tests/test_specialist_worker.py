@@ -189,6 +189,74 @@ class SpecialistWorkerTests(unittest.TestCase):
                        ensure_ascii=False, allow_nan=False).encode("utf-8")
         ).hexdigest())
 
+    def test_signed_delegation_worker_fails_and_finalizes_receipt(self):
+        from datetime import datetime, timedelta, timezone
+        import hashlib
+        import json
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from automation.signed_delegation import (
+            DelegationExecutionReceiptStore, DelegationReplayStore,
+            Ed25519DelegationSigner, SignedDelegationStore,
+            build_worker_delegation_verifier,
+        )
+        private_key = Ed25519PrivateKey.generate()
+        now = datetime.now(timezone.utc)
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="signed-worker-failure",
+            name="agent-code-review-task",
+            steps=[{"name":"review","action":"emit","argument":"Review this","requires_approval":False}],
+        )
+        payload = json.dumps(
+            task.steps, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-test-v1", private_key=private_key,
+        )
+        envelope = signer.issue(
+            recipient_id="code-review", owner_id="alice", task_id=task.task_id,
+            action_id="emit", permission_scope=("task:execute",),
+            payload=payload, idempotency_key="signed-worker-failure",
+            audience="yuki-specialist-worker", ttl=timedelta(minutes=5), now=now,
+        )
+        envelope_store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
+        envelope_store.put(envelope, created_at=now)
+        shared_journal = self.store.database_path
+        receipts = DelegationExecutionReceiptStore(shared_journal)
+        class IdentityRegistry:
+            def resolve_public_key(self, owner_id, issuer_id, key_id):
+                if (owner_id, issuer_id, key_id) != ("alice", "jarvis", "jarvis-test-v1"):
+                    raise KeyError("unknown identity")
+                return private_key.public_key()
+        verifier = build_worker_delegation_verifier(
+            envelope_store=envelope_store, identity_registry=IdentityRegistry(),
+            replay_store=DelegationReplayStore(shared_journal),
+            owner_for_task=lambda task_id: "alice",
+            permission_scope_for_task=lambda task_id: ("task:execute",),
+            execution_receipts=receipts, clock=lambda: now,
+        )
+        result = self.worker(
+            {"code-review": lambda _: (_ for _ in ()).throw(RuntimeError("provider secret"))},
+            verify_delegation=verifier, require_signed_delegation=True,
+            execution_receipts=receipts,
+        ).run_once()
+        self.assertEqual(result.state, "failed")
+        receipt = receipts.get(owner_id="alice", task_id=task.task_id)
+        self.assertEqual(receipt["state"], "failed")
+        self.assertEqual(receipt["worker_id"], "worker-a")
+        with sqlite3.connect(shared_journal) as db:
+            nonce_count = db.execute(
+                "SELECT COUNT(*) FROM delegation_nonces WHERE task_id=?",
+                (task.task_id,),
+            ).fetchone()[0]
+            receipt_count = db.execute(
+                "SELECT COUNT(*) FROM delegation_execution_receipts WHERE owner_id=? AND task_id=?",
+                ("alice", task.task_id),
+            ).fetchone()[0]
+        self.assertEqual(nonce_count, 1)
+        self.assertEqual(receipt_count, 1)
+        self.assertEqual(receipt["error_code"], "specialist_handler_failed")
+
     def test_signed_delegation_mode_requires_a_verifier(self):
         with self.assertRaisesRegex(ValueError, "signed_delegation_verifier_required"):
             self.worker(
