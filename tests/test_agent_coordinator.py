@@ -168,7 +168,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
 
     def test_retry_subtask_creates_fresh_task_and_requires_new_approval(self):
-        self.grants.add("task:retry")
+        self.grants.update({"task:retry", "task:approve", "task:fail"})
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-retry-fresh-task",
             subtasks=[SubtaskSpec(
