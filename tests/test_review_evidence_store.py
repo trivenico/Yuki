@@ -71,8 +71,9 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
                 evidence_ref=item.evidence_ref, expected_sha256=item.sha256,
             )
 
-    def test_wrong_expected_digest_is_denied(self):
+    def test_wrong_expected_digest_fails_stored_integrity_check(self):
         item = self._register()
+        self.allowed_refs.add((item.evidence_ref, "0" * 64))
         with self.assertRaises(ReviewEvidenceInvalid):
             self.store.resolve_for_review(
                 actor_id="owner-a", review_id="review-1",
@@ -88,6 +89,12 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
                 actor_id="owner-a", review_id="review-1",
                 evidence_ref=item.evidence_ref, expected_sha256=item.sha256,
             )
+
+    def test_same_digest_cannot_be_relabelled_with_another_media_type(self):
+        content = b"same immutable bytes"
+        self.store.register(actor_id="owner-a", source_task_id="task-a", content=content, media_type="text/plain")
+        with self.assertRaises(ReviewEvidenceInvalid):
+            self.store.register(actor_id="owner-a", source_task_id="task-a", content=content, media_type="text/markdown")
 
     def test_rejects_unsupported_media_types_and_invalid_json(self):
         for media_type in ("application/octet-stream", "text/html", "https://example.com"):
