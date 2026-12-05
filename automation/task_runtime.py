@@ -252,6 +252,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:read", task_id):
             raise PermissionError("task event read is not authorized.")
+        if self.store.get(task_id) is None:
+            raise KeyError("task not found.")
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
         )
