@@ -235,6 +235,23 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("POST", "/v1/inference/claim", {}, paired["device_token"])
         self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
 
+    def test_owner_pairing_challenge_endpoint_returns_429_when_rate_limited(self):
+        for _ in range(10):
+            status, _ = self.request(
+                "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+            )
+            self.assertEqual(status, 201)
+        status, body = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual((status, body["error"]), (429, "pairing_challenge_rate_limited"))
+
+        # A separate owner has an independent issuance budget.
+        status, _ = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token
+        )
+        self.assertEqual(status, 201)
+
     def test_signed_device_challenge_endpoint_returns_429_when_rate_limited(self):
         try:
             serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
