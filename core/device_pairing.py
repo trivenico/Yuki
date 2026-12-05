@@ -1,8 +1,9 @@
-"""One-time, owner-bound pairing for trusted Yuki compute devices.
+"""Owner-bound pairing and proof-of-possession for trusted Yuki devices.
 
-This service stores only hashes of pairing codes and device bearer tokens.
-It does not expose a network listener; the embedding API must authenticate the
-user, display the code securely, and deliver device tokens over TLS.
+Pairing codes and legacy bearer credentials are stored as hashes. Cryptographic
+devices store only an Ed25519 public key and short-lived challenge metadata;
+their private keys remain on the device. The embedding API must authenticate
+the owner, deliver pairing codes securely, and require HTTPS off loopback.
 """
 from __future__ import annotations
 
@@ -73,7 +74,7 @@ class DevicePairingError(PermissionError):
 
 
 class DevicePairingService:
-    """Issue short-lived, single-use pairing codes and revocable device tokens."""
+    """Issue one-time pairing codes and authenticate legacy or signed devices."""
 
     def __init__(self, database_path: str | Path, *, pairing_ttl_seconds: int = 180):
         if isinstance(pairing_ttl_seconds, bool) or not isinstance(pairing_ttl_seconds, int) or not 30 <= pairing_ttl_seconds <= 600:
