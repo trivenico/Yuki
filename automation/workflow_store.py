@@ -83,6 +83,8 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    owner_id: str | None
+    agent_execution_spec_id: str | None
 
 
 class WorkflowRunStore:
@@ -114,11 +116,13 @@ class WorkflowRunStore:
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
-                    approved_session_hash TEXT
+                    approved_session_hash TEXT,
+                    owner_id TEXT,
+                    agent_execution_spec_id TEXT
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_id", "agent_execution_spec_id"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute(
@@ -204,9 +208,11 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            owner_id=row["owner_id"],
+            agent_execution_spec_id=row["agent_execution_spec_id"],
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
+    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]], owner_id: str | None = None, agent_execution_spec_id: str | None = None) -> WorkflowRun:
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
@@ -216,10 +222,17 @@ class WorkflowRunStore:
             raise ValueError("idempotency_key must be non-empty text of at most 200 characters.")
         key = idempotency_key.strip()
         name = self._validate_name(workflow_name)
+        for value, field in ((owner_id, "owner_id"), (agent_execution_spec_id, "agent_execution_spec_id")):
+            if value is not None and (
+                not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value
+            ):
+                raise ValueError(f"{field} must be non-empty bounded text when supplied.")
+        owner = owner_id.strip() if owner_id is not None else None
+        spec_id = agent_execution_spec_id.strip() if agent_execution_spec_id is not None else None
         canonical = self._validate_definition(definition)
         definition_json = _bounded_json(canonical, _MAX_DEFINITION_BYTES, "definition")
         digest = hashlib.sha256(
-            (name + "\n" + definition_json).encode("utf-8")
+            (name + "\n" + definition_json + "\n" + (owner or "") + "\n" + (spec_id or "")).encode("utf-8")
         ).hexdigest()
         now = _now()
         with self._connect() as db:
@@ -237,9 +250,9 @@ class WorkflowRunStore:
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
-                    definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, key, digest, name, definition_json, now, now))
+                    definition_json, state, created_at, updated_at, owner_id, agent_execution_spec_id
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+            """, (run_id, key, digest, name, definition_json, now, now, owner, spec_id))
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
