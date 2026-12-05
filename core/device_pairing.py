@@ -17,6 +17,13 @@ from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+except ImportError:
+    InvalidSignature = Exception
+    Ed25519PublicKey = None
+
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 
@@ -46,6 +53,13 @@ class PairedDevice:
     name: str
     created_at: str
     last_seen_at: str | None
+
+
+@dataclass(frozen=True)
+class DeviceAuthChallenge:
+    challenge_id: str
+    message: bytes
+    expires_at: str
 
 
 @dataclass(frozen=True)
@@ -90,6 +104,11 @@ class DevicePairingService:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_paired_devices_owner ON paired_devices(owner_id, created_at)")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(paired_devices)")}
+            if "public_key" not in columns:
+                db.execute("ALTER TABLE paired_devices ADD COLUMN public_key BLOB")
+            db.execute("CREATE TABLE IF NOT EXISTS device_auth_challenges (challenge_id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES paired_devices(device_id), challenge BLOB NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_device_auth_challenges_expiry ON device_auth_challenges(expires_at)")
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -134,7 +153,7 @@ class DevicePairingService:
             """, (owner_id, _stamp(now), owner_id))
         return PairingChallenge(code=code, expires_at=_stamp(expires))
 
-    def pair_device(self, code: str, name: str) -> DeviceCredential:
+    def pair_device(self, code: str, name: str, *, public_key: bytes | None = None) -> DeviceCredential:
         """Consume a challenge exactly once and return a bearer token only once."""
         if not isinstance(code, str) or not 20 <= len(code) <= 128:
             raise DevicePairingError("Invalid or expired pairing challenge.")
@@ -143,6 +162,11 @@ class DevicePairingService:
         except UnicodeEncodeError as exc:
             raise DevicePairingError("Invalid or expired pairing challenge.") from exc
         name = self._name(name)
+        if public_key is not None:
+            if not isinstance(public_key, bytes) or len(public_key) != 32:
+                raise ValueError("Ed25519 device public key must be exactly 32 raw bytes")
+            if Ed25519PublicKey is None:
+                raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
         now = _now()
         code_hash = _digest(code)
         token = secrets.token_urlsafe(32)
@@ -162,9 +186,9 @@ class DevicePairingService:
             if changed != 1:
                 raise DevicePairingError("Invalid or expired pairing challenge.")
             db.execute("""
-                INSERT INTO paired_devices(device_id,owner_id,name,token_hash,created_at)
-                VALUES(?,?,?,?,?)
-            """, (device_id, row["owner_id"], name, _digest(token), _stamp(now)))
+                INSERT INTO paired_devices(device_id,owner_id,name,token_hash,created_at,public_key)
+                VALUES(?,?,?,?,?,?)
+            """, (device_id, row["owner_id"], name, _digest(token), _stamp(now), public_key))
             device_row = db.execute(
                 "SELECT * FROM paired_devices WHERE device_id=?", (device_id,)
             ).fetchone()
