@@ -442,7 +442,7 @@ class YukiConversationAPI:
                     "iterations": result.iterations,
                     "tasks_completed_this_run": result.tasks_completed_this_run,
                     "stop_reason": result.stop_reason,
-                    "execution_started": True,
+                    "execution_requested": True,
                     "completed": False,
                 })
 
