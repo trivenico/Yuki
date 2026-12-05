@@ -590,6 +590,86 @@ class SpecialistAgentCoordinator:
             })
         return tuple(assignments)
 
+    def recommend_specialists(
+        self, *, actor_id: str, subtasks: Iterable[SubtaskSpec],
+        plan_limit: int = 50, min_sample_size: int = 5,
+    ) -> tuple[dict[str, object], ...]:
+        """Recommend specialists using live policy, owner-scoped outcomes and workload.
+
+        This is a read-only planning aid. It never changes the persisted assignment,
+        creates a task, or dispatches a worker. Historical signals are ignored until
+        both completion and verification samples meet the configured minimum.
+        """
+        if not self._allowed(actor_id, "agent:plan", ""):
+            raise PermissionError("agent planning is not authorized.")
+        if type(min_sample_size) is not int or not 1 <= min_sample_size <= 100:
+            raise ValueError("min_sample_size must be between 1 and 100.")
+        items = self._validate_subtasks(subtasks, self.max_subtasks)
+        operations = self.specialist_operations(actor_id=actor_id, plan_limit=plan_limit)
+        by_id = {item["agent_id"]: item for item in operations["specialists"]}
+        with self._agent_lock:
+            agents = dict(self.agents)
+        recommendations = []
+        for subtask in items:
+            needed = set(subtask.required_capabilities)
+            needed_permissions = set(subtask.required_permissions)
+            candidates = []
+            for agent_id, agent in agents.items():
+                if not agent.enabled or not needed <= agent.capabilities:
+                    continue
+                if not needed_permissions <= agent.permissions:
+                    continue
+                report = by_id.get(agent_id)
+                if report is None:
+                    continue
+                metrics = report["performance"]
+                workload = report["workload"]
+                terminal_n = metrics["terminal_sample_size"]
+                verification_n = (
+                    metrics["verified"] + metrics["verification_failed"]
+                    + metrics["verification_inconclusive"]
+                )
+                evidence_ready = terminal_n >= min_sample_size and verification_n >= min_sample_size
+                candidates.append({
+                    "agent_id": agent.agent_id,
+                    "name": agent.name,
+                    "capability_fit": len(agent.capabilities & needed),
+                    "extra_capabilities": len(agent.capabilities - needed),
+                    "active_workload": workload["queued"] + workload["running"] + workload["waiting_approval"],
+                    "terminal_sample_size": terminal_n,
+                    "verification_sample_size": verification_n,
+                    "completion_success_rate": metrics["completion_success_rate"] if evidence_ready else None,
+                    "evidence_verification_rate": metrics["evidence_verification_rate"] if evidence_ready else None,
+                    "historical_signals_used": evidence_ready,
+                })
+            candidates.sort(key=lambda item: (
+                0 if item["historical_signals_used"] else 1,
+                -(item["evidence_verification_rate"] if item["historical_signals_used"] else 0),
+                -(item["completion_success_rate"] if item["historical_signals_used"] else 0),
+                item["active_workload"],
+                item["extra_capabilities"],
+                item["agent_id"],
+            ))
+            chosen = candidates[0] if candidates else None
+            recommendations.append({
+                "subtask_id": subtask.subtask_id,
+                "recommended_agent_id": chosen["agent_id"] if chosen else None,
+                "recommendation_reason": (
+                    "eligible historical verification and completion outcomes, then lower active workload and tighter capability fit"
+                    if chosen and chosen["historical_signals_used"]
+                    else "live capability and permission match, lower active workload, then tighter capability fit"
+                    if chosen else "no enabled specialist satisfies the required capabilities and permissions"
+                ),
+                "confidence": "evidence_supported" if chosen and chosen["historical_signals_used"] else "limited_history",
+                "candidate_count": len(candidates),
+                "candidates": tuple(candidates[:5]),
+                "min_sample_size": min_sample_size,
+                "read_only": True,
+                "assignment_changed": False,
+                "dispatched": False,
+            })
+        return tuple(recommendations)
+
     def submit(self, *, actor_id: str, idempotency_key: str, subtasks: Iterable[SubtaskSpec]) -> AgentPlan:
         if not self._allowed(actor_id, "agent:plan", ""):
             raise PermissionError("agent planning is not authorized.")
