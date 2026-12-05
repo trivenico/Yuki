@@ -38,7 +38,7 @@ class DelegationLoop:
     def _awaiting_evidence_verification(plan: AgentPlan) -> bool:
         return any(
             item.status == "succeeded" and item.acceptance_criteria
-            and item.verification_status != "verified"
+            and item.verification_status in {"unverified", "inconclusive"}
             for item in plan.subtasks
         )
 
@@ -63,9 +63,25 @@ class DelegationLoop:
     @staticmethod
     def _terminal_reason(plan: AgentPlan) -> str:
         if all(item.status == "succeeded" for item in plan.subtasks):
-            if any(item.acceptance_criteria and item.verification_status != "verified" for item in plan.subtasks):
+            if any(
+                item.acceptance_criteria and item.verification_status == "failed"
+                for item in plan.subtasks
+            ):
+                return "finished_with_errors"
+            if any(
+                item.acceptance_criteria and item.verification_status in {"unverified", "inconclusive"}
+                for item in plan.subtasks
+            ):
                 return "awaiting_evidence_verification"
-            if any(item.acceptance_criteria and item.semantic_review_status != "verified" for item in plan.subtasks):
+            if any(
+                item.acceptance_criteria and item.semantic_review_status in {"failed", "inconclusive", "evidence_insufficient"}
+                for item in plan.subtasks
+            ):
+                return "finished_with_errors"
+            if any(
+                item.acceptance_criteria and item.semantic_review_status == "pending"
+                for item in plan.subtasks
+            ):
                 return "awaiting_independent_review"
             if any(not item.acceptance_criteria for item in plan.subtasks):
                 return "all_tasks_succeeded_unverified"
