@@ -6,8 +6,8 @@ cannot choose owner, task, reviewer, manifest, or evidence references.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import json
+import re
 from typing import Callable
 
 from automation.review_evidence_store import (
@@ -68,12 +68,12 @@ class IndependentReviewContextResolver:
             raise TypeError("authorization and task-binding callbacks are required.")
         if not callable(reviewer_for_worker) or not callable(audit):
             raise TypeError("worker identity and audit callbacks are required.")
-        if not isinstance(evidence_store, ReviewEvidenceStore):
-            raise TypeError("evidence_store must be a ReviewEvidenceStore.")
+        if not callable(getattr(evidence_store, "resolve_for_review", None)):
+            raise TypeError("evidence_store must provide resolve_for_review().")
         if type(max_context_bytes) is not int or not 1 <= max_context_bytes <= 16 * 1024 * 1024:
             raise ValueError("max_context_bytes must be between 1 byte and 16 MiB.")
-        if not callable(getattr(review_coordinator, "get", None)):
-            raise TypeError("review_coordinator must provide get().")
+        if not callable(getattr(getattr(review_coordinator, "store", None), "get", None)):
+            raise TypeError("review_coordinator.store must provide get().")
         if not callable(getattr(review_coordinator, "get_plan", None)):
             raise TypeError("review_coordinator must provide get_plan().")
         self.review_coordinator = review_coordinator
@@ -108,10 +108,9 @@ class IndependentReviewContextResolver:
         for value, name in ((review_id, "review_id"), (reviewer_task_id, "reviewer_task_id")):
             if not isinstance(value, str) or not value.strip() or len(value) > 200 or chr(0) in value:
                 raise ValueError(f"{name} must be bounded non-empty text.")
-        if not isinstance(expected_manifest_digest, str) or len(expected_manifest_digest) != 64:
-            raise ValueError("expected_manifest_digest must be a SHA-256 digest.")
+        if not isinstance(expected_manifest_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_manifest_digest):
+            raise ValueError("expected_manifest_digest must be a lowercase SHA-256 digest.")
         try:
-            int(expected_manifest_digest, 16)
             authorized = self._authorize(actor, "agent:review:execute", review_id) is True
         except Exception:
             authorized = False
@@ -119,7 +118,7 @@ class IndependentReviewContextResolver:
             self._audit_event(actor, review_id, reviewer_task_id, "denied")
             raise IndependentReviewContextDenied("review execution is not authorized.")
 
-        proposal = self.review_coordinator.get(owner_id=actor, review_id=review_id)
+        proposal = self.review_coordinator.store.get(owner_id=actor, review_id=review_id)
         if proposal.status != "approved_pending_task":
             self._audit_event(actor, review_id, reviewer_task_id, "not_approved")
             raise IndependentReviewContextDenied("review proposal is not approved.")
@@ -178,20 +177,20 @@ class IndependentReviewContextResolver:
             item["agent_id"]: item
             for item in self.coordinator.list_agents(actor_id=actor)
         }
+        if not isinstance(task.steps, list) or len(task.steps) != 1 or not isinstance(task.steps[0], dict):
+            raise IndependentReviewContextDenied("reviewer task definition is invalid.")
+        step = task.steps[0]
         reviewer = registry.get(proposal.reviewer_agent_id)
         if (
             reviewer is None or reviewer.get("enabled") is not True
             or not ({"review", "verification"} & set(reviewer.get("capabilities", ())))
-            or reviewer.get("action") != task.steps[0].get("action")
+            or reviewer.get("action") != step.get("action")
         ):
             self._audit_event(actor, review_id, reviewer_task_id, "reviewer_unavailable")
             raise IndependentReviewContextDenied("assigned reviewer is no longer enabled or task action changed.")
 
-        if not isinstance(task.steps, list) or len(task.steps) != 1:
-            raise IndependentReviewContextDenied("reviewer task definition is invalid.")
-        step = task.steps[0]
         if (
-            not isinstance(step, dict) or step.get("name") != "independent_review"
+            step.get("name") != "independent_review"
             or step.get("requires_approval") is not True
             or step.get("action") != reviewer.get("action")
         ):
