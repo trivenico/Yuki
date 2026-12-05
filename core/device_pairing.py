@@ -249,7 +249,12 @@ class DevicePairingService:
         """Verify a device proof and atomically consume its challenge exactly once."""
         if Ed25519PublicKey is None:
             raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
-        if not isinstance(device_id, str) or not isinstance(challenge_id, str) or not isinstance(signature, bytes) or len(signature) != 64 or not isinstance(context, bytes) or len(context) > 4096:
+        if (
+            not isinstance(device_id, str) or not re.fullmatch(r"dev_[0-9a-f]{32}", device_id)
+            or not isinstance(challenge_id, str) or not re.fullmatch(r"dch_[0-9a-f]{32}", challenge_id)
+            or not isinstance(signature, bytes) or len(signature) != 64
+            or not isinstance(context, bytes) or len(context) > 4096
+        ):
             raise DevicePairingError("Invalid device proof.")
         now = _now()
         with self._connect() as db:
