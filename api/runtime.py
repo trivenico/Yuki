@@ -83,6 +83,7 @@ def build_conversation_runtime(
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
     owner_device_authorization: OwnerDeviceAuthorizationStore | None = None,
+    owner_device_poll_peer_resolver: Callable[[dict[str, Any]], str] | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -116,6 +117,10 @@ def build_conversation_runtime(
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if owner_device_authorization is not None and not isinstance(owner_device_authorization, OwnerDeviceAuthorizationStore):
         raise TypeError("owner_device_authorization must be an OwnerDeviceAuthorizationStore")
+    if owner_device_poll_peer_resolver is not None and not callable(owner_device_poll_peer_resolver):
+        raise TypeError("owner_device_poll_peer_resolver must be callable")
+    if owner_device_poll_peer_resolver is not None and owner_device_authorization is None:
+        raise ValueError("owner_device_poll_peer_resolver requires owner_device_authorization")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -231,6 +236,7 @@ def build_conversation_runtime(
         if owner_device_authorization is not None:
             app = AuthenticatedOwnerDeviceAuthorizationAPI(
                 app, auth_service, owner_device_authorization,
+                poll_peer_resolver=owner_device_poll_peer_resolver,
             )
         return ConversationRuntime(app, application)
     except Exception:
