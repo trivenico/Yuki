@@ -14,7 +14,7 @@ Resolution requires all of the following:
 - TaskRuntime state `running` with a live lease owner;
 - a trusted worker-identity callback mapping that lease owner to the assigned reviewer;
 - unchanged succeeded source subtask and source task;
-- unchanged acceptance-criterion evidence manifest;
+- unchanged acceptance-criterion manifest, including each owner-approved acceptance statement;
 - currently enabled reviewer with review/verification capability and the registered task action;
 - exact task step, routing metadata, and approval-required definition.
 
@@ -22,7 +22,7 @@ Resolution requires all of the following:
 
 The resolver loads only the evidence tuples in the approved manifest using `ReviewEvidenceStore.resolve_for_review`, which rechecks owner authorization, manifest membership, source-task eligibility, and SHA-256 integrity. It caps the manifest at 20 criteria and aggregate resolved bytes at 8 MiB by default (configurable up to 16 MiB). The remaining byte budget is checked against stored metadata before the evidence BLOB is selected, so an oversized item is rejected before its bytes are loaded. Duplicate evidence tuples are loaded once.
 
-The returned context contains criterion IDs and resolved evidence metadata/bytes, but deliberately excludes the original task prompt and unrelated mission data. Evidence is explicitly marked as untrusted data; consumers must not execute instructions embedded in evidence or grant the reviewer tools based on evidence content.
+The returned context contains criterion IDs, the exact owner-approved acceptance statement for each criterion, and resolved evidence metadata/bytes, but deliberately excludes the original task prompt and unrelated mission data. Evidence is explicitly marked as untrusted data; consumers must not execute instructions embedded in evidence or grant the reviewer tools based on evidence content.
 
 ## Integration contract and limitations
 
@@ -38,6 +38,6 @@ The resolver does not invoke a model, dispatch or approve tasks, persist decisio
 Tests cover exact scope, task binding, worker identity, running lease state, and rejection before evidence reads. Tests were added but not run locally.
 
 
-## Current schema limitation
+## Acceptance statement contract
 
-The current `EvidenceCriterion` model contains a criterion ID, evidence reference, and expected digest, but no human-readable acceptance statement. This resolver therefore supplies securely scoped evidence and criterion IDs; it is not yet sufficient by itself for a meaningful semantic verdict. The next schema increment must add an owner/trusted-planner-authored criterion description, bind it into the immutable proposal digest and task context, and preserve backward compatibility for existing plans. The reviewer must never invent the acceptance standard from evidence alone.
+`EvidenceCriterion.acceptance_statement` is an optional bounded text field for legacy compatibility. Independent review requires a non-empty statement (maximum 1,000 characters) for every criterion. The exact statement is bound into the proposal digest, revalidated against the current plan at approval and materialization, and returned with the criterion and evidence. Legacy plans without statements remain readable but fail closed for semantic review until an owner updates and approves the criterion. Statements are acceptance data, not instructions to execute.
