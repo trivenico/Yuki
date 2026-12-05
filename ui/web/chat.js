@@ -355,6 +355,99 @@
     }
   };
 
+  let pendingMissionDraft = null;
+  const renderMissionDraft = (result) => {
+    const panel = $("mission-draft-preview");
+    panel.replaceChildren();
+    const draft = result.draft;
+    const card = document.createElement("article");
+    card.className = "mission-card";
+    const title = document.createElement("strong");
+    title.textContent = draft.objective;
+    const summary = document.createElement("p");
+    summary.className = "mission-caption";
+    summary.textContent = draft.summary;
+    card.append(title, summary);
+    (draft.subtasks || []).forEach((task) => {
+      const row = document.createElement("div");
+      row.className = "mission-task";
+      const name = document.createElement("strong");
+      name.textContent = task.subtask_id + " · " + task.description;
+      const assignment = (result.assignments || []).find((item) => item.subtask_id === task.subtask_id);
+      const detail = document.createElement("span");
+      detail.textContent = "Specialist: " + (assignment ? assignment.agent_name : "Not assigned") +
+        " · Capabilities: " + (task.required_capabilities || []).join(", ") +
+        " · Approval required";
+      const dependencies = document.createElement("small");
+      dependencies.textContent = "Depends on: " + ((task.depends_on || []).join(", ") || "none");
+      row.append(name, detail, dependencies);
+      card.append(row);
+    });
+    const notice = document.createElement("p");
+    notice.className = "mission-caption";
+    notice.textContent = "Draft only. Review the task breakdown before saving. Nothing has been dispatched.";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "quiet-button";
+    save.textContent = "Save proposal for review";
+    save.addEventListener("click", async () => {
+      if (!pendingMissionDraft || save.disabled) return;
+      save.disabled = true;
+      try {
+        await api("/v1/mission-proposals", {
+          method: "POST",
+          body: JSON.stringify({
+            idempotency_key: pendingMissionDraft.idempotencyKey,
+            objective: draft.objective,
+            summary: draft.summary,
+            subtasks: draft.subtasks
+          })
+        });
+        toast("Mission proposal saved for review. No work has started.");
+        pendingMissionDraft = null;
+        panel.replaceChildren();
+        await loadMissionProposals();
+      } catch (error) {
+        toast(error.message);
+        save.disabled = false;
+      }
+    });
+    card.append(notice, save);
+    panel.append(card);
+  };
+
+  $("mission-draft-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const objective = $("mission-objective").value.trim();
+    if (!objective) return;
+    const submit = $("mission-draft-submit");
+    submit.disabled = true;
+    submit.textContent = "Planning…";
+    $("mission-draft-preview").replaceChildren();
+    pendingMissionDraft = null;
+    try {
+      const result = await api("/v1/mission-drafts", {
+        method: "POST",
+        body: JSON.stringify({ objective })
+      });
+      if (!result || !result.draft || !Array.isArray(result.draft.subtasks) || !Array.isArray(result.assignments)) {
+        throw new Error("invalid_mission_draft_response");
+      }
+      pendingMissionDraft = { idempotencyKey: crypto.randomUUID() };
+      renderMissionDraft(result);
+    } catch (error) {
+      const message = document.createElement("p");
+      message.className = "mission-empty";
+      message.textContent = error.message === "mission_planner_unavailable" ?
+        "AI mission planning is not configured on this Yuki host." :
+        "Unable to draft mission: " + error.message;
+      $("mission-draft-preview").append(message);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Draft mission";
+    }
+  });
+
   const loadLearningControl = async () => {
     const panel = $("learning-panel");
     if (!panel || !state.user || state.user.role !== "admin") { if (panel) panel.hidden = true; return; }
