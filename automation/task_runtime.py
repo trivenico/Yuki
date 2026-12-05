@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Callable
 
+from automation.agent_execution_spec import AgentExecutionSpec
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
@@ -62,13 +63,17 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None,
+                 execution_spec_resolver: Callable[[str], AgentExecutionSpec] | None = None):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
         self.store = store
+        if execution_spec_resolver is not None and not callable(execution_spec_resolver):
+            raise TypeError("execution_spec_resolver must be callable.")
         self.authorize = authorize
+        self.execution_spec_resolver = execution_spec_resolver
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -96,6 +101,18 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
+        if agent_execution_spec_id is not None:
+            if self.execution_spec_resolver is None:
+                raise PermissionError("a trusted execution-spec registry is required.")
+            try:
+                resolved_spec = self.execution_spec_resolver(agent_execution_spec_id)
+            except Exception as exc:
+                raise PermissionError("execution specification could not be resolved.") from exc
+            if (
+                not isinstance(resolved_spec, AgentExecutionSpec)
+                or resolved_spec.spec_id != agent_execution_spec_id
+            ):
+                raise PermissionError("execution specification is not registered under that identity.")
         run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps,
                                 owner_id=actor, agent_execution_spec_id=agent_execution_spec_id)
         existing = self.store.list_task_events(run.run_id, limit=1)
