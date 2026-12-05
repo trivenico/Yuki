@@ -10,7 +10,10 @@ acceptance criteria.
 `automation.delegation_verifier.DelegationEvidenceVerifier` is a bounded,
 deterministic verifier for exact artifact identity. A trusted planner/owner
 supplies one to twenty criteria, each containing a stable criterion ID, an
-approved evidence reference, and an expected SHA-256 digest. A trusted injected
+approved evidence reference, an expected SHA-256 digest, and (for semantic
+review) a bounded owner-approved acceptance statement. Legacy criteria may
+omit the statement for deterministic integrity verification, but cannot enter
+independent semantic review until the owner updates and approves the contract. A trusted injected
 resolver retrieves bytes for that reference; the verifier computes the digest
 and returns `verified`, `failed`, or `inconclusive`.
 
@@ -46,6 +49,24 @@ The authenticated cockpit exposes owner-scoped plan listing and plan detail.
 The list endpoint returns at most 25 of the owner's newest plans; the
 coordinator also supports a bounded limit up to 50. These endpoints are
 read-only and do not approve, dispatch, retry, or mutate work.
+
+## Independent semantic-review acceptance statements
+
+`EvidenceCriterion.acceptance_statement` is optional for backwards-compatible
+plan reads and deterministic digest verification, but independent review
+proposal creation requires every criterion to carry a non-empty statement of
+at most 1,000 characters. Control characters other than newline and tab are
+rejected. The statement is included in the plan's canonical intent and the
+independent-review manifest digest, rechecked during approval and task
+materialization, and delivered with the exact criterion in the trusted reviewer
+context. The decision ledger requires each assessment to repeat the exact
+approved statement; a changed or missing statement is rejected. Legacy plans
+remain readable but are not eligible for semantic review until updated through
+the owner-approved plan workflow.
+
+These statements are acceptance data, not executable instructions. Reviewer
+models must treat them as the criterion being evaluated and must still treat
+evidence content as untrusted data.
 
 ## Remaining verification limits
 
