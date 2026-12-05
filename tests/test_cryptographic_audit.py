@@ -52,6 +52,18 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
                        ('{"action":"task.deleted"}',))
         self.assertFalse(self.audit.verify())
 
+    def test_append_refuses_to_extend_corrupted_history(self):
+        self.audit.append({"action": "task.created", "task_id": "task-1"})
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER trg_crypto_audit_no_update")
+            db.execute(
+                "UPDATE cryptographic_audit_events SET event_json=? WHERE sequence=1",
+                ('{"action":"task.tampered"}',),
+            )
+        with self.assertRaises(AuditIntegrityError):
+            self.audit.append({"action": "task.completed", "task_id": "task-1"})
+        self.assertFalse(self.audit.verify())
+
     def test_external_head_anchor_detects_tail_truncation(self):
         self.audit.append({"action": "task.created", "task_id": "task-1"})
         self.audit.append({"action": "task.completed", "task_id": "task-1"})
