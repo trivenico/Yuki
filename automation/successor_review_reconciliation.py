@@ -47,7 +47,11 @@ class SuccessorReviewReconciler:
         self.decision_store = decision_store
         self._evidence_verifier = evidence_verifier
 
-    def reconcile(self, *, actor_id: str, successor_review_id: str) -> dict[str, object]:
+    def reconcile(
+        self, *, actor_id: str, successor_review_id: str, confirm: bool,
+    ) -> dict[str, object]:
+        if confirm is not True:
+            raise ValueError("explicit owner confirmation is required")
         if (
             not isinstance(actor_id, str) or not actor_id.strip()
             or len(actor_id) > 200 or chr(0) in actor_id
