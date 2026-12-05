@@ -275,11 +275,11 @@ class TaskRuntime:
         if self.execution_spec_resolver is None:
             raise PermissionError("executable workers require a trusted execution-spec registry.")
 
-        def spec_is_current(spec_id: str, expected_digest: str) -> bool:
+        def spec_is_current(spec_id: str, expected_digest: str) -> tuple[bool, bool]:
             try:
                 registered = self.execution_spec_resolver(spec_id)
                 if not isinstance(registered, AgentExecutionSpec) or registered.spec_id != spec_id:
-                    return False
+                    return False, True
                 actual_digest = hashlib.sha256(json.dumps(
                     registered.to_dict(), ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False,
