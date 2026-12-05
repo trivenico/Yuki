@@ -271,3 +271,23 @@ are reflected as failed mission subtasks while the underlying task remains
 Use reconciliation after service restart or when the cockpit's mission view
 may be stale. Use the separate explicit execution and retry controls only after
 reviewing the authoritative task state and approval requirements.
+
+
+## Explicit specialist task retry
+
+A failed mission subtask can be retried through
+`POST /v1/agent-plans/{plan_id}/subtasks/{subtask_id}/retry` with the exact
+body `{"confirm": true, "expected_version": N}`. The caller needs plan dispatch
+permission and task retry permission. The original task must still be failed
+or interrupted at the supplied version.
+
+Retry creates a distinct task with an idempotency key derived from the original
+task ID and observed version. The new task is attached to the existing mission
+only if the subtask still references the original failed task. A concurrent
+mission change prevents attachment and the new task is cancelled when it is
+still safely cancellable.
+
+Approval-required definitions return to the approval-waiting state: the prior
+session approval is not copied. The retry endpoint never dispatches a worker.
+Successful and cancelled tasks are not retryable; stale versions return a
+conflict so the operator must reload the task before deciding again.
