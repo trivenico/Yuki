@@ -100,6 +100,15 @@ class SuccessorReviewDecisionStore:
                     created_at TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS successor_review_audit_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    event_json TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    delivered_at TEXT
+                )
+            """)
             db.executescript("""
                 CREATE TRIGGER IF NOT EXISTS trg_successor_decision_no_update
                 BEFORE UPDATE ON successor_review_decisions
@@ -146,6 +155,38 @@ class SuccessorReviewDecisionStore:
             })
         except Exception as exc:
             raise SuccessorDecisionDenied("successor decision audit is unavailable") from exc
+
+    def flush_audit_outbox(self, *, limit: int = 50) -> int:
+        """Deliver durable decision audit events; callback delivery is retryable."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id, event_json FROM successor_review_audit_outbox "
+                "WHERE delivered_at IS NULL ORDER BY created_at, event_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        delivered = 0
+        for row in rows:
+            try:
+                event = json.loads(row["event_json"])
+                event["event_id"] = row["event_id"]
+                self._audit(event)
+            except Exception:
+                with self._connect() as db:
+                    db.execute(
+                        "UPDATE successor_review_audit_outbox SET attempts=attempts+1 WHERE event_id=?",
+                        (row["event_id"],),
+                    )
+                continue
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE successor_review_audit_outbox SET attempts=attempts+1, delivered_at=? "
+                    "WHERE event_id=? AND delivered_at IS NULL",
+                    (datetime.now(timezone.utc).isoformat(), row["event_id"]),
+                )
+            delivered += 1
+        return delivered
 
     @staticmethod
     def _outcome(items):
@@ -308,7 +349,6 @@ class SuccessorReviewDecisionStore:
             canonical_data, sort_keys=True, separators=(",", ":"),
         ).encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc).isoformat()
-        self._audit_event(reviewer, review, "record_started")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -339,7 +379,20 @@ class SuccessorReviewDecisionStore:
                 "SELECT * FROM successor_review_decisions WHERE review_id=?", (review,),
             ).fetchone()
             result = self._read(row)
-        self._audit_event(reviewer, review, "recorded")
+            audit_event_id = "successor-decision:" + digest
+            audit_payload = {
+                "actor_id": reviewer, "action": "successor_review.decision",
+                "resource": review, "outcome": outcome,
+                "decision_digest": digest, "recorded_at": now,
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO successor_review_audit_outbox(event_id, event_json, created_at) "
+                "VALUES (?, ?, ?)",
+                (audit_event_id, json.dumps(audit_payload, sort_keys=True, separators=(",", ":")), now),
+            )
+        # The committed outbox is authoritative. Sink outages do not turn a
+        # committed decision into an apparent failure; delivery is retried.
+        self.flush_audit_outbox(limit=10)
         return result
 
     def get(self, *, owner_id: str, review_id: str):
