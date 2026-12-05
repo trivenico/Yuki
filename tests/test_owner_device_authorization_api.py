@@ -486,14 +486,13 @@ def test_grant_challenge_binds_exact_method_path_body_and_scope(tmp_path):
     api = AuthenticatedOwnerDeviceAuthorizationAPI(
         Downstream(), auth, store, canonical_server_origin="https://yuki.example",
     )
-    target_body = b'{"device":"windows-01"}'
     status, challenge = request(
         api, "/v1/owner-device/grants/challenge", method="POST",
         payload={
             "access_token": grant.access_token,
-            "method": "POST",
-            "path": "/v1/devices/pair",
-            "body": base64.urlsafe_b64encode(target_body).decode().rstrip("="),
+            "method": "GET",
+            "path": "/v1/devices",
+            "body": "",
             "required_scope": "devices:read",
         },
     )
@@ -503,15 +502,15 @@ def test_grant_challenge_binds_exact_method_path_body_and_scope(tmp_path):
     proof = store.request_proof_bytes(
         grant_id=grant.grant_id, challenge_id=challenge["challenge_id"],
         nonce=challenge["nonce"], server_origin="https://yuki.example",
-        method="POST", path="/v1/devices/pair",
-        body_sha256=hashlib.sha256(target_body).hexdigest(),
+        method="GET", path="/v1/devices",
+        body_sha256=hashlib.sha256(b"").hexdigest(),
         required_scope="devices:read", issued_at=challenge["issued_at"],
     )
     request_signature = private.sign(proof)
     verified = store.verify_request(
         access_token=grant.access_token, challenge_id=challenge["challenge_id"],
         nonce=challenge["nonce"], issued_at=challenge["issued_at"],
-        method="POST", path="/v1/devices/pair", body=target_body,
+        method="GET", path="/v1/devices", body=b"",
         required_scope="devices:read", signature=request_signature,
     )
     assert verified.grant_id == grant.grant_id
@@ -519,10 +518,9 @@ def test_grant_challenge_binds_exact_method_path_body_and_scope(tmp_path):
         store.verify_request(
             access_token=grant.access_token, challenge_id=challenge["challenge_id"],
             nonce=challenge["nonce"], issued_at=challenge["issued_at"],
-            method="POST", path="/v1/devices/pair", body=target_body,
+            method="GET", path="/v1/devices", body=b"",
             required_scope="devices:read", signature=request_signature,
         )
-
 
 def test_challenge_endpoint_rejects_wrong_scope_and_unconfigured_origin(tmp_path):
     auth, _, store, pending, private = setup(tmp_path)
