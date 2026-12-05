@@ -319,21 +319,28 @@ class WorkflowRunStore:
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "AND agent_execution_spec_id IS NULL "
-                "AND agent_execution_spec_sha256 IS NULL "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
-                    candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
-                    and candidate["approval_digest"] == candidate["request_digest"]
-                )
-            ), None)
+            row = None
+            offset = 0
+            while row is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "AND agent_execution_spec_id IS NULL "
+                    "AND agent_execution_spec_sha256 IS NULL "
+                    "ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                    (offset,),
+                ).fetchall()
+                row = next((
+                    candidate for candidate in rows
+                    if not self._requires_approval(json.loads(candidate["definition_json"]))
+                    or (
+                        candidate["approved_by"] and candidate["approved_at"]
+                        and candidate["approved_session_hash"]
+                        and candidate["approval_digest"] == candidate["request_digest"]
+                    )
+                ), None)
+                if row is not None or len(rows) < 100:
+                    break
+                offset += len(rows)
             if row is None:
                 return None
             updated = db.execute("""
@@ -368,46 +375,52 @@ class WorkflowRunStore:
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "AND owner_id IS NOT NULL AND agent_execution_spec_id IS NOT NULL "
-                "AND agent_execution_spec_sha256 IS NOT NULL "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
             row = None
-            for candidate in rows:
-                # Re-resolve the immutable spec against the trusted registry at
-                # claim time; persisted IDs/digests alone are not authority.
-                try:
-                    validation = spec_validator(
-                        candidate["agent_execution_spec_id"],
-                        candidate["agent_execution_spec_sha256"],
+            offset = 0
+            while row is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "AND owner_id IS NOT NULL AND agent_execution_spec_id IS NOT NULL "
+                    "AND agent_execution_spec_sha256 IS NOT NULL "
+                    "ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                    (offset,),
+                ).fetchall()
+                for candidate in rows:
+                    # Re-resolve the immutable spec against the trusted registry at
+                    # claim time; persisted IDs/digests alone are not authority.
+                    try:
+                        validation = spec_validator(
+                            candidate["agent_execution_spec_id"],
+                            candidate["agent_execution_spec_sha256"],
+                        )
+                        spec_is_current = (
+                            type(validation) is tuple and len(validation) == 2
+                            and validation[0] is True and type(validation[1]) is bool
+                        )
+                        spec_requires_approval = validation[1] if spec_is_current else True
+                    except Exception:
+                        spec_is_current = False
+                        spec_requires_approval = True
+                    if not spec_is_current:
+                        continue
+                    approval_required = (
+                        spec_requires_approval
+                        or self._requires_approval(json.loads(candidate["definition_json"]))
                     )
-                    spec_is_current = (
-                        type(validation) is tuple and len(validation) == 2
-                        and validation[0] is True and type(validation[1]) is bool
+                    approval_is_valid = (
+                        not approval_required
+                        or (
+                            candidate["approved_by"] and candidate["approved_at"]
+                            and candidate["approved_session_hash"]
+                            and candidate["approval_digest"] == candidate["request_digest"]
+                        )
                     )
-                    spec_requires_approval = validation[1] if spec_is_current else True
-                except Exception:
-                    spec_is_current = False
-                    spec_requires_approval = True
-                if not spec_is_current:
-                    continue
-                approval_required = (
-                    spec_requires_approval
-                    or self._requires_approval(json.loads(candidate["definition_json"]))
-                )
-                approval_is_valid = (
-                    not approval_required
-                    or (
-                        candidate["approved_by"] and candidate["approved_at"]
-                        and candidate["approved_session_hash"]
-                        and candidate["approval_digest"] == candidate["request_digest"]
-                    )
-                )
-                if approval_is_valid:
-                    row = candidate
+                    if approval_is_valid:
+                        row = candidate
+                        break
+                if row is not None or len(rows) < 100:
                     break
+                offset += len(rows)
             if row is None:
                 return None
             updated = db.execute("""
