@@ -31,6 +31,7 @@ class WorkerSupervisor:
         max_tasks_per_cycle: int = 10,
         recovery_limit: int = 50,
         max_workers: int = 1,
+        recovery_actor_id: str | None = None,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -49,11 +50,15 @@ class WorkerSupervisor:
         if type(max_workers) is not int or not 1 <= max_workers <= 16:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         self.max_workers = max_workers
+        selected_recovery_actor = recovery_actor_id or worker.service_actor_id
+        if not isinstance(selected_recovery_actor, str) or not selected_recovery_actor.strip() or len(selected_recovery_actor) > 200:
+            raise ValueError("recovery_actor_id must be bounded non-empty text.")
+        self.recovery_actor_id = selected_recovery_actor.strip()
 
     def run_cycle(self) -> WorkerCycleReport:
         """Recover expired leases and process at most the configured number of tasks."""
         recovered = self.runtime.recover_expired(
-            actor_id=self.worker.service_actor_id,
+            actor_id=self.recovery_actor_id,
             limit=self.recovery_limit,
         )
         if self.max_workers == 1:
