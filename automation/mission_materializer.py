@@ -45,12 +45,12 @@ class MissionMaterializer:
     ) -> MissionMaterializationResult:
         if (
             not isinstance(actor_id, str) or not actor_id.strip()
-            or len(actor_id) > 200 or "\\x00" in actor_id
+            or len(actor_id) > 200 or "\x00" in actor_id
         ):
             raise ValueError("actor_id must be bounded non-empty text")
         if (
             not isinstance(proposal_id, str) or not proposal_id.strip()
-            or len(proposal_id) > 64 or "\\x00" in proposal_id
+            or len(proposal_id) > 64 or "\x00" in proposal_id
         ):
             raise ValueError("proposal_id must be bounded non-empty text")
         if (
