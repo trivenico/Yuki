@@ -278,7 +278,9 @@ reviewing the authoritative task state and approval requirements.
 A failed mission subtask can be retried through
 `POST /v1/agent-plans/{plan_id}/subtasks/{subtask_id}/retry` with the exact
 body `{"confirm": true, "expected_version": N}`. The caller needs plan dispatch
-permission and task retry permission. The original task must still be failed
+permission, task retry permission, and task cancellation permission (so a
+replacement that loses its attach race can be safely cancelled). The original
+task must still be failed
 or interrupted at the supplied version.
 
 Retry creates a distinct task with an idempotency key derived from the original
