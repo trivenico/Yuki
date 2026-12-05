@@ -201,7 +201,7 @@ class AgentIdentityRegistryTests(unittest.TestCase):
         callback = build_worker_delegation_verifier(
             envelope_store=envelopes, identity_registry=self.registry,
             replay_store=replay, owner_for_task=lambda task_id: "owner-1",
-            required_permission_for_task=lambda task_id: "web:read",
+            permission_scope_for_task=lambda task_id: ("web:read",),
             clock=lambda: now,
         )
         task = type("Task", (), {"task_id": "task-123", "steps": steps})()
@@ -234,7 +234,7 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             envelope_store=envelopes, identity_registry=self.registry,
             replay_store=DelegationReplayStore(str(Path(self.tmp.name) / "replay.sqlite3")),
             owner_for_task=lambda task_id: "owner-2",
-            required_permission_for_task=lambda task_id: "web:read",
+            permission_scope_for_task=lambda task_id: ("web:read",),
             clock=lambda: now,
         )
         task = type("Task", (), {"task_id": "task-123", "steps": steps})()
