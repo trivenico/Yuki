@@ -1257,6 +1257,18 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertEqual(data, {"error": "successor_review_reconciliation_unavailable"})
 
+    def test_login_endpoint_throttles_after_ten_attempts_and_returns_retry_after(self):
+        payload = {"username": "admin-user", "password": "incorrect-password"}
+        for _ in range(10):
+            status, data, _ = self.request("POST", "/v1/auth/login", payload)
+            self.assertEqual(status, 401)
+            self.assertEqual(data, {"error": "invalid_credentials"})
+        status, data, headers = self.request("POST", "/v1/auth/login", payload)
+        self.assertEqual(status, 429)
+        self.assertEqual(data, {"error": "login_rate_limited"})
+        self.assertEqual(headers[b"retry-after"], b"60")
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
