@@ -146,6 +146,7 @@ def build_single_owner_mission_runtime(
             task_runtime,
             worker,
             recovery_actor_id=authorizer.SUPERVISOR_PRINCIPAL_ID,
+            execution_permit=execution_permit,
         )
 
     return SingleOwnerMissionRuntime(
