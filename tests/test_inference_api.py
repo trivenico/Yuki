@@ -139,8 +139,11 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
     def test_ed25519_device_proof_authorizes_bound_worker_requests(self):
-        serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
-        ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
         private_key = ed25519.Ed25519PrivateKey.generate()
         public_key = private_key.public_key().public_bytes(
             encoding=serialization.Encoding.Raw,
@@ -199,10 +202,18 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(completed["job"]["status"], "succeeded")
+        replay_status, replay_body = self.request(
+            "POST", f"/v1/inference/jobs/{created['job']['job_id']}/complete",
+            completion, extra_headers=headers,
+        )
+        self.assertEqual((replay_status, replay_body["error"]), (401, "invalid_device_proof"))
 
     def test_ed25519_enrolled_device_cannot_use_bearer_fallback(self):
-        serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
-        ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
         private_key = ed25519.Ed25519PrivateKey.generate()
         public_key = private_key.public_key().public_bytes(
             encoding=serialization.Encoding.Raw,
