@@ -10,6 +10,7 @@ from automation.independent_review_decisions import ReviewCriterionAssessment
 from automation.agent_coordinator import (
     AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
+from automation.signed_delegation import Ed25519DelegationSigner, SignedDelegationStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 
@@ -44,6 +45,58 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
+
+    def test_advance_issues_owner_scoped_signed_envelope_for_materialized_task(self):
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = Ed25519PrivateKey.generate()
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-v1", private_key=private_key,
+        )
+        signed_store = SignedDelegationStore(
+            str(Path(self.tmp.name) / "signed-delegations.sqlite3")
+        )
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            delegation_signer_for_owner=lambda owner: signer if owner == "alice" else None,
+            delegation_store=signed_store,
+            require_signed_delegation=True,
+        )
+        plan = coordinator.submit(
+            actor_id="alice", idempotency_key="signed-agent-plan",
+            subtasks=(SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=False,
+            ),),
+        )
+        advanced = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = advanced.subtasks[0].task_id
+        self.assertIsNotNone(task_id)
+        envelope = signed_store.get(owner_id="alice", task_id=task_id)
+        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        import hashlib
+        import json
+        payload = json.dumps(
+            task.steps, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        self.assertEqual(envelope.owner_id, "alice")
+        self.assertEqual(envelope.issuer_id, "jarvis")
+        self.assertEqual(envelope.recipient_id, "research")
+        self.assertEqual(envelope.task_id, task_id)
+        self.assertEqual(envelope.action_id, "emit")
+        self.assertEqual(envelope.permission_scope, ("web:read",))
+        self.assertEqual(envelope.payload_sha256, hashlib.sha256(payload).hexdigest())
+        # Reconciliation/restart must reuse the one immutable envelope.
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            delegation_signer_for_owner=lambda owner: signer,
+            delegation_store=signed_store, require_signed_delegation=True,
+        )
+        restarted.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(signed_store.get(owner_id="alice", task_id=task_id), envelope)
 
     def test_mission_version_increments_on_subtask_mutation(self):
         plan = self.coordinator.submit(
