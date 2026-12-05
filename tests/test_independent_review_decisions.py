@@ -1,0 +1,94 @@
+"""Tests for immutable, task-bound independent-review decisions."""
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.independent_review_decisions import (
+    IndependentReviewDecisionConflict, IndependentReviewDecisionDenied,
+    IndependentReviewDecisionStore, ReviewCriterionAssessment,
+)
+
+
+class IndependentReviewDecisionStoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.task_state = "succeeded"
+        self.events = []
+        self.manifest = (("accuracy", "evidence-1", "a" * 64), ("coverage", "evidence-2", "b" * 64))
+        self.scope = {
+            "owner_id": "owner-1", "reviewer_agent_id": "reviewer-1",
+            "reviewer_task_id": "review-task-1",
+            "manifest_digest": hashlib.sha256(b"manifest").hexdigest(),
+            "evidence_manifest": self.manifest,
+        }
+        self.store = IndependentReviewDecisionStore(
+            str(Path(temp.name) / "decisions.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                (actor == "reviewer-1" and action == "agent:review:decide")
+                or (actor == "owner-1" and action == "agent:review:read")
+            ),
+            review_scope=lambda reviewer, review: dict(self.scope),
+            task_state=lambda reviewer, task: self.task_state,
+            audit=self.events.append,
+        )
+
+    def _assessments(self, first="verified", second="verified"):
+        return (
+            ReviewCriterionAssessment("accuracy", first, ("evidence-1",), "The cited evidence supports this criterion."),
+            ReviewCriterionAssessment("coverage", second, ("evidence-2",), "The cited evidence covers the required scope."),
+        )
+
+    def test_records_one_immutable_task_bound_decision(self):
+        result = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
+        self.assertEqual(result.outcome, "verified")
+        self.assertEqual(result.reviewer_task_id, "review-task-1")
+        self.assertEqual(self.store.get(owner_id="owner-1", review_id="review-1"), result)
+
+    def test_replay_is_idempotent_but_changed_decision_conflicts(self):
+        first = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
+        again = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
+        self.assertEqual(first.decision_digest, again.decision_digest)
+        with self.assertRaises(IndependentReviewDecisionConflict):
+            self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments(first="failed"))
+
+    def test_task_must_be_succeeded(self):
+        self.task_state = "running"
+        with self.assertRaises(IndependentReviewDecisionDenied):
+            self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
+
+    def test_only_bound_reviewer_can_record(self):
+        with self.assertRaises(IndependentReviewDecisionDenied):
+            self.store.record(reviewer_agent_id="other-agent", review_id="review-1", assessments=self._assessments())
+
+    def test_assessments_must_cover_exact_criteria_and_evidence(self):
+        with self.assertRaises(ValueError):
+            self.store.record(
+                reviewer_agent_id="reviewer-1", review_id="review-1",
+                assessments=(ReviewCriterionAssessment("accuracy", "verified", ("evidence-1",), "Only one criterion."),
+                ),
+            )
+        with self.assertRaises(ValueError):
+            self.store.record(
+                reviewer_agent_id="reviewer-1", review_id="review-1",
+                assessments=(
+                    ReviewCriterionAssessment("accuracy", "verified", ("other-evidence",), "Wrong evidence."),
+                    ReviewCriterionAssessment("coverage", "verified", ("evidence-2",), "Coverage."),
+                ),
+            )
+
+    def test_outcome_is_derived_not_caller_supplied(self):
+        failed = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-failed", assessments=self._assessments(first="failed"))
+        self.assertEqual(failed.outcome, "failed")
+        insufficient = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-insufficient", assessments=self._assessments(second="evidence_insufficient"))
+        self.assertEqual(insufficient.outcome, "evidence_insufficient")
+
+    def test_audit_never_contains_assessment_rationale(self):
+        self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
+        self.assertTrue(self.events)
+        self.assertTrue(all("rationale" not in event and "evidence" not in event for event in self.events))
+
+
+if __name__ == "__main__":
+    unittest.main()
