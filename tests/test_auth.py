@@ -129,6 +129,18 @@ class SingleOwnerAuthServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "single_owner_auth_requires_explicit_multi_user_migration"):
             SingleOwnerAuthService(self.database, password_iterations=100_000)
 
+    def test_owner_cannot_be_disabled_and_owner_session_remains_valid(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        owner = auth.bootstrap_owner("primary.owner", "A sufficiently long owner password 9!")
+        session = auth.authenticate("primary.owner", "A sufficiently long owner password 9!")
+        with self.assertRaisesRegex(PermissionError, "single_owner_cannot_disable_owner"):
+            auth.disable_user(owner.user_id)
+        self.assertEqual(auth.resolve_session(session.token).user_id, owner.user_id)
+
+    def test_single_owner_service_cannot_disable_unknown_accounts(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        self.assertFalse(auth.disable_user("not-the-owner"))
+
 
 
 if __name__ == "__main__":
