@@ -178,3 +178,19 @@ def test_signed_request_challenge_issuance_is_rate_limited_per_grant(tmp_path):
             method="GET", path="/api/devices", body=b"",
             required_scope="devices:read",
         )
+
+def test_signed_request_rate_limit_includes_exact_sixty_second_boundary(tmp_path):
+    store, _, grant, clock = create_grant(tmp_path)
+    for _ in range(30):
+        store.issue_request_challenge(
+            access_token=grant.access_token, server_origin=grant.server_origin,
+            method="GET", path="/api/devices", body=b"",
+            required_scope="devices:read",
+        )
+    clock.advance(60)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="request_challenge_rate_limited"):
+        store.issue_request_challenge(
+            access_token=grant.access_token, server_origin=grant.server_origin,
+            method="GET", path="/api/devices", body=b"",
+            required_scope="devices:read",
+        )
