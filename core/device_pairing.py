@@ -138,6 +138,10 @@ class DevicePairingService:
         """Consume a challenge exactly once and return a bearer token only once."""
         if not isinstance(code, str) or not 20 <= len(code) <= 128:
             raise DevicePairingError("Invalid or expired pairing challenge.")
+        try:
+            code.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise DevicePairingError("Invalid or expired pairing challenge.") from exc
         name = self._name(name)
         now = _now()
         code_hash = _digest(code)
@@ -232,6 +236,10 @@ class DevicePairingService:
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
             """, (_stamp(_now()), owner_id, device_id)).rowcount
+            if changed == 1 and "device_auth_challenges" in {
+                row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }:
+                db.execute("DELETE FROM device_auth_challenges WHERE device_id=?", (device_id,))
             return changed == 1
 
 
