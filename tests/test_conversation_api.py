@@ -643,6 +643,27 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(data["attention"][0]["reason_code"], "approval_required")
         self.assertNotIn("Private overview objective", repr(data))
 
+    def test_specialist_operations_endpoint_is_authenticated_and_owner_scoped(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-specialist-operations",
+            subtasks=[SubtaskSpec("collect", "Private specialist workload", ("research",))],
+        )
+        coordinator.advance(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request(
+            "GET", "/v1/specialists/operations", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["dispatched"])
+        researcher = next(item for item in data["specialists"] if item["agent_id"] == "researcher")
+        self.assertEqual(researcher["workload"]["waiting_approval"], 1)
+        self.assertNotIn("Private specialist workload", repr(data))
+
+        status, _, _ = self.request("GET", "/v1/specialists/operations")
+        self.assertEqual(status, 401)
+
     def test_agent_plan_diagnostics_endpoint_is_authenticated_and_read_only(self):
         coordinator = self._mission_test_coordinator()
         plan = coordinator.submit(
