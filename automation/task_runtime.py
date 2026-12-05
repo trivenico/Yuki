@@ -512,15 +512,7 @@ class TaskRuntime:
         }
 
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
-        actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:cancel", task_id):
-            raise PermissionError("task cancellation is not authorized.")
-        run = self.store.get(task_id)
-        if run is None:
-            raise KeyError("task not found.")
-        cancelled = self.store.transition_with_event(
-            task_id, expected_version=expected_version, to_state="cancelled",
-            error_code="cancelled", event_kind="task.cancelled", actor_id=actor,
-            event_payload={"state_version": expected_version + 1},
+        """Backward-compatible cancellation API, restricted to unclaimed tasks."""
+        return self.cancel_pending(
+            actor_id=actor_id, task_id=task_id, expected_version=expected_version,
         )
-        return self._record(cancelled)
