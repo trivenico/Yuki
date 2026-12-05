@@ -286,6 +286,13 @@ class WorkflowRunStore:
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
+        if expected_lease_owner is not None and (
+            not isinstance(expected_lease_owner, str)
+            or not expected_lease_owner.strip()
+            or len(expected_lease_owner) > 200
+            or "\\x00" in expected_lease_owner
+        ):
+            raise ValueError("expected_lease_owner must be bounded non-empty text.")
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -764,6 +771,7 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -800,11 +808,17 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
+            lease_guard_sql = ""
+            lease_guard_values: tuple[Any, ...] = ()
+            if expected_lease_owner is not None:
+                lease_guard_sql = " AND state='running' AND lease_owner=? AND lease_expires_at > ?"
+                lease_guard_values = (expected_lease_owner.strip(), now)
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
                 WHERE run_id=? AND version=?
-            """, (to_state, result_json, error_code, now, run_id, expected_version))
+            """ + lease_guard_sql,
+                (to_state, result_json, error_code, now, run_id, expected_version) + lease_guard_values)
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
