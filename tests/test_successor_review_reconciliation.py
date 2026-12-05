@@ -79,6 +79,10 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
             },
             predecessor_scope=self._predecessor_scope,
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
+            manifest_resolver=lambda owner, predecessor, refs: tuple(
+                ("criterion-1", ref, "b" * 64, "The delivered artifact satisfies the approved criterion.")
+                for ref in refs
+            ),
             audit=lambda event: None,
         )
         pending = self.proposal_store.create(
@@ -136,6 +140,8 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
                 "predecessor_evidence_refs": ("evidence-old",),
                 "successor_evidence_refs": ("fresh-evidence",),
                 "manifest_digest": self.proposal.manifest_digest,
+                "source_task_id": self.proposal.source_task_id,
+                "mission_version": self.proposal.mission_version,
                 "evidence_manifest": manifest,
             },
             task_state=lambda reviewer, task_id: self.runtime.get(
@@ -238,6 +244,10 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
             },
             predecessor_scope=second_predecessor_scope,
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
+            manifest_resolver=lambda owner, predecessor, refs: tuple(
+                ("criterion-1", ref, "d" * 64, "The delivered artifact satisfies the approved criterion.")
+                for ref in refs
+            ),
             audit=lambda event: None,
         )
         pending = second_proposal_store.create(
@@ -270,6 +280,8 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
                 "predecessor_evidence_refs": ("fresh-evidence",),
                 "successor_evidence_refs": ("fresh-evidence-2",),
                 "manifest_digest": second_proposal.manifest_digest,
+                "source_task_id": second_proposal.source_task_id,
+                "mission_version": second_proposal.mission_version,
                 "evidence_manifest": second_manifest,
             },
             task_state=lambda reviewer, task_id: self.runtime.get(
