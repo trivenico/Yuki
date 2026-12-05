@@ -109,6 +109,18 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
             )
 
+    def test_owner_approval_rejects_manifest_mutation(self):
+        proposal = self._create()
+        self.store._manifest_resolver = lambda owner, predecessor, refs: tuple(
+            (f"criterion-{index + 1}", ref, "c" * 64, f"Changed acceptance for {ref}.")
+            for index, ref in enumerate(refs)
+        )
+        with self.assertRaises(ReviewSuccessorConflict):
+            self.store.approve(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+                expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
+            )
+
     def test_rejects_reviewer_who_is_no_longer_eligible(self):
         ineligible = ReviewSuccessorProposalStore(
             self.store.database_path,
