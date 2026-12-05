@@ -1387,19 +1387,44 @@ class SpecialistAgentCoordinator:
             (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
             for item in subtask.acceptance_criteria
         ))
-        if expected_manifest != proposal.evidence_manifest:
-            raise AgentPlanError("current mission acceptance contract differs from the approved review manifest.")
+        if (
+            expected_manifest != proposal.evidence_manifest
+            or not re.fullmatch(r"[a-f0-9]{64}", str(getattr(decision, "decision_digest", "")))
+        ):
+            raise AgentPlanError("current mission acceptance contract or decision digest is invalid.")
+        self._refresh_agent_registry()
+        reviewer = self.agents.get(proposal.reviewer_agent_id)
+        if (
+            reviewer is None or not reviewer.enabled
+            or not ({"review", "verification"} & reviewer.capabilities)
+            or reviewer.agent_id == subtask.agent_id
+        ):
+            raise AgentPlanError("independent reviewer is no longer enabled or eligible.")
         assessments = tuple(getattr(decision, "assessments", ()))
         expected = {item[0]: (item[1], item[3]) for item in expected_manifest}
         if len(assessments) != len(expected):
             raise AgentPlanError("review decision does not assess every approved criterion.")
+        observed_ids: set[str] = set()
         for item in assessments:
             scope = expected.get(item.criterion_id)
             if (
-                scope is None or item.acceptance_statement != scope[1]
+                scope is None or item.criterion_id in observed_ids
+                or item.acceptance_statement != scope[1]
                 or scope[0] not in item.evidence_refs
+                or item.status not in {"verified", "failed", "inconclusive", "evidence_insufficient"}
             ):
                 raise AgentPlanError("review assessment is not bound to the exact approved criterion and evidence.")
+            observed_ids.add(item.criterion_id)
+        if observed_ids != set(expected):
+            raise AgentPlanError("review decision omitted one or more approved criteria.")
+        statuses = {item.status for item in assessments}
+        derived = (
+            "failed" if "failed" in statuses else
+            "evidence_insufficient" if "evidence_insufficient" in statuses else
+            "inconclusive" if "inconclusive" in statuses else "verified"
+        )
+        if derived != decision.outcome:
+            raise AgentPlanError("review outcome does not match its criterion assessments.")
         canonical = json.dumps({
             "review_id": decision.review_id, "reviewer_agent_id": decision.reviewer_agent_id,
             "reviewer_task_id": decision.reviewer_task_id, "manifest_digest": decision.manifest_digest,
