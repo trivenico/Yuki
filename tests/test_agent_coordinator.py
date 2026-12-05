@@ -257,11 +257,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.coordinator._connect() as db:
             db.execute(
                 "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (plan.plan_id, "good", "verified", "{}", "2026-12-05T00:00:00+00:00"),
+                (plan.plan_id, "good", "verified", '{"status":"verified","criteria":[]}', "2026-12-05T00:00:00+00:00"),
             )
             db.execute(
                 "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (plan.plan_id, "bad", "failed", "{}", "2026-12-05T00:00:01+00:00"),
+                (plan.plan_id, "bad", "failed", '{"status":"failed","criteria":[]}', "2026-12-05T00:00:01+00:00"),
             )
         report = self.coordinator.specialist_operations(actor_id="alice")
         specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
