@@ -87,14 +87,14 @@ def run_dashboard(
             if command == "/plan" or command.startswith("/plan "):
 
             if command == "/plans":
-                    if coordinator is None or actor_id is None:
-                        log.write("Plan monitoring is not configured.")
-                        return
-                    try:
-                        log.write(render_agent_plans(coordinator, actor_id))
-                    except Exception:
-                        log.write("Plan listing failed or is not authorized.")
+                if coordinator is None or actor_id is None:
+                    log.write("Plan monitoring is not configured.")
                     return
+                try:
+                    log.write(render_agent_plans(coordinator, actor_id))
+                except Exception:
+                    log.write("Plan listing failed or is not authorized.")
+                return
                 if command.startswith("/plan execute "):
                     parts = command.split()
                     if len(parts) != 4 or parts[3] != "EXECUTE" or delegation_loop is None or actor_id is None:
