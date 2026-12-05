@@ -39,13 +39,13 @@ The eventual worker integration must enforce this order:
    record and verify its SHA-256 digest.
 4. Verify issuer/key status, Ed25519 signature, owner, task, action, recipient,
    audience, permission scope, issue time, and expiry.
-5. Atomically consume the nonce in `DelegationReplayStore` before invoking the
-   specialist handler. A second consumption is rejected, including across
-   process restarts.
+5. Verify the signature and trusted task policy, then atomically reserve a
+   `started` execution receipt and consume the nonce in one SQLite transaction.
 6. Independently enforce current Yuki authorization, task approval, lease
    ownership, specialist enablement, action allow-list, and any owner consent.
-7. Execute the bounded handler and record the result through the existing
-   task/audit lifecycle.
+7. Execute the bounded handler. Commit the task terminal transition, task event,
+   and receipt finalization in one workflow-journal transaction. Cancellation
+   also marks a started receipt interrupted in the same transaction.
 
 A signature is provenance, not authorization. A valid envelope must never
 bypass `TaskRuntime` permission checks, explicit approval, owner confirmation,
@@ -56,11 +56,20 @@ fail closed before specialist execution.
 ## Replay and retry semantics
 
 Nonce uniqueness is durable across restarts and keyed by issuer, audience, and
-nonce. The initial primitive treats every second consumption as replay. A
-future integration must define a safe retry protocol for crashes after nonce
-consumption but before task completion, preferably by binding an execution
-receipt to the same task ID and payload digest without allowing a second
-handler invocation. Do not simply permit nonce reuse.
+nonce. The verifier requires the replay store, execution receipt store, and
+workflow store to share one SQLite database. Signature and policy checks happen
+before the transaction; nonce insertion and receipt reservation happen together.
+The worker then finalizes task state, task event, and receipt together for both
+success and failure. Cancellation atomically interrupts any started receipt.
+A process crash while a handler is running leaves the receipt started; this
+requires explicit reconciliation and must never trigger blind handler replay.
+Do not simply permit nonce reuse.
+
+The host must construct `DelegationReplayStore` and
+`DelegationExecutionReceiptStore` with the same database path as
+`WorkflowRunStore`. Signed-only worker construction rejects a split workflow
+and receipt journal. The immutable signed-envelope store may remain separate
+because it is read-only during verification.
 
 ## Key lifecycle
 
