@@ -33,6 +33,7 @@ class IndependentReviewProposal:
     executor_agent_id: str
     reviewer_agent_id: str
     evidence_refs: tuple[str, ...]
+    evidence_manifest: tuple[tuple[str, str, str], ...]
     evidence_manifest_digest: str
     status: str
     version: int
@@ -63,6 +64,7 @@ class IndependentReviewProposalStore:
                     executor_agent_id TEXT NOT NULL,
                     reviewer_agent_id TEXT NOT NULL,
                     evidence_refs_json TEXT NOT NULL,
+                    evidence_manifest_json TEXT NOT NULL DEFAULT '[]',
                     evidence_manifest_digest TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN (
                         'pending_approval', 'approved_pending_task', 'rejected'
@@ -75,6 +77,9 @@ class IndependentReviewProposalStore:
                     UNIQUE(owner_id, plan_id, subtask_id, evidence_manifest_digest)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(independent_review_proposals)")}
+            if "evidence_manifest_json" not in columns:
+                db.execute("ALTER TABLE independent_review_proposals ADD COLUMN evidence_manifest_json TEXT NOT NULL DEFAULT '[]'")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_independent_review_owner_created
                 ON independent_review_proposals(owner_id, created_at DESC)
@@ -125,6 +130,7 @@ class IndependentReviewProposalStore:
             executor_agent_id=row["executor_agent_id"],
             reviewer_agent_id=row["reviewer_agent_id"],
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            evidence_manifest=tuple(tuple(item) for item in json.loads(row["evidence_manifest_json"])),
             evidence_manifest_digest=row["evidence_manifest_digest"],
             status=row["status"], version=row["version"],
             created_at=row["created_at"], updated_at=row["updated_at"],
@@ -135,6 +141,7 @@ class IndependentReviewProposalStore:
         self, *, owner_id: str, plan_id: str, subtask_id: str,
         executor_agent_id: str, reviewer_agent_id: str,
         evidence_refs: Iterable[str],
+        evidence_manifest: Iterable[tuple[str, str, str]],
     ) -> IndependentReviewProposal:
         if not self._allowed(owner_id, "agent:review:propose", plan_id):
             raise PermissionError("independent review proposal is not authorized")
@@ -145,10 +152,32 @@ class IndependentReviewProposalStore:
         if reviewer == executor:
             raise ValueError("independent reviewer must differ from the executor")
         refs = self._evidence_refs(evidence_refs)
+        if isinstance(evidence_manifest, (str, bytes)):
+            raise ValueError("evidence_manifest must be a sequence of criterion tuples")
+        try:
+            manifest = tuple(sorted(tuple(item) for item in evidence_manifest))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("evidence_manifest must contain criterion tuples") from exc
+        if not 1 <= len(manifest) <= _MAX_EVIDENCE_REFS or any(len(item) != 3 for item in manifest):
+            raise ValueError("evidence_manifest must contain 1-20 criterion tuples")
+        criterion_ids = set()
+        manifest_refs = set()
+        for criterion_id, evidence_ref, expected_sha256 in manifest:
+            self._identifier(criterion_id, "criterion_id")
+            self._identifier(evidence_ref, "evidence reference")
+            if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
+                raise ValueError("evidence criterion digest must be lowercase SHA-256")
+            if criterion_id in criterion_ids:
+                raise ValueError("evidence criterion IDs must be unique")
+            criterion_ids.add(criterion_id)
+            manifest_refs.add(evidence_ref)
+        if manifest_refs != set(refs):
+            raise ValueError("evidence manifest references must exactly match evidence_refs")
         canonical = json.dumps({
             "plan_id": plan, "subtask_id": subtask,
             "executor_agent_id": executor, "reviewer_agent_id": reviewer,
             "evidence_refs": refs,
+            "evidence_manifest": manifest,
         }, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         owner = owner_id.strip()
@@ -166,11 +195,11 @@ class IndependentReviewProposalStore:
             db.execute("""
                 INSERT INTO independent_review_proposals(
                     review_id, owner_id, plan_id, subtask_id, executor_agent_id,
-                    reviewer_agent_id, evidence_refs_json, evidence_manifest_digest,
-                    status, version, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                    reviewer_agent_id, evidence_refs_json, evidence_manifest_json,
+                    evidence_manifest_digest, status, version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
             """, (review_id, owner, plan, subtask, executor, reviewer,
-                  json.dumps(refs), digest, now, now))
+                  json.dumps(refs), json.dumps(manifest), digest, now, now))
             return self._read(db.execute(
                 "SELECT * FROM independent_review_proposals WHERE review_id=?",
                 (review_id,),
