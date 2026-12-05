@@ -375,6 +375,12 @@ class AgentIdentityRegistry:
             )
             if cursor.rowcount != 1:
                 raise AgentIdentityError("signing_key_not_found_or_already_revoked")
+            # A revoked source or target invalidates any in-flight rotation.
+            db.execute(
+                "DELETE FROM agent_key_rotations WHERE owner_id=? AND agent_id=? "
+                "AND (old_key_id=? OR new_key_id=?)",
+                (owner_id, agent_id, key_id, key_id),
+            )
             db.commit()
 
     def resolve_public_key(self, owner_id: str, agent_id: str, key_id: str):
@@ -388,6 +394,23 @@ class AgentIdentityRegistry:
             ).fetchone()
         if row is None or row[1] == "revoked":
             raise AgentIdentityError("trusted_signing_key_unavailable")
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            return Ed25519PublicKey.from_public_bytes(row[0])
+        except Exception:
+            raise AgentIdentityError("trusted_signing_key_invalid") from None
+
+    def resolve_active_public_key(self, owner_id: str, agent_id: str, key_id: str):
+        """Resolve only the current signing key for new delegated work."""
+        self._ids(owner_id, agent_id, key_id)
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            row = db.execute(
+                "SELECT public_key FROM agent_signing_keys "
+                "WHERE owner_id=? AND agent_id=? AND key_id=? AND state='active'",
+                (owner_id, agent_id, key_id),
+            ).fetchone()
+        if row is None:
+            raise AgentIdentityError("active_signing_key_unavailable")
         try:
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
             return Ed25519PublicKey.from_public_bytes(row[0])
