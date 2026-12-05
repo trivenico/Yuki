@@ -52,6 +52,7 @@ class YukiConversationAPI:
         mission_proposals: MissionProposalStore | None = None,
         mission_draft_generator: Callable[[str], MissionDraft] | None = None,
         mission_materializer: MissionMaterializer | None = None,
+        delegation_loop: DelegationLoop | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -90,6 +91,9 @@ class YukiConversationAPI:
         if mission_materializer is not None and not isinstance(mission_materializer, MissionMaterializer):
             raise TypeError("mission_materializer must be a MissionMaterializer")
         self.mission_materializer = mission_materializer
+        if delegation_loop is not None and not isinstance(delegation_loop, DelegationLoop):
+            raise TypeError("delegation_loop must be a DelegationLoop")
+        self.delegation_loop = delegation_loop
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -411,6 +415,36 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
                 return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
+
+            agent_plan_execute_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/execute", path)
+            if agent_plan_execute_match and method == "POST":
+                if self.delegation_loop is None:
+                    return await self._respond(send, 503, {"error": "delegation_execution_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.delegation_loop.run,
+                        actor_id=user.user_id,
+                        plan_id=agent_plan_execute_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_dispatch_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_execution_request"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "agent_plan_state_conflict"})
+                return await self._respond(send, 200, {
+                    "plan": asdict(result.plan),
+                    "iterations": result.iterations,
+                    "tasks_completed_this_run": result.tasks_completed_this_run,
+                    "stop_reason": result.stop_reason,
+                    "execution_started": True,
+                    "completed": False,
+                })
 
             agent_plan_cancel_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/cancel", path)
             if agent_plan_cancel_match and method == "POST":
