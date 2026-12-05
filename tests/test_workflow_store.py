@@ -25,6 +25,9 @@ class WorkflowRunStoreTests(unittest.TestCase):
         )
 
     def test_expired_lease_recovery_interrupts_receipt_in_same_journal(self):
+        self.definition = [
+            {"name": "review", "action": "emit", "argument": "check this", "requires_approval": False}
+        ]
         run = self.create("receipt-recovery")
         claimed = self.store.claim_next(worker_id="worker-crashed")
         self.assertEqual(claimed.run_id, run.run_id)
