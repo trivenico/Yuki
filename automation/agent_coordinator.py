@@ -679,7 +679,12 @@ class SpecialistAgentCoordinator:
                     "requires_approval": bool(row["requires_approval"]),
                 }],
             )
-            self._set_subtask(plan_id, row["subtask_id"], task_id=task.task_id, status=task.state)
+            if not self._attach_task_if_active(
+                actor_id=actor_id, plan_id=plan_id,
+                subtask_id=row["subtask_id"], task=task,
+            ):
+                row["status"] = "cancelled"
+                continue
             row["task_id"] = task.task_id
             row["status"] = task.state
 
@@ -842,6 +847,32 @@ class SpecialistAgentCoordinator:
             payload["status"],
             tuple(CriterionResult(**item) for item in payload["criteria"]),
         )
+
+    def _attach_task_if_active(self, *, actor_id: str, plan_id: str, subtask_id: str, task: TaskRecord) -> bool:
+        """Attach a newly enqueued task only if cancellation has not won the race.
+
+        Cancellation marks an unmaterialized subtask terminal. The conditional
+        update is the linearization point: if cancellation commits first, the
+        new task is immediately cancelled instead of being left runnable.
+        """
+        with self._connect() as db:
+            cursor = db.execute(
+                """UPDATE agent_plan_subtasks
+                   SET task_id=?, status=?
+                   WHERE plan_id=? AND subtask_id=?
+                     AND status NOT IN ('succeeded','failed','cancelled','blocked')""",
+                (task.task_id, task.state, plan_id, subtask_id),
+            )
+            attached = cursor.rowcount == 1
+        if attached:
+            return True
+        current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+        if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+            self.runtime.cancel(
+                actor_id=actor_id, task_id=task.task_id,
+                expected_version=current.version,
+            )
+        return False
 
     def _set_subtask(self, plan_id: str, subtask_id: str, *, status: str, task_id: str | None = None) -> None:
         with self._connect() as db:

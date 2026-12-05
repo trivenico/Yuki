@@ -6,13 +6,15 @@ from uuid import uuid4
 from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
-from ui.task_views import render_task_events, render_task_summaries
+from ui.task_views import (
+    render_agent_plan, render_agent_plans, render_task_events, render_task_summaries,
+)
 
 
 def run_dashboard(
     agent=None, *, command_handler=None, task_runtime=None, actor_id=None,
     worker_supervisor=None, authorize=None, coordinator=None,
-    approval_session_id=None,
+    approval_session_id=None, delegation_loop=None,
 ) -> None:
     try:
         from textual.app import App, ComposeResult
@@ -29,7 +31,7 @@ def run_dashboard(
             with Vertical():
                 yield Label("Yuki supervision console · sensitive actions remain approval-gated")
                 yield RichLog(id="log", wrap=True, markup=False)
-                yield Input(placeholder="/plan create GOAL · /plan PLAN_ID · /plan cancel PLAN_ID CANCEL · /approve TASK_ID VERSION APPROVE", id="command")
+                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /tasks · /events TASK_ID", id="command")
             yield Footer()
         def on_mount(self):
             self.query_one("#log", RichLog).write("Dashboard ready. No background actions are running.")
@@ -71,6 +73,68 @@ def run_dashboard(
                     log.write("Task creation failed or the requested specialist is unavailable.")
                 return
             if command == "/plan" or command.startswith("/plan "):
+
+                if command == "/plans":
+                    if coordinator is None or actor_id is None:
+                        log.write("Plan monitoring is not configured.")
+                        return
+                    try:
+                        log.write(render_agent_plans(coordinator, actor_id))
+                    except Exception:
+                        log.write("Plan listing failed or is not authorized.")
+                    return
+                if command.startswith("/plan execute "):
+                    parts = command.split()
+                    if len(parts) != 4 or parts[3] != "EXECUTE" or delegation_loop is None or actor_id is None:
+                        log.write("Usage: /plan execute PLAN_ID EXECUTE")
+                        return
+                    try:
+                        report = delegation_loop.run(actor_id=actor_id, plan_id=parts[2])
+                        log.write(
+                            f"Delegation stopped: {report.stop_reason} | iterations={report.iterations} | "
+                            f"tasks_completed_this_run={report.tasks_completed_this_run}"
+                        )
+                    except PermissionError:
+                        log.write("Plan execution is not authorized.")
+                    except Exception:
+                        log.write("Delegation failed safely; inspect the plan and task events.")
+                    return
+                if command.startswith("/plan approve "):
+                    parts = command.split()
+                    if len(parts) != 6 or parts[5] != "APPROVE" or coordinator is None or actor_id is None or not approval_session_id:
+                        log.write("Usage: /plan approve PLAN_ID SUBTASK_ID VERSION APPROVE")
+                        return
+                    try:
+                        plan = coordinator.get_plan(actor_id=actor_id, plan_id=parts[2])
+                        subtask = next((item for item in plan.subtasks if item.subtask_id == parts[3]), None)
+                        if subtask is None or not subtask.task_id or not subtask.requires_approval:
+                            log.write("Subtask is not awaiting approval.")
+                            return
+                        approved = coordinator.runtime.approve(
+                            actor_id=actor_id, task_id=subtask.task_id,
+                            session_id=approval_session_id, expected_version=int(parts[4]),
+                        )
+                        log.write(
+                            f"Approved {subtask.subtask_id} for this session at task version "
+                            f"{approved.version}. Execution remains separate."
+                        )
+                    except PermissionError:
+                        log.write("Task approval is not authorized.")
+                    except (ValueError, TypeError):
+                        log.write("Invalid approval version or command.")
+                    except Exception:
+                        log.write("Approval failed; reload the plan and current task version.")
+                    return
+                if command.startswith("/plan "):
+                    parts = command.split()
+                    if len(parts) == 2 and coordinator is not None and actor_id is not None:
+                        try:
+                            log.write(render_agent_plan(coordinator, actor_id, parts[1]))
+                        except PermissionError:
+                            log.write("Plan inspection is not authorized.")
+                        except Exception:
+                            log.write("Plan not found or plan inspection failed.")
+                        return
                 if command.startswith("/plan create "):
                     goal = command[len("/plan create "):].strip()
                     if coordinator is None or actor_id is None or not goal:
@@ -129,7 +193,7 @@ def run_dashboard(
                     except Exception:
                         log.write("Plan cancellation failed; inspect current task states before retrying.")
                     return
-                log.write("Usage: /plan PLAN_ID | /plan cancel PLAN_ID CANCEL")
+                log.write("Usage: /plans | /plan PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
                 return
             if command.startswith("/approve "):
                 parts = command.split()
