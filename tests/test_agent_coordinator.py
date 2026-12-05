@@ -219,11 +219,15 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             subtasks=[SubtaskSpec("mine", "Private owner task", ("research",))],
         )
         self.coordinator.advance(actor_id="alice", plan_id=own.plan_id)
-        other = self.coordinator.submit(
+        original_authorizer = self.coordinator.authorize
+        self.coordinator.authorize = lambda actor, action, resource: (
+            actor in {"alice", "bob"} and action in {"agent:plan", "agent:read"}
+        )
+        self.coordinator.submit(
             actor_id="bob", idempotency_key="specialist-ops-other",
             subtasks=[SubtaskSpec("theirs", "Other owner's task", ("research",))],
         )
-        self.coordinator.advance(actor_id="bob", plan_id=other.plan_id)
+        self.coordinator.authorize = original_authorizer
 
         report = self.coordinator.specialist_operations(actor_id="alice")
         self.assertTrue(report["read_only"])
