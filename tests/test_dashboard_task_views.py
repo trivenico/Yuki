@@ -50,6 +50,31 @@ class DashboardTaskViewTests(unittest.TestCase):
             self.runtime.event_calls, [("dashboard-user", "task-123", 7, 20)],
         )
 
+    def test_agent_plan_views_show_approval_permissions_and_evidence_metadata(self):
+        subtask = SimpleNamespace(
+            subtask_id="research-1", agent_id="researcher", status="queued",
+            requires_approval=True, task_id="task-456",
+            required_capabilities=("web.read",), required_permissions=("network:read",),
+            depends_on=(), verification_status="unverified",
+        )
+        class FakeCoordinator:
+            def list_plans(self, *, actor_id, limit):
+                return [SimpleNamespace(
+                    plan_id="plan-123", subtasks=(subtask,),
+                )]
+            def get_plan(self, *, actor_id, plan_id):
+                return SimpleNamespace(plan_id=plan_id, subtasks=(subtask,))
+        from ui.task_views import render_agent_plan, render_agent_plans
+        coordinator = FakeCoordinator()
+        listing = render_agent_plans(coordinator, "dashboard-user")
+        detail = render_agent_plan(coordinator, "dashboard-user", "plan-123")
+        self.assertIn("plan-123", listing)
+        self.assertIn("specialist=researcher", detail)
+        self.assertIn("approval=required", detail)
+        self.assertIn("permissions=network:read", detail)
+        self.assertIn("evidence=unverified", detail)
+        self.assertNotIn("private task result", detail)
+
     def test_views_validate_bounds_and_require_actor(self):
         with self.assertRaises(ValueError):
             render_task_summaries(self.runtime, "dashboard-user", limit=101)
