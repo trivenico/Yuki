@@ -37,6 +37,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                             "emit"),
             SpecialistAgent("disabled", "Disabled specialist", frozenset({"research"}),
                             "emit", enabled=False),
+            SpecialistAgent("reviewer", "Independent reviewer", frozenset({"review"}),
+                            "emit"),
         ]
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db, self.agents, authorize=self.agent_auth,
@@ -933,7 +935,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         proposal = SimpleNamespace(
             owner_id="alice", status="approved_pending_task", plan_id=plan.plan_id,
-            subtask_id="research", review_id="review-123", reviewer_agent_id="writer",
+            subtask_id="research", review_id="review-123", reviewer_agent_id="reviewer",
             executor_agent_id="research", evidence_manifest=(
                 ("report", "artifact-report", "a" * 64, criterion.acceptance_statement),
             ), evidence_manifest_digest="b" * 64,
