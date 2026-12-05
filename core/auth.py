@@ -105,6 +105,13 @@ class BuiltInAuthService:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_login_rate_limits (
+                    username_digest TEXT PRIMARY KEY,
+                    window_started REAL NOT NULL,
+                    attempts INTEGER NOT NULL CHECK(attempts >= 0)
+                )
+            """)
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -159,6 +166,44 @@ class BuiltInAuthService:
             )
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"])
 
+    def allow_login_attempt(self, username, *, max_attempts=10, window_seconds=60, now_epoch=None):
+        """Persistent per-username throttle before expensive password verification.
+
+        This is a targeted-account control. Public deployments still need edge
+        source-network limits because usernames can be varied by an attacker.
+        """
+        if not isinstance(username, str) or len(username) > 128:
+            username = ""
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 100:
+            raise ValueError("max_attempts must be between 1 and 100")
+        if isinstance(window_seconds, bool) or not isinstance(window_seconds, int) or not 1 <= window_seconds <= 3600:
+            raise ValueError("window_seconds must be between 1 and 3600")
+        now = float(now_epoch if now_epoch is not None else _utcnow().timestamp())
+        digest = hashlib.sha256(username.casefold().encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT window_started, attempts FROM auth_login_rate_limits WHERE username_digest=?",
+                (digest,),
+            ).fetchone()
+            if row is None or now - row["window_started"] >= window_seconds or now < row["window_started"]:
+                db.execute(
+                    "INSERT INTO auth_login_rate_limits(username_digest,window_started,attempts) VALUES(?,?,1) "
+                    "ON CONFLICT(username_digest) DO UPDATE SET window_started=excluded.window_started,attempts=1",
+                    (digest, now),
+                )
+                allowed = True
+            elif row["attempts"] >= max_attempts:
+                allowed = False
+            else:
+                db.execute(
+                    "UPDATE auth_login_rate_limits SET attempts=attempts+1 WHERE username_digest=?",
+                    (digest,),
+                )
+                allowed = True
+            db.execute("DELETE FROM auth_login_rate_limits WHERE window_started < ?", (now - 86400,))
+            return allowed
+
     def authenticate(self, username, password):
         if not isinstance(username, str) or len(username) > 128 or not isinstance(password, str) or len(password) > _MAX_PASSWORD_LENGTH:
             raise AuthenticationError("Invalid username or password.")
@@ -166,6 +211,7 @@ class BuiltInAuthService:
         invalid = False
         issued = None
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
             if row is None:
                 hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
