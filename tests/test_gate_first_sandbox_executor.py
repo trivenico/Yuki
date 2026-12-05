@@ -256,6 +256,54 @@ def test_post_exec_monitor_cancels_and_removes_container_by_daemon_id(tmp_path):
 
 
 
+def test_post_exec_monitor_bounds_completed_container_logs(tmp_path):
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        if "inspect" in argv:
+            payload = [{"Id": "c" * 64, "State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload).encode(), stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=b"x" * 12, stderr=b"")
+
+    client = _docker_client(tmp_path, runner)
+    monitor = DockerGatePostExecMonitor(docker_client=client, output_limit_bytes=8)
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(max_output_bytes=8).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/tmp",
+    )
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    result = monitor(
+        container=container, snapshot=object(), task=object(),
+        execution_spec=object(), profile=profile,
+        started_at=__import__("time").monotonic(),
+    )
+    assert result.output_truncated is True
+    assert result.exit_code == 0
+    assert result.stdout == b"x" * 8
+    assert calls[0][-2:] == ["inspect", container.container_id]
+    assert calls[1][-2:] == ["logs", container.container_id]
+
+
+def test_post_exec_monitor_timeout_removes_by_daemon_id(tmp_path):
+    calls = []
+    client = _docker_client(tmp_path)
+    client.remove_container = lambda *, container_id: calls.append(container_id) or True
+    monitor = DockerGatePostExecMonitor(docker_client=client)
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(timeout_seconds=1).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/tmp",
+    )
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    result = monitor(
+        container=container, snapshot=object(), task=object(),
+        execution_spec=object(), profile=profile,
+        started_at=__import__("time").monotonic() - 2,
+    )
+    assert result.timed_out is True
+    assert calls == [container.container_id]
+
 def test_gate_first_execution_requires_host_preflight_before_private_state_or_docker(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
