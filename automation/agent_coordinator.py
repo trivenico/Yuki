@@ -1373,11 +1373,13 @@ class SpecialistAgentCoordinator:
                 raise KeyError("agent plan subtask not found.")
             original_task_id = row["task_id"]
             status = row["status"]
-        if status not in {"failed"} or not original_task_id:
+        if not original_task_id:
             raise ValueError("only a failed mission subtask with an attached task can be retried.")
         original = self.runtime.get(actor_id=actor_id, task_id=original_task_id)
         if original.version != expected_version:
             raise WorkflowConflict("task version changed; reload before retrying.")
+        if status != "failed":
+            raise ValueError("only a failed mission subtask with an attached task can be retried.")
         if original.state not in {"failed", "interrupted"}:
             raise ValueError("the authoritative task is not retryable.")
         # A failed compare-and-set after creating the replacement must be
