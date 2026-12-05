@@ -146,6 +146,22 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.transition(run.run_id, expected_version=run.version, to_state="running", lease_owner="worker-a")
         self.assertEqual(self.store.get(run.run_id).state, "queued")
 
+    def test_claim_paginates_past_first_hundred_unapproved_tasks(self):
+        runs = [
+            self.store.create(
+                idempotency_key=f"blocked-{index}", workflow_name="release-check",
+                definition=self.definition,
+            )
+            for index in range(101)
+        ]
+        approved = self.store.approve(
+            runs[-1].run_id, actor_id="reviewer-1", session_id="session-101",
+            expected_version=runs[-1].version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, approved.run_id)
+        self.assertEqual(claimed.state, "running")
+
     def test_approval_is_versioned_and_allows_claim(self):
         run = self.create(key="approval-versioned")
         approved = self.store.approve(run.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=run.version)
