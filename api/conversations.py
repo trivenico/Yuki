@@ -474,7 +474,7 @@ class YukiConversationAPI:
                 })
 
             independent_review_reconcile_match = re.fullmatch(
-                r"/v1/independent-reviews/([A-Za-z0-9][A-Za-z0-9_.:-]{0,99})/reconcile", path,
+                r"/v1/independent-reviews/([a-f0-9]{32})/reconcile", path,
             )
             if independent_review_reconcile_match and method == "POST":
                 if self.independent_review_reconciler is None:
