@@ -49,6 +49,8 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
         self.assertEqual(len(recovered_public), 32)
         self.store.bind_device(pending_id, device_id)
         self.store.bind_device(pending_id, device_id)
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "pending_device_key_not_found"):
+            self.store.bind_device(pending_id, "dev_" + "c" * 32)
         self.assertIsNone(self.store.recover_pending_key())
 
     def test_pending_key_can_be_recovered_after_store_reconstruction(self):
