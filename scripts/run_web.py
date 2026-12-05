@@ -20,6 +20,8 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
+from automation.initial_specialists import build_initial_specialist_cohort
+from automation.mission_runtime import build_single_owner_mission_runtime
 
 
 class DenyAllTools:
@@ -67,8 +69,26 @@ def create_app():
     income_opportunities = SQLiteIncomeOpportunityStore(
         str(workspace / "income-opportunities.sqlite3")
     )
+
+    mission_runtime = None
+    if os.environ.get("YUKI_MISSION_RUNTIME_ENABLED", "").strip().lower() == "true":
+        # Mount the reviewed registry and durable proposal/task stores, but do
+        # not configure a provider-backed worker or enable task execution here.
+        users = auth.list_users()
+        if len(users) != 1:
+            raise RuntimeError(
+                "YUKI_MISSION_RUNTIME_ENABLED requires exactly one bootstrapped owner."
+            )
+        specialists, _provider_roles = build_initial_specialist_cohort()
+        mission_runtime = build_single_owner_mission_runtime(
+            auth_service=auth,
+            database_path=str(workspace / "missions.sqlite3"),
+            agents=specialists,
+        )
+
     return build_conversation_runtime(
         config, auth_service=auth, agent_loop=agent_loop,
+        mission_runtime=mission_runtime,
         provider_catalog=provider_manager.catalog,
         provider_selector=provider_manager.select,
         device_pairing=device_pairing, inference_jobs=inference_jobs,
