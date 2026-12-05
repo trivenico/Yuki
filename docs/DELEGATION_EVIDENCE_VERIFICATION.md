@@ -462,3 +462,14 @@ This adapter still stops at `approved_pending_task`. It does not create or
 dispatch a review task. Evidence-reference resolution and authorization remain
 a separate trusted boundary; a later materializer must not pass arbitrary
 reference strings to a worker as if they were authorized evidence.
+
+
+## Complete evidence-contract binding
+
+Independent-review proposal manifests include each acceptance criterion's
+identifier, stable evidence reference, and expected SHA-256 digest. The canonical
+proposal digest therefore changes if a criterion is renamed, points to a
+different artifact, or changes its expected content hash. Approval reloads the
+mission and compares the complete criterion tuples before advancing the
+proposal. Older proposal rows without this complete manifest fail closed during
+coordinator approval and must be reproposed against the current contract.
