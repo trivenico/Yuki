@@ -282,6 +282,63 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
         self.assertIsNone(specialist["performance"]["completion_success_rate"])
         self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
+    def test_adaptive_recommendation_uses_verified_history_and_never_assigns(self):
+        for index, agent_id, task_status, verification in (
+            (1, "research", "failed", "failed"),
+            (2, "research", "failed", "failed"),
+            (3, "general", "succeeded", "verified"),
+        ):
+            plan = self.coordinator.submit(
+                actor_id="alice", idempotency_key=f"adaptive-recommend-{index}",
+                subtasks=(SubtaskSpec("work", "Private task description", ("research",), requires_approval=False),),
+            )
+            with self.coordinator._connect() as db:
+                db.execute(
+                    "UPDATE agent_plan_subtasks SET agent_id=? WHERE plan_id=? AND subtask_id=?",
+                    (agent_id, plan.plan_id, "work"),
+                )
+            self.coordinator._set_subtask(plan.plan_id, "work", status=task_status)
+            with self.coordinator._connect() as db:
+                db.execute(
+                    "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (plan.plan_id, "work", verification, f'{{"status":"{verification}","criteria":[]}}', f"2026-12-05T00:00:0{index}+00:00"),
+                )
+        before = self.store.list_runs()
+        result = self.coordinator.recommend_specialists(
+            actor_id="alice",
+            subtasks=(SubtaskSpec("new-work", "Do not expose this description", ("research",)),),
+            min_sample_size=1,
+        )
+        recommendation = result[0]
+        self.assertEqual(recommendation["recommended_agent_id"], "general")
+        self.assertEqual(recommendation["confidence"], "evidence_supported")
+        self.assertTrue(recommendation["read_only"])
+        self.assertFalse(recommendation["assignment_changed"])
+        self.assertFalse(recommendation["dispatched"])
+        self.assertNotIn("Do not expose this description", repr(result))
+        self.assertEqual(self.store.list_runs(), before)
+
+    def test_adaptive_recommendation_filters_live_permissions_and_has_minimum_sample(self):
+        result = self.coordinator.recommend_specialists(
+            actor_id="alice",
+            subtasks=(SubtaskSpec("web-work", "Read public sources", ("research",), required_permissions=("web:read",)),),
+        )
+        recommendation = result[0]
+        self.assertEqual(recommendation["recommended_agent_id"], "research")
+        self.assertEqual(recommendation["confidence"], "limited_history")
+        self.assertEqual(recommendation["candidate_count"], 1)
+        self.assertFalse(recommendation["candidates"][0]["historical_signals_used"])
+        with self.assertRaises(PermissionError):
+            self.coordinator.recommend_specialists(
+                actor_id="mallory",
+                subtasks=(SubtaskSpec("web-work", "Read public sources", ("research",)),),
+            )
+        with self.assertRaises(ValueError):
+            self.coordinator.recommend_specialists(
+                actor_id="alice",
+                subtasks=(SubtaskSpec("web-work", "Read public sources", ("research",)),),
+                min_sample_size=0,
+            )
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",

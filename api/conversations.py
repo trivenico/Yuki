@@ -216,6 +216,31 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
+            if method == "POST" and path == "/v1/specialists/recommendations":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"objective", "summary", "subtasks"}:
+                    return await self._respond(send, 400, {"error": "invalid_specialist_recommendation_request"})
+                try:
+                    draft = parse_untrusted_mission_draft(payload)
+                    recommendations = await asyncio.to_thread(
+                        self.agent_coordinator.recommend_specialists,
+                        actor_id=user.user_id,
+                        subtasks=draft.subtasks,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "specialist_recommendations_forbidden"})
+                except (ValueError, AgentPlanError, TypeError):
+                    return await self._respond(send, 422, {"error": "specialist_recommendations_unavailable"})
+                return await self._respond(send, 200, {
+                    "recommendations": recommendations,
+                    "requires_user_review": True,
+                    "persisted": False,
+                    "assignment_changed": False,
+                    "dispatched": False,
+                })
+
             if method == "POST" and path == "/v1/mission-drafts":
                 if self.mission_draft_generator is None:
                     return await self._respond(send, 503, {"error": "mission_planner_unavailable"})

@@ -666,6 +666,48 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/specialists/operations")
         self.assertEqual(status, 401)
 
+    def test_specialist_recommendations_endpoint_is_authenticated_and_read_only(self):
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        status, data, _ = self.request(
+            "POST", "/v1/specialists/recommendations",
+            {
+                "objective": "Prepare a report",
+                "summary": "Research public sources",
+                "subtasks": [{
+                    "subtask_id": "research",
+                    "description": "Collect public sources",
+                    "required_capabilities": ["research"],
+                    "required_permissions": ["web:read"],
+                    "depends_on": [],
+                    "requires_approval": True,
+                }],
+            },
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["recommendations"][0]["recommended_agent_id"], "researcher")
+        self.assertTrue(data["requires_user_review"])
+        self.assertFalse(data["persisted"])
+        self.assertFalse(data["assignment_changed"])
+        self.assertFalse(data["dispatched"])
+
+        status, _, _ = self.request(
+            "POST", "/v1/specialists/recommendations",
+            {
+                "objective": "Prepare a report",
+                "summary": "Research public sources",
+                "subtasks": [{
+                    "subtask_id": "research",
+                    "description": "Collect public sources",
+                    "required_capabilities": ["research"],
+                    "required_permissions": ["web:read"],
+                    "depends_on": [],
+                    "requires_approval": True,
+                }],
+            },
+        )
+        self.assertEqual(status, 401)
+
     def test_agent_plan_diagnostics_endpoint_is_authenticated_and_read_only(self):
         coordinator = self._mission_test_coordinator()
         plan = coordinator.submit(
