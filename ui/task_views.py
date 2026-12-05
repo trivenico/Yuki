@@ -124,4 +124,4 @@ def render_mission_diagnostics(coordinator, actor_id: str, plan_id: str) -> str:
     summary = ", ".join(f"{key}={value}" for key, value in sorted(report["summary"].items()))
     lines.append(f"Summary: {summary or 'no subtasks'}")
     lines.append("No actions were taken.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
