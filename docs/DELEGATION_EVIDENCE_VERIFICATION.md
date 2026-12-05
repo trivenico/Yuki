@@ -121,6 +121,16 @@ task and dispatches nothing. The preview is deliberately not an approval or
 a durable assignment; the live registry and owner policy must be checked again
 when a future approval operation is implemented.
 
+The authenticated `POST /v1/mission-drafts` endpoint now invokes an injected
+provider-backed draft generator and performs a second strict validation at the
+API boundary. It then asks the live coordinator for a read-only assignment
+preview and returns the proposed draft plus assignments for user review. The
+endpoint does not persist a proposal or create a workflow task. The original
+authenticated request objective remains authoritative; model output cannot
+rewrite the user's goal. The embedding runtime must explicitly inject the
+generator (including its host-owned permission policy); otherwise the endpoint
+returns planner-unavailable.
+
 Proposals are persisted as `pending_review` and can be listed only by
 their authenticated owner. Idempotency keys are unique per owner; an identical
 replay returns the original proposal and a changed payload conflicts. The API
