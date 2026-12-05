@@ -250,3 +250,24 @@ before retrying. Approval records an audit event but does not itself invoke a
 worker. A separately configured bounded delegation loop or worker may consume
 the approved task under its own authorization and lease checks. Session
 revocation can cancel queued work approved by that session.
+
+
+## Mission recovery and reconciliation
+
+Worker lease recovery and mission reconciliation are separate operations.
+Expired worker leases are journaled as `interrupted`; the runtime does not
+automatically replay those side effects. An operator may explicitly request a
+fresh retry through TaskRuntime, which creates a distinct idempotent task and
+requires approval again when the original definition required approval.
+
+The authenticated
+`POST /v1/agent-plans/{plan_id}/reconcile` endpoint requires
+`{"confirm": true}`. It reads the owner's durable task records and refreshes
+non-terminal mission subtask projections. It does not enqueue tasks, claim
+leases, invoke workers, or retry interrupted work. Interrupted task records
+are reflected as failed mission subtasks while the underlying task remains
+`interrupted` with its lease-expiry audit event.
+
+Use reconciliation after service restart or when the cockpit's mission view
+may be stale. Use the separate explicit execution and retry controls only after
+reviewing the authoritative task state and approval requirements.
