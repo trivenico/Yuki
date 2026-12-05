@@ -62,3 +62,13 @@ The authenticated owner endpoint is
 `POST /v1/independent-reviews/successors/{successor_review_id}/reconcile`
 with the exact body `{"confirm": true}`. It returns only a safe reconciliation
 projection and never approves a task or dispatches work.
+
+
+Failed, inconclusive and evidence-insufficient successor decisions are also
+appended to review history after deterministic evidence verification, but they
+do not move the active pointer or increment the mission version. A subsequent
+owner correction may create a new successor proposal against that failed
+successor. Reconciliation verifies the bounded immutable predecessor chain
+back to the still-active review before accepting the new attempt. This permits
+multiple sequential correction attempts without allowing competing successors
+for the same predecessor or replacing the last active decision prematurely.
