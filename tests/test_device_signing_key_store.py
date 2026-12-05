@@ -73,6 +73,29 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
         self.store.bind_device(pending_id, device_id)
         self.assertIsNone(self.store.recover_pending_key())
 
+    def test_second_pending_enrollment_is_rejected_until_resolution(self):
+        self.store.create_pending_key()
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "pending_enrollment_already_in_progress"):
+            self.store.create_pending_key()
+
+    def test_explicit_pending_and_revoked_device_key_cleanup(self):
+        pending_id, _ = self.store.create_pending_key()
+        self.store.discard_pending_key(pending_id)
+        self.assertIsNone(self.store.recover_pending_key())
+        device_id = "dev_" + "9" * 32
+        pending_id, _ = self.store.create_pending_key()
+        self.store.bind_device(pending_id, device_id)
+        self.store.delete_device_key(device_id)
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "device_signing_key_not_found"):
+            self.store.signer_for_device(device_id)(b"message")
+
+    def test_existing_device_key_conflict_is_rejected(self):
+        first_id, _ = self.store.create_pending_key()
+        self.store.bind_device(first_id, "dev_" + "1" * 32)
+        second_id, _ = self.store.create_pending_key()
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "device_key_already_bound"):
+            self.store.bind_device(second_id, "dev_" + "1" * 32)
+
     def test_corrupt_credential_fails_closed(self):
         device_id = "dev_" + "c" * 32
         self.backend.set_password(
