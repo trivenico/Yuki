@@ -242,7 +242,7 @@ class DevicePairingService:
                 raise DevicePairingError("Invalid device identity.")
             db.execute("INSERT INTO device_auth_challenges(challenge_id,device_id,challenge,created_at,expires_at) VALUES(?,?,?,?,?)", (challenge_id, device_id, nonce, _stamp(now), _stamp(expires)))
             db.execute("DELETE FROM device_auth_challenges WHERE expires_at<=?", (_stamp(now),))
-        message = b"YUKI-DEVICE-AUTH-ED25519\\x00" + challenge_id.encode("ascii") + b"\\x00" + device_id.encode("ascii") + b"\\x00" + nonce
+        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + nonce
         return DeviceAuthChallenge(challenge_id, message, _stamp(expires))
 
     def authenticate_device_signature(self, device_id: str, challenge_id: str, signature: bytes) -> PairedDevice:
@@ -256,7 +256,7 @@ class DevicePairingService:
             row = db.execute("SELECT c.challenge,c.expires_at,c.consumed_at,d.owner_id,d.name,d.created_at,d.public_key,d.revoked_at FROM device_auth_challenges c JOIN paired_devices d ON d.device_id=c.device_id WHERE c.challenge_id=? AND c.device_id=?", (challenge_id, device_id)).fetchone()
         if row is None or row["consumed_at"] is not None or row["revoked_at"] is not None or row["public_key"] is None or row["expires_at"] <= _stamp(now):
             raise DevicePairingError("Invalid device proof.")
-        message = b"YUKI-DEVICE-AUTH-ED25519\\x00" + challenge_id.encode("ascii") + b"\\x00" + device_id.encode("ascii") + b"\\x00" + bytes(row["challenge"])
+        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + bytes(row["challenge"])
         try:
             Ed25519PublicKey.from_public_bytes(bytes(row["public_key"])).verify(signature, message)
         except (InvalidSignature, ValueError, TypeError, UnicodeEncodeError) as exc:
