@@ -198,6 +198,12 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
         )
         self.assertEqual(recovery.flush_audit_outbox(), 1)
         self.assertEqual(delivered[0]["successor_review_id"], proposal.successor_review_id)
+        self.assertTrue(delivered[0]["event_id"])
+        with sqlite3.connect(self.store.database_path) as db:
+            recorded_id = db.execute(
+                "SELECT event_id FROM review_successor_audit_outbox WHERE delivered_at IS NOT NULL"
+            ).fetchone()[0]
+        self.assertEqual(delivered[0]["event_id"], recorded_id)
 
     def test_owner_scope_and_version_are_enforced(self):
         proposal = self._create()
