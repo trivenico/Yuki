@@ -709,6 +709,54 @@ class SpecialistAgentCoordinator:
                 self._verify_completed_subtask(actor_id, plan_id, row, task)
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def reconcile_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
+        """Refresh plan projections from durable task records without dispatching work.
+
+        Reconciliation is deliberately separate from advance(): it never creates
+        tasks, claims leases, retries interrupted work, or invokes a worker.
+        """
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("agent plan reconciliation is not authorized.")
+        with self._connect() as db:
+            plan = db.execute(
+                "SELECT plan_id, owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+            ).fetchone()
+            if plan is None:
+                raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
+            rows = [dict(row) for row in db.execute(
+                "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
+                (plan_id,),
+            ).fetchall()]
+
+        terminal = {"succeeded", "failed", "cancelled", "blocked"}
+        for row in rows:
+            if not row["task_id"]:
+                continue
+            task = self.runtime.get(actor_id=actor_id, task_id=row["task_id"])
+            state = (
+                "failed" if task.state == "interrupted"
+                else task.state
+            )
+            if state not in {
+                "queued", "waiting_approval", "running",
+                "succeeded", "failed", "cancelled",
+            }:
+                continue
+            if row["status"] not in terminal and row["status"] != state:
+                with self._connect() as db:
+                    db.execute(
+                        """UPDATE agent_plan_subtasks SET status=?
+                           WHERE plan_id=? AND subtask_id=?
+                             AND status NOT IN ('succeeded','failed','cancelled','blocked')""",
+                        (state, plan_id, row["subtask_id"]),
+                    )
+            if task.state == "succeeded" and row["acceptance_criteria_json"] != "[]":
+                self._verify_completed_subtask(actor_id, plan_id, row, task)
+
+        return self.get_plan(actor_id=actor_id, plan_id=plan_id)
+
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
         """Cancel every non-terminal subtask in a plan using versioned task transitions.
 
