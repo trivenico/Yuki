@@ -61,6 +61,17 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.audit.append({"payload": "x" * 9000})
 
+    def test_rejects_non_string_keys_and_naive_timestamps(self):
+        with self.assertRaises(ValueError):
+            self.audit.append({1: "noncanonical"})
+        naive = HMACSQLiteAuditLedger(
+            str(Path(self.tmp.name) / "naive.sqlite3"),
+            key_provider=self.keys,
+            clock=lambda: __import__("datetime").datetime(2026, 1, 1),
+        )
+        with self.assertRaisesRegex(ValueError, "timezone_aware"):
+            naive.append({"action": "task.created"})
+
     def test_rejects_weak_key_provider_material(self):
         class WeakKeys:
             def current_integrity_key(self):
