@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -22,6 +23,37 @@ class WorkflowRunStoreTests(unittest.TestCase):
         return self.store.create(
             idempotency_key=key, workflow_name="release-check", definition=self.definition
         )
+
+    def test_expired_lease_recovery_interrupts_receipt_in_same_journal(self):
+        run = self.create("receipt-recovery")
+        claimed = self.store.claim_next(worker_id="worker-crashed")
+        self.assertEqual(claimed.run_id, run.run_id)
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("""
+                CREATE TABLE delegation_execution_receipts (
+                    owner_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                    state TEXT NOT NULL, finished_at TEXT, error_code TEXT
+                )
+            """)
+            db.execute(
+                "INSERT INTO delegation_execution_receipts "
+                "(owner_id,task_id,state) VALUES (?,?,?)",
+                ("alice", run.run_id, "started"),
+            )
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", run.run_id),
+            )
+        recovered = self.store.recover_expired_with_events(actor_id="supervisor")
+        self.assertEqual([item.run_id for item in recovered], [run.run_id])
+        with sqlite3.connect(self.store.database_path) as db:
+            receipt = db.execute(
+                "SELECT state,error_code FROM delegation_execution_receipts "
+                "WHERE owner_id='alice' AND task_id=?", (run.run_id,),
+            ).fetchone()
+        self.assertEqual(receipt, ("interrupted", "worker_lease_expired"))
+        events = self.store.list_task_events(run.run_id)
+        self.assertEqual(events[-1].kind, "task.interrupted")
 
     def test_create_and_idempotent_retry(self):
         first = self.create()
