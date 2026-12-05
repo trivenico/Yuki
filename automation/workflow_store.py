@@ -310,7 +310,7 @@ class WorkflowRunStore:
 
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
         """Claim an ordinary queued workflow, never an executable coding task."""
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
@@ -321,8 +321,8 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='queued' "
-                "AND (owner_id IS NULL OR agent_execution_spec_id IS NULL "
-                "OR agent_execution_spec_sha256 IS NULL) "
+                "AND agent_execution_spec_id IS NULL "
+                "AND agent_execution_spec_sha256 IS NULL "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
             row = next((
@@ -341,8 +341,8 @@ class WorkflowRunStore:
                     version=version+1, attempts=attempts+1, lease_owner=?,
                     lease_expires_at=?
                 WHERE run_id=? AND version=? AND state='queued'
-                  AND (owner_id IS NULL OR agent_execution_spec_id IS NULL
-                  OR agent_execution_spec_sha256 IS NULL)
+                  AND agent_execution_spec_id IS NULL
+                  AND agent_execution_spec_sha256 IS NULL
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
