@@ -445,3 +445,127 @@ def build_worker_delegation_verifier(
         )
 
     return verify
+
+
+class DelegationExecutionReceiptStore:
+    """Durable at-most-once execution gate for a verified delegation.
+
+    A started receipt is intentionally not reclaimable after a crash. Recovery
+    requires an explicit trusted reconciliation decision; automatic nonce reuse
+    would permit duplicate side effects.
+    """
+
+    def __init__(self, database_path: str):
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA busy_timeout=5000")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS delegation_execution_receipts (
+                    owner_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    issuer_id TEXT NOT NULL,
+                    audience TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    envelope_sha256 TEXT NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('started','completed','failed','interrupted')),
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    result_sha256 TEXT,
+                    error_code TEXT,
+                    PRIMARY KEY(owner_id,task_id),
+                    UNIQUE(issuer_id,audience,nonce)
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_delegation_receipt_identity_immutable
+                BEFORE UPDATE OF owner_id,task_id,issuer_id,audience,nonce,envelope_sha256,worker_id,started_at
+                ON delegation_execution_receipts
+                BEGIN SELECT RAISE(ABORT,'delegation_receipt_identity_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_delegation_receipt_no_delete
+                BEFORE DELETE ON delegation_execution_receipts
+                BEGIN SELECT RAISE(ABORT,'delegation_receipt_delete_forbidden'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_delegation_receipt_state_transition
+                BEFORE UPDATE OF state ON delegation_execution_receipts
+                WHEN NOT (
+                    (OLD.state='started' AND NEW.state IN ('completed','failed','interrupted'))
+                )
+                BEGIN SELECT RAISE(ABORT,'delegation_receipt_invalid_transition'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_delegation_receipt_terminal_immutable
+                BEFORE UPDATE ON delegation_execution_receipts
+                WHEN OLD.state IN ('completed','failed','interrupted')
+                BEGIN SELECT RAISE(ABORT,'delegation_receipt_terminal'); END;
+            """)
+
+    def begin(
+        self, envelope: DelegationEnvelope, *, worker_id: str,
+        started_at: datetime,
+    ) -> str:
+        if not isinstance(envelope, DelegationEnvelope):
+            raise DelegationEnvelopeError("invalid_delegation_envelope")
+        worker_id = _identifier(worker_id, "worker_id")
+        timestamp = _aware(started_at, "started_at").isoformat()
+        encoded = _canonical(envelope.to_dict())
+        digest = hashlib.sha256(encoded).hexdigest()
+        try:
+            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+                db.execute("PRAGMA busy_timeout=5000")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "INSERT INTO delegation_execution_receipts "
+                    "(owner_id,task_id,issuer_id,audience,nonce,envelope_sha256,"
+                    "worker_id,state,started_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (envelope.owner_id,envelope.task_id,envelope.issuer_id,
+                     envelope.audience,envelope.nonce,digest,worker_id,"started",timestamp),
+                )
+                db.commit()
+            return digest
+        except sqlite3.IntegrityError:
+            raise DelegationEnvelopeError("delegation_execution_already_started") from None
+
+    def finish(
+        self, *, owner_id: str, task_id: str, envelope_sha256: str,
+        state: str, finished_at: datetime, result_sha256: str | None = None,
+        error_code: str | None = None,
+    ) -> None:
+        owner_id = _identifier(owner_id, "owner_id")
+        task_id = _identifier(task_id, "task_id")
+        if state not in {"completed","failed","interrupted"}:
+            raise DelegationEnvelopeError("invalid_execution_receipt_state")
+        if not isinstance(envelope_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", envelope_sha256):
+            raise DelegationEnvelopeError("invalid_execution_receipt_digest")
+        if result_sha256 is not None and (
+            not isinstance(result_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", result_sha256)
+        ):
+            raise DelegationEnvelopeError("invalid_execution_result_digest")
+        if error_code is not None:
+            error_code = _identifier(error_code, "error_code")
+        timestamp = _aware(finished_at, "finished_at").isoformat()
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "UPDATE delegation_execution_receipts SET state=?,finished_at=?,"
+                "result_sha256=?,error_code=? WHERE owner_id=? AND task_id=? "
+                "AND envelope_sha256=? AND state='started'",
+                (state,timestamp,result_sha256,error_code,owner_id,task_id,envelope_sha256),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise DelegationEnvelopeError("execution_receipt_not_started_or_already_terminal")
+            db.commit()
+
+    def get(self, *, owner_id: str, task_id: str) -> dict[str, object] | None:
+        owner_id = _identifier(owner_id, "owner_id")
+        task_id = _identifier(task_id, "task_id")
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT owner_id,task_id,issuer_id,audience,nonce,envelope_sha256,"
+                "worker_id,state,started_at,finished_at,result_sha256,error_code "
+                "FROM delegation_execution_receipts WHERE owner_id=? AND task_id=?",
+                (owner_id,task_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
