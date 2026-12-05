@@ -160,6 +160,16 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next(worker_id="legacy-specialist"))
         self.assertEqual(self.store.get(executable.task_id).state, "queued")
 
+    def test_generic_claim_requires_explicit_worker_authorization(self):
+        task = self.create()
+        denied = TaskRuntime(self.store, authorize=lambda actor, action, task_id: False)
+        with self.assertRaises(PermissionError):
+            denied.claim_next(actor_id="untrusted-worker", worker_id="worker-a")
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+        claimed = self.runtime.claim_next(actor_id="alice", worker_id="worker-a")
+        self.assertEqual(claimed.task_id, task.task_id)
+        self.assertEqual(claimed.state, "running")
+
     def test_executable_claim_rejects_registry_spec_drift(self):
         original = AgentExecutionSpec(
             spec_id="coder-drift-v1", role="coder",
