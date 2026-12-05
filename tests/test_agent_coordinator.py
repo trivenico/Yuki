@@ -167,6 +167,65 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             "failed",
         )
 
+    def test_retry_subtask_creates_fresh_task_and_requires_new_approval(self):
+        self.grants.add("task:retry")
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="mission-retry-fresh-task",
+            subtasks=[SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                requires_approval=True,
+            )],
+        )
+        queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        original_id = queued.subtasks[0].task_id
+        original = self.runtime.get(actor_id="alice", task_id=original_id)
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=original_id, session_id="session-one",
+            expected_version=original.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=original_id,
+            expected_version=claimed.version, error_code="provider_timeout",
+        )
+        failed_plan = self.coordinator.reconcile_plan(
+            actor_id="alice", plan_id=plan.plan_id,
+        )
+        self.assertEqual(failed_plan.subtasks[0].status, "failed")
+
+        retried_plan = self.coordinator.retry_subtask(
+            actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+            expected_version=failed.version,
+        )
+        retried_id = retried_plan.subtasks[0].task_id
+        self.assertNotEqual(retried_id, original_id)
+        self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
+        fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
+        self.assertEqual(fresh.state, "waiting_approval")
+        self.assertIsNone(fresh.approved_by)
+        events = self.runtime.events(actor_id="alice", task_id=retried_id)
+        self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
+
+    def test_retry_subtask_rejects_stale_version_and_successful_task(self):
+        self.grants.add("task:retry")
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="mission-retry-stale",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.retry_subtask(
+                actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+                expected_version=task.version + 1,
+            )
+        with self.assertRaises(ValueError):
+            self.coordinator.retry_subtask(
+                actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
+                expected_version=task.version,
+            )
+
     def test_reconcile_plan_is_owner_scoped_and_does_not_dispatch(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-reconcile-owner",
