@@ -4,6 +4,7 @@ from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent
 from automation.mission_runtime import build_single_owner_mission_runtime
+from automation.worker_health_store import WorkerHealthEventStore
 from core.auth import SingleOwnerAuthService
 
 
@@ -74,6 +75,34 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
                 runtime.task_runtime.recover_expired(
                     actor_id=runtime.authorizer.WORKER_PRINCIPAL_ID,
                 )
+
+    def test_journal_failure_does_not_prevent_worker_shutdown(self):
+        class BrokenEventStore(WorkerHealthEventStore):
+            def append(self, **kwargs):
+                raise OSError("private storage diagnostic")
+
+        with tempfile.TemporaryDirectory() as root:
+            auth = SingleOwnerAuthService(
+                str(Path(root) / "auth.sqlite3"), password_iterations=100_000,
+            )
+            auth.bootstrap_owner("owner", "a-long-test-password")
+            runtime = build_single_owner_mission_runtime(
+                auth_service=auth,
+                database_path=str(Path(root) / "missions.sqlite3"),
+                agents=(
+                    SpecialistAgent(
+                        "reviewer", "Code review specialist",
+                        frozenset({"code-reviewer"}), "emit",
+                    ),
+                ),
+                provider_manager=FakeProviderManager(),
+                agent_roles={"reviewer": "coding"},
+            )
+            runtime.worker_event_store = BrokenEventStore(
+                str(Path(root) / "broken-events.sqlite3"),
+            )
+            self.assertTrue(runtime.shutdown())
+            self.assertTrue(runtime.worker.shutdown_requested)
 
     def test_without_provider_worker_supervisor_is_absent(self):
         with tempfile.TemporaryDirectory() as root:
