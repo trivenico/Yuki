@@ -168,6 +168,34 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result[0].error_code, "worker_shutdown")
         self.assertIsNone(worker.run_once())
 
+    def test_health_snapshot_marks_lease_loss_unhealthy(self):
+        import time
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        original = self.runtime.heartbeat_lease
+        self.runtime.heartbeat_lease = lambda **kwargs: (_ for _ in ()).throw(RuntimeError("private detail"))
+        worker = self.worker(
+            {"code-review": lambda _: (started.set(), release.wait(timeout=4), "late")[-1]},
+            lease_seconds=2, heartbeat_interval_seconds=1,
+        )
+        results = []
+        thread = Thread(target=lambda: results.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        deadline = __import__("time").monotonic() + 3
+        while worker.health_snapshot().status != "unhealthy" and __import__("time").monotonic() < deadline:
+            time.sleep(0.02)
+        snapshot = worker.health_snapshot()
+        self.assertEqual(snapshot.status, "unhealthy")
+        self.assertEqual(snapshot.last_error, "lease_lost")
+        self.assertNotIn("private detail", str(snapshot))
+        release.set()
+        thread.join(timeout=5)
+        self.runtime.heartbeat_lease = original
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0].task_id, task_id)
+
     def test_non_cancellable_handler_remains_backward_compatible(self):
         task_id = self.create_task()
         result = self.worker({"code-review": lambda _: "ordinary result"}).run_once()
