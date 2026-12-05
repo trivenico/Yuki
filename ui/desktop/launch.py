@@ -169,7 +169,7 @@ def _cleanup_failed_desktop_initialization(
 
 
 def _build_services():
-    from core.auth import BuiltInAuthService, task_permission_authorizer
+    from core.auth import SingleOwnerAuthService, task_permission_authorizer
     from core.config import load_config
     from core.portable_paths import desktop_data_root
     from providers.factory import create_provider
@@ -206,7 +206,7 @@ def _build_services():
             keyring_account=memory_keyring_account,
         ),),
     )
-    auth = BuiltInAuthService(str(root / "auth.sqlite3"))
+    auth = SingleOwnerAuthService(str(root / "auth.sqlite3"))
     sessions = DesktopSessionManager(auth, keyring)
     provider = None
     startup_resources = [auth, sessions]
