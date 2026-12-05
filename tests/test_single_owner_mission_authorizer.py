@@ -36,6 +36,7 @@ class SingleOwnerMissionAuthorizerTests(unittest.TestCase):
             self.assertFalse(policy.authorize_task_runtime(worker, "task:create", ""))
             self.assertFalse(policy.authorize_task_runtime(worker, "task:retry", "task-1"))
             self.assertFalse(policy.authorize_task_runtime(worker, "agent:dispatch", "plan-1"))
+            self.assertFalse(policy.authorize_task_runtime(worker, ["task:complete"], "task-1"))
             self.assertTrue(policy.authorize_task_runtime(policy.owner_id, "task:approve", "task-1"))
 
     def test_rejects_multi_user_auth_service_type(self):
