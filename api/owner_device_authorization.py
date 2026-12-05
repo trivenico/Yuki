@@ -36,7 +36,7 @@ _REMOTE_ROUTE_SCOPES = {("GET", "/v1/devices"): "devices:read"}
 
 
 class AuthenticatedOwnerDeviceAuthorizationAPI:
-    """Add owner-session controls and a credential-free device status poll."""
+    """Add owner-session controls and signed remote-device operations."""
 
     def __init__(self, app, auth_service: BuiltInAuthService,
                  store: OwnerDeviceAuthorizationStore, *,
@@ -269,6 +269,23 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         # A first remote-device operation is deliberately read-only. Its scope
         # is selected by this server-owned route registry, never by the client.
         if method == "GET" and path == "/v1/devices":
+            # Preserve the existing browser-session inventory API. Only
+            # bearer-token requests enter the remote owner-grant protocol.
+            authorization_headers = [
+                value for key, value in scope.get("headers", [])
+                if isinstance(key, bytes) and key.lower() == b"authorization"
+            ]
+            proof_header_names = {
+                b"x-yuki-challenge-id", b"x-yuki-nonce",
+                b"x-yuki-issued-at", b"x-yuki-signature",
+            }
+            has_proof_headers = any(
+                isinstance(key, bytes) and key.lower() in proof_header_names
+                for key, _ in scope.get("headers", [])
+            )
+            if not authorization_headers and not has_proof_headers:
+                await self.app(scope, receive, send)
+                return
             if self.device_pairing is None or self.canonical_server_origin is None:
                 await self._respond(send, 503, {"error": "signed_device_operation_unavailable"})
                 return
