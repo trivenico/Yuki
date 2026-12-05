@@ -696,3 +696,40 @@ def test_invalid_or_ambiguous_bearer_never_falls_back_to_browser_session(
     assert start["status"] == 401
     assert downstream.calls == 0
 
+@pytest.mark.parametrize("headers", [
+    [(b"x-yuki-signature", b"not-a-signature")],
+    [
+        (b"authorization", b"Bearer " + b"A" * 43),
+        (b"x-yuki-signature", b"A" * 86),
+        (b"x-yuki-signature", b"B" * 86),
+    ],
+])
+def test_incomplete_or_duplicate_device_proof_headers_fail_closed(tmp_path, headers):
+    auth, _, store, _, _ = setup(tmp_path)
+
+    class SpyDownstream:
+        calls = 0
+
+        async def __call__(self, scope, receive, send):
+            self.calls += 1
+            await send({"type":"http.response.start","status":200,"headers":[]})
+            await send({"type":"http.response.body","body":b"{}"})
+
+    downstream = SpyDownstream()
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        downstream, auth, store, canonical_server_origin="https://yuki.example",
+        device_pairing=_Pairing(),
+    )
+    sent = []
+    async def receive():
+        return {"type":"http.request","body":b"","more_body":False}
+    async def send(message):
+        sent.append(message)
+    asyncio.run(api({
+        "type":"http","method":"GET","path":"/v1/devices",
+        "headers":headers,"query_string":b"",
+    }, receive, send))
+    start = next(item for item in sent if item["type"] == "http.response.start")
+    assert start["status"] == 401
+    assert downstream.calls == 0
+
