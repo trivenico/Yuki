@@ -573,3 +573,79 @@ def test_challenge_endpoint_surfaces_persistent_rate_limit(tmp_path):
     assert status == 429
     assert body == {"error":"request_challenge_rate_limited"}
 
+class _Device:
+    device_id = "device_123"
+    name = "Windows PC"
+    created_at = "2026-01-01T00:00:00Z"
+    last_seen_at = None
+
+
+class _Pairing:
+    def list_devices(self, owner_id):
+        assert owner_id == "owner"
+        return (_Device(),)
+
+
+def test_signed_remote_device_inventory_uses_server_owned_scope_and_exact_body(tmp_path):
+    auth, owner_token, store, pending, private = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+        device_pairing=_Pairing(),
+    )
+    request(api, "/v1/owner-device/authorizations/approve", method="POST", token=owner_token,
+            payload={"user_code":pending.user_code,"scopes":["devices:read"],"confirm":True})
+    grant_proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(device_code=pending.device_code, signature=private.sign(grant_proof))
+    challenge = store.issue_request_challenge(
+        access_token=grant.access_token, server_origin="https://yuki.example",
+        method="GET", path="/v1/devices", body=b"", required_scope="devices:read",
+    )
+    proof = store.request_proof_bytes(
+        grant_id=grant.grant_id, challenge_id=challenge.challenge_id,
+        nonce=challenge.nonce, server_origin="https://yuki.example",
+        method="GET", path="/v1/devices", body_sha256=hashlib.sha256(b"").hexdigest(),
+        required_scope="devices:read", issued_at=challenge.issued_at,
+    )
+    signature = base64.urlsafe_b64encode(private.sign(proof)).decode().rstrip("=")
+    def send_request():
+        events=[{"type":"http.request","body":b"","more_body":False}]
+        sent=[]
+        async def receive(): return events.pop(0)
+        async def send(message): sent.append(message)
+        headers=[
+            (b"authorization",f"Bearer {grant.access_token}".encode()),
+            (b"x-yuki-challenge-id",challenge.challenge_id.encode()),
+            (b"x-yuki-nonce",challenge.nonce.encode()),
+            (b"x-yuki-issued-at",str(challenge.issued_at).encode()),
+            (b"x-yuki-signature",signature.encode()),
+        ]
+        asyncio.run(api({"type":"http","method":"GET","path":"/v1/devices",
+                         "headers":headers,"query_string":b""},receive,send))
+        start=next(x for x in sent if x["type"]=="http.response.start")
+        body=json.loads(next(x for x in sent if x["type"]=="http.response.body")["body"])
+        return start["status"],body
+    status, body = send_request()
+    assert status == 200
+    assert body == {"devices":[{"device_id":"device_123","name":"Windows PC",
+                                "created_at":"2026-01-01T00:00:00Z","last_seen_at":None}]}
+    status, _ = send_request()
+    assert status == 401
+
+
+def test_challenge_endpoint_rejects_client_selected_route_scope(tmp_path):
+    auth, _, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+        device_pairing=_Pairing(),
+    )
+    status, body = request(
+        api, "/v1/owner-device/grants/challenge", method="POST",
+        payload={"access_token":"A"*43,"method":"POST","path":"/v1/devices",
+                 "body":"","required_scope":"devices:read"},
+    )
+    assert status == 400
+    assert body == {"error":"invalid_request"}
+
