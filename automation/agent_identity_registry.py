@@ -124,6 +124,8 @@ class AgentIdentityRegistry:
         actor_id: str, confirm: bool = False,
     ) -> None:
         self._ids(owner_id, agent_id, key_id)
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise AgentIdentityError("invalid_actor_id")
         if confirm is not True:
             raise AgentIdentityError("explicit_confirmation_required")
         if self._authorize(actor_id, owner_id, "agent:identity:activate") is not True:
@@ -156,6 +158,8 @@ class AgentIdentityRegistry:
         actor_id: str, confirm: bool = False,
     ) -> None:
         self._ids(owner_id, agent_id, key_id)
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise AgentIdentityError("invalid_actor_id")
         if confirm is not True:
             raise AgentIdentityError("explicit_confirmation_required")
         if self._authorize(actor_id, owner_id, "agent:identity:revoke") is not True:
