@@ -185,6 +185,43 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         self.runner().run(principal=self.principal, test_module="test_sample")
         self.assertNotEqual(self.calls[0][2], self.calls[1][2])
 
+    def test_package_initializer_is_bound_to_test_approval(self):
+        package = self.root / "sample_pkg"
+        package.mkdir()
+        initializer = package / "__init__.py"
+        initializer.write_text("PACKAGE_VERSION = 1\n", encoding="utf-8")
+        (package / "test_sample.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_ok(self): self.assertEqual(2 + 2, 4)\n",
+            encoding="utf-8",
+        )
+        runner = self.runner(modules=("sample_pkg.test_sample",))
+        runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        first_digest = self.calls[-1][2]
+        initializer.write_text("PACKAGE_VERSION = 2\n", encoding="utf-8")
+        runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        self.assertNotEqual(first_digest, self.calls[-1][2])
+
+    def test_package_initializer_change_after_approval_blocks_execution(self):
+        package = self.root / "sample_pkg"
+        package.mkdir()
+        initializer = package / "__init__.py"
+        initializer.write_text("PACKAGE_VERSION = 1\n", encoding="utf-8")
+        (package / "test_sample.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            " def test_ok(self): self.assertEqual(2 + 2, 4)\n",
+            encoding="utf-8",
+        )
+        runner = self.runner(modules=("sample_pkg.test_sample",))
+        def mutate_after_approval(actor, run_id, digest):
+            self.calls.append((actor, run_id, digest))
+            initializer.write_text("PACKAGE_VERSION = 99\n", encoding="utf-8")
+            return True
+        runner.approve_run = mutate_after_approval
+        with self.assertRaises(WorkspaceChangeError):
+            runner.run(principal=self.principal, test_module="sample_pkg.test_sample")
+        self.assertFalse(any(event["outcome"] == "started" for event in self.audit_events))
+
     def test_timeout_is_bounded(self):
         (self.root / "test_sample.py").write_text(
             "import time, unittest\nclass T(unittest.TestCase):\n"
