@@ -1625,12 +1625,14 @@ class SpecialistAgentCoordinator:
 
     def record_successor_independent_review(
         self, *, actor_id: str, proposal, decision,
-    ) -> str:
-        """Atomically append a verified successor and CAS the active review pointer.
+    ) -> dict[str, object]:
+        """Append a successor decision; advance the active pointer only if verified.
 
-        Deterministic evidence verification must be completed by the trusted
-        successor reconciler before this method is called. This method checks
-        the live mission/task/reviewer scope and performs the mission-state CAS.
+        Failed successor attempts remain in immutable history without replacing
+        the last active decision. A later attempt may supersede that failed
+        attempt, forming a bounded predecessor chain back to the active review.
+        Deterministic evidence verification is completed by the trusted
+        successor reconciler before this method is called.
         """
         actor = actor_id.strip() if isinstance(actor_id, str) else ""
         plan_id = getattr(proposal, "plan_id", None)
@@ -1652,7 +1654,9 @@ class SpecialistAgentCoordinator:
             or getattr(decision, "manifest_digest", None) != getattr(proposal, "manifest_digest", None)
             or getattr(decision, "supersedes_review_id", None) != getattr(proposal, "supersedes_review_id", None)
             or getattr(decision, "supersedes_decision_digest", None) != getattr(proposal, "supersedes_decision_digest", None)
-            or getattr(decision, "outcome", None) != "verified"
+            or getattr(decision, "outcome", None) not in {
+                "verified", "failed", "inconclusive", "evidence_insufficient",
+            }
             or not re.fullmatch(r"[a-f0-9]{64}", str(getattr(decision, "decision_digest", "")))
         ):
             raise AgentPlanError("successor decision does not match the approved proposal scope.")
@@ -1730,25 +1734,66 @@ class SpecialistAgentCoordinator:
                  AND h.review_id=a.active_review_id
                 WHERE a.plan_id=? AND a.subtask_id=?
             """, (plan_id, proposal.subtask_id)).fetchone()
+            if active is None or active["outcome"] not in {
+                "failed", "inconclusive", "evidence_insufficient",
+            }:
+                raise AgentPlanError("there is no eligible active predecessor review.")
             existing_successor = db.execute("""
                 SELECT review_id, decision_digest, outcome
                 FROM agent_subtask_semantic_review_history
                 WHERE plan_id=? AND subtask_id=? AND review_id=?
             """, (plan_id, proposal.subtask_id, successor_id)).fetchone()
             if existing_successor is not None:
+                if existing_successor["decision_digest"] != decision.decision_digest:
+                    raise AgentPlanError("successor review history conflicts with an existing immutable decision.")
+                return {
+                    "outcome": existing_successor["outcome"],
+                    "active_review_id": active["review_id"],
+                    "active_pointer_advanced": active["review_id"] == successor_id,
+                }
+
+            # A later attempt may supersede an earlier failed attempt. Walk the
+            # immutable predecessor chain back to the current active pointer.
+            current_id = proposal.supersedes_review_id
+            current_digest = proposal.supersedes_decision_digest
+            chain_valid = False
+            visited = set()
+            for _ in range(20):
+                if current_id in visited:
+                    break
+                visited.add(current_id)
+                predecessor = db.execute("""
+                    SELECT review_id, decision_digest, outcome, decision_json
+                    FROM agent_subtask_semantic_review_history
+                    WHERE plan_id=? AND subtask_id=? AND review_id=?
+                """, (plan_id, proposal.subtask_id, current_id)).fetchone()
                 if (
-                    existing_successor["decision_digest"] == decision.decision_digest
-                    and active is not None and active["review_id"] == successor_id
+                    predecessor is None
+                    or predecessor["decision_digest"] != current_digest
+                    or predecessor["outcome"] not in {
+                        "failed", "inconclusive", "evidence_insufficient",
+                    }
                 ):
-                    return existing_successor["outcome"]
-                raise AgentPlanError("successor review history conflicts with the active mission pointer.")
-            if (
-                active is None
-                or active["review_id"] != proposal.supersedes_review_id
-                or active["decision_digest"] != proposal.supersedes_decision_digest
-                or active["outcome"] not in {"failed", "inconclusive", "evidence_insufficient"}
-            ):
-                raise AgentPlanError("active predecessor review changed; successor reconciliation is stale.")
+                    break
+                if predecessor["review_id"] == active["review_id"]:
+                    chain_valid = predecessor["decision_digest"] == active["decision_digest"]
+                    break
+                try:
+                    predecessor_payload = json.loads(predecessor["decision_json"])
+                except (TypeError, ValueError):
+                    break
+                parent_id = predecessor_payload.get("supersedes_review_id")
+                parent_digest = predecessor_payload.get("supersedes_decision_digest")
+                if (
+                    not isinstance(parent_id, str) or not parent_id
+                    or not isinstance(parent_digest, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", parent_digest)
+                ):
+                    break
+                current_id, current_digest = parent_id, parent_digest
+            if not chain_valid:
+                raise AgentPlanError("successor predecessor is not on the current active review chain.")
+
             db.execute("""
                 INSERT INTO agent_subtask_semantic_review_history(
                     plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
@@ -1759,17 +1804,26 @@ class SpecialistAgentCoordinator:
                 decision.reviewer_task_id, decision.manifest_digest, decision.outcome,
                 decision.decision_digest, canonical, created_at,
             ))
-            updated = db.execute("""
-                UPDATE agent_subtask_active_semantic_reviews
-                SET active_review_id=?, updated_at=?
-                WHERE plan_id=? AND subtask_id=? AND active_review_id=?
-            """, (
-                successor_id, created_at, plan_id, proposal.subtask_id,
-                proposal.supersedes_review_id,
-            ))
-            if updated.rowcount != 1:
-                raise AgentPlanError("active review pointer changed during successor reconciliation.")
-        return decision.outcome
+            active_review_id = active["review_id"]
+            advanced = False
+            if decision.outcome == "verified":
+                updated = db.execute("""
+                    UPDATE agent_subtask_active_semantic_reviews
+                    SET active_review_id=?, updated_at=?
+                    WHERE plan_id=? AND subtask_id=? AND active_review_id=?
+                """, (
+                    successor_id, created_at, plan_id, proposal.subtask_id,
+                    active["review_id"],
+                ))
+                if updated.rowcount != 1:
+                    raise AgentPlanError("active review pointer changed during successor reconciliation.")
+                active_review_id = successor_id
+                advanced = True
+        return {
+            "outcome": decision.outcome,
+            "active_review_id": active_review_id,
+            "active_pointer_advanced": advanced,
+        }
 
     def _verification_status(self, plan_id: str, subtask_id: str) -> str | None:
         with self._connect() as db:
