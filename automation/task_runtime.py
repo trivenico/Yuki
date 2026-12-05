@@ -324,6 +324,20 @@ class TaskRuntime:
         )
         return self._record(renewed)
 
+    def heartbeat_lease(
+        self, *, actor_id: str, task_id: str, worker_id: str,
+        expected_version: int, lease_seconds: int = 60,
+    ) -> TaskRecord:
+        """Heartbeat a worker lease without mutating the task state version."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:lease:renew", task_id):
+            raise PermissionError("task lease heartbeat is not authorized.")
+        renewed = self.store.heartbeat_lease(
+            task_id, worker_id=worker_id, expected_version=expected_version,
+            lease_seconds=lease_seconds,
+        )
+        return self._record(renewed)
+
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
                         artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
