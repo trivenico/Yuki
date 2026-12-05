@@ -332,7 +332,7 @@ def test_public_begin_uses_configured_origin_and_returns_one_time_codes(tmp_path
         payload={
             "client_name": "Yuki Windows",
             "public_key": base64.urlsafe_b64encode(public_key).decode().rstrip("="),
-            "scopes": ["device:status"],
+            "scopes": ["devices:read"],
         },
     )
     assert status == 201
@@ -358,7 +358,7 @@ def test_public_begin_is_disabled_without_configured_origin(tmp_path):
     status, body = request(
         api, "/v1/owner-device/authorizations/begin", method="POST",
         payload={"client_name":"Desktop","public_key":base64.b64encode(key).decode(),
-                 "scopes":["device:status"]},
+                 "scopes":["devices:read"]},
     )
     assert status == 503 and body == {"error":"device_enrollment_unavailable"}
 
