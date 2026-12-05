@@ -6,6 +6,7 @@ cannot choose owner, task, reviewer, manifest, or evidence references.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -75,8 +76,8 @@ class IndependentReviewContextResolver:
             raise ValueError("max_context_bytes must be between 1 byte and 16 MiB.")
         if not callable(getattr(getattr(review_coordinator, "store", None), "get", None)):
             raise TypeError("review_coordinator.store must provide get().")
-        if not callable(getattr(review_coordinator, "get_plan", None)):
-            raise TypeError("review_coordinator must provide get_plan().")
+        if not callable(getattr(getattr(review_coordinator, "coordinator", None), "get_plan", None)):
+            raise TypeError("review_coordinator.coordinator must provide get_plan().")
         self.review_coordinator = review_coordinator
         self.coordinator = review_coordinator.coordinator
         self.runtime = self.coordinator.runtime
@@ -126,7 +127,19 @@ class IndependentReviewContextResolver:
         if proposal.status != "approved_pending_task":
             self._audit_event(actor, review_id, reviewer_task_id, "not_approved")
             raise IndependentReviewContextDenied("review proposal is not approved.")
-        if proposal.evidence_manifest_digest != expected_manifest_digest:
+        canonical_proposal = json.dumps({
+            "plan_id": proposal.plan_id,
+            "subtask_id": proposal.subtask_id,
+            "executor_agent_id": proposal.executor_agent_id,
+            "reviewer_agent_id": proposal.reviewer_agent_id,
+            "evidence_refs": proposal.evidence_refs,
+            "evidence_manifest": proposal.evidence_manifest,
+        }, sort_keys=True, separators=(",", ":"))
+        observed_manifest_digest = hashlib.sha256(canonical_proposal.encode("utf-8")).hexdigest()
+        if (
+            proposal.evidence_manifest_digest != expected_manifest_digest
+            or observed_manifest_digest != expected_manifest_digest
+        ):
             self._audit_event(actor, review_id, reviewer_task_id, "manifest_mismatch")
             raise IndependentReviewContextDenied("approved review manifest digest changed.")
 
@@ -163,7 +176,7 @@ class IndependentReviewContextResolver:
             self._audit_event(actor, review_id, reviewer_task_id, "worker_identity_mismatch")
             raise IndependentReviewContextDenied("active worker is not the assigned independent reviewer.")
 
-        plan = self.review_coordinator.get_plan(actor_id=actor, plan_id=proposal.plan_id)
+        plan = self.coordinator.get_plan(actor_id=actor, plan_id=proposal.plan_id)
         subtask = next((item for item in plan.subtasks if item.subtask_id == proposal.subtask_id), None)
         if (
             subtask is None or subtask.status != "succeeded" or not subtask.task_id
