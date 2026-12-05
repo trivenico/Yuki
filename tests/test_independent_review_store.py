@@ -51,7 +51,7 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
             evidence_refs=("artifact-report", "artifact-test-log"),
             evidence_manifest=(
                 ("report", "artifact-report", "c" * 64, "The report must answer the research question with traceable sources."),
-                ("tests", "artifact-test-log", "b" * 64),
+                ("tests", "artifact-test-log", "b" * 64, "The test log must show all required tests passed."),
             ),
         )
         self.assertNotEqual(first.evidence_manifest_digest, changed.evidence_manifest_digest)
