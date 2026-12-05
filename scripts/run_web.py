@@ -40,11 +40,11 @@ def create_app():
     bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_OWNER_PASSWORD", "")
     if bootstrap_username or bootstrap_password:
         if not bootstrap_username or not bootstrap_password:
-            raise RuntimeError("Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD.")
+            raise RuntimeError("Set both YUKI_BOOTSTRAP_OWNER_USERNAME and YUKI_BOOTSTRAP_OWNER_PASSWORD.")
         try:
             auth.bootstrap_owner(bootstrap_username, bootstrap_password)
         except PermissionError as exc:
-            if str(exc) != "Initial owner already exists.":
+            if str(exc) != "Initial administrator already exists.":
                 raise
 
     provider = create_provider(config)
