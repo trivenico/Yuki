@@ -153,7 +153,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         shared_journal = self.store.database_path
         receipts = DelegationExecutionReceiptStore(shared_journal)
         class IdentityRegistry:
-            def resolve_public_key(self, owner_id, issuer_id, key_id):
+            def resolve_active_public_key(self, owner_id, issuer_id, key_id):
                 if (owner_id, issuer_id, key_id) != ("alice", "jarvis", "jarvis-test-v1"):
                     raise KeyError("unknown identity")
                 return private_key.public_key()
@@ -224,7 +224,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         shared_journal = self.store.database_path
         receipts = DelegationExecutionReceiptStore(shared_journal)
         class IdentityRegistry:
-            def resolve_public_key(self, owner_id, issuer_id, key_id):
+            def resolve_active_public_key(self, owner_id, issuer_id, key_id):
                 if (owner_id, issuer_id, key_id) != ("alice", "jarvis", "jarvis-test-v1"):
                     raise KeyError("unknown identity")
                 return private_key.public_key()
@@ -308,7 +308,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
         handlers = build_provider_specialist_handlers(provider)
-        self.assertEqual(set(handlers), {"research", "coding", "testing", "reporting"})
+        self.assertEqual(set(handlers), {"research", "coding", "testing", "reporting", "security", "architecture", "evaluation", "proposal_security", "proposal_architecture", "proposal_testing", "proposal_evaluation"})
         result = handlers["coding"]("Review this change")
         self.assertEqual(len(result), 12_000)
         self.assertIn("Do not claim files were changed", provider.prompts[0])
