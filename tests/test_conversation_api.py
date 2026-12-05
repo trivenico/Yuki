@@ -626,6 +626,23 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(data["retried"])
         self.assertEqual(data["plan"]["subtasks"][0]["status"], "pending")
 
+    def test_agent_plan_overview_endpoint_is_authenticated_and_read_only(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-overview",
+            subtasks=[SubtaskSpec("collect", "Private overview objective", ("research",))],
+        )
+        coordinator.advance(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request(
+            "GET", "/v1/agent-plans/overview", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(data["attention"][0]["reason_code"], "approval_required")
+        self.assertNotIn("Private overview objective", repr(data))
+
     def test_agent_plan_diagnostics_endpoint_is_authenticated_and_read_only(self):
         coordinator = self._mission_test_coordinator()
         plan = coordinator.submit(
