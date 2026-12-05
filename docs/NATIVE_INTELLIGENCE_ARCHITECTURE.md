@@ -43,3 +43,38 @@ No implicit cloud fallback is permitted. Provider selection and cloud routing re
 - Missing-provider behavior is explicit, safe, and does not silently substitute a test mock.
 - Optional adapters can be enabled, selected, tested, and removed without changing core data formats or permission policy.
 - Provider failures do not corrupt conversation/task state or bypass cancellation, audit, or recovery.
+
+## Single-owner JARVIS operating model
+
+Yuki is a single-owner personal system, not a multi-customer SaaS product. One human owner controls the system, its persistent personal context, connected devices, model choices, and privileged actions. The product should not introduce customer tenancy, organization administration, invitations, or multi-user collaboration as default product concepts.
+
+This single-owner product model does **not** mean one shared credential or unrestricted agent authority:
+
+- **Owner principal:** one durable owner identity established through an explicit first-run enrollment ceremony. Owner identity is distinct from a username, email address, browser session, or device.
+- **Authenticated sessions and devices:** Windows PCs, laptops, and OCI-hosted Yuki instances authenticate as owner-controlled devices. Each device has its own revocable credential; copying a session token or database file must not create a new trusted device.
+- **JARVIS executive principal:** the coordinator may plan, delegate, summarize, monitor, and request approvals. It is not the owner and cannot manufacture owner consent.
+- **Specialist principals:** each agent has a distinct cryptographic identity and narrowly scoped, owner-authorized capabilities. Delegation binds owner, issuer, recipient, task, action, audience, permission scope, payload digest, expiry, and nonce. A specialist cannot delegate authority it does not possess.
+- **Approval boundary:** high-impact actions (security settings, external communications, purchases, destructive file/database changes, key rotation/revocation, model promotion, and self-upgrades) require explicit owner approval unless a narrowly defined policy has been deliberately configured by the owner.
+- **Personal memory:** memory belongs to the single owner and is encrypted at rest where supported. Agents receive only task-scoped context; they do not receive unrestricted access to all personal memory by default.
+- **Recovery:** owner recovery is a separate, documented ceremony using a recovery credential or trusted device. Losing one device must not silently transfer owner identity to another device or to an agent.
+- **Audit:** record which owner session authorized an action, which JARVIS/agent identity proposed or executed it, the delegated scope, approval reference, and resulting state. Never log secrets or raw private keys.
+
+### Product implications
+
+- Optimize the primary experience for one person: one personal workspace, one owner memory graph, one JARVIS conversation surface, and one executive activity feed.
+- Support multiple owner-controlled devices and local/OCI deployment without creating multiple human tenants.
+- Keep local inference and self-hosted models first-class; the owner chooses where private data and inference run.
+- Make JARVIS proactive but permission-aware: it may notice, prepare, recommend, and queue work; it must not infer consent from silence or prior unrelated approvals.
+- Keep agent orchestration invisible when appropriate but inspectable on demand: show the owner what was delegated, why, with which authority, and whether it completed.
+- Treat owner identity and signing keys as foundational security infrastructure. Prefer OS credential stores or hardware-backed keys; private signing keys never belong in SQLite, prompts, logs, or model context.
+
+### Acceptance criteria
+
+- A fresh installation creates one owner through an explicit bootstrap flow; it does not expose public self-service account registration.
+- The same owner can securely enroll more than one device, revoke a lost device, and recover access without changing ownership.
+- No specialist can act as the owner, approve its own privileged work, expand its delegation scope, or use another agent's identity.
+- Owner authorization is checked server-side for every privileged operation; UI visibility is never treated as authorization.
+- Owner memory access is scoped, auditable, and independent from the model provider.
+- The system remains usable on a personal Windows machine and an owner-controlled OCI deployment without requiring a multi-tenant control plane.
+
+These are target architecture and acceptance criteria, not a claim that every bootstrap, device-enrollment, recovery, or memory-encryption workflow is already implemented.
