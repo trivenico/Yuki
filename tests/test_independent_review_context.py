@@ -95,7 +95,8 @@ class IndependentReviewContextResolverTests(unittest.TestCase):
             "requires_approval": True,
         }
         self.runtime = FakeRuntime(SimpleNamespace(
-            state="running", lease_owner="worker-1", steps=[step],
+            state="running", lease_owner="worker-1",
+            lease_expires_at="2099-01-01T00:00:00+00:00", steps=[step],
         ))
         self.evidence = FakeEvidenceStore()
         self.audit_events = []
@@ -104,7 +105,7 @@ class IndependentReviewContextResolverTests(unittest.TestCase):
             review_coordinator=FakeReviewCoordinator(coordinator, self.proposal),
             evidence_store=self.evidence,
             authorize=lambda actor, action, resource: (
-                actor == "owner-1" and action == "agent:review:execute"
+                actor == "owner-1" and action in {"agent:review:execute", "agent:review:read"}
             ),
             task_binding=lambda actor, review, digest: "review-task",
             reviewer_for_worker=lambda actor, worker: "reviewer-1" if worker == "worker-1" else None,
@@ -142,6 +143,15 @@ class IndependentReviewContextResolverTests(unittest.TestCase):
 
     def test_rejects_unleased_task_before_reading_evidence(self):
         self.runtime.reviewer_task.state = "queued"
+        with self.assertRaises(IndependentReviewContextDenied):
+            self.resolver.resolve(
+                actor_id="owner-1", review_id="review-1",
+                reviewer_task_id="review-task", expected_manifest_digest=self.manifest_digest,
+            )
+        self.assertEqual(self.evidence.calls, [])
+
+    def test_rejects_expired_worker_lease_before_reading_evidence(self):
+        self.runtime.reviewer_task.lease_expires_at = "2000-01-01T00:00:00+00:00"
         with self.assertRaises(IndependentReviewContextDenied):
             self.resolver.resolve(
                 actor_id="owner-1", review_id="review-1",
