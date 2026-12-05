@@ -44,11 +44,33 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
     def test_pending_binding_is_retryable_and_conflict_safe(self):
         pending_id, _ = self.store.create_pending_key()
         device_id = "dev_" + "b" * 32
+        recovered_id, recovered_public = self.store.recover_pending_key()
+        self.assertEqual((recovered_id, recovered_public), (pending_id, self.store.public_key_for_pending(pending_id)) if hasattr(self.store, "public_key_for_pending") else (pending_id, recovered_public))
         self.store.bind_device(pending_id, device_id)
-        # Idempotent retry after the pending credential has been consumed is not
-        # expected to recreate a missing pending handle.
-        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "pending_device_key_not_found"):
+        self.store.bind_device(pending_id, device_id)
+        self.assertIsNone(self.store.recover_pending_key())
+
+    def test_pending_key_can_be_recovered_after_store_reconstruction(self):
+        pending_id, public_key = self.store.create_pending_key()
+        restarted = WindowsDeviceSigningKeyStore(backend=self.backend)
+        self.assertEqual(restarted.recover_pending_key(), (pending_id, public_key))
+
+    def test_binding_retry_after_pending_delete_failure(self):
+        pending_id, public_key = self.store.create_pending_key()
+        device_id = "dev_" + "f" * 32
+        original_delete = self.backend.delete_password
+        failed = {"once": False}
+        def fail_pending_once(service, username):
+            if username == "device.ed25519." + pending_id and not failed["once"]:
+                failed["once"] = True
+                raise OSError("simulated interruption")
+            original_delete(service, username)
+        self.backend.delete_password = fail_pending_once
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "credential_delete_failed"):
             self.store.bind_device(pending_id, device_id)
+        self.assertEqual(self.store.recover_pending_key(), (pending_id, public_key))
+        self.store.bind_device(pending_id, device_id)
+        self.assertIsNone(self.store.recover_pending_key())
 
     def test_corrupt_credential_fails_closed(self):
         device_id = "dev_" + "c" * 32
