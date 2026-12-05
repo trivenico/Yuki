@@ -666,6 +666,35 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/specialists/operations")
         self.assertEqual(status, 401)
 
+    def test_independent_reviewer_preview_endpoint_is_authenticated_and_read_only(self):
+        coordinator = self._mission_test_coordinator()
+        coordinator.agents["reviewer"] = SpecialistAgent(
+            "reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit",
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-independent-reviewer",
+            subtasks=(SubtaskSpec("research", "Private output description", ("research",), requires_approval=False),),
+        )
+        with coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "research"),
+            )
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request(
+            "GET", f"/v1/agent-plans/{plan.plan_id}/reviewers", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["reviewers"][0]["recommended_reviewer_id"], "reviewer")
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["review_tasks_created"])
+        self.assertFalse(data["assignment_changed"])
+        self.assertFalse(data["dispatched"])
+        self.assertNotIn("Private output description", repr(data))
+
+        status, _, _ = self.request("GET", f"/v1/agent-plans/{plan.plan_id}/reviewers")
+        self.assertEqual(status, 401)
+
     def test_specialist_recommendations_endpoint_is_authenticated_and_read_only(self):
         self.app.agent_coordinator = self._mission_test_coordinator()
         status, data, _ = self.request(
