@@ -99,7 +99,6 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
                 ("not-a-timestamp", task.task_id),
             )
         self.assertFalse(self.authorizer("gate-worker", "task:fail", task.task_id))
-        self.assertFalse(self.authorizer("gate-worker", "task:fail", task.task_id))
 
     def test_running_task_with_another_workers_lease_is_denied(self):
         task = self.owner_runtime.enqueue(
