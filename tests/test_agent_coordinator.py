@@ -167,6 +167,26 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             "failed",
         )
 
+    def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="mission-safe-timeline",
+            subtasks=[SubtaskSpec("collect", "Private mission description", ("research",),
+                                  requires_approval=False)],
+        )
+        queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        timeline = self.coordinator.mission_timeline(
+            actor_id="alice", plan_id=plan.plan_id, limit=10,
+        )
+        self.assertTrue(timeline)
+        self.assertTrue(all(item["task_id"] == task_id for item in timeline))
+        self.assertTrue(all(item["subtask_id"] == "collect" for item in timeline))
+        self.assertTrue(all("payload" not in item and "actor_id" not in item for item in timeline))
+        with self.assertRaises(PermissionError):
+            self.coordinator.mission_timeline(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(ValueError):
+            self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id, limit=101)
+
     def test_retry_subtask_creates_fresh_task_and_requires_new_approval(self):
         self.grants.update({"task:retry", "task:approve", "task:fail"})
         plan = self.coordinator.submit(
