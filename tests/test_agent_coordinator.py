@@ -1036,7 +1036,10 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 rationale="Evidence satisfies the approved requirement.",
             ),),
         )
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(
+            self.coordinator.runtime, "get",
+            return_value=SimpleNamespace(state="succeeded"),
+        ):
             outcome = self.coordinator.record_independent_review(
                 actor_id="alice", proposal=proposal, decision=decision,
             )
