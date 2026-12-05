@@ -65,6 +65,27 @@ permit management, durable cancellation signalling, health monitoring, graceful
 shutdown, and operational alerting. Cloud providers must remain explicit opt-in
 and must never be used as silent fallback.
 
+## Durable worker lifecycle journal
+
+When a provider-backed worker is composed, `WorkerHealthEventStore` records
+redacted `worker_configured`, `worker_stopping`, `worker_stopped`, and
+`worker_shutdown_timeout` events in the same private `missions.sqlite3` database.
+Each row is scoped to the single owner and includes a monotonic sequence, worker
+identifier, event kind, actor, timestamp, and a strict allow-listed metadata
+object. SQLite triggers reject event updates and deletes. The journal rejects
+arbitrary metadata; task IDs, prompts, arguments, results, provider exception
+text, credentials, and other task payloads are never written. The store's
+owner-scoped inspection method uses an `after_sequence` cursor and a maximum
+page size of 100; an authenticated owner-only HTTP inspection endpoint is not
+yet exposed.
+
+The cursor/page bound limits each read, not total database growth. Because the
+lifecycle ledger is append-only, physical retention requires an explicit
+archive/checkpoint design before any pruning can be safe. That storage-retention
+policy and automated archival are not implemented yet; do not describe the
+journal as having bounded storage retention. Back up the journal with the
+mission database and monitor disk capacity until archival is implemented.
+
 ## Operational notes
 
 - Keep the workspace on a persistent, access-controlled volume.
