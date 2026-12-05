@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Event, Lock, Thread
+from threading import BoundedSemaphore, Condition, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -257,7 +257,7 @@ class SpecialistTaskWorker:
         cancellable_handlers: tuple[str, ...] = (),
         _shutdown_event: Event | None = None,
         _active_tokens: set | None = None,
-        _active_tokens_lock: Lock | None = None,
+        _active_tokens_lock: Condition | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -288,7 +288,7 @@ class SpecialistTaskWorker:
         self.cancellable_handlers = frozenset(cancellable_handlers)
         self._shutdown_event = _shutdown_event or Event()
         self._active_tokens = _active_tokens if _active_tokens is not None else set()
-        self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Lock()
+        self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Condition()
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
@@ -335,6 +335,21 @@ class SpecialistTaskWorker:
         with self._active_tokens_lock:
             for token in tuple(self._active_tokens):
                 token.cancel("worker_shutdown")
+            self._active_tokens_lock.notify_all()
+
+    def wait_for_idle(self, timeout: float = 10.0) -> bool:
+        """Wait a bounded time for all active handlers and heartbeat threads to exit."""
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 <= timeout <= 300:
+            raise ValueError("timeout must be between 0 and 300 seconds.")
+        with self._active_tokens_lock:
+            return self._active_tokens_lock.wait_for(
+                lambda: not self._active_tokens, timeout=float(timeout),
+            )
+
+    def shutdown(self, timeout: float = 10.0) -> bool:
+        """Signal shutdown and report whether all active handlers stopped in time."""
+        self.request_shutdown()
+        return self.wait_for_idle(timeout)
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -555,6 +570,7 @@ class SpecialistTaskWorker:
             thread.join(timeout=self.heartbeat_interval_seconds + 1)
             with self._active_tokens_lock:
                 self._active_tokens.discard(token)
+                self._active_tokens_lock.notify_all()
         if thread.is_alive():
             token.cancel("lease_lost")
         if self._shutdown_event.is_set():
