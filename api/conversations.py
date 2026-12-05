@@ -26,6 +26,7 @@ from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordinator, SubtaskSpec
 from automation.mission_proposals import MissionProposalStore
+from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
 from automation.workflow_store import WorkflowConflict
 
@@ -50,6 +51,7 @@ class YukiConversationAPI:
         agent_coordinator: SpecialistAgentCoordinator | None = None,
         mission_proposals: MissionProposalStore | None = None,
         mission_draft_generator: Callable[[str], MissionDraft] | None = None,
+        mission_materializer: MissionMaterializer | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -85,6 +87,9 @@ class YukiConversationAPI:
         if mission_proposals is not None and not isinstance(mission_proposals, MissionProposalStore):
             raise TypeError("mission_proposals must be a MissionProposalStore")
         self.mission_proposals = mission_proposals
+        if mission_materializer is not None and not isinstance(mission_materializer, MissionMaterializer):
+            raise TypeError("mission_materializer must be a MissionMaterializer")
+        self.mission_materializer = mission_materializer
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -331,6 +336,39 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, {
                     "proposal": asdict(approved),
                     "plan_materialization_pending": True,
+                    "dispatched": False,
+                })
+
+            mission_materialize_match = re.fullmatch(r"/v1/mission-proposals/([a-f0-9]{32})/materialize", path)
+            if mission_materialize_match and method == "POST":
+                if self.mission_materializer is None:
+                    return await self._respond(send, 503, {"error": "mission_materializer_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"proposal_digest", "confirm"}
+                        or payload.get("confirm") is not True
+                        or not isinstance(payload.get("proposal_digest"), str)):
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.mission_materializer.materialize,
+                        actor_id=user.user_id,
+                        proposal_id=mission_materialize_match.group(1),
+                        expected_digest=payload["proposal_digest"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_materialization_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "mission_materialization_conflict"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "mission_capabilities_changed"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_mission_materialization"})
+                return await self._respond(send, 200, {
+                    "proposal": asdict(result.proposal),
+                    "plan": asdict(result.plan),
+                    "recovered_or_replayed": result.recovered_or_replayed,
                     "dispatched": False,
                 })
 
