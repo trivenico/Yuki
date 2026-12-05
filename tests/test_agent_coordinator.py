@@ -244,6 +244,44 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.coordinator.specialist_operations(actor_id="alice", plan_limit=51)
 
+    def test_specialist_performance_uses_only_terminal_and_verified_owner_outcomes(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="specialist-performance-signals",
+            subtasks=(
+                SubtaskSpec("good", "Private success description", ("research",), requires_approval=False),
+                SubtaskSpec("bad", "Private failure description", ("research",), requires_approval=False),
+            ),
+        )
+        self.coordinator._set_subtask(plan.plan_id, "good", status="succeeded")
+        self.coordinator._set_subtask(plan.plan_id, "bad", status="failed")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (plan.plan_id, "good", "verified", "{}", "2026-12-05T00:00:00+00:00"),
+            )
+            db.execute(
+                "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (plan.plan_id, "bad", "failed", "{}", "2026-12-05T00:00:01+00:00"),
+            )
+        report = self.coordinator.specialist_operations(actor_id="alice")
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
+        metrics = specialist["performance"]
+        self.assertEqual(metrics["terminal_sample_size"], 2)
+        self.assertEqual(metrics["succeeded"], 1)
+        self.assertEqual(metrics["failed"], 1)
+        self.assertEqual(metrics["verified"], 1)
+        self.assertEqual(metrics["verification_failed"], 1)
+        self.assertEqual(metrics["completion_success_rate"], 0.5)
+        self.assertEqual(metrics["evidence_verification_rate"], 0.5)
+        self.assertEqual(metrics["sample_scope"], "owner_recent_missions")
+        self.assertNotIn("Private success description", repr(report))
+        self.assertNotIn("Private failure description", repr(report))
+
+    def test_specialist_performance_rates_are_null_without_evidence(self):
+        report = self.coordinator.specialist_operations(actor_id="alice")
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
+        self.assertIsNone(specialist["performance"]["completion_success_rate"])
+        self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",
