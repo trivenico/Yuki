@@ -141,9 +141,16 @@ class HMACSQLiteAuditLedger:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                previous = db.execute(
-                    "SELECT sequence, event_mac FROM cryptographic_audit_events ORDER BY sequence DESC LIMIT 1"
-                ).fetchone()
+                rows = db.execute(
+                    "SELECT sequence,key_id,event_json,previous_mac,event_mac,created_at "
+                    "FROM cryptographic_audit_events ORDER BY sequence"
+                ).fetchall()
+                # Never extend a ledger whose existing history is already corrupt.
+                # The IMMEDIATE transaction keeps this verification and append atomic
+                # with respect to concurrent writers.
+                if not self._verify_rows(rows):
+                    raise AuditIntegrityError("existing_audit_chain_failed_verification")
+                previous = rows[-1] if rows else None
                 previous_mac = previous["event_mac"] if previous else _ZERO
                 sequence = (previous["sequence"] + 1) if previous else 1
                 event_mac = self._mac(key, sequence, key_id, previous_mac, event_json, created_at)
@@ -184,31 +191,38 @@ class HMACSQLiteAuditLedger:
                 "SELECT sequence,key_id,event_json,previous_mac,event_mac,created_at "
                 "FROM cryptographic_audit_events ORDER BY sequence"
             ).fetchall()
+        valid, sequence, previous_mac = self._verify_rows(rows)
+        if not valid:
+            return False
+        if expected_head is not None:
+            return (sequence, previous_mac) == expected_head
+        return True
+
+    def _verify_rows(self, rows) -> tuple[bool, int, str]:
+        """Verify a caller-supplied snapshot; safe inside an append transaction."""
         previous_mac = _ZERO
         expected_sequence = 1
         for row in rows:
             if row["sequence"] != expected_sequence or row["previous_mac"] != previous_mac:
-                return False
+                return False, expected_sequence - 1, previous_mac
             try:
                 key = self._validate_key(
                     row["key_id"], self._keys.get_integrity_key(row["key_id"]),
                 )
                 event = json.loads(row["event_json"])
                 if self._canonical(event) != row["event_json"]:
-                    return False
+                    return False, expected_sequence - 1, previous_mac
                 expected = self._mac(
                     key, row["sequence"], row["key_id"], row["previous_mac"],
                     row["event_json"], row["created_at"],
                 )
             except Exception:
-                return False
+                return False, expected_sequence - 1, previous_mac
             if not hmac.compare_digest(expected, row["event_mac"]):
-                return False
+                return False, expected_sequence - 1, previous_mac
             previous_mac = row["event_mac"]
             expected_sequence += 1
-        if expected_head is not None:
-            return (expected_sequence - 1, previous_mac) == expected_head
-        return True
+        return True, expected_sequence - 1, previous_mac
 
     def list_events(self, *, limit: int = 100) -> list[dict]:
         if type(limit) is not int or not 1 <= limit <= 1000:
