@@ -471,3 +471,81 @@ def test_public_redemption_rejects_invalid_signature_without_consuming_request(t
     payload["signature"] = base64.urlsafe_b64encode(good_signature).decode().rstrip("=")
     status, body = request(api, "/v1/owner-device/authorizations/redeem", method="POST", payload=payload)
     assert status == 200 and body["access_token"]
+
+
+
+def test_grant_challenge_binds_exact_method_path_body_and_scope(tmp_path):
+    auth, _, store, pending, private = setup(tmp_path)
+    store.approve(user_code=pending.user_code, authenticated_owner_id="owner",
+                  approved_scopes=["devices:read"], confirm=True)
+    signature = private.sign(owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    ))
+    grant = store.redeem(device_code=pending.device_code, signature=signature)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    target_body = b'{"device":"windows-01"}'
+    status, challenge = request(
+        api, "/v1/owner-device/grants/challenge", method="POST",
+        payload={
+            "access_token": grant.access_token,
+            "method": "POST",
+            "path": "/v1/devices/pair",
+            "body": base64.urlsafe_b64encode(target_body).decode().rstrip("="),
+            "required_scope": "devices:read",
+        },
+    )
+    assert status == 200
+    assert challenge["challenge_id"] and challenge["nonce"]
+    assert challenge["issued_at"] and challenge["expires_at"]
+    proof = store.request_proof_bytes(
+        grant_id=grant.grant_id, challenge_id=challenge["challenge_id"],
+        nonce=challenge["nonce"], server_origin="https://yuki.example",
+        method="POST", path="/v1/devices/pair",
+        body_sha256=hashlib.sha256(target_body).hexdigest(),
+        required_scope="devices:read", issued_at=challenge["issued_at"],
+    )
+    request_signature = private.sign(proof)
+    verified = store.verify_request(
+        access_token=grant.access_token, challenge_id=challenge["challenge_id"],
+        nonce=challenge["nonce"], issued_at=challenge["issued_at"],
+        method="POST", path="/v1/devices/pair", body=target_body,
+        required_scope="devices:read", signature=request_signature,
+    )
+    assert verified.grant_id == grant.grant_id
+    with pytest.raises(PermissionError):
+        store.verify_request(
+            access_token=grant.access_token, challenge_id=challenge["challenge_id"],
+            nonce=challenge["nonce"], issued_at=challenge["issued_at"],
+            method="POST", path="/v1/devices/pair", body=target_body,
+            required_scope="devices:read", signature=request_signature,
+        )
+
+
+def test_challenge_endpoint_rejects_wrong_scope_and_unconfigured_origin(tmp_path):
+    auth, _, store, pending, private = setup(tmp_path)
+    store.approve(user_code=pending.user_code, authenticated_owner_id="owner",
+                  approved_scopes=["devices:read"], confirm=True)
+    signature = private.sign(owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    ))
+    grant = store.redeem(device_code=pending.device_code, signature=signature)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    status, body = request(
+        api, "/v1/owner-device/grants/challenge", method="POST",
+        payload={"access_token":grant.access_token,"method":"GET","path":"/v1/devices",
+                 "body":"","required_scope":"devices:read"},
+    )
+    assert status == 503 and body == {"error":"request_challenge_unavailable"}
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    status, body = request(
+        api, "/v1/owner-device/grants/challenge", method="POST",
+        payload={"access_token":grant.access_token,"method":"GET","path":"/v1/devices",
+                 "body":"","required_scope":"devices:revoke"},
+    )
+    assert status == 404 and body == {"error":"authorization_not_available"}
