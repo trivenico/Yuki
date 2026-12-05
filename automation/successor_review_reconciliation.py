@@ -18,7 +18,7 @@ class SuccessorReviewReconciliationConflict(RuntimeError):
 
 
 class SuccessorReviewReconciler:
-    """Bridge immutable successor decisions into the mission's active review pointer.
+    """Record successor decisions and advance the active review pointer only when verified.
 
     evidence_verifier is a trusted server-side callback. It must independently
     resolve the approved successor evidence through the owner-scoped evidence
