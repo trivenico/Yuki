@@ -363,3 +363,21 @@ instructions, task descriptions, results, or event payloads, and it does not
 dispatch or mutate tasks. Workload is currently an owner-scoped mission
 snapshot; latency, quality, reliability, and cross-owner capacity metrics
 require a separately designed privacy-safe telemetry model.
+
+
+## Specialist outcome signals
+
+The specialist operations report includes bounded outcome aggregates from the
+authenticated owner's recent mission plans. Completion success rate is
+successful subtasks divided by successful plus failed subtasks; cancelled and
+blocked work is excluded from that denominator. Evidence verification rate is
+verified subtasks divided by all subtasks with a terminal verification result
+(verified, failed, or inconclusive). Rates are \`null\` when there is no eligible
+sample. Each metric includes its sample size or scope.
+
+These are historical, owner-scoped signals, not a global agent leaderboard,
+causal quality score, latency measure, or guarantee of future performance.
+They do not yet change assignment decisions, specialist permissions, skills,
+or model weights. Any future adaptive routing must define minimum sample
+thresholds, avoid penalizing specialists for task difficulty or owner-specific
+mix, and remain reviewable before affecting execution.

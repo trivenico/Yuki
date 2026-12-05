@@ -659,6 +659,8 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(data["dispatched"])
         researcher = next(item for item in data["specialists"] if item["agent_id"] == "researcher")
         self.assertEqual(researcher["workload"]["waiting_approval"], 1)
+        self.assertIsNone(researcher["performance"]["completion_success_rate"])
+        self.assertIsNone(researcher["performance"]["evidence_verification_rate"])
         self.assertNotIn("Private specialist workload", repr(data))
 
         status, _, _ = self.request("GET", "/v1/specialists/operations")

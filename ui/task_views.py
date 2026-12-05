@@ -151,9 +151,16 @@ def render_specialist_operations(coordinator, actor_id: str, *, plan_limit: int 
         ) or "no mission workload"
         state = "enabled" if item["enabled"] else "disabled"
         capabilities = ", ".join(item["capabilities"]) or "none"
+        performance = item["performance"]
+        success_rate = performance["completion_success_rate"]
+        verification_rate = performance["evidence_verification_rate"]
+        success_label = "n/a" if success_rate is None else "{:.0%}".format(success_rate)
+        verification_label = "n/a" if verification_rate is None else "{:.0%}".format(verification_rate)
         lines.append(
-            f"{item['agent_id']} | {item['name']} | {state} | "
-            f"capabilities={capabilities} | {workload}"
+            "{} | {} | {} | capabilities={} | {} | success={} (n={}) | verified={}".format(
+                item["agent_id"], item["name"], state, capabilities, workload,
+                success_label, performance["terminal_sample_size"], verification_label,
+            )
         )
     lines.append(
         f"Workload scope: {report['workload_scope']} "

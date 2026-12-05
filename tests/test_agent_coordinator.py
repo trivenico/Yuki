@@ -49,7 +49,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -67,7 +67,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -244,6 +244,44 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.coordinator.specialist_operations(actor_id="alice", plan_limit=51)
 
+    def test_specialist_performance_uses_only_terminal_and_verified_owner_outcomes(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="specialist-performance-signals",
+            subtasks=(
+                SubtaskSpec("good", "Private success description", ("research",), requires_approval=False),
+                SubtaskSpec("bad", "Private failure description", ("research",), requires_approval=False),
+            ),
+        )
+        self.coordinator._set_subtask(plan.plan_id, "good", status="succeeded")
+        self.coordinator._set_subtask(plan.plan_id, "bad", status="failed")
+        with self.coordinator._connect() as db:
+            db.execute(
+                "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (plan.plan_id, "good", "verified", '{"status":"verified","criteria":[]}', "2026-12-05T00:00:00+00:00"),
+            )
+            db.execute(
+                "INSERT INTO agent_subtask_verifications (plan_id, subtask_id, status, report_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (plan.plan_id, "bad", "failed", '{"status":"failed","criteria":[]}', "2026-12-05T00:00:01+00:00"),
+            )
+        report = self.coordinator.specialist_operations(actor_id="alice")
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
+        metrics = specialist["performance"]
+        self.assertEqual(metrics["terminal_sample_size"], 2)
+        self.assertEqual(metrics["succeeded"], 1)
+        self.assertEqual(metrics["failed"], 1)
+        self.assertEqual(metrics["verified"], 1)
+        self.assertEqual(metrics["verification_failed"], 1)
+        self.assertEqual(metrics["completion_success_rate"], 0.5)
+        self.assertEqual(metrics["evidence_verification_rate"], 0.5)
+        self.assertEqual(metrics["sample_scope"], "owner_recent_missions")
+        self.assertNotIn("Private success description", repr(report))
+        self.assertNotIn("Private failure description", repr(report))
+
+    def test_specialist_performance_rates_are_null_without_evidence(self):
+        report = self.coordinator.specialist_operations(actor_id="alice")
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
+        self.assertIsNone(specialist["performance"]["completion_success_rate"])
+        self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",
@@ -283,7 +321,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one",
+            error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
@@ -298,7 +337,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(retried_id, original_id)
         self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        self.assertEqual(fresh.state, "queued")
+        self.assertTrue(fresh.approval_pending)
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
@@ -673,16 +713,19 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         digest = "a" * 64
         invalid = (
-            EvidenceCriterion("bad id!", "evidence", digest),
-            EvidenceCriterion("duplicate", "evidence-a", digest),
-            EvidenceCriterion("duplicate", "evidence-b", digest),
+            (EvidenceCriterion("bad id!", "evidence", digest),),
+            (EvidenceCriterion("bad-ref", "invalid evidence ref!", digest),),
+            (
+                EvidenceCriterion("duplicate", "evidence-a", digest),
+                EvidenceCriterion("duplicate", "evidence-b", digest),
+            ),
         )
-        for index, criterion in enumerate(invalid):
+        for index, criteria in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(AgentPlanError):
                     self.coordinator.submit(
                         actor_id="alice", idempotency_key=f"bad-criteria-{index}",
-                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=criteria)],
                     )
 
     def test_idempotency_and_payload_conflict(self):
@@ -780,8 +823,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
             actor == "bob" and action == "agent:read",
         )
-        with self.assertRaises(PermissionError):
-            other.list_plans(actor_id="bob")
+        self.assertEqual(other.list_plans(actor_id="bob"), ())
         plans = self.coordinator.list_plans(actor_id="alice", limit=1)
         self.assertEqual(len(plans), 1)
         self.assertEqual(plans[0].plan_id, second.plan_id)
