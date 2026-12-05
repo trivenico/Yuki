@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 
 from core.cryptographic_audit import HMACSQLiteAuditLedger
+from automation.successor_review_manifest import (
+    canonical_manifest_digest, proposal_manifest_binding,
+)
 
 from automation.successor_review_decisions import (
     SuccessorCriterionAssessment,
@@ -29,12 +32,28 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
             "predecessor_outcome": "failed",
             "predecessor_evidence_refs": ("old-evidence",),
             "successor_evidence_refs": ("fresh-evidence",),
+            "source_task_id": "task-source", "mission_version": 4,
             "manifest_digest": "b" * 64,
             "evidence_manifest": ((
                 "criterion-1", "fresh-evidence", "c" * 64,
                 "The delivered artifact meets the approved acceptance criterion.",
             ),),
         }
+        self.scope["manifest_digest"] = canonical_manifest_digest(
+            binding=proposal_manifest_binding(
+                owner_id=self.scope["owner_id"],
+                plan_id=self.scope["plan_id"],
+                subtask_id=self.scope["subtask_id"],
+                executor_agent_id=self.scope["executor_agent_id"],
+                reviewer_agent_id=self.scope["reviewer_agent_id"],
+                evidence_refs=self.scope["successor_evidence_refs"],
+                supersedes_review_id=self.scope["supersedes_review_id"],
+                supersedes_decision_digest=self.scope["supersedes_decision_digest"],
+                source_task_id=self.scope["source_task_id"],
+                mission_version=self.scope["mission_version"],
+            ),
+            manifest=self.scope["evidence_manifest"],
+        )
         self.task = "succeeded"
         self.audit = []
         self.store = SuccessorReviewDecisionStore(
