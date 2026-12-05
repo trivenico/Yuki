@@ -86,6 +86,34 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
         self.assertEqual(replay.decision_digest, decision.decision_digest)
         self.assertEqual(self.store.get(owner_id="owner-1", review_id="review-new"), decision)
 
+    def test_rejects_manifest_tampering_before_accepting_assessment(self):
+        approved = self.scope["evidence_manifest"][0]
+        mutations = (
+            ("criterion ID", ("criterion-tampered", approved[1], approved[2], approved[3])),
+            ("evidence digest", (approved[0], approved[1], "d" * 64, approved[3])),
+            ("acceptance statement", (approved[0], approved[1], approved[2], "Substituted acceptance text.")),
+        )
+        original = self.scope["evidence_manifest"]
+        for label, changed_entry in mutations:
+            with self.subTest(field=label):
+                self.scope["evidence_manifest"] = (changed_entry,)
+                with self.assertRaisesRegex(
+                    SuccessorDecisionDenied, "owner-approved proposal digest",
+                ):
+                    self.store.record(
+                        reviewer_agent_id="reviewer", review_id="review-new",
+                        assessments=self.assessments,
+                    )
+                self.scope["evidence_manifest"] = original
+
+    def test_rejects_mission_version_change_against_approved_manifest(self):
+        self.scope["mission_version"] = 5
+        with self.assertRaisesRegex(SuccessorDecisionDenied, "owner-approved proposal digest"):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
     def test_requires_authoritatively_succeeded_reviewer_task(self):
         self.task = "running"
         with self.assertRaises(SuccessorDecisionDenied):
