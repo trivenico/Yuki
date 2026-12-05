@@ -785,23 +785,34 @@ class SpecialistAgentCoordinator:
             ).fetchall()
 
         timeline: list[dict[str, object]] = []
+        # Follow the durable retry_of link so earlier attempts remain visible
+        # after the mission subtask is attached to its newest task ID.
         for row in rows:
-            events = self.runtime.events(
-                actor_id=actor_id, task_id=row["task_id"], limit=100,
-            )
-            for event in events:
-                item: dict[str, object] = {
-                    "event_id": event.event_id,
-                    "task_id": event.task_id,
-                    "subtask_id": row["subtask_id"],
-                    "sequence": event.sequence,
-                    "kind": event.kind,
-                    "created_at": event.created_at,
-                }
-                retry_of = event.payload.get("retry_of") if isinstance(event.payload, dict) else None
-                if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
-                    item["retry_of"] = retry_of
-                timeline.append(item)
+            pending = [(row["task_id"], 0)]
+            seen: set[str] = set()
+            while pending:
+                task_id, depth = pending.pop(0)
+                if task_id in seen or depth > 10:
+                    continue
+                seen.add(task_id)
+                events = self.runtime.events(
+                    actor_id=actor_id, task_id=task_id, limit=100,
+                )
+                for event in events:
+                    item: dict[str, object] = {
+                        "event_id": event.event_id,
+                        "task_id": event.task_id,
+                        "subtask_id": row["subtask_id"],
+                        "sequence": event.sequence,
+                        "kind": event.kind,
+                        "created_at": event.created_at,
+                    }
+                    retry_of = event.payload.get("retry_of") if isinstance(event.payload, dict) else None
+                    if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
+                        item["retry_of"] = retry_of
+                        if retry_of not in seen:
+                            pending.append((retry_of, depth + 1))
+                    timeline.append(item)
         timeline.sort(key=lambda item: (str(item["created_at"]), int(item["event_id"])))
         return tuple(timeline[-limit:])
 
