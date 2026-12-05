@@ -244,8 +244,14 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                     "issued_at": challenge.issued_at,
                     "expires_at": challenge.expires_at,
                 })
-            except OwnerDeviceAuthorizationError:
-                await self._respond(send, 404, {"error": "authorization_not_available"})
+            except OwnerDeviceAuthorizationError as exc:
+                if str(exc) == "request_challenge_rate_limited":
+                    await self._respond(
+                        send, 429, {"error": "request_challenge_rate_limited"},
+                        extra_headers=[(b"retry-after", b"60")],
+                    )
+                else:
+                    await self._respond(send, 404, {"error": "authorization_not_available"})
             except (ValueError, TypeError):
                 await self._respond(send, 400, {"error": "invalid_request"})
             except Exception:
