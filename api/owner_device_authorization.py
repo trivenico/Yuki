@@ -32,6 +32,7 @@ _BEGIN_PATH = "/v1/owner-device/authorizations/begin"
 _REDEEM_PATH = "/v1/owner-device/authorizations/redeem"
 _CHALLENGE_PATH = "/v1/owner-device/grants/challenge"
 _VERIFICATION_PATH = "/device/authorize"
+_REMOTE_ROUTE_SCOPES = {("GET", "/v1/devices"): "devices:read"}
 
 
 class AuthenticatedOwnerDeviceAuthorizationAPI:
@@ -39,7 +40,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
 
     def __init__(self, app, auth_service: BuiltInAuthService,
                  store: OwnerDeviceAuthorizationStore, *,
-                 poll_peer_resolver=None, canonical_server_origin=None):
+                 poll_peer_resolver=None, canonical_server_origin=None, device_pairing=None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(store, OwnerDeviceAuthorizationStore):
@@ -53,6 +54,9 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
             canonical_server_origin = normalize_owner_device_server_origin(canonical_server_origin)
         self.canonical_server_origin = canonical_server_origin
         self.poll_peer_resolver = poll_peer_resolver
+        if device_pairing is not None and not callable(getattr(device_pairing, "list_devices", None)):
+            raise TypeError("device_pairing must provide list_devices")
+        self.device_pairing = device_pairing
 
     def _poll_peer_ip(self, scope):
         """Resolve the poll source from the transport peer or trusted deployment hook."""
@@ -75,7 +79,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
         if not (
             (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH, _REDEEM_PATH, _CHALLENGE_PATH})
-            or (method == "GET" and path == _GRANTS_PATH)
+            or (method == "GET" and path in {_GRANTS_PATH, "/v1/devices"})
             or (method == "DELETE" and grant_match is not None)
         ):
             await self.app(scope, receive, send)
@@ -215,6 +219,11 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 if set(payload) != {"access_token", "method", "path", "body", "required_scope"}:
                     raise ValueError("invalid_request")
                 encoded_body = payload["body"]
+                target_method = payload["method"]
+                target_path = payload["path"]
+                expected_scope = _REMOTE_ROUTE_SCOPES.get((target_method, target_path))
+                if expected_scope is None or payload["required_scope"] != expected_scope:
+                    raise ValueError("request_route_not_supported")
                 if not isinstance(encoded_body, str) or len(encoded_body) > 2732:
                     raise ValueError("request_body_invalid")
                 if encoded_body and not re.fullmatch(r"[A-Za-z0-9_-]+", encoded_body):
@@ -255,6 +264,55 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 await self._respond(send, 400, {"error": "invalid_request"})
             except Exception:
                 await self._respond(send, 503, {"error": "request_challenge_unavailable"})
+            return
+
+        # A first remote-device operation is deliberately read-only. Its scope
+        # is selected by this server-owned route registry, never by the client.
+        if method == "GET" and path == "/v1/devices":
+            if self.device_pairing is None or self.canonical_server_origin is None:
+                await self._respond(send, 503, {"error": "signed_device_operation_unavailable"})
+                return
+            try:
+                headers = scope.get("headers", [])
+                def one_header(name):
+                    values = [v for k, v in headers if isinstance(k, bytes) and k.lower() == name]
+                    if len(values) != 1:
+                        raise ValueError("proof_header_invalid")
+                    return values[0]
+                auth_value = one_header(b"authorization").decode("ascii")
+                challenge_id = one_header(b"x-yuki-challenge-id").decode("ascii")
+                nonce = one_header(b"x-yuki-nonce").decode("ascii")
+                issued_at_text = one_header(b"x-yuki-issued-at").decode("ascii")
+                encoded_signature = one_header(b"x-yuki-signature").decode("ascii")
+                if not auth_value.startswith("Bearer ") or auth_value.count(" ") != 1:
+                    raise ValueError("authorization_header_invalid")
+                token = auth_value[7:]
+                if (not re.fullmatch(r"[0-9]{1,12}", issued_at_text)
+                        or not re.fullmatch(r"[A-Za-z0-9_-]{86}", encoded_signature)
+                        or scope.get("query_string", b"") != b""):
+                    raise ValueError("proof_header_invalid")
+                signature = base64.b64decode(encoded_signature + "==", altchars=b"-_", validate=True)
+                if len(signature) != 64:
+                    raise ValueError("proof_signature_invalid")
+                raw_body = await self._raw_body(receive, max_bytes=0)
+                owner_grant = await asyncio.to_thread(
+                    self.store.verify_request, access_token=token,
+                    challenge_id=challenge_id, nonce=nonce,
+                    issued_at=int(issued_at_text), method=method, path=path,
+                    body=raw_body, required_scope=_REMOTE_ROUTE_SCOPES[(method, path)],
+                    signature=signature,
+                )
+                devices = await asyncio.to_thread(self.device_pairing.list_devices, owner_grant.owner_id)
+                await self._respond(send, 200, {"devices": [{
+                    "device_id": item.device_id, "name": item.name,
+                    "created_at": item.created_at, "last_seen_at": item.last_seen_at,
+                } for item in devices]})
+            except OwnerDeviceAuthorizationError:
+                await self._respond(send, 401, {"error": "invalid_device_proof"})
+            except (ValueError, TypeError, UnicodeError, binascii.Error):
+                await self._respond(send, 401, {"error": "invalid_device_proof"})
+            except Exception:
+                await self._respond(send, 503, {"error": "signed_device_operation_unavailable"})
             return
 
         # Device polling is intentionally unauthenticated: the device code is
@@ -391,6 +449,21 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
+
+    @staticmethod
+    async def _raw_body(receive, *, max_bytes):
+        chunks = bytearray()
+        while True:
+            event = await receive()
+            if event.get("type") == "http.disconnect":
+                raise ValueError("client disconnected")
+            if event.get("type") != "http.request":
+                continue
+            chunks.extend(event.get("body", b""))
+            if len(chunks) > max_bytes:
+                raise ValueError("request body too large")
+            if not event.get("more_body", False):
+                return bytes(chunks)
 
     @staticmethod
     async def _body(receive):
