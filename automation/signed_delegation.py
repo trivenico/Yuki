@@ -406,8 +406,8 @@ def build_worker_delegation_verifier(
     """
     if not isinstance(envelope_store, SignedDelegationStore):
         raise TypeError("signed_delegation_store_required")
-    if not callable(getattr(identity_registry, "resolve_public_key", None)):
-        raise TypeError("trusted_agent_identity_registry_required")
+    if not callable(getattr(identity_registry, "resolve_active_public_key", None)):
+        raise TypeError("trusted_active_agent_identity_registry_required")
     if not isinstance(replay_store, DelegationReplayStore):
         raise TypeError("delegation_replay_store_required")
     if not isinstance(execution_receipts, DelegationExecutionReceiptStore):
@@ -419,7 +419,7 @@ def build_worker_delegation_verifier(
         raise TypeError("trusted_task_policy_resolvers_required")
     audience = _identifier(audience, "audience")
     verifier = Ed25519DelegationVerifier(
-        resolve_public_key=identity_registry.resolve_public_key,
+        resolve_public_key=identity_registry.resolve_active_public_key,
         replay_store=replay_store, clock=clock,
     )
 
