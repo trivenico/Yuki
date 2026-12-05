@@ -34,6 +34,7 @@ from automation.delegation_loop import DelegationLoop
 from automation.independent_review_reconciliation import IndependentReviewReconciler
 from automation.independent_review_successors import ReviewSuccessorProposalStore
 from automation.successor_review_materializer import SuccessorReviewMaterializer
+from automation.successor_review_reconciliation import SuccessorReviewReconciler
 
 
 class ConversationRuntime:
@@ -99,6 +100,7 @@ def build_conversation_runtime(
     independent_review_reconciler: IndependentReviewReconciler | None = None,
     review_successor_store: ReviewSuccessorProposalStore | None = None,
     successor_review_materializer: SuccessorReviewMaterializer | None = None,
+    successor_review_reconciler: SuccessorReviewReconciler | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -152,6 +154,10 @@ def build_conversation_runtime(
         raise ValueError("successor proposal store and task materializer must be configured together")
     if successor_review_materializer is not None and successor_review_materializer.store is not review_successor_store:
         raise ValueError("successor task materializer must use the configured proposal store")
+    if successor_review_reconciler is not None and not isinstance(successor_review_reconciler, SuccessorReviewReconciler):
+        raise TypeError("successor_review_reconciler must be a SuccessorReviewReconciler")
+    if successor_review_reconciler is not None and successor_review_reconciler.proposal_store is not review_successor_store:
+        raise ValueError("successor reconciler must use the configured proposal store")
     learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
     if any(item is not None for item in learning_dependencies) and not all(
         item is not None for item in learning_dependencies
@@ -194,6 +200,7 @@ def build_conversation_runtime(
             independent_review_reconciler=independent_review_reconciler,
             review_successor_store=review_successor_store,
             successor_review_materializer=successor_review_materializer,
+            successor_review_reconciler=successor_review_reconciler,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
