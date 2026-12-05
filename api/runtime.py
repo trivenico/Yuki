@@ -30,6 +30,7 @@ from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
+from automation.delegation_loop import DelegationLoop
 
 
 class ConversationRuntime:
@@ -91,6 +92,7 @@ def build_conversation_runtime(
     mission_proposals: MissionProposalStore | None = None,
     mission_draft_generator: Callable[[str], Any] | None = None,
     mission_materializer: MissionMaterializer | None = None,
+    delegation_loop: DelegationLoop | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -132,6 +134,8 @@ def build_conversation_runtime(
         raise TypeError("mission_proposals must be a MissionProposalStore")
     if mission_materializer is not None and not isinstance(mission_materializer, MissionMaterializer):
         raise TypeError("mission_materializer must be a MissionMaterializer")
+    if delegation_loop is not None and not isinstance(delegation_loop, DelegationLoop):
+        raise TypeError("delegation_loop must be a DelegationLoop")
     learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
     if any(item is not None for item in learning_dependencies) and not all(
         item is not None for item in learning_dependencies
@@ -170,6 +174,7 @@ def build_conversation_runtime(
             mission_proposals=mission_proposals,
             mission_draft_generator=mission_draft_generator,
             mission_materializer=mission_materializer,
+            delegation_loop=delegation_loop,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
