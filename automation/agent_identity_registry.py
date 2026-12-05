@@ -218,7 +218,7 @@ class AgentIdentityRegistry:
             "new_key_id": new_key_id,
             "challenge": challenge,
         }
-        return b"YUKI-AGENT-KEY-ROTATION-ED25519\\x00" + json.dumps(
+        return b"YUKI-AGENT-KEY-ROTATION-ED25519\x00" + json.dumps(
             payload, sort_keys=True, separators=(",", ":"),
             ensure_ascii=False, allow_nan=False,
         ).encode("utf-8")
