@@ -60,12 +60,15 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(task.owner_id, "alice")
         self.assertEqual(task.agent_execution_spec_id, "coding-spec-v1")
+        self.assertEqual(len(task.agent_execution_spec_sha256), 64)
         claimed = self.store.claim_next(worker_id="worker-a")
         self.assertEqual(claimed.owner_id, "alice")
         self.assertEqual(claimed.agent_execution_spec_id, "coding-spec-v1")
+        self.assertEqual(claimed.agent_execution_spec_sha256, task.agent_execution_spec_sha256)
         loaded = trusted_runtime.get(actor_id="alice", task_id=task.task_id)
         self.assertEqual(loaded.owner_id, "alice")
         self.assertEqual(loaded.agent_execution_spec_id, "coding-spec-v1")
+        self.assertEqual(loaded.agent_execution_spec_sha256, task.agent_execution_spec_sha256)
         with self.assertRaises(WorkflowConflict):
             trusted_runtime.enqueue(
                 actor_id="alice", idempotency_key="identity-bound",
