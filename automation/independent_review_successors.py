@@ -8,7 +8,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import json
 import re
 import secrets
@@ -76,7 +75,7 @@ class ReviewSuccessorProposalStore:
             raise ValueError("database_path must be non-empty text.")
         for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope),
                                ("reviewer_eligible", reviewer_eligible),
-                               ("manifest_resolver", manifest_resolver), ("audit", audit)): 
+                               ("manifest_resolver", manifest_resolver), ("audit", audit)):
             if not callable(callback):
                 raise TypeError(f"{name} callback is required.")
         self.database_path = prepare_private_sqlite_path(database_path)
