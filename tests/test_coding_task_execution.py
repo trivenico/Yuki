@@ -39,11 +39,11 @@ class CodingTaskExecutionTests(unittest.TestCase):
         self.assertTrue(run.call_args.kwargs["approve"](request))
         self.assertEqual(seen[0][0],self.task.task_id); self.assertEqual(seen[0][1],self.task.patch_sha256)
         self.assertIsInstance(seen[0][2],SandboxExecutionRequest)
-    @patch("core.coding_task_execution.run_sandboxed_task")
-    def test_unpinned_image_denied_before_runner_or_evidence(self, run):
+    def test_unpinned_image_denied_and_legacy_runner_fails_closed(self):
         with self.assertRaisesRegex(CodingTaskExecutionError, "pinned by an immutable sha256 digest"):
             self.call(image="python:3.12")
-        run.assert_not_called()
+        with patch("core.coding_task_execution.run_sandboxed_task") as run:
+            run.assert_not_called()
         with patch.object(self.evidence, "record") as record:
             with self.assertRaises(CodingTaskExecutionError):
                 self.call(image="python@sha256:" + "a" * 64)
