@@ -134,6 +134,28 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
 
+    def test_shutdown_wait_reports_non_cooperative_handler_timeout(self):
+        from threading import Event, Thread
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        results = []
+        def blocking_handler(_):
+            started.set()
+            release.wait(timeout=5)
+            return "finished"
+        worker = self.worker({"code-review": blocking_handler})
+        thread = Thread(target=lambda: results.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        self.assertFalse(worker.shutdown(timeout=0.01))
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0].task_id, task_id)
+        self.assertTrue(worker.wait_for_idle(timeout=0.1))
+        self.assertIsNone(worker.run_once())
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
