@@ -603,12 +603,12 @@ class YukiConversationAPI:
                         owner_id=user.user_id,
                         successor_review_id=successor_materialize_match.group(1),
                     )
+                except SuccessorReviewMaterializationDenied:
+                    return await self._respond(send, 409, {"error": "successor_review_not_materializable"})
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "successor_review_materialization_forbidden"})
                 except KeyError:
                     return await self._respond(send, 404, {"error": "successor_review_not_found"})
-                except SuccessorReviewMaterializationDenied:
-                    return await self._respond(send, 409, {"error": "successor_review_not_materializable"})
                 except (ValueError, TypeError):
                     return await self._respond(send, 400, {"error": "invalid_successor_materialization_request"})
                 return await self._respond(send, 201, {
