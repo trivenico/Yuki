@@ -1308,16 +1308,19 @@ class YukiConversationAPI:
         return {key: values[-1] for key, values in parsed.items() if values}
 
     @staticmethod
-    async def _respond(send, status, payload):
+    async def _respond(send, status, payload, *, extra_headers=None):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]
+        if extra_headers:
+            headers.extend(extra_headers)
         await send({
             "type": "http.response.start",
             "status": status,
-            "headers": [
-                (b"content-type", b"application/json; charset=utf-8"),
-                (b"content-length", str(len(body)).encode("ascii")),
-                (b"cache-control", b"no-store"),
-                (b"x-content-type-options", b"nosniff"),
-            ],
+            "headers": headers,
         })
         await send({"type": "http.response.body", "body": body})
