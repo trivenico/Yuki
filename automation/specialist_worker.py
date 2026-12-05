@@ -20,6 +20,36 @@ _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
+class SpecialistCancellationToken:
+    """Thread-safe cooperative stop signal for explicitly cancellation-aware handlers."""
+
+    def __init__(self):
+        self._event = Event()
+        self._reason: str | None = None
+        self._lock = Lock()
+
+    def cancel(self, reason: str) -> None:
+        if reason not in {"worker_shutdown", "lease_lost"}:
+            raise ValueError("unsupported cancellation reason.")
+        with self._lock:
+            if not self._event.is_set():
+                self._reason = reason
+                self._event.set()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+    @property
+    def reason(self) -> str | None:
+        with self._lock:
+            return self._reason
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._event.wait(timeout)
+
+
+
 _SPECIALIST_INSTRUCTIONS = {
     "research": (
         "Act as a research analyst. Analyze only the supplied request/material. "
@@ -216,6 +246,8 @@ class SpecialistTaskWorker:
         execution_receipts: DelegationExecutionReceiptStore | None = None,
         lease_seconds: int = 60,
         heartbeat_interval_seconds: int = 20,
+        cancellable_handlers: tuple[str, ...] = (),
+        _shutdown_event: Event | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -236,6 +268,15 @@ class SpecialistTaskWorker:
             raise ValueError("lease_seconds must be an integer from 2 to 3600.")
         if type(heartbeat_interval_seconds) is not int or not 1 <= heartbeat_interval_seconds < lease_seconds:
             raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
+        if (not isinstance(cancellable_handlers, tuple)
+                or len(cancellable_handlers) > len(validated)
+                or len(set(cancellable_handlers)) != len(cancellable_handlers)
+                or any(name not in validated for name in cancellable_handlers)):
+            raise ValueError("cancellable_handlers must be a unique tuple of registered handler IDs.")
+        if _shutdown_event is not None and not isinstance(_shutdown_event, Event):
+            raise TypeError("_shutdown_event must be a threading Event or None.")
+        self.cancellable_handlers = frozenset(cancellable_handlers)
+        self._shutdown_event = _shutdown_event or Event()
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
@@ -275,6 +316,10 @@ class SpecialistTaskWorker:
             raise ValueError("workflow_and_delegation_journals_must_share_database")
         self.require_signed_delegation = require_signed_delegation
         self.execution_receipts = execution_receipts
+
+    def request_shutdown(self) -> None:
+        """Stop claiming new work and signal active cancellation-aware handlers."""
+        self._shutdown_event.set()
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -332,6 +377,8 @@ class SpecialistTaskWorker:
                 execution_receipts=self.execution_receipts,
                 lease_seconds=self.lease_seconds,
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
+                cancellable_handlers=tuple(self.cancellable_handlers),
+                _shutdown_event=self._shutdown_event,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -349,7 +396,7 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        if self.claim_allowed() is not True:
+        if self._shutdown_event.is_set() or self.claim_allowed() is not True:
             return None
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, workflow_names=self.allowed_workflow_names,
@@ -400,9 +447,9 @@ class SpecialistTaskWorker:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
-            output, heartbeat_lost = self._invoke_with_heartbeat(claimed, handler, argument)
-            if heartbeat_lost:
-                raise RuntimeError("worker lease heartbeat failed; task ownership is uncertain.")
+            output = self._invoke_with_heartbeat(
+                claimed, handler, argument, cancellation_aware=agent_id in self.cancellable_handlers,
+            )
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -446,10 +493,10 @@ class SpecialistTaskWorker:
             )
             return failed
 
-    def _invoke_with_heartbeat(self, claimed, handler, argument: str) -> tuple[str, bool]:
+    def _invoke_with_heartbeat(self, claimed, handler, argument: str, *, cancellation_aware: bool) -> str:
         """Run a handler while periodically extending its still-live lease."""
         stop = Event()
-        lost = Event()
+        token = SpecialistCancellationToken()
 
         def heartbeat() -> None:
             while not stop.wait(self.heartbeat_interval_seconds):
@@ -462,20 +509,29 @@ class SpecialistTaskWorker:
                         lease_seconds=self.lease_seconds,
                     )
                 except Exception:
-                    lost.set()
+                    token.cancel("lease_lost")
                     stop.set()
                     return
 
         thread = Thread(target=heartbeat, name="yuki-worker-lease-heartbeat", daemon=True)
         thread.start()
         try:
-            output = handler(argument)
+            if self._shutdown_event.is_set():
+                token.cancel("worker_shutdown")
+            if cancellation_aware:
+                output = handler(argument, token)
+            else:
+                output = handler(argument)
         finally:
             stop.set()
             thread.join(timeout=self.heartbeat_interval_seconds + 1)
         if thread.is_alive():
-            lost.set()
-        return output, lost.is_set()
+            token.cancel("lease_lost")
+        if self._shutdown_event.is_set():
+            token.cancel("worker_shutdown")
+        if token.is_cancelled:
+            raise RuntimeError(token.reason or "specialist execution cancelled")
+        return output
 
     @staticmethod
     def _agent_id(workflow_name: str, registered_ids) -> str:
