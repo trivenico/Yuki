@@ -18,6 +18,7 @@ from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.task_runtime import TaskRuntime
 from automation.mission_proposals import MissionProposalStore
+from automation.mission_intelligence import MissionDraft
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -430,6 +431,43 @@ class ConversationAPITests(unittest.TestCase):
                 actor == self.user.user_id and action in {"agent:plan", "agent:read"}
             ),
         )
+
+    def test_authenticated_mission_draft_endpoint_returns_read_only_preview(self):
+        root = Path(self.tempdir.name)
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        self.app.mission_draft_generator = lambda objective: MissionDraft(
+            objective=objective,
+            summary="Research public sources and prepare a report",
+            subtasks=(SubtaskSpec(
+                "research", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=True,
+            ),),
+        )
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts",
+            {"objective": "Prepare a market landscape report"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["draft"]["objective"], "Prepare a market landscape report")
+        self.assertEqual(data["assignments"][0]["agent_id"], "researcher")
+        self.assertTrue(data["draft"]["subtasks"][0]["requires_approval"])
+        self.assertTrue(data["requires_user_review"])
+        self.assertFalse(data["persisted"])
+        self.assertEqual(list((root / "mission-proposals.sqlite").parent.glob("mission-proposals.sqlite*")), [])
+
+    def test_mission_draft_endpoint_requires_authentication_and_planner(self):
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts", {"objective": "Prepare a report"},
+        )
+        self.assertEqual(status, 401)
+        self.app.mission_draft_generator = lambda objective: None
+        status, data, _ = self.request(
+            "POST", "/v1/mission-drafts", {"objective": "Prepare a report"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "agent_coordination_unavailable")
 
     def test_mission_proposal_api_persists_review_only_proposals_for_owner(self):
         root = Path(self.tempdir.name)
