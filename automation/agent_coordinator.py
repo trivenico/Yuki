@@ -771,6 +771,7 @@ class SpecialistAgentCoordinator:
             dependencies = [by_id[dep_id] for dep_id in item.depends_on]
             dependency_problem = None
             dependency_waiting = None
+            dependency_waiting_state = None
             for dep in dependencies:
                 dep_state = dep.status
                 if dep.task_id:
@@ -781,6 +782,7 @@ class SpecialistAgentCoordinator:
                     break
                 if dep_state != "succeeded":
                     dependency_waiting = dep.subtask_id
+                    dependency_waiting_state = dep_state
                     break
                 if dep.acceptance_criteria and dep.verification_status != "verified":
                     if dep.verification_status == "failed":
@@ -799,6 +801,12 @@ class SpecialistAgentCoordinator:
                 waiting = by_id[dependency_waiting]
                 if waiting.status == "succeeded" and waiting.acceptance_criteria:
                     status, reason, action = "waiting", "dependency_verification_pending", "verify_dependency_evidence"
+                elif dependency_waiting_state == "waiting_approval":
+                    status, reason, action = "waiting", "dependency_approval_required", "review_and_approve_dependency"
+                elif dependency_waiting_state == "running":
+                    status, reason, action = "waiting", "dependency_running", "monitor_dependency"
+                elif dependency_waiting_state == "queued":
+                    status, reason, action = "waiting", "dependency_queued", "monitor_dependency_queue"
                 else:
                     status, reason, action = "waiting", "dependency_incomplete", "wait_for_dependency"
             elif task is None:
