@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -31,7 +32,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         run = self.create("receipt-recovery")
         claimed = self.store.claim_next(worker_id="worker-crashed")
         self.assertEqual(claimed.run_id, run.run_id)
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             db.execute("""
                 CREATE TABLE delegation_execution_receipts (
                     owner_id TEXT NOT NULL, task_id TEXT NOT NULL,
@@ -49,7 +50,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
         recovered = self.store.recover_expired_with_events(actor_id="supervisor")
         self.assertEqual([item.run_id for item in recovered], [run.run_id])
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             receipt = db.execute(
                 "SELECT state,error_code FROM delegation_execution_receipts "
                 "WHERE owner_id='alice' AND task_id=?", (run.run_id,),
