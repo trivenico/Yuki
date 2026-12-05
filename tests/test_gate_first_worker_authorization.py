@@ -75,6 +75,22 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
         self.assertFalse(self.authorizer("gate-worker", "task:complete", generic.run_id))
         self.assertFalse(self.authorizer("gate-worker", "task:lease:renew", generic.run_id))
 
+    def test_running_task_with_another_workers_lease_is_denied(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice",
+            idempotency_key="gate-worker-foreign-lease",
+            name="coding",
+            steps=[{"name": "execute", "action": "emit", "argument": "run"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        claimed = self.store.claim_next_executable(
+            worker_id="different-worker",
+            spec_validator=lambda spec_id, digest: (True, False),
+        )
+        self.assertEqual(claimed.run_id, task.task_id)
+        self.assertFalse(self.authorizer("gate-worker", "task:read", task.task_id))
+        self.assertFalse(self.authorizer("gate-worker", "task:complete", task.task_id))
+
     def test_actor_action_and_task_scope_fail_closed(self):
         task = self.owner_runtime.enqueue(
             actor_id="alice",
