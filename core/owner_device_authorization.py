@@ -113,7 +113,14 @@ def _origin(value):
             host = hostname.encode("idna").decode("ascii").lower()
         except UnicodeError:
             raise ValueError("server_origin_invalid") from None
-        if host.endswith(".") or not host:
+        if host.endswith(".") or not host or len(host) > 253:
+            raise ValueError("server_origin_invalid")
+        labels = host.split(".")
+        if any(
+            not label or len(label) > 63
+            or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in labels
+        ):
             raise ValueError("server_origin_invalid")
         authority_host = host
     else:
