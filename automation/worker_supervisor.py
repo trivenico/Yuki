@@ -92,28 +92,52 @@ class WorkerSupervisor:
     def run_cycle(self) -> WorkerCycleReport:
         """Recover expired leases and process at most the configured number of tasks."""
         if self.worker.shutdown_requested:
+            recorded = self._record("supervisor_cycle_completed", {
+                "status": "stopping", "processed_count": 0,
+                "succeeded_count": 0, "failed_count": 0, "recovered_count": 0,
+            })
             return WorkerCycleReport(
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
-                failed_count=0, idle=True, status="stopping",
+                failed_count=0, idle=True,
+                status="stopping" if recorded else "telemetry_degraded",
+                telemetry_degraded=not recorded,
             )
         # Recovery mutates durable task state too; it is covered by the same
         # host-owned execution permit as claiming and processing work.
         if self.execution_permit is None:
+            recorded = self._record("supervisor_cycle_completed", {
+                "status": "disabled", "processed_count": 0,
+                "succeeded_count": 0, "failed_count": 0, "recovered_count": 0,
+            })
             return WorkerCycleReport(
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
-                failed_count=0, idle=True, status="disabled",
+                failed_count=0, idle=True,
+                status="disabled" if recorded else "telemetry_degraded",
+                telemetry_degraded=not recorded,
             )
         try:
             permitted = self.execution_permit() is True
         except Exception:
+            recorded = self._record("supervisor_cycle_completed", {
+                "status": "permit_error", "processed_count": 0,
+                "succeeded_count": 0, "failed_count": 0, "recovered_count": 0,
+            })
             return WorkerCycleReport(
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
-                failed_count=0, idle=True, status="permit_error",
+                failed_count=0, idle=True,
+                status="permit_error" if recorded else "telemetry_degraded",
+                telemetry_degraded=not recorded,
             )
         if not permitted:
+            recorded = self._record("supervisor_cycle_completed", {
+                "status": "disabled", "processed_count": 0,
+                "succeeded_count": 0, "failed_count": 0, "recovered_count": 0,
+            })
             return WorkerCycleReport(
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
-                failed_count=0, idle=True, status="disabled",
+                failed_count=0, idle=True,
+                status="disabled" if recorded else "telemetry_degraded",
+                telemetry_degraded=not recorded,
             )
         recovered = self.runtime.recover_expired(
             actor_id=self.recovery_actor_id,
