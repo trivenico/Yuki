@@ -132,6 +132,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         def slow_handler(_):
             observed_versions.append(self.store.get(task_id).version)
             time.sleep(2.5)
+            observed_versions.append(self.store.get(task_id).version)
             return "slow result"
         worker = self.worker(
             {"code-review": slow_handler},
@@ -141,7 +142,11 @@ class SpecialistWorkerTests(unittest.TestCase):
         result = worker.run_once()
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
-        self.assertEqual(result.version, observed_versions[0] + 1)
+        # Heartbeats extend lease metadata only; they must not mutate the
+        # task state version while the handler is running. Completion may
+        # advance the version through the normal state transition.
+        self.assertEqual(observed_versions[1], observed_versions[0])
+        self.assertGreater(result.version, observed_versions[1])
 
     def test_cooperative_shutdown_stops_cancellable_handler_and_fails_task(self):
         from threading import Event, Thread
