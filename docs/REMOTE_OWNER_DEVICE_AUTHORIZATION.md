@@ -183,7 +183,7 @@ Challenge consumption and the privileged mutation must be serialized so a challe
 
 ## Implementation status (2026-12-05)
 
-The first persistence/state-machine slice now exists in `core/owner_device_authorization.py`, with focused tests in `tests/test_owner_device_authorization.py`:
+The hosted ASGI composition now requires `SingleOwnerAuthService` rather than the general multi-account `BuiltInAuthService`. This makes the one-human-owner policy an enforced runtime boundary, not just a product convention. The composition tests now use the single-owner service and include a regression test proving a general multi-account auth service is rejected. This does not yet prove the entire deployment bootstrap uses this composition; the production launcher and first-owner enrollment path still require a separate audit.\n\nThe first persistence/state-machine slice now exists in `core/owner_device_authorization.py`, with focused tests in `tests/test_owner_device_authorization.py`:
 
 - HTTPS-only normalized server-origin binding and same-origin verification URI validation.
 - Ed25519 public-key validation and SHA-256 public-key fingerprint.
