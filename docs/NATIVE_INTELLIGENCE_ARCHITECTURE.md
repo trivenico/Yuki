@@ -96,3 +96,11 @@ Windows and OCI are trusted compute locations, not separate users or tenants. De
 The intended next security layer is a cryptographic owner identity and device key enrollment: device-held signing keys, owner-approved public-key registration, signed challenges with freshness/replay protection, revocation checks, and a recovery procedure that does not accept an agent, database copy, or possession of a device token as proof of ownership. Hardware-backed key storage should be used where available, with a clearly disclosed protected-software fallback. No private owner key should be stored in the application database.
 
 Until that layer is implemented and integrated, Yuki must describe device pairing accurately as bearer-token pairing, not as cryptographic device attestation or hardware-backed identity.
+
+### Ed25519 device proof service primitive
+
+`core.device_pairing.DevicePairingService` now supports an optional Ed25519 device-key enrollment path. A device may submit a 32-byte raw Ed25519 public key while redeeming a short-lived, single-use owner-created pairing code. The service persists only that public key; the private key must be generated and retained by the device.
+
+For key-enrolled devices, the service issues a short-lived challenge containing a random nonce and a domain-separated message bound to the challenge ID and device ID. The device signs that exact message. Verification checks the enrolled public key, expiry, revocation, and one-time challenge consumption; challenge consumption is serialized transactionally to prevent concurrent replay. Invalid signatures do not consume the challenge, so the legitimate device can retry. Key-enrolled devices are not accepted through the legacy bearer-token authenticator.
+
+This is a service-level primitive, not yet an end-to-end device trust claim. The embedding application must still expose enrollment only to an authenticated owner session over protected transport, deliver the pairing code securely, generate/store private keys in Windows Credential Manager/DPAPI or hardware-backed storage where available, and integrate signed proof into every device-authenticated API operation. Key rotation, recovery, and hardware-backed attestation are not implemented by this primitive. Existing devices without public keys remain on the explicitly weaker legacy bearer-token path until re-enrolled.
