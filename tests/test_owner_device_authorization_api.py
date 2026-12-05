@@ -373,3 +373,101 @@ def test_public_begin_rejects_invalid_key_and_scope(tmp_path):
         payload={"client_name":"Desktop","public_key":"not-a-key","scopes":["admin:*"]},
     )
     assert status == 400 and body == {"error":"invalid_request"}
+
+
+def test_public_redemption_requires_ed25519_proof_and_issues_token_once(tmp_path):
+    auth, owner_token, store, _, private = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    public_key = private.public_key().public_bytes(
+        encoding=cryptography.Encoding.Raw,
+        format=cryptography.PublicFormat.Raw,
+    )
+    status, enrollment = request(
+        api, "/v1/owner-device/authorizations/begin", method="POST",
+        payload={
+            "client_name": "Yuki Windows",
+            "public_key": base64.urlsafe_b64encode(public_key).decode().rstrip("="),
+            "scopes": ["devices:read"],
+        },
+    )
+    assert status == 201
+    assert enrollment["transaction_id"]
+    status, _ = request(
+        api, "/v1/owner-device/authorizations/approve", method="POST",
+        token=owner_token,
+        payload={"user_code": enrollment["user_code"], "scopes": ["devices:read"], "confirm": True},
+    )
+    assert status == 200
+    proof = owner_authorization_proof_bytes(
+        transaction_id=enrollment["transaction_id"],
+        device_code=enrollment["device_code"],
+        server_origin="https://yuki.example",
+    )
+    signature = private.sign(proof)
+    status, redeemed = request(
+        api, "/v1/owner-device/authorizations/redeem", method="POST",
+        payload={
+            "device_code": enrollment["device_code"],
+            "signature": base64.urlsafe_b64encode(signature).decode().rstrip("="),
+        },
+    )
+    assert status == 200
+    assert redeemed["access_token"] and redeemed["grant_id"]
+    assert redeemed["scopes"] == ["devices:read"]
+    assert redeemed["server_origin"] == "https://yuki.example"
+    with store._connect() as db:
+        row = db.execute(
+            "SELECT token_hash FROM owner_device_grants WHERE grant_id=?",
+            (redeemed["grant_id"],),
+        ).fetchone()
+    assert row["token_hash"] != redeemed["access_token"]
+    status, second = request(
+        api, "/v1/owner-device/authorizations/redeem", method="POST",
+        payload={
+            "device_code": enrollment["device_code"],
+            "signature": base64.urlsafe_b64encode(signature).decode().rstrip("="),
+        },
+    )
+    assert status == 404 and second == {"error": "authorization_not_available"}
+
+
+def test_public_redemption_rejects_invalid_signature_without_consuming_request(tmp_path):
+    auth, owner_token, store, _, private = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    public_key = private.public_key().public_bytes(
+        encoding=cryptography.Encoding.Raw,
+        format=cryptography.PublicFormat.Raw,
+    )
+    status, enrollment = request(
+        api, "/v1/owner-device/authorizations/begin", method="POST",
+        payload={"client_name":"Desktop","public_key":base64.urlsafe_b64encode(public_key).decode().rstrip("="),
+                 "scopes":["devices:read"]},
+    )
+    assert status == 201
+    status, _ = request(
+        api, "/v1/owner-device/authorizations/approve", method="POST", token=owner_token,
+        payload={"user_code":enrollment["user_code"],"scopes":["devices:read"],"confirm":True},
+    )
+    assert status == 200
+    wrong_key = ed25519.Ed25519PrivateKey.generate()
+    bad_signature = wrong_key.sign(owner_authorization_proof_bytes(
+        transaction_id=enrollment["transaction_id"],
+        device_code=enrollment["device_code"],
+        server_origin="https://yuki.example",
+    ))
+    payload = {"device_code":enrollment["device_code"],
+               "signature":base64.urlsafe_b64encode(bad_signature).decode().rstrip("=")}
+    status, body = request(api, "/v1/owner-device/authorizations/redeem", method="POST", payload=payload)
+    assert status == 404 and body == {"error":"authorization_not_available"}
+    good_signature = private.sign(owner_authorization_proof_bytes(
+        transaction_id=enrollment["transaction_id"],
+        device_code=enrollment["device_code"],
+        server_origin="https://yuki.example",
+    ))
+    payload["signature"] = base64.urlsafe_b64encode(good_signature).decode().rstrip("=")
+    status, body = request(api, "/v1/owner-device/authorizations/redeem", method="POST", payload=payload)
+    assert status == 200 and body["access_token"]
