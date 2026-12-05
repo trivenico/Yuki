@@ -1,0 +1,119 @@
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+except ImportError:
+    Ed25519PrivateKey = None
+
+from automation.agent_identity_registry import AgentIdentityError, AgentIdentityRegistry
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography extra is not installed")
+class AgentIdentityRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = str(Path(self.tmp.name) / "identities.sqlite3")
+        self.authorized = True
+        self.calls = []
+        def authorize(actor, owner, action):
+            self.calls.append((actor, owner, action))
+            return self.authorized
+        self.registry = AgentIdentityRegistry(
+            self.path, authorize=authorize,
+            clock=lambda: datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )
+        self.key1 = Ed25519PrivateKey.generate()
+        self.key2 = Ed25519PrivateKey.generate()
+
+    def register(self, key_id, key):
+        self.registry.register(
+            owner_id="owner-1", agent_id="jarvis", key_id=key_id,
+            public_key=key.public_key(), actor_id="owner-1", confirm=True,
+        )
+
+    def test_registration_requires_explicit_confirmation_and_owner_authority(self):
+        with self.assertRaisesRegex(AgentIdentityError, "confirmation"):
+            self.registry.register(
+                owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+                public_key=self.key1.public_key(), actor_id="owner-1",
+            )
+        self.authorized = False
+        with self.assertRaisesRegex(AgentIdentityError, "not_authorized"):
+            self.register("key-v1", self.key1)
+
+    def test_key_rotation_retains_old_key_and_switches_active(self):
+        self.register("key-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        self.register("key-v2", self.key2)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v2",
+            actor_id="owner-1", confirm=True,
+        )
+        self.assertEqual(
+            self.registry.resolve_public_key("owner-1", "jarvis", "key-v1"),
+            self.key1.public_key(),
+        )
+        self.assertEqual(
+            self.registry.resolve_public_key("owner-1", "jarvis", "key-v2"),
+            self.key2.public_key(),
+        )
+        self.assertEqual(
+            [item["state"] for item in self.registry.inventory(
+                owner_id="owner-1", agent_id="jarvis"
+            )],
+            ["retired", "active"],
+        )
+
+    def test_revoked_key_is_never_resolved(self):
+        self.register("key-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        with self.assertRaisesRegex(AgentIdentityError, "unavailable"):
+            self.registry.resolve_public_key("owner-1", "jarvis", "key-v1")
+
+    def test_owner_scope_prevents_cross_owner_key_resolution(self):
+        self.register("key-v1", self.key1)
+        with self.assertRaisesRegex(AgentIdentityError, "unavailable"):
+            self.registry.resolve_public_key("owner-2", "jarvis", "key-v1")
+
+    def test_revoked_key_id_cannot_be_re_registered(self):
+        self.register("key-v1", self.key1)
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        with self.assertRaisesRegex(AgentIdentityError, "already_registered"):
+            self.register("key-v1", self.key1)
+
+    def test_key_material_and_identity_are_immutable(self):
+        self.register("key-v1", self.key1)
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE agent_signing_keys SET public_key=? "
+                    "WHERE owner_id=? AND agent_id=? AND key_id=?",
+                    (b"x" * 32, "owner-1", "jarvis", "key-v1"),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "DELETE FROM agent_signing_keys WHERE owner_id=?",
+                    ("owner-1",),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
