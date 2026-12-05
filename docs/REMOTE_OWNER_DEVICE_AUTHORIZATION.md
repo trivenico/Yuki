@@ -33,6 +33,12 @@ in one SQLite transaction. Invalid proofs do not consume the challenge; a
 successful rotation does. The ordinary activation method refuses to replace
 an active key.
 
+New specialist delegation verification resolves only the currently active key.
+Retired keys remain available through the general historical key resolver, but
+the worker delegation verifier no longer accepts them for new task execution.
+Revoking either key also cancels pending rotations that reference it, preventing
+a revoked replacement from leaving a stale challenge that blocks later rotation.
+
 This is currently a registry-level capability, not yet an exposed Windows or
 remote-owner API workflow. The desktop key store, owner UI/session flow, server
 deployment, key recovery UX, and end-to-end Windows/OCI validation still need
