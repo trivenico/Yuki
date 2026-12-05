@@ -19,6 +19,7 @@ from automation.independent_review_successors import (
     ReviewSuccessorProposalStore,
 )
 from automation.task_runtime import TaskRuntime
+from automation.workflow_engine import WorkflowEngine
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
@@ -141,7 +142,7 @@ class SuccessorReviewMaterializer:
             or not isinstance(capabilities, (list, tuple, set))
             or not ({"review", "verification"} & set(capabilities))
             or proposal.reviewer_agent_id == proposal.executor_agent_id
-            or not isinstance(action, str) or not _ID.fullmatch(action)
+            or not isinstance(action, str) or action not in WorkflowEngine.ALLOWED_ACTIONS
         ):
             raise SuccessorReviewMaterializationDenied("reviewer is no longer eligible")
         return info
@@ -165,7 +166,7 @@ class SuccessorReviewMaterializer:
                 or not isinstance(acceptance_statement, str) or not acceptance_statement.strip()
                 or len(acceptance_statement) > 1000
                 or "\x00" in acceptance_statement
-                or any(ord(ch) < 32 and ch not in "\\n\\t" for ch in acceptance_statement)
+                or any(ord(ch) < 32 and ch not in "\n\t" for ch in acceptance_statement)
             ):
                 raise SuccessorReviewMaterializationDenied("successor manifest entry is invalid")
             manifest.append((criterion_id, evidence_ref, expected_digest, acceptance_statement))
@@ -225,7 +226,7 @@ class SuccessorReviewMaterializer:
             idempotency_key="successor-review:" + hashlib.sha256(
                 (owner + chr(0) + proposal.successor_review_id).encode("utf-8")
             ).hexdigest(),
-            name=f"successor-review-{proposal.reviewer_agent_id}-{proposal.successor_review_id[:12]}",
+            name=f"successor-review-{proposal.successor_review_id[:16]}",
             steps=[{
                 "name": "independent_review",
                 "action": reviewer["action"],
