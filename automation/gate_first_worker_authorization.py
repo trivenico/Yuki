@@ -52,7 +52,7 @@ class GateFirstWorkerAuthorizer:
             return False
         if (
             task.state != "running"
-            or not task.lease_owner
+            or task.lease_owner != self.service_actor_id
             or not task.owner_id
             or not task.agent_execution_spec_id
             or not task.agent_execution_spec_sha256
