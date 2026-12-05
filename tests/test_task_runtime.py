@@ -28,6 +28,47 @@ class TaskRuntimeTests(unittest.TestCase):
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
 
+    def test_delegation_execution_inspection_is_owner_scoped_and_redacted(self):
+        task = self.create("delegation-inspection")
+        class ReceiptView:
+            database_path = self.store.database_path
+            def get(inner, *, owner_id, task_id):
+                if owner_id != "alice" or task_id != task.task_id:
+                    return None
+                return {
+                    "owner_id": "alice", "task_id": task.task_id,
+                    "issuer_id": "coordinator", "audience": "worker",
+                    "worker_id": "worker-a", "envelope_sha256": "a" * 64,
+                    "state": "started", "started_at": "2026-01-01T00:00:00+00:00",
+                    "finished_at": None, "result_sha256": None,
+                    "error_code": None,
+                }
+        self.grants.add("agent:delegation:reconcile")
+        report = self.runtime.inspect_delegation_execution(
+            actor_id="alice", task_id=task.task_id, receipt_store=ReceiptView(),
+        )
+        self.assertTrue(report["resolution_required"])
+        self.assertFalse(report["automatic_replay"])
+        self.assertFalse(report["lease_active"])
+        self.assertNotIn("nonce", report["receipt"])
+        self.assertNotIn("steps", report)
+        with self.assertRaises(PermissionError):
+            self.runtime.inspect_delegation_execution(
+                actor_id="supervisor", task_id=task.task_id, receipt_store=ReceiptView(),
+            )
+
+    def test_delegation_execution_inspection_rejects_split_journals(self):
+        task = self.create("delegation-split-journal")
+        class ReceiptView:
+            database_path = str(Path(self.tmp.name) / "other.sqlite3")
+            def get(inner, *, owner_id, task_id):
+                return None
+        self.grants.add("agent:delegation:reconcile")
+        with self.assertRaisesRegex(WorkflowConflict, "share_database"):
+            self.runtime.inspect_delegation_execution(
+                actor_id="alice", task_id=task.task_id, receipt_store=ReceiptView(),
+            )
+
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
         second = self.create()
