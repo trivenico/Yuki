@@ -209,3 +209,5 @@ The store now also supports challenge-bound Ed25519 proof-of-possession for indi
 - Request paths are constrained to unambiguous ASCII origin-form paths; query strings, fragments, dot segments, repeated slashes, encoded separators, and backslashes are rejected.
 
 The store methods are not yet connected to HTTP middleware or application routes. The API layer must pass the configured canonical origin (never an untrusted Host/Forwarded value), hash the exact raw request body bytes, and verify before any side effect. Challenge issuance needs endpoint-level rate limiting and monitoring. This implementation does not yet provide refresh-token rotation or a Windows credential-store client. No privileged endpoint should be considered protected until middleware integration and end-to-end tests are complete.
+
+- Challenge issuance is capped at 30 per grant per rolling 60-second window inside the same SQLite transaction, preventing simple challenge flooding from consuming unbounded rows.
