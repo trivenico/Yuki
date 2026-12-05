@@ -1,0 +1,46 @@
+# Opt-in mission runtime deployment
+
+The web launcher can mount Yuki's reviewed first specialist cohort and durable
+mission proposal/task services without starting a worker.
+
+## Enable the API composition
+
+Provision exactly one owner first, then set:
+
+```text
+YUKI_MISSION_RUNTIME_ENABLED=true
+```
+
+The same setting is supported by the Windows and OCI web deployment because
+both use `scripts/run_web.py`. The runtime stores mission data at
+`<YUKI_HOME>/missions.sqlite3` (or the configured workspace directory).
+
+When enabled, the launcher:
+
+- registers the four reviewed text-only specialists from
+  `automation.initial_specialists`;
+- mounts the authenticated mission proposal, approval and materialization APIs;
+- keeps the normal deny-all tool policy unchanged;
+- does not create a provider-backed specialist worker;
+- does not start background execution or automatically dispatch tasks.
+
+When the setting is absent or not exactly `true`, mission services are not
+mounted. Enabling this flag with zero or multiple owner records fails startup.
+
+## Execution is a separate future gate
+
+This setting does **not** authorize specialist task execution. Do not treat
+proposal approval or task materialization as permission to run a worker. A
+future execution profile must separately define an owner-controlled permit,
+bounded concurrency and task budgets, cancellation, provider allow-lists,
+worker health, and graceful shutdown/recovery. Cloud providers must remain
+explicit opt-in and must never be used as silent fallback.
+
+## Operational notes
+
+- Keep the workspace on a persistent, access-controlled volume.
+- Back up `missions.sqlite3` with the other Yuki state databases.
+- SQLite is intended for one Yuki process/instance; use a reviewed PostgreSQL
+  deployment before running multiple API replicas.
+- Keep the web API bound to loopback unless deployed behind the documented
+  trusted TLS reverse proxy and explicit public-bind gate.
