@@ -294,16 +294,16 @@ class ReviewSuccessorProposalStore:
 
     @staticmethod
     def _read(row: sqlite3.Row) -> ReviewSuccessorProposal:
+        if row["evidence_manifest_json"] is None:
+            raise ReviewSuccessorConflict(
+                "legacy proposal has no immutable approved evidence manifest; fail closed."
+            )
         return ReviewSuccessorProposal(
             successor_review_id=row["successor_review_id"], owner_id=row["owner_id"],
             plan_id=row["plan_id"], subtask_id=row["subtask_id"],
             executor_agent_id=row["executor_agent_id"], reviewer_agent_id=row["reviewer_agent_id"],
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
-            evidence_manifest=normalize_manifest(json.loads(row["evidence_manifest_json"]))
-                if row["evidence_manifest_json"] is not None
-                else (_ for _ in ()).throw(ReviewSuccessorConflict(
-                    "legacy proposal has no immutable approved evidence manifest; fail closed."
-                )),
+            evidence_manifest=normalize_manifest(json.loads(row["evidence_manifest_json"])),
             manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
             supersedes_decision_digest=row["supersedes_decision_digest"],
             source_task_id=row["source_task_id"], mission_version=row["mission_version"],
@@ -468,7 +468,27 @@ class ReviewSuccessorProposalStore:
                 raise ReviewSuccessorConflict("successor proposal digest or version changed.")
             if row["status"] != "pending_approval":
                 raise ReviewSuccessorConflict("successor proposal is not awaiting approval.")
+            if row["evidence_manifest_json"] is None:
+                raise ReviewSuccessorConflict("legacy proposal has no approved manifest; fail closed.")
             predecessor = self._resolve_predecessor(owner, row["supersedes_review_id"])
+            stored_manifest = normalize_manifest(json.loads(row["evidence_manifest_json"]))
+            refs = tuple(json.loads(row["evidence_refs_json"]))
+            try:
+                current_manifest = normalize_manifest(
+                    self._manifest_resolver(owner, predecessor, refs)
+                )
+            except Exception as exc:
+                raise ReviewSuccessorConflict("trusted successor manifest cannot be revalidated.") from exc
+            binding = self._binding(
+                owner=owner, plan=row["plan_id"], subtask=row["subtask_id"],
+                executor=row["executor_agent_id"], reviewer=row["reviewer_agent_id"],
+                refs=refs, predecessor_id=row["supersedes_review_id"],
+                predecessor_digest=row["supersedes_decision_digest"],
+                source_task_id=row["source_task_id"], mission_version=row["mission_version"],
+            )
+            recomputed_digest = self._manifest_digest(binding=binding, manifest=stored_manifest)
+            if current_manifest != stored_manifest or recomputed_digest != row["manifest_digest"]:
+                raise ReviewSuccessorConflict("approved successor manifest changed or failed digest verification.")
             if (
                 predecessor["plan_id"] != row["plan_id"]
                 or predecessor["subtask_id"] != row["subtask_id"]
