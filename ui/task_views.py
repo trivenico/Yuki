@@ -45,3 +45,47 @@ def render_task_events(
         lines.append(f"#{event.sequence} | {event.kind} | {event.created_at}")
     lines.append(f"Next cursor: {events[-1].sequence}")
     return "\n".join(lines)
+
+
+def render_agent_plans(coordinator, actor_id: str, *, limit: int = 25) -> str:
+    """Render owner-authorized plan and specialist status without task payloads."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100.")
+    plans = coordinator.list_plans(actor_id=actor_id, limit=limit)
+    if not plans:
+        return "No agent plans found."
+    lines = ["JARVIS delegation plans:"]
+    for plan in plans:
+        counts = {}
+        for subtask in plan.subtasks:
+            counts[subtask.status] = counts.get(subtask.status, 0) + 1
+        summary = ", ".join(f"{state}={count}" for state, count in sorted(counts.items()))
+        lines.append(f"{plan.plan_id} | tasks={len(plan.subtasks)} | {summary or 'no tasks'}")
+    return "\\n".join(lines)
+
+
+def render_agent_plan(coordinator, actor_id: str, plan_id: str) -> str:
+    """Render specialist assignment, approval, dependency, and evidence metadata."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    if not isinstance(plan_id, str) or not plan_id.strip() or len(plan_id) > 100:
+        raise ValueError("plan_id must be non-empty bounded text.")
+    plan = coordinator.get_plan(actor_id=actor_id, plan_id=plan_id)
+    lines = [f"Delegation plan {plan.plan_id}:"]
+    for item in plan.subtasks:
+        lines.append(
+            f"{item.subtask_id} | specialist={item.agent_id} | status={item.status} | "
+            f"approval={'required' if item.requires_approval else 'not-required'} | "
+            f"task={item.task_id or 'not-created'}"
+        )
+        lines.append(
+            f"  capabilities={','.join(item.required_capabilities) or 'none'} | "
+            f"permissions={','.join(item.required_permissions) or 'none'} | "
+            f"depends_on={','.join(item.depends_on) or 'none'}"
+        )
+        lines.append(
+            f"  evidence={item.verification_status or 'not-configured'}"
+        )
+    return "\\n".join(lines)
