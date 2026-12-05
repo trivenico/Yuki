@@ -69,7 +69,20 @@ class YukiWebApplication:
             cache = b"no-store" if filename == "index.html" else b"public, max-age=300"
             await self._respond(send, 200, body, content_type, method, cache=cache)
             return
-        await self.api(scope, receive, send)
+        security_header_names = {name for name, _ in _SECURITY_HEADERS}
+
+        async def secure_send(message):
+            if message.get("type") == "http.response.start":
+                headers = [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() not in security_header_names
+                ]
+                headers.extend(_SECURITY_HEADERS)
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.api(scope, receive, secure_send)
 
     @staticmethod
     async def _respond(send, status, body, content_type, method, *, cache=b"no-store", extra=None):
