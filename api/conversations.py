@@ -36,6 +36,9 @@ from automation.independent_review_successors import (
 from automation.successor_review_materializer import (
     SuccessorReviewMaterializationDenied, SuccessorReviewMaterializer,
 )
+from automation.successor_review_reconciliation import (
+    SuccessorReviewReconciliationConflict, SuccessorReviewReconciler,
+)
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 
 _MAX_BODY_BYTES = 24_000
@@ -64,6 +67,7 @@ class YukiConversationAPI:
         independent_review_reconciler: IndependentReviewReconciler | None = None,
         review_successor_store: ReviewSuccessorProposalStore | None = None,
         successor_review_materializer: SuccessorReviewMaterializer | None = None,
+        successor_review_reconciler: SuccessorReviewReconciler | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -118,6 +122,13 @@ class YukiConversationAPI:
             raise ValueError("successor task materializer must use the configured proposal store")
         self.review_successor_store = review_successor_store
         self.successor_review_materializer = successor_review_materializer
+        if successor_review_reconciler is not None and not isinstance(successor_review_reconciler, SuccessorReviewReconciler):
+            raise TypeError("successor_review_reconciler must be a SuccessorReviewReconciler")
+        if successor_review_reconciler is not None and (
+            successor_review_reconciler.proposal_store is not review_successor_store
+        ):
+            raise ValueError("successor reconciler must use the configured proposal store")
+        self.successor_review_reconciler = successor_review_reconciler
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -621,6 +632,33 @@ class YukiConversationAPI:
                     "dispatched": False,
                     "decision_recorded": False,
                 })
+
+            successor_reconcile_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/reconcile", path,
+            )
+            if successor_reconcile_match and method == "POST":
+                if self.successor_review_reconciler is None:
+                    return await self._respond(send, 503, {"error": "successor_review_reconciliation_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.successor_review_reconciler.reconcile,
+                        actor_id=user.user_id,
+                        successor_review_id=successor_reconcile_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_reconciliation_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except SuccessorReviewReconciliationConflict:
+                    return await self._respond(send, 409, {"error": "successor_evidence_not_verified"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_reconciliation"})
+                return await self._respond(send, 200, {"reconciliation": result})
 
             agent_plan_reconcile_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/reconcile", path,
