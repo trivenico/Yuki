@@ -319,3 +319,18 @@ proofs return the same unavailable response. The endpoint uses the persistent
 source rate limiter before parsing requests. The returned token is not yet
 accepted by privileged API routes: challenge issuance and request-signature
 enforcement remain separate implementation work.
+
+
+### Grant-bound request challenge endpoint
+
+`POST /v1/owner-device/grants/challenge` accepts a grant token and the exact
+intended method, canonical path, target body (base64url), and required scope.
+The server validates the active grant, configured origin, and scope, then
+persists a short-lived single-use challenge bound to those values and the
+SHA-256 digest of the target body. The challenge response contains only the
+challenge ID, nonce, issue time, and expiry. Target bodies are currently
+limited to 2 KiB at this endpoint to keep the challenge request bounded.
+The device signs the canonical domain-separated request proof; callers can
+verify it through the core store, which atomically consumes the challenge.
+This endpoint does not yet install a generic protected-route middleware or
+make existing device operations accept signed requests.
