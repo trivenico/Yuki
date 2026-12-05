@@ -513,7 +513,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertTrue(any(item.get("retry_of") == original_id for item in timeline))
 
     def test_retry_subtask_rejects_stale_version_and_successful_task(self):
-        self.grants.add("task:retry")
+        self.grants.update({"task:retry", "task:complete"})
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-retry-stale",
             subtasks=[SubtaskSpec("collect", "Collect sources", ("research",), requires_approval=False)],
