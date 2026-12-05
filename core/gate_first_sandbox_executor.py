@@ -208,6 +208,7 @@ class GateFirstDockerSandboxExecutor:
                 worker_id=worker_id,
                 spec_id=profile.spec_id,
                 image=profile.image,
+                expected_command=profile.command,
                 expected_host_uid=self.expected_gate_host_uid,
                 uid_resolver=self.uid_resolver,
                 exec_observer=self.exec_observer,
