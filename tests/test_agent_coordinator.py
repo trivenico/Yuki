@@ -45,6 +45,20 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
 
+    def test_mission_version_increments_on_subtask_mutation(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="mission-version-test",
+            subtasks=(SubtaskSpec("build", "Build the artifact", ("write",)),),
+        )
+        self.assertEqual(plan.mission_version, 1)
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET description=? WHERE plan_id=? AND subtask_id=?",
+                ("Build the revised artifact", plan.plan_id, "build"),
+            )
+        refreshed = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(refreshed.mission_version, 2)
+
     def test_preview_assignments_checks_live_capabilities_permissions_and_never_dispatches(self):
         before = self.store.list_runs()
         preview = self.coordinator.preview_assignments(
