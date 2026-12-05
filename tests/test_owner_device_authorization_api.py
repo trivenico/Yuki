@@ -161,3 +161,35 @@ def test_device_polling_slows_down_after_persistent_rate_limit(tmp_path):
         payload={"device_code": pending.device_code},
     )
     assert status == 200 and body == {"status": "slow_down", "interval_seconds": 10}
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "expected_status"),
+    [
+        ([], b'{"device_code":"abcdefghijklmnopqrstuvwxyz123456"}', 415),
+        ([(b"content-type", b"application/json")],
+         b'{"device_code":"abcdefghijklmnopqrstuvwxyz123456","device_code":"zyxwvutsrqponmlkjihgfedcba654321"}',
+         400),
+    ],
+)
+def test_device_poll_rejects_missing_content_type_and_duplicate_json_keys(
+    tmp_path, headers, body, expected_status,
+):
+    auth, _, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    events = [{"type": "http.request", "body": body, "more_body": False}]
+    sent = []
+
+    async def receive():
+        return events.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(api({
+        "type": "http", "method": "POST",
+        "path": "/v1/owner-device/authorizations/poll",
+        "headers": headers, "query_string": b"",
+    }, receive, send))
+    start = next(item for item in sent if item["type"] == "http.response.start")
+    assert start["status"] == expected_status
