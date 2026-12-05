@@ -525,6 +525,74 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(hidden, {"error": "not_found"})
 
+    def test_mission_approval_requires_digest_confirmation_and_does_not_dispatch(self):
+        root = Path(self.tempdir.name)
+        store = MissionProposalStore(
+            str(root / "mission-approval.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {
+                    "mission:propose", "mission:read", "mission:approve",
+                }
+            ),
+        )
+        coordinator = self._mission_test_coordinator()
+        self.app.mission_proposals = store
+        self.app.agent_coordinator = coordinator
+        proposal = store.create(
+            owner_id=self.user.user_id, idempotency_key="approval-api",
+            objective="Prepare a report", summary="Research public sources",
+            subtasks=(SubtaskSpec(
+                "research", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=True,
+            ),),
+        )
+        path = f"/v1/mission-proposals/{proposal.proposal_id}/approve"
+        status, data, _ = self.request(
+            "POST", path, {"proposal_digest": proposal.proposal_digest}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        status, data, _ = self.request(
+            "POST", path,
+            {"proposal_digest": proposal.proposal_digest, "confirm": True},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposal"]["status"], "approved_pending_plan")
+        self.assertTrue(data["plan_materialization_pending"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(coordinator.list_plans(
+            actor_id=self.user.user_id, limit=25,
+        ), ())
+
+    def test_mission_approval_rejects_changed_digest_and_other_owner(self):
+        root = Path(self.tempdir.name)
+        store = MissionProposalStore(
+            str(root / "mission-approval-isolation.sqlite"),
+            authorize=lambda actor, action, resource: action in {
+                "mission:propose", "mission:read", "mission:approve",
+            },
+        )
+        self.app.mission_proposals = store
+        self.app.agent_coordinator = self._mission_test_coordinator()
+        proposal = store.create(
+            owner_id=self.user.user_id, idempotency_key="approval-isolation",
+            objective="Prepare a report", summary="Research",
+            subtasks=(SubtaskSpec("research", "Collect sources", ("research",)),),
+        )
+        path = f"/v1/mission-proposals/{proposal.proposal_id}/approve"
+        status, data, _ = self.request(
+            "POST", path,
+            {"proposal_digest": "0" * 64, "confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        self.auth.create_account("approval-other", "a-secure-user-password")
+        other = self.auth.authenticate("approval-other", "a-secure-user-password")
+        status, data, _ = self.request(
+            "POST", path,
+            {"proposal_digest": proposal.proposal_digest, "confirm": True}, other.token,
+        )
+        self.assertEqual(status, 404)
+
     def test_mission_proposal_api_rejects_unavailable_specialist_capability(self):
         root = Path(self.tempdir.name)
         self.app.mission_proposals = MissionProposalStore(
