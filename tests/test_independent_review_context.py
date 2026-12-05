@@ -59,13 +59,18 @@ class FakeCoordinator:
         }]
 
 
-class FakeReviewCoordinator:
-    def __init__(self, coordinator, proposal):
-        self.coordinator = coordinator
+class FakeProposalStore:
+    def __init__(self, proposal):
         self.proposal = proposal
 
     def get(self, *, owner_id, review_id):
         return self.proposal
+
+
+class FakeReviewCoordinator:
+    def __init__(self, coordinator, proposal):
+        self.coordinator = coordinator
+        self.store = FakeProposalStore(proposal)
 
 
 class IndependentReviewContextResolverTests(unittest.TestCase):
