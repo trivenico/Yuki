@@ -178,6 +178,10 @@ class DevicePairingService:
         """
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return None
+        try:
+            token.encode("ascii")
+        except UnicodeEncodeError:
+            return None
         row = db.execute("""
             SELECT * FROM paired_devices
             WHERE token_hash=? AND revoked_at IS NULL
