@@ -258,3 +258,20 @@ This remains an incomplete remote pairing flow. The ASGI runtime wiring is opt-i
 `POST /v1/owner-device/authorizations/poll` is now available through the optional owner-device API adapter. It accepts only `{"device_code":"..."}` over JSON and does not require an owner browser session. The response is restricted to `status`, `expires_at`, and `interval_seconds`; it never returns owner identity, scopes, grant IDs, access tokens, or key material. Polling is backed by a persistent SQLite per-device-code window (30 attempts per 60 seconds); excess polling receives `slow_down` with a 10-second retry interval. Unknown codes receive a generic unavailable response.
 
 This is only the status-poll portion of the device flow. The unauthenticated enrollment endpoint and signed one-time redemption endpoint are intentionally not exposed yet. Polling does not authorize any operation.
+
+
+### Explicit trusted-proxy peer resolver hook
+
+The poll API now accepts an optional deployment-supplied peer resolver. Without
+one, it continues to use only the ASGI transport peer. With one, the resolver
+receives the ASGI scope and must return a single validated client IP address.
+The runtime exposes this hook as `owner_device_poll_peer_resolver`; it is
+rejected unless the owner-device store is also configured.
+
+This is an integration seam, not a built-in proxy trust implementation. A
+resolver that reads forwarding headers must first validate the immediate
+transport peer against an explicit trusted-proxy CIDR allow-list, reject
+malformed or ambiguous forwarding chains, and select only the address added by
+the trusted proxy. It must ignore forwarding headers from untrusted peers.
+Resolver errors fail closed with `503 poll_source_unavailable`. Do not provide
+a resolver that simply returns the first `X-Forwarded-For` value.
