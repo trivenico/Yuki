@@ -3,6 +3,14 @@
 **Snapshot:** 20 November 2026  
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
+## Current engineering checkpoint — 5 December 2026
+
+The repository now documents a concrete first-session path for the existing Windows/local CLI in [First personal Yuki session](FIRST_PERSONAL_YUKI_SESSION.md). The path covers Python installation, provider selection, explicit provider connectivity testing, and persistent text chat. It deliberately states that this CLI chat has an empty tool registry: it cannot execute skills, control the PC, or dispatch specialist agents. This is a developer-preview workflow, not a Gate A release.
+
+At the latest observed checkpoint, PR #1422 (`missions/successor-review-decision-ledger-v1`) remained open and draft. Its then-current head was `698b917f64ad9623d8fe4fad35c3147b830e22e2`; 21 checks were queued and no completed failures were reported. A fully queued check set is **pending**, not passing. Re-check the exact latest commit before using CI as release evidence. The branch is part of a stacked draft-PR sequence and has not been merged into `main`.
+
+No local Windows acceptance run or real provider test has been performed through the repository connector. No release gate is marked complete by adding setup documentation. The previous 20 November workstream estimates below are historical estimates and have not been recalculated for this checkpoint.
+
 ## What the percentage means
 
 | Workstream | Estimated completion | Evidence / remaining gap |
