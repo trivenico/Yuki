@@ -264,6 +264,37 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
 
+            task_detail_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})", path)
+            if method == "GET" and task_detail_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.task_runtime.get,
+                        actor_id=user.user_id,
+                        task_id=task_detail_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_read_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "task_read_unavailable"})
+                return await self._respond(send, 200, {
+                    "task": {
+                        "task_id": task.task_id,
+                        "name": task.name,
+                        "state": task.state,
+                        "version": task.version,
+                        "attempts": task.attempts,
+                        "created_at": task.created_at,
+                        "updated_at": task.updated_at,
+                        "lease_owner": task.lease_owner,
+                        "lease_expires_at": task.lease_expires_at,
+                    },
+                    "details_included": False,
+                })
+
             if method == "GET" and path == "/v1/tasks":
                 if self.task_runtime is None:
                     return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
