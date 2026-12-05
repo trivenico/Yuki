@@ -400,3 +400,18 @@ anything, or dispatch work. The caller must present the recommendation for
 human review; plan creation and approval must independently revalidate current
 policy. Historical owner-specific outcomes are a weak signal and must not be
 treated as a universal quality ranking or an automatic routing entitlement.
+
+
+## Independent reviewer planning
+
+Authenticated owners can preview independent reviewers for succeeded mission subtasks
+through \`GET /v1/agent-plans/{plan_id}/reviewers\`. The coordinator only considers
+enabled specialists advertising a \`review\` or \`verification\` capability and
+always excludes the original executor. Candidate ordering uses owner-scoped
+workload and only sufficiently sampled historical verification outcomes.
+
+This is a planning preview, not a second execution path. It creates no review
+task, does not expose the work description or artifact contents, and does not
+change the plan's verification status. A future review-execution workflow must
+create an explicitly approved, separately auditable task and independently
+validate reviewer permissions and evidence access.
