@@ -78,6 +78,7 @@ class AgentPlan:
     idempotency_key: str
     created_at: str
     subtasks: tuple[PlannedSubtask, ...]
+    mission_version: int = 1
 
 
 class SpecialistAgentCoordinator:
@@ -124,9 +125,13 @@ class SpecialistAgentCoordinator:
                     idempotency_key TEXT NOT NULL UNIQUE,
                     owner_id TEXT NOT NULL DEFAULT '',
                     request_digest TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    mission_version INTEGER NOT NULL DEFAULT 1 CHECK(mission_version >= 1)
                 )
             """)
+            plan_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "mission_version" not in plan_columns:
+                db.execute("ALTER TABLE agent_plans ADD COLUMN mission_version INTEGER NOT NULL DEFAULT 1")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_plan_subtasks (
                     plan_id TEXT NOT NULL,
@@ -286,6 +291,39 @@ class SpecialistAgentCoordinator:
                     UNIQUE(plan_id, subtask_id, report_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 )
+            """)
+            db.executescript("""
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_subtask_update
+                AFTER UPDATE ON agent_plan_subtasks
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_verification_insert
+                AFTER INSERT ON agent_subtask_verifications
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_verification_update
+                AFTER UPDATE ON agent_subtask_verifications
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_active_review_insert
+                AFTER INSERT ON agent_subtask_active_semantic_reviews
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_active_review_update
+                AFTER UPDATE ON agent_subtask_active_semantic_reviews
+                WHEN NEW.active_review_id IS NOT OLD.active_review_id
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
             """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -1741,6 +1779,7 @@ class SpecialistAgentCoordinator:
         subtasks = db.execute("SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)).fetchall()
         return AgentPlan(
             plan_id=row["plan_id"], idempotency_key=row["idempotency_key"], created_at=row["created_at"],
+            mission_version=row["mission_version"],
             subtasks=tuple(PlannedSubtask(
                 subtask_id=s["subtask_id"], agent_id=s["agent_id"], description=s["description"],
                 required_capabilities=tuple(json.loads(s["capabilities_json"])),
