@@ -469,6 +469,22 @@ class TaskRuntimeTests(unittest.TestCase):
                                  expected_version=cancelled.version)
 
 
+    def test_expired_worker_lease_cannot_fail_task(self):
+        task = self.create("expired-fail-lease")
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
+                ("2000-01-01T00:00:00+00:00", task.task_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                error_code="provider_error",
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "running")
+
     def test_retry_requires_permission_and_failed_or_interrupted_state(self):
         task = self.create("retry-permission")
         with self.assertRaises(PermissionError):
