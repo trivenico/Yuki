@@ -142,6 +142,60 @@ class AgentIdentityRegistryTests(unittest.TestCase):
                 new_signature=new_signature, actor_id="owner-1", confirm=True,
             )
 
+    def test_rotated_key_is_not_authorized_for_new_delegations(self):
+        self.register("key-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        self.register("key-v2", self.key2)
+        challenge, _ = self.registry.begin_rotation(
+            owner_id="owner-1", agent_id="jarvis",
+            old_key_id="key-v1", new_key_id="key-v2",
+            actor_id="owner-1", confirm=True,
+        )
+        proof = self.registry.rotation_proof_bytes(
+            owner_id="owner-1", agent_id="jarvis",
+            old_key_id="key-v1", new_key_id="key-v2", challenge=challenge,
+        )
+        self.registry.complete_rotation(
+            owner_id="owner-1", agent_id="jarvis",
+            old_key_id="key-v1", new_key_id="key-v2",
+            challenge=challenge, old_signature=self.key1.sign(proof),
+            new_signature=self.key2.sign(proof), actor_id="owner-1", confirm=True,
+        )
+        with self.assertRaisesRegex(AgentIdentityError, "active_signing_key_unavailable"):
+            self.registry.resolve_active_public_key("owner-1", "jarvis", "key-v1")
+        self.registry.resolve_active_public_key("owner-1", "jarvis", "key-v2")
+
+    def test_revoking_rotation_key_cancels_pending_challenge(self):
+        self.register("key-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        self.register("key-v2", self.key2)
+        challenge, _ = self.registry.begin_rotation(
+            owner_id="owner-1", agent_id="jarvis",
+            old_key_id="key-v1", new_key_id="key-v2",
+            actor_id="owner-1", confirm=True,
+        )
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v2",
+            actor_id="owner-1", confirm=True,
+        )
+        proof = self.registry.rotation_proof_bytes(
+            owner_id="owner-1", agent_id="jarvis",
+            old_key_id="key-v1", new_key_id="key-v2", challenge=challenge,
+        )
+        with self.assertRaisesRegex(AgentIdentityError, "rotation_challenge_unavailable"):
+            self.registry.complete_rotation(
+                owner_id="owner-1", agent_id="jarvis",
+                old_key_id="key-v1", new_key_id="key-v2",
+                challenge=challenge, old_signature=self.key1.sign(proof),
+                new_signature=self.key2.sign(proof), actor_id="owner-1", confirm=True,
+            )
+
     def test_rotation_rejects_cross_owner_or_missing_new_key_proof(self):
         self.register("key-v1", self.key1)
         self.registry.activate(
