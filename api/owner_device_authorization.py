@@ -1,9 +1,9 @@
 """Authenticated owner controls for remote desktop authorization grants.
 
-This adapter exposes owner-session management operations plus a public,
-credential-free device-flow status poll. It does not accept a remote grant
-token as a bearer credential and does not expose begin, redeem, challenge,
-or privileged signed-request operations.
+This adapter exposes owner-session grant management, public device enrollment,
+proof-of-possession redemption, and a credential-free status poll. It does not
+accept a remote grant token as a bearer credential for privileged operations;
+challenge issuance and signed-request enforcement are not exposed here.
 """
 from __future__ import annotations
 
