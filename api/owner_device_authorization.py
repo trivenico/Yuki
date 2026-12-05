@@ -8,6 +8,7 @@ or privileged signed-request operations.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
 
@@ -56,6 +57,26 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         # Device polling is intentionally unauthenticated: the device code is
         # a high-entropy capability, but polling never returns credentials.
         if method == "POST" and path == _POLL_PATH:
+            # Trust only the ASGI transport peer. Forwarding headers are
+            # attacker-controlled unless a separately trusted proxy layer
+            # has already normalized them.
+            client = scope.get("client")
+            peer_ip = client[0] if isinstance(client, (tuple, list)) and client else None
+            try:
+                if not isinstance(peer_ip, str):
+                    raise ValueError("poll_source_unavailable")
+                allowed = await asyncio.to_thread(
+                    self.store.allow_poll_source_attempt, peer_ip=peer_ip,
+                )
+            except ValueError:
+                await self._respond(send, 503, {"error": "poll_source_unavailable"})
+                return
+            if not allowed:
+                await self._respond(
+                    send, 429, {"error": "poll_rate_limited"},
+                    extra_headers=[(b"retry-after", b"60")],
+                )
+                return
             content_types = [value for key, value in scope.get("headers", [])
                              if isinstance(key, bytes) and key.lower() == b"content-type"]
             if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
