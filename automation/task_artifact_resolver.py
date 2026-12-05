@@ -35,8 +35,8 @@ class TaskArtifactEvidenceResolver:
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime")
-        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
-            raise ValueError("actor_id must be a bounded identifier")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
+            raise ValueError("actor_id must be bounded non-empty text")
         if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
             raise ValueError("task_id must be a bounded identifier")
         if not callable(load_bytes):
@@ -49,7 +49,7 @@ class TaskArtifactEvidenceResolver:
     def _journaled_references(self) -> set[str]:
         references: set[str] = set()
         cursor = 0
-        for _ in range(_MAX_ARTIFACTS // _PAGE_SIZE):
+        for page_number in range((_MAX_ARTIFACTS // _PAGE_SIZE) + 1):
             events = self.runtime.events(
                 actor_id=self.actor_id,
                 task_id=self.task_id,
@@ -58,6 +58,8 @@ class TaskArtifactEvidenceResolver:
             )
             if not events:
                 return references
+            if page_number == _MAX_ARTIFACTS // _PAGE_SIZE:
+                raise ValueError("task artifact event history exceeds the resolver scan limit")
             for event in events:
                 if event.task_id != self.task_id:
                     raise PermissionError("task event scope mismatch")
