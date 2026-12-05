@@ -258,6 +258,8 @@ def build_conversation_runtime(
             mission_materializer=mission_materializer,
             delegation_loop=delegation_loop,
             task_runtime=task_runtime,
+            worker_event_store=(mission_runtime.worker_event_store if mission_runtime is not None else None),
+            worker_event_owner_id=(mission_runtime.authorizer.owner_id if mission_runtime is not None else None),
             independent_review_reconciler=independent_review_reconciler,
             review_successor_store=review_successor_store,
             successor_review_materializer=successor_review_materializer,
