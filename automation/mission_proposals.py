@@ -21,6 +21,16 @@ from automation.workflow_store import WorkflowConflict
 
 
 @dataclass(frozen=True)
+class MissionApprovalIntent:
+    proposal_id: str
+    owner_id: str
+    proposal_digest: str
+    approver_id: str
+    approved_at: str
+    plan_idempotency_key: str
+
+
+@dataclass(frozen=True)
 class MissionProposal:
     proposal_id: str
     owner_id: str
@@ -240,6 +250,30 @@ class MissionProposalStore:
                 (pid,),
             ).fetchone()
             return self._read(approved)
+
+    def get_approval_intent(
+        self, *, owner_id: str, proposal_id: str,
+    ) -> MissionApprovalIntent:
+        """Return the durable plan-materialization intent to trusted workers."""
+        if not self._allowed(owner_id, "mission:read"):
+            raise PermissionError("mission approval intent read is not authorized")
+        owner = self._text(owner_id, "owner_id", 200)
+        pid = self._text(proposal_id, "proposal_id", 64)
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT a.* FROM mission_approvals a
+                   JOIN mission_proposals p ON p.proposal_id=a.proposal_id
+                   WHERE a.proposal_id=? AND a.owner_id=? AND p.owner_id=?""",
+                (pid, owner, owner),
+            ).fetchone()
+            if row is None:
+                raise KeyError("mission approval intent not found")
+            return MissionApprovalIntent(
+                proposal_id=row["proposal_id"], owner_id=row["owner_id"],
+                proposal_digest=row["proposal_digest"], approver_id=row["approver_id"],
+                approved_at=row["approved_at"],
+                plan_idempotency_key=row["plan_idempotency_key"],
+            )
 
     @staticmethod
     def _read(row: sqlite3.Row) -> MissionProposal:
