@@ -45,6 +45,8 @@ def test_ed25519_device_authentication_is_single_use_and_revocable(tmp_path):
     )
     pairing = service.create_pairing_challenge("owner-one")
     credential = service.pair_device(pairing.code, "Windows PC", public_key=public_key)
+    assert credential.token == ""
+    assert service.authenticate_device(credential.token) is None
 
     challenge = service.create_device_auth_challenge(credential.device.device_id)
     signature = private_key.sign(challenge.message)
