@@ -331,6 +331,10 @@ class SpecialistTaskWorker:
         self.require_signed_delegation = require_signed_delegation
         self.execution_receipts = execution_receipts
 
+    @property
+    def shutdown_requested(self) -> bool:
+        return self._shutdown_event.is_set()
+
     def request_shutdown(self) -> None:
         """Stop claiming new work and signal active cancellation-aware handlers."""
         self._shutdown_event.set()
