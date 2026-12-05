@@ -97,6 +97,21 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
             )
 
+    def test_rejects_reviewer_who_is_no_longer_eligible(self):
+        ineligible = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: False,
+            audit=self.events.append,
+        )
+        with self.assertRaises(ReviewSuccessorConflict):
+            ineligible.create(
+                owner_id="owner-1", supersedes_review_id="review-old",
+                executor_agent_id="builder", reviewer_agent_id="independent-reviewer",
+                evidence_refs=("evidence-new",), idempotency_key="ineligible", confirm=True,
+            )
+
     def test_owner_scope_and_version_are_enforced(self):
         proposal = self._create()
         with self.assertRaises(PermissionError):
