@@ -1242,6 +1242,14 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(materialized["dispatched"])
         self.assertFalse(materialized["decision_recorded"])
 
+    def test_successor_reconciliation_endpoint_requires_runtime_configuration(self):
+        status, data, _ = self.request(
+            "POST", "/v1/independent-reviews/successors/" + ("a" * 32) + "/reconcile",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "successor_review_reconciliation_unavailable"})
+
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
