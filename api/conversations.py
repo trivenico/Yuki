@@ -26,7 +26,7 @@ from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import AgentPlanError, SpecialistAgentCoordinator, SubtaskSpec
 from automation.mission_proposals import MissionProposalStore
-from automation.mission_intelligence import parse_untrusted_mission_draft
+from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
 from automation.workflow_store import WorkflowConflict
 
 _MAX_BODY_BYTES = 24_000
@@ -49,6 +49,7 @@ class YukiConversationAPI:
         proposal_reviews: ProposalReviewEngine | None = None,
         agent_coordinator: SpecialistAgentCoordinator | None = None,
         mission_proposals: MissionProposalStore | None = None,
+        mission_draft_generator: Callable[[str], MissionDraft] | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -84,6 +85,9 @@ class YukiConversationAPI:
         if mission_proposals is not None and not isinstance(mission_proposals, MissionProposalStore):
             raise TypeError("mission_proposals must be a MissionProposalStore")
         self.mission_proposals = mission_proposals
+        if mission_draft_generator is not None and not callable(mission_draft_generator):
+            raise TypeError("mission_draft_generator must be callable")
+        self.mission_draft_generator = mission_draft_generator
         self.proposal_reviews = proposal_reviews
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
@@ -202,6 +206,47 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            if method == "POST" and path == "/v1/mission-drafts":
+                if self.mission_draft_generator is None:
+                    return await self._respond(send, 503, {"error": "mission_planner_unavailable"})
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"objective"} or not isinstance(payload.get("objective"), str):
+                    return await self._respond(send, 400, {"error": "invalid_mission_draft_request"})
+                try:
+                    draft = await asyncio.to_thread(self.mission_draft_generator, payload["objective"])
+                    if not isinstance(draft, MissionDraft):
+                        raise ValueError("mission planner returned an invalid draft")
+                    # Re-validate the generated object at the API boundary; this
+                    # endpoint only previews and never persists or dispatches it.
+                    draft = parse_untrusted_mission_draft({
+                        "objective": draft.objective,
+                        "summary": draft.summary,
+                        "subtasks": [{
+                            "subtask_id": item.subtask_id,
+                            "description": item.description,
+                            "required_capabilities": list(item.required_capabilities),
+                            "required_permissions": list(item.required_permissions),
+                            "depends_on": list(item.depends_on),
+                            "requires_approval": True,
+                        } for item in draft.subtasks],
+                    })
+                    assignments = await asyncio.to_thread(
+                        self.agent_coordinator.preview_assignments,
+                        actor_id=user.user_id, subtasks=draft.subtasks,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "mission_planning_forbidden"})
+                except (ValueError, AgentPlanError, TypeError):
+                    return await self._respond(send, 422, {"error": "mission_draft_unavailable"})
+                return await self._respond(send, 200, {
+                    "draft": asdict(draft),
+                    "assignments": assignments,
+                    "requires_user_review": True,
+                    "persisted": False,
+                })
 
             if method == "POST" and path == "/v1/mission-proposals":
                 if self.mission_proposals is None:
