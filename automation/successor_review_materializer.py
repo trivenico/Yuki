@@ -19,7 +19,6 @@ from automation.independent_review_successors import (
     ReviewSuccessorProposalStore,
 )
 from automation.task_runtime import TaskRuntime
-from automation.workflow_engine import WorkflowEngine
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
@@ -142,7 +141,7 @@ class SuccessorReviewMaterializer:
             or not isinstance(capabilities, (list, tuple, set))
             or not ({"review", "verification"} & set(capabilities))
             or proposal.reviewer_agent_id == proposal.executor_agent_id
-            or not isinstance(action, str) or action not in WorkflowEngine.ALLOWED_ACTIONS
+            or action != "emit"
         ):
             raise SuccessorReviewMaterializationDenied("reviewer is no longer eligible")
         return info
