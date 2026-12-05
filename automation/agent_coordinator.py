@@ -1186,7 +1186,11 @@ class SpecialistAgentCoordinator:
                     status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
                 else:
                     status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
-            elif task.state == "waiting_approval":
+            elif task.state == "waiting_approval" or (
+                task.state == "queued" and task.approved_by is None and any(
+                    step.get("requires_approval", True) is True for step in task.steps
+                )
+            ):
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
                 status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
