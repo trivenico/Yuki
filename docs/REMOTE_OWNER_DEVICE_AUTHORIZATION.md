@@ -303,3 +303,19 @@ Enrollment is throttled independently by canonical source IP (20/minute/source,
 proxy must inject a resolver that authenticates the immediate proxy peer before
 deriving the client IP. The enrollment route does not redeem credentials or
 grant access; owner approval and signed redemption remain separate steps.
+
+
+### Signed one-time redemption endpoint
+
+`POST /v1/owner-device/authorizations/redeem` accepts exactly a device code
+and an unpadded base64url Ed25519 signature. The enrollment response includes
+the opaque transaction ID required by the domain-separated proof payload; the
+client signs that payload using its private key, binding transaction, device
+code digest, and configured server origin. The store verifies the signature
+inside a write transaction, changes the approved request to redeemed, and
+creates the grant atomically. A successful response returns the access token
+once; only its SHA-256 digest is persisted. Repeated redemption and invalid
+proofs return the same unavailable response. The endpoint uses the persistent
+source rate limiter before parsing requests. The returned token is not yet
+accepted by privileged API routes: challenge issuance and request-signature
+enforcement remain separate implementation work.
