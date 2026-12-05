@@ -298,7 +298,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         with coordinator._connect() as db:
             db.execute(
-                "UPDATE agent_plan_subtasks SET status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
+                "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
         before = self.store.list_tasks(actor_id="alice")
@@ -307,7 +307,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(len(recommendations), 1)
         result = recommendations[0]
-        self.assertEqual(result["executor_agent_id"], "research")
+        self.assertEqual(result["executor_agent_id"], "research-review")
         self.assertEqual(result["recommended_reviewer_id"], "reviewer")
         self.assertNotIn("research-review", [item["agent_id"] for item in result["candidates"]])
         self.assertTrue(result["independent_reviewer_required"])
