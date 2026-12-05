@@ -14,9 +14,12 @@ SQLite database by a trusted OS credential store or managed KMS adapter.
   append-only system; pass that trusted value as `expected_head` during verify.
 - The integrity key is independent from AES-GCM encryption keys and is never
   written to the database.
-- Historical key lookup is required to verify records after key rotation.
-  The current OS OAuth key provider does not yet implement HMAC key rotation;
-  production rotation requires retaining old HMAC keys and a reviewed migration.
+- HMAC keys are versioned independently from AES-GCM keys. Explicit
+  `rotate_integrity_key()` publishes a new key and active key ID while retaining
+  historical keys for verification; the provider caps retained versions at 128
+  and does not delete old keys. The legacy `hmac-v1` key remains readable.
+  Existing pre-versioned stores are migrated only during explicit provider
+  initialization; incomplete or conflicting version metadata fails closed.
 - A valid MAC does not prove that the event was authorized or truthful. The
   application must authenticate the actor and authorize the action before
   appending the event.
