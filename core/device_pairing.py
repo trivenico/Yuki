@@ -240,23 +240,23 @@ class DevicePairingService:
             row = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL", (device_id,)).fetchone()
             if row is None:
                 raise DevicePairingError("Invalid device identity.")
+            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND (expires_at<=? OR challenge_id IN (SELECT challenge_id FROM device_auth_challenges WHERE device_id=? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT -1 OFFSET 9))", (device_id, _stamp(now), device_id))
             db.execute("INSERT INTO device_auth_challenges(challenge_id,device_id,challenge,created_at,expires_at) VALUES(?,?,?,?,?)", (challenge_id, device_id, nonce, _stamp(now), _stamp(expires)))
-            db.execute("DELETE FROM device_auth_challenges WHERE expires_at<=?", (_stamp(now),))
         message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + nonce
         return DeviceAuthChallenge(challenge_id, message, _stamp(expires))
 
-    def authenticate_device_signature(self, device_id: str, challenge_id: str, signature: bytes) -> PairedDevice:
+    def authenticate_device_signature(self, device_id: str, challenge_id: str, signature: bytes, *, context: bytes = b"") -> PairedDevice:
         """Verify a device proof and atomically consume its challenge exactly once."""
         if Ed25519PublicKey is None:
             raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
-        if not isinstance(device_id, str) or not isinstance(challenge_id, str) or not isinstance(signature, bytes) or len(signature) != 64:
+        if not isinstance(device_id, str) or not isinstance(challenge_id, str) or not isinstance(signature, bytes) or len(signature) != 64 or not isinstance(context, bytes) or len(context) > 4096:
             raise DevicePairingError("Invalid device proof.")
         now = _now()
         with self._connect() as db:
             row = db.execute("SELECT c.challenge,c.expires_at,c.consumed_at,d.owner_id,d.name,d.created_at,d.public_key,d.revoked_at FROM device_auth_challenges c JOIN paired_devices d ON d.device_id=c.device_id WHERE c.challenge_id=? AND c.device_id=?", (challenge_id, device_id)).fetchone()
         if row is None or row["consumed_at"] is not None or row["revoked_at"] is not None or row["public_key"] is None or row["expires_at"] <= _stamp(now):
             raise DevicePairingError("Invalid device proof.")
-        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + bytes(row["challenge"])
+        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + bytes(row["challenge"]) + b"\x00HTTP\x00" + context
         try:
             Ed25519PublicKey.from_public_bytes(bytes(row["public_key"])).verify(signature, message)
         except (InvalidSignature, ValueError, TypeError, UnicodeEncodeError) as exc:
