@@ -55,7 +55,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -73,7 +73,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -293,7 +293,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         coordinator = SpecialistAgentCoordinator(
             self.runtime, self.db_path,
             self.agents + [
-                SpecialistAgent("reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit"),
                 SpecialistAgent("research-review", "Research Reviewer", frozenset({"review", "research"}), "emit"),
             ],
             authorize=self.agent_auth,
@@ -307,7 +306,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         recommendations = coordinator.recommend_independent_reviewers(
             actor_id="alice", plan_id=plan.plan_id,
         )
@@ -321,7 +320,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(result["review_task_created"])
         self.assertFalse(result["assignment_changed"])
         self.assertFalse(result["dispatched"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
         with self.assertRaises(PermissionError):
             coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
 
@@ -359,7 +358,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(recommendation["assignment_changed"])
         self.assertFalse(recommendation["dispatched"])
         self.assertNotIn("Do not expose this description", repr(result))
-        self.assertEqual(self.store.list_runs(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_adaptive_recommendation_filters_live_permissions_and_has_minimum_sample(self):
         result = self.coordinator.recommend_specialists(
@@ -421,7 +420,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one",
+            error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
@@ -436,7 +436,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(retried_id, original_id)
         self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        # The workflow store retains its queued state; approval_pending is
+        # the authoritative gate and the mission projection reports
+        # waiting_approval until the owner approves this fresh retry.
+        self.assertEqual(fresh.state, "queued")
+        self.assertTrue(fresh.approval_pending)
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
@@ -811,16 +815,19 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         digest = "a" * 64
         invalid = (
-            EvidenceCriterion("bad id!", "evidence", digest),
-            EvidenceCriterion("duplicate", "evidence-a", digest),
-            EvidenceCriterion("duplicate", "evidence-b", digest),
+            (EvidenceCriterion("bad id!", "evidence", digest),),
+            (EvidenceCriterion("bad-ref", "not a valid ref", digest),),
+            (
+                EvidenceCriterion("duplicate", "evidence-a", digest),
+                EvidenceCriterion("duplicate", "evidence-b", digest),
+            ),
         )
-        for index, criterion in enumerate(invalid):
+        for index, criteria in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(AgentPlanError):
                     self.coordinator.submit(
                         actor_id="alice", idempotency_key=f"bad-criteria-{index}",
-                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=criteria)],
                     )
 
     def test_idempotency_and_payload_conflict(self):
@@ -931,7 +938,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(pending.subtasks[0].verification_status, "verified")
         self.assertEqual(pending.subtasks[0].semantic_review_status, "pending")
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(
+            state="succeeded", version=1, result=None, steps=(), approved_by=None,
+        )):
             diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(diagnosis["diagnoses"][0]["reason_code"], "independent_review_pending")
 
@@ -943,7 +952,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ), evidence_manifest_digest="b" * 64,
         )
         decision = SimpleNamespace(
-            owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
+            owner_id="alice", review_id="review-123", reviewer_agent_id="reviewer",
             reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
             outcome="verified", decision_digest="c" * 64,
             assessments=(ReviewCriterionAssessment(
@@ -953,7 +962,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 rationale="Evidence satisfies the approved requirement.",
             ),),
         )
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(
+            state="succeeded", version=1, result=None, steps=(), approved_by=None,
+        )):
             outcome = self.coordinator.record_independent_review(
                 actor_id="alice", proposal=proposal, decision=decision,
             )
@@ -1010,8 +1021,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
             actor == "bob" and action == "agent:read",
         )
-        with self.assertRaises(PermissionError):
-            other.list_plans(actor_id="bob")
+        self.assertEqual(other.list_plans(actor_id="bob"), ())
         plans = self.coordinator.list_plans(actor_id="alice", limit=1)
         self.assertEqual(len(plans), 1)
         self.assertEqual(plans[0].plan_id, second.plan_id)

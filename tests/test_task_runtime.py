@@ -28,6 +28,21 @@ class TaskRuntimeTests(unittest.TestCase):
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
 
+    def test_task_record_exposes_only_boolean_pending_approval_state(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="approval-pending-state",
+            name="approval-task",
+            steps=[{"name": "review", "action": "emit", "argument": "private",
+                    "requires_approval": True}],
+        )
+        self.assertTrue(task.approval_pending)
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=task.task_id, session_id="approval-session",
+            expected_version=task.version,
+        )
+        self.assertFalse(approved.approval_pending)
+        self.assertFalse(hasattr(approved, "approved_by"))
+
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
         second = self.create()
