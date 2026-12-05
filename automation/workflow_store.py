@@ -662,6 +662,7 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        execution_receipt: dict[str, str] | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -683,6 +684,17 @@ class WorkflowRunStore:
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
+        if execution_receipt is not None:
+            if (not isinstance(execution_receipt, dict)
+                    or set(execution_receipt) != {"owner_id", "envelope_sha256"}
+                    or not isinstance(execution_receipt["owner_id"], str)
+                    or not execution_receipt["owner_id"]
+                    or not isinstance(execution_receipt["envelope_sha256"], str)
+                    or len(execution_receipt["envelope_sha256"]) != 64
+                    or any(ch not in "0123456789abcdef" for ch in execution_receipt["envelope_sha256"])):
+                raise ValueError("invalid_execution_receipt_context")
+            if to_state not in {"succeeded", "failed"}:
+                raise ValueError("execution_receipt_requires_success_or_failure")
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -709,6 +721,22 @@ class WorkflowRunStore:
                 db, run_id, kind=event_kind, actor_id=actor_id,
                 payload=event_payload, expected_version=expected_version + 1, now=now,
             )
+            if execution_receipt is not None:
+                receipt_state = "completed" if to_state == "succeeded" else "failed"
+                result_digest = (
+                    hashlib.sha256(result_json.encode("utf-8")).hexdigest()
+                    if to_state == "succeeded" and result_json is not None else None
+                )
+                receipt_update = db.execute(
+                    "UPDATE delegation_execution_receipts SET state=?,finished_at=?,"
+                    "result_sha256=?,error_code=? WHERE owner_id=? AND task_id=? "
+                    "AND envelope_sha256=? AND state='started'",
+                    (receipt_state, now, result_digest, error_code,
+                     execution_receipt["owner_id"], run_id,
+                     execution_receipt["envelope_sha256"]),
+                )
+                if receipt_update.rowcount != 1:
+                    raise WorkflowConflict("delegation execution receipt is missing or not started.")
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
