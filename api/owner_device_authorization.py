@@ -21,6 +21,7 @@ _GRANT_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _APPROVE_PATH = "/v1/owner-device/authorizations/approve"
 _DENY_PATH = "/v1/owner-device/authorizations/deny"
 _GRANTS_PATH = "/v1/owner-device/grants"
+_POLL_PATH = "/v1/owner-device/authorizations/poll"
 
 
 class AuthenticatedOwnerDeviceAuthorizationAPI:
@@ -44,11 +45,33 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         path = scope.get("path", "")
         grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
         if not (
-            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH})
+            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH})
             or (method == "GET" and path == _GRANTS_PATH)
             or (method == "DELETE" and grant_match is not None)
         ):
             await self.app(scope, receive, send)
+            return
+
+        # Device polling is intentionally unauthenticated: the device code is
+        # a high-entropy capability, but polling never returns credentials.
+        if method == "POST" and path == _POLL_PATH:
+            content_types = [value for key, value in scope.get("headers", [])
+                             if isinstance(key, bytes) and key.lower() == b"content-type"]
+            if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
+                await self._respond(send, 415, {"error": "application_json_required"})
+                return
+            try:
+                payload = await self._body(receive)
+                if set(payload) != {"device_code"}:
+                    await self._respond(send, 400, {"error": "invalid_request"})
+                    return
+                result = await asyncio.to_thread(self.store.poll, device_code=payload["device_code"])
+                extra = [(b"retry-after", str(result["interval_seconds"]).encode("ascii"))] if result["status"] == "slow_down" else []
+                await self._respond(send, 200, result, extra_headers=extra)
+            except OwnerDeviceAuthorizationError:
+                await self._respond(send, 404, {"error": "authorization_not_available"})
+            except (ValueError, TypeError):
+                await self._respond(send, 400, {"error": "invalid_request"})
             return
 
         user = await self._principal(scope)
