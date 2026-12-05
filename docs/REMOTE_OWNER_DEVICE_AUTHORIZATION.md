@@ -336,9 +336,7 @@ inside a write transaction, changes the approved request to redeemed, and
 creates the grant atomically. A successful response returns the access token
 once; only its SHA-256 digest is persisted. Repeated redemption and invalid
 proofs return the same unavailable response. The endpoint uses the persistent
-source rate limiter before parsing requests. The returned token is not yet
-accepted by privileged API routes: challenge issuance and request-signature
-enforcement remain separate implementation work.
+source rate limiter before parsing requests. The returned token is accepted only by the narrow signed operation documented below; it is not a general-purpose bearer credential.
 
 
 ### Grant-bound request challenge endpoint
@@ -352,8 +350,7 @@ challenge ID, nonce, issue time, and expiry. Target bodies are currently
 limited to 2 KiB at this endpoint to keep the challenge request bounded.
 The device signs the canonical domain-separated request proof; callers can
 verify it through the core store, which atomically consumes the challenge.
-This endpoint does not yet install a generic protected-route middleware or
-make existing device operations accept signed requests.
+The target method/path/scope tuple must match the server-owned route registry. This endpoint does not grant access to arbitrary routes.
 
 
 ### First signed owner-grant protected operation
@@ -369,7 +366,9 @@ headers, query strings, non-canonical timestamps/signatures, non-empty request
 bodies, invalid signatures, expired/revoked grants, wrong scopes, and replayed
 challenges fail closed. The owner identity for the inventory lookup comes only
 from the verified grant record; the response is an allow-listed device
-projection.
+projection. Requests without an Authorization header or device-proof headers
+are forwarded to the existing browser-session API, preserving owner web UI
+behavior. A supplied bearer credential never falls back to browser-session authentication.
 
 This route is read-only. Proof verification and challenge consumption are
 serialized with grant revocation in the owner-grant SQLite transaction; a
