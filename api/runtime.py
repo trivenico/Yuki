@@ -88,6 +88,7 @@ def build_conversation_runtime(
     proposal_reviews: ProposalReviewEngine | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     mission_proposals: MissionProposalStore | None = None,
+    mission_draft_generator: Callable[[str], Any] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -163,6 +164,7 @@ def build_conversation_runtime(
             proposal_reviews=proposal_reviews,
             agent_coordinator=agent_coordinator,
             mission_proposals=mission_proposals,
+            mission_draft_generator=mission_draft_generator,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
