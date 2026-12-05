@@ -157,3 +157,13 @@ def test_owner_code_attempt_limit_persists_across_store_instances(tmp_path):
         assert first.allow_owner_code_attempt(authenticated_owner_id="owner-1") is True
     assert second.allow_owner_code_attempt(authenticated_owner_id="owner-1") is False
     assert second.allow_owner_code_attempt(authenticated_owner_id="owner-2") is True
+
+def test_device_poll_status_is_minimal_and_rate_limit_persists(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    second = OwnerDeviceAuthorizationStore(store.database_path)
+    result = second.poll(device_code=pending.device_code)
+    assert result["status"] == "authorization_pending"
+    assert set(result) == {"status", "expires_at", "interval_seconds"}
+    for _ in range(29):
+        second.poll(device_code=pending.device_code)
+    assert store.poll(device_code=pending.device_code)["status"] == "slow_down"
