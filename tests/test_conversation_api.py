@@ -606,6 +606,26 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(data["error"], "agent_plan_forbidden")
 
+    def test_agent_plan_reconcile_requires_confirmation_and_never_dispatches(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-reconcile",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        path = f"/v1/agent-plans/{plan.plan_id}/reconcile"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["reconciled"])
+        self.assertFalse(data["dispatched"])
+        self.assertFalse(data["retried"])
+        self.assertEqual(data["plan"]["subtasks"][0]["status"], "pending")
+
     def _mission_test_coordinator(self):
         root = Path(self.tempdir.name)
         runtime = TaskRuntime(
