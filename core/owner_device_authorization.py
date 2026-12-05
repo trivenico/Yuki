@@ -53,6 +53,16 @@ class PendingOwnerAuthorization:
 
 
 @dataclass(frozen=True)
+class OwnerGrantAuditEvent:
+    event_id: int
+    grant_id: str
+    event_type: str
+    owner_id: str
+    actor_owner_id: str
+    occurred_at: str
+
+
+@dataclass(frozen=True)
 class OwnerDeviceGrant:
     grant_id: str
     access_token: str
@@ -209,6 +219,23 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_device_grants_owner
                     ON owner_device_grants(owner_id, created_at);
+                CREATE TABLE IF NOT EXISTS owner_device_grant_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    grant_id TEXT NOT NULL REFERENCES owner_device_grants(grant_id),
+                    event_type TEXT NOT NULL CHECK(event_type IN ('issued','revoked')),
+                    owner_id TEXT NOT NULL,
+                    actor_owner_id TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    UNIQUE(grant_id,event_type)
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_device_grant_events_owner
+                    ON owner_device_grant_events(owner_id,event_id);
+                CREATE TRIGGER IF NOT EXISTS trg_owner_grant_event_no_update
+                BEFORE UPDATE ON owner_device_grant_events
+                BEGIN SELECT RAISE(ABORT,'owner grant audit events are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_owner_grant_event_no_delete
+                BEFORE DELETE ON owner_device_grant_events
+                BEGIN SELECT RAISE(ABORT,'owner grant audit events are retained'); END;
                 CREATE TABLE IF NOT EXISTS owner_request_challenges (
                     challenge_id TEXT PRIMARY KEY,
                     grant_id TEXT NOT NULL REFERENCES owner_device_grants(grant_id),
@@ -575,6 +602,9 @@ class OwnerDeviceAuthorizationStore:
             """, (grant_id, row["owner_id"], row["transaction_id"], row["server_origin"],
                   row["public_key"], row["public_key_fingerprint"], json.dumps(scopes),
                   hashlib.sha256(access_token.encode("ascii")).hexdigest(), _stamp(now), _stamp(expires)))
+            db.execute("INSERT INTO owner_device_grant_events "
+                       "(grant_id,event_type,owner_id,actor_owner_id,occurred_at) VALUES(?,?,?,?,?)",
+                       (grant_id, "issued", row["owner_id"], row["owner_id"], _stamp(now)))
             db.execute("UPDATE owner_authorization_requests SET state='redeemed',redeemed_at=? WHERE transaction_id=? AND state='approved'",
                        (_stamp(now), row["transaction_id"]))
         return OwnerDeviceGrant(grant_id, access_token, row["owner_id"], row["server_origin"],
@@ -730,11 +760,37 @@ class OwnerDeviceAuthorizationStore:
             return False
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            revoked_at = _stamp(self._now())
             changed = db.execute("""
                 UPDATE owner_device_grants SET revoked_at=?,revoke_reason='owner_revoked'
                 WHERE owner_id=? AND grant_id=? AND revoked_at IS NULL
-            """, (_stamp(self._now()), owner_id, grant_id)).rowcount
+            """, (revoked_at, owner_id, grant_id)).rowcount
+            if changed == 1:
+                db.execute("INSERT INTO owner_device_grant_events "
+                           "(grant_id,event_type,owner_id,actor_owner_id,occurred_at) VALUES(?,?,?,?,?)",
+                           (grant_id, "revoked", owner_id, owner_id, revoked_at))
         return changed == 1
+
+    def list_grant_events(self, *, authenticated_owner_id: str,
+                          grant_id: str | None = None) -> tuple[OwnerGrantAuditEvent, ...]:
+        owner_id = self._owner(authenticated_owner_id)
+        if grant_id is not None and (not isinstance(grant_id, str) or not _ID.fullmatch(grant_id)):
+            return ()
+        with self._connect() as db:
+            if grant_id is None:
+                rows = db.execute("""
+                    SELECT event_id,grant_id,event_type,owner_id,actor_owner_id,occurred_at
+                    FROM owner_device_grant_events WHERE owner_id=? ORDER BY event_id LIMIT 500
+                """, (owner_id,)).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT event_id,grant_id,event_type,owner_id,actor_owner_id,occurred_at
+                    FROM owner_device_grant_events
+                    WHERE owner_id=? AND grant_id=? ORDER BY event_id
+                """, (owner_id, grant_id)).fetchall()
+        return tuple(OwnerGrantAuditEvent(
+            row["event_id"], row["grant_id"], row["event_type"], row["owner_id"],
+            row["actor_owner_id"], row["occurred_at"]) for row in rows)
 
     def list_grants(self, *, authenticated_owner_id: str) -> tuple[OwnerGrantRecord, ...]:
         owner_id = self._owner(authenticated_owner_id)
