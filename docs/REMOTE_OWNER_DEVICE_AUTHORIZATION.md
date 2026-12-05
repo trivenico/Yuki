@@ -255,7 +255,7 @@ The store now also supports challenge-bound Ed25519 proof-of-possession for indi
 - Challenge consumption and verification are serialized in one SQLite write transaction. Replayed, expired, altered, wrong-key, revoked-grant, wrong-scope, and mismatched request attempts fail closed.
 - Request paths are constrained to unambiguous ASCII origin-form paths; query strings, fragments, dot segments, repeated slashes, percent-encoded paths, and backslashes are rejected.
 
-The store methods are not yet connected to HTTP middleware or application routes. The API layer must pass the configured canonical origin (never an untrusted Host/Forwarded value), hash the exact raw request body bytes, and verify before any side effect. The store applies a per-grant issuance limit; the API still needs endpoint-level abuse controls and monitoring. This implementation does not yet provide refresh-token rotation or a Windows credential-store client. No privileged endpoint should be considered protected until middleware integration and end-to-end tests are complete.
+The store verifier is now connected to one deliberately narrow, read-only HTTP operation: `GET /v1/devices`. The adapter selects `devices:read` from a server-owned route-to-scope registry, rejects client-selected scopes for unsupported routes, verifies the exact empty request body and proof headers, and consumes the challenge before returning an allow-listed inventory projection. This is the first protected route only; no device pairing, revocation, inference, task, or other mutation route is enabled for owner grants. The read operation is authorized at the successful proof-verification transaction's linearization point; this does not solve revocation races for future mutations. Refresh-token rotation, Windows credential-store integration, endpoint-level challenge abuse controls, and end-to-end OCI/Windows tests remain incomplete.
 
 - Challenge issuance is capped at 30 per grant per rolling 60-second window inside the same SQLite transaction, preventing simple challenge flooding from consuming unbounded rows.
 
@@ -354,3 +354,26 @@ The device signs the canonical domain-separated request proof; callers can
 verify it through the core store, which atomically consumes the challenge.
 This endpoint does not yet install a generic protected-route middleware or
 make existing device operations accept signed requests.
+
+
+### First signed owner-grant protected operation
+
+The optional owner-device API adapter now protects exactly `GET /v1/devices`
+when a device-pairing service and configured canonical server origin are
+provided. The required `devices:read` scope is selected by a server-owned
+(method, path) registry; the challenge endpoint refuses any target route or
+scope not present in that registry. The operation requires one each of
+`Authorization: Bearer`, `X-Yuki-Challenge-ID`, `X-Yuki-Nonce`,
+`X-Yuki-Issued-At`, and `X-Yuki-Signature`. Duplicate or malformed proof
+headers, query strings, non-canonical timestamps/signatures, non-empty request
+bodies, invalid signatures, expired/revoked grants, wrong scopes, and replayed
+challenges fail closed. The owner identity for the inventory lookup comes only
+from the verified grant record; the response is an allow-listed device
+projection.
+
+This route is read-only. Proof verification and challenge consumption are
+serialized with grant revocation in the owner-grant SQLite transaction; a
+read authorized before a later revocation may complete, which is the stated
+linearization semantics. Do not reuse this pattern for mutations without
+making authorization and the mutation atomic in the same transaction or
+implementing a separately reviewed idempotent authorization protocol.
