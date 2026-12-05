@@ -181,29 +181,30 @@ class ApprovedWorkspaceChanges:
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.chmod(temp_name, target.stat().st_mode & 0o777)
-                staged.append((relative, target, old, Path(temp_name)))
+                staged.append((relative, target, old, Path(temp_name), target.stat().st_mode & 0o777))
             # Recheck all source digests immediately before replacing any file.
-            for relative, target, old, _ in staged:
+            for relative, target, old, _, _mode in staged:
                 if hashlib.sha256(target.read_bytes()).digest() != hashlib.sha256(old).digest():
                     raise WorkspaceChangeError("file changed during approval; no changes applied.")
-            for relative, target, old, temp_path in staged:
+            for relative, target, old, temp_path, original_mode in staged:
                 os.replace(temp_path, target)
-                replaced.append((relative, target, old))
+                replaced.append((relative, target, old, original_mode))
             # Treat failure to persist the success audit event as an operation failure.
             self._audit(principal.actor_id, "workspace.apply", "succeeded", digest, [x[0] for x in normalized])
         except Exception as exc:
             rollback_errors = []
-            for _, target, old in reversed(replaced):
+            for _, target, old, original_mode in reversed(replaced):
                 try:
                     fd, restore_name = tempfile.mkstemp(prefix=".yuki-restore-", dir=str(target.parent))
                     with os.fdopen(fd, "wb") as handle:
                         handle.write(old)
                         handle.flush()
                         os.fsync(handle.fileno())
+                    os.chmod(restore_name, original_mode)
                     os.replace(restore_name, target)
                 except Exception as rollback_exc:
                     rollback_errors.append(type(rollback_exc).__name__)
-            for _, _, _, temp_path in staged:
+            for _, _, _, temp_path, _mode in staged:
                 try:
                     temp_path.unlink(missing_ok=True)
                 except OSError:
