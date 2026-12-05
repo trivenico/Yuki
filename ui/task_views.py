@@ -105,4 +105,4 @@ def render_mission_timeline(coordinator, actor_id: str, plan_id: str, *, limit: 
             f"{item['created_at']} | {item['subtask_id']} | {item['kind']} | "
             f"task={item['task_id']} | seq={item['sequence']}{retry}"
         )
-    return "\\n".join(lines)
+    return "\n".join(lines)
