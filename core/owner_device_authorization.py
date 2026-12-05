@@ -63,6 +63,14 @@ class OwnerDeviceGrant:
 
 
 @dataclass(frozen=True)
+class OwnerRequestChallenge:
+    challenge_id: str
+    nonce: str
+    issued_at: int
+    expires_at: str
+
+
+@dataclass(frozen=True)
 class OwnerGrantRecord:
     grant_id: str
     owner_id: str
@@ -169,6 +177,21 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_device_grants_owner
                     ON owner_device_grants(owner_id, created_at);
+                CREATE TABLE IF NOT EXISTS owner_request_challenges (
+                    challenge_id TEXT PRIMARY KEY,
+                    grant_id TEXT NOT NULL REFERENCES owner_device_grants(grant_id),
+                    nonce_hash TEXT NOT NULL,
+                    server_origin TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    body_sha256 TEXT NOT NULL,
+                    required_scope TEXT NOT NULL,
+                    issued_at INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_request_challenge_expiry
+                    ON owner_request_challenges(expires_at, consumed_at);
                 CREATE TRIGGER IF NOT EXISTS trg_owner_auth_request_binding_immutable
                 BEFORE UPDATE OF transaction_id,device_code_hash,user_code_hash,server_origin,
                     client_name,public_key,public_key_fingerprint,requested_scopes_json,created_at,expires_at
@@ -325,6 +348,141 @@ class OwnerDeviceAuthorizationStore:
                        (_stamp(now), row["transaction_id"]))
         return OwnerDeviceGrant(grant_id, access_token, row["owner_id"], row["server_origin"],
                                 row["public_key_fingerprint"], scopes, _stamp(expires))
+
+    @staticmethod
+    def _request_path(path: str) -> str:
+        if (not isinstance(path, str) or not path.startswith("/") or len(path) > 2048
+                or not path.isascii() or any(ord(c) < 33 or ord(c) > 126 for c in path)
+                or any(c in path for c in "?#\\\\") or "//" in path):
+            raise ValueError("request_path_invalid")
+        if any(segment in (".", "..") for segment in path.split("/")):
+            raise ValueError("request_path_invalid")
+        if re.search(r"%(?![0-9A-F]{2})", path) or re.search(r"%(?:2F|5C)", path):
+            raise ValueError("request_path_invalid")
+        return path
+
+    @staticmethod
+    def request_proof_bytes(*, grant_id: str, challenge_id: str, nonce: str,
+                            server_origin: str, method: str, path: str,
+                            body_sha256: str, required_scope: str, issued_at: int) -> bytes:
+        origin = _origin(server_origin)
+        if not isinstance(grant_id, str) or not _ID.fullmatch(grant_id):
+            raise ValueError("grant_id_invalid")
+        if not isinstance(challenge_id, str) or not _ID.fullmatch(challenge_id):
+            raise ValueError("challenge_id_invalid")
+        if not isinstance(nonce, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", nonce):
+            raise ValueError("nonce_invalid")
+        if not isinstance(method, str) or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise ValueError("request_method_invalid")
+        path = OwnerDeviceAuthorizationStore._request_path(path)
+        if not isinstance(body_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", body_sha256):
+            raise ValueError("body_digest_invalid")
+        if required_scope not in _ALLOWED_SCOPES:
+            raise ValueError("authorization_scope_invalid")
+        if isinstance(issued_at, bool) or not isinstance(issued_at, int) or issued_at < 0:
+            raise ValueError("issued_at_invalid")
+        payload = json.dumps({
+            "body_sha256": body_sha256, "challenge_id": challenge_id,
+            "domain": "YUKI-OWNER-GRANT-REQUEST-ED25519", "grant_id": grant_id,
+            "issued_at": issued_at, "method": method, "nonce": nonce,
+            "path": path, "required_scope": required_scope,
+            "server_origin": origin, "version": 1,
+        }, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return _REQUEST_DOMAIN + payload
+
+    def issue_request_challenge(self, *, access_token: str, server_origin: str,
+                                method: str, path: str, body: bytes,
+                                required_scope: str) -> OwnerRequestChallenge:
+        if not isinstance(access_token, str) or not 32 <= len(access_token) <= 256:
+            raise OwnerDeviceAuthorizationError("authorization_not_available")
+        origin = _origin(server_origin)
+        if not isinstance(method, str) or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise ValueError("request_method_invalid")
+        path = self._request_path(path)
+        if not isinstance(body, bytes) or len(body) > 1_048_576:
+            raise ValueError("request_body_invalid")
+        if required_scope not in _ALLOWED_SCOPES:
+            raise ValueError("authorization_scope_invalid")
+        now = self._now()
+        issued_at = int(now.timestamp())
+        expires = now + timedelta(seconds=_REQUEST_TTL)
+        challenge_id, nonce = secrets.token_urlsafe(18), secrets.token_urlsafe(32)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = db.execute("""
+                SELECT * FROM owner_device_grants WHERE token_hash=? AND server_origin=?
+                    AND revoked_at IS NULL AND expires_at>?
+            """, (hashlib.sha256(access_token.encode("ascii")).hexdigest(), origin, _stamp(now))).fetchone()
+            if grant is None or required_scope not in json.loads(grant["scopes_json"]):
+                raise OwnerDeviceAuthorizationError("authorization_not_available")
+            db.execute("DELETE FROM owner_request_challenges WHERE expires_at<? OR consumed_at IS NOT NULL",
+                       (_stamp(now - timedelta(minutes=5)),))
+            db.execute("""
+                INSERT INTO owner_request_challenges
+                (challenge_id,grant_id,nonce_hash,server_origin,method,path,body_sha256,
+                 required_scope,issued_at,expires_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+            """, (challenge_id, grant["grant_id"],
+                  hashlib.sha256(nonce.encode("ascii")).hexdigest(), origin, method, path,
+                  hashlib.sha256(body).hexdigest(), required_scope, issued_at, _stamp(expires)))
+        return OwnerRequestChallenge(challenge_id, nonce, issued_at, _stamp(expires))
+
+    def verify_request(self, *, access_token: str, challenge_id: str, nonce: str,
+                       issued_at: int, method: str, path: str, body: bytes,
+                       required_scope: str, signature: bytes) -> OwnerGrantRecord:
+        if (not isinstance(access_token, str) or not 32 <= len(access_token) <= 256
+                or not isinstance(signature, bytes) or len(signature) != 64
+                or not isinstance(body, bytes) or len(body) > 1_048_576):
+            raise OwnerDeviceAuthorizationError("authorization_not_available")
+        try:
+            path = self._request_path(path)
+            if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+                raise ValueError("request_method_invalid")
+        except (TypeError, ValueError):
+            raise OwnerDeviceAuthorizationError("authorization_not_available") from None
+        now = self._now()
+        token_hash = hashlib.sha256(access_token.encode("ascii")).hexdigest()
+        body_hash = hashlib.sha256(body).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = db.execute("""
+                SELECT * FROM owner_device_grants WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?
+            """, (token_hash, _stamp(now))).fetchone()
+            challenge = db.execute("SELECT * FROM owner_request_challenges WHERE challenge_id=?",
+                                   (challenge_id,)).fetchone()
+            if (grant is None or challenge is None or challenge["grant_id"] != grant["grant_id"]
+                    or challenge["consumed_at"] is not None or challenge["expires_at"] <= _stamp(now)
+                    or challenge["server_origin"] != grant["server_origin"]
+                    or challenge["method"] != method or challenge["path"] != path
+                    or challenge["body_sha256"] != body_hash
+                    or challenge["required_scope"] != required_scope
+                    or challenge["issued_at"] != issued_at
+                    or not isinstance(nonce, str)
+                    or hashlib.sha256(nonce.encode("ascii", errors="ignore")).hexdigest() != challenge["nonce_hash"]
+                    or required_scope not in json.loads(grant["scopes_json"])
+                    or abs(int(now.timestamp()) - issued_at) > _REQUEST_TTL):
+                raise OwnerDeviceAuthorizationError("authorization_not_available")
+            proof = self.request_proof_bytes(
+                grant_id=grant["grant_id"], challenge_id=challenge_id, nonce=nonce,
+                server_origin=grant["server_origin"], method=method, path=path,
+                body_sha256=body_hash, required_scope=required_scope, issued_at=issued_at)
+            try:
+                Ed25519PublicKey.from_public_bytes(grant["public_key"]).verify(signature, proof)
+            except (InvalidSignature, ValueError, TypeError):
+                raise OwnerDeviceAuthorizationError("authorization_not_available") from None
+            changed = db.execute("""
+                UPDATE owner_request_challenges SET consumed_at=?
+                WHERE challenge_id=? AND consumed_at IS NULL
+            """, (_stamp(now), challenge_id)).rowcount
+            if changed != 1:
+                raise OwnerDeviceAuthorizationError("authorization_not_available")
+            request = db.execute("SELECT client_name FROM owner_authorization_requests WHERE transaction_id=?",
+                                 (grant["transaction_id"],)).fetchone()
+        return OwnerGrantRecord(
+            grant["grant_id"], grant["owner_id"], request["client_name"],
+            grant["server_origin"], grant["public_key_fingerprint"],
+            tuple(json.loads(grant["scopes_json"])), grant["created_at"],
+            grant["expires_at"], grant["revoked_at"])
 
     def revoke(self, *, authenticated_owner_id: str, grant_id: str, confirm: bool = False) -> bool:
         owner_id = self._owner(authenticated_owner_id)
