@@ -18,6 +18,7 @@ class RuntimeReadinessTests(unittest.TestCase):
         self.assertEqual(data["capabilities"]["ollama_model_config"]["status"], "configured")
         self.assertEqual(data["capabilities"]["pytorch"]["status"], "unavailable")
         self.assertEqual(data["capabilities"]["onnxruntime"]["status"], "unavailable")
+        self.assertIn(data["resource_profile"]["name"], {"micro", "lite", "standard", "workstation", "unknown"})
 
     def test_report_never_claims_model_or_accelerator_is_verified(self):
         report = build_readiness_report(

@@ -302,4 +302,25 @@ yuki ask "Hello, Yuki"
 yuki chat
 ```
 
-The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md).
+
+### Run without a model or network provider
+
+For older PCs and disconnected devices, explicitly select the deterministic offline provider:
+
+```sh
+YUKI_PROVIDER=offline yuki doctor
+YUKI_PROVIDER=offline yuki chat
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:YUKI_PROVIDER = "offline"
+yuki doctor
+yuki chat
+```
+
+Offline mode does not download weights, load a generative model, or send prompts to a remote service. It supports the persistent conversation interface and simple deterministic responses, but it is **not an AI language model** and cannot provide open-ended reasoning. Choose Ollama, OpenAI, Gemini, or another supported provider when you want model-generated answers. In Micro resource profile (at or below 1 GiB detected RAM), model loading is disallowed by the profile; enforcement across every runtime entry point remains a separate integration gate.
+
+This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
