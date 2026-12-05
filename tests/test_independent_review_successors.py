@@ -158,6 +158,38 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 evidence_refs=("evidence-new",), idempotency_key="callback-error", confirm=True,
             )
 
+    def test_audit_sink_outage_does_not_hide_committed_proposal(self):
+        def unavailable(event):
+            raise RuntimeError("audit sink unavailable")
+        store = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer",
+            audit=unavailable,
+        )
+        proposal = store.create(
+            owner_id="owner-1", supersedes_review_id="review-old",
+            executor_agent_id="builder", reviewer_agent_id="independent-reviewer",
+            evidence_refs=("fresh-evidence",), idempotency_key="audit-outage", confirm=True,
+        )
+        self.assertEqual(proposal.status, "pending_approval")
+        with sqlite3.connect(self.store.database_path) as db:
+            pending = db.execute(
+                "SELECT COUNT(*) FROM review_successor_audit_outbox WHERE delivered_at IS NULL"
+            ).fetchone()[0]
+        self.assertEqual(pending, 1)
+        delivered = []
+        recovery = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: True,
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: True,
+            audit=delivered.append,
+        )
+        self.assertEqual(recovery.flush_audit_outbox(), 1)
+        self.assertEqual(delivered[0]["successor_review_id"], proposal.successor_review_id)
+
     def test_owner_scope_and_version_are_enforced(self):
         proposal = self._create()
         with self.assertRaises(PermissionError):
