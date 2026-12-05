@@ -163,3 +163,18 @@ def test_request_challenge_rejects_ambiguous_paths(tmp_path, path):
             access_token=grant.access_token, server_origin=grant.server_origin,
             method="GET", path=path, body=b"", required_scope="devices:read",
         )
+
+def test_signed_request_challenge_issuance_is_rate_limited_per_grant(tmp_path):
+    store, _, grant, _ = create_grant(tmp_path)
+    for _ in range(30):
+        store.issue_request_challenge(
+            access_token=grant.access_token, server_origin=grant.server_origin,
+            method="GET", path="/api/devices", body=b"",
+            required_scope="devices:read",
+        )
+    with pytest.raises(OwnerDeviceAuthorizationError, match="request_challenge_rate_limited"):
+        store.issue_request_challenge(
+            access_token=grant.access_token, server_origin=grant.server_origin,
+            method="GET", path="/api/devices", body=b"",
+            required_scope="devices:read",
+        )
