@@ -12,16 +12,20 @@ class FakeCoordinator:
         self.subtask_fields = {}
 
     def get_plan(self, *, actor_id, plan_id):
-        return SimpleNamespace(subtasks=(SimpleNamespace(
-            status="queued", agent_id="agent-test", subtask_id="subtask",
-        ),))
+        return SimpleNamespace(subtasks=(SimpleNamespace(**{
+            "status": "queued", "agent_id": "agent-test", "subtask_id": "subtask",
+            "acceptance_criteria": (), "verification_status": "unverified",
+            "semantic_review_status": "pending", **self.subtask_fields,
+        }),))
 
     def advance(self, *, actor_id, plan_id):
         status = self.statuses[min(self.calls, len(self.statuses) - 1)]
         self.calls += 1
-        return SimpleNamespace(subtasks=(SimpleNamespace(
-            status=status, agent_id="agent-test", subtask_id="subtask",
-        ),))
+        return SimpleNamespace(subtasks=(SimpleNamespace(**{
+            "status": status, "agent_id": "agent-test", "subtask_id": "subtask",
+            "acceptance_criteria": (), "verification_status": "unverified",
+            "semantic_review_status": "pending", **self.subtask_fields,
+        }),))
 
 
 class FakeWorker:
