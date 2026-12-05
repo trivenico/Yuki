@@ -11,6 +11,7 @@ from core.owner_device_authorization import (
     OwnerDeviceAuthorizationError,
     OwnerDeviceAuthorizationStore,
     owner_authorization_proof_bytes,
+    _origin,
 )
 
 
@@ -177,3 +178,30 @@ def test_unknown_device_code_polls_do_not_create_rate_limit_rows(tmp_path):
     with store._connect() as db:
         assert db.execute("SELECT COUNT(*) FROM owner_authorization_poll_attempts").fetchone()[0] == 0
     assert store.poll(device_code=pending.device_code)["status"] == "authorization_pending"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://[2001:0db8:0000:0000:0000:0000:0000:0001]", "https://[2001:db8::1]"),
+        ("https://192.0.2.10:443", "https://192.0.2.10"),
+        ("https://EXAMPLE.COM:8443/", "https://example.com:8443"),
+    ],
+)
+def test_owner_authorization_canonicalizes_https_origins(value, expected):
+    assert _origin(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://[not-an-ipv6-address]",
+        "https://example.com:invalid",
+        "https://example.com./",
+        "https://user@example.com",
+        "https://example.com/path",
+    ],
+)
+def test_owner_authorization_rejects_malformed_origin_authorities(value):
+    with pytest.raises(ValueError):
+        _origin(value)
