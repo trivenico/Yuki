@@ -16,6 +16,8 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from automation.agent_coordinator import SpecialistAgent
+from automation.mission_runtime import build_single_owner_mission_runtime
 
 
 class _NoApprovals:
@@ -249,3 +251,48 @@ class ConversationRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_runtime_mounts_shared_single_owner_mission_composition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth.bootstrap_owner("owner", "a-long-test-password")
+            missions = build_single_owner_mission_runtime(
+                auth_service=auth,
+                database_path=str(root / "missions.sqlite"),
+                agents=(SpecialistAgent(
+                    "chief-of-staff", "Chief of Staff",
+                    frozenset({"chief-of-staff"}), "emit",
+                ),),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), mission_runtime=missions,
+            )
+            self.assertIs(runtime.app.agent_coordinator, missions.coordinator)
+            self.assertIs(runtime.app.mission_proposals, missions.proposals)
+            self.assertIs(runtime.app.mission_materializer, missions.materializer)
+            self.assertIsNone(runtime.app.delegation_loop)
+            runtime.close()
+
+    def test_runtime_rejects_mission_composition_bound_to_another_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            api_auth = SingleOwnerAuthService(str(root / "api-auth.sqlite"), password_iterations=100_000)
+            api_auth.bootstrap_owner("api-owner", "a-long-test-password")
+            other_auth = SingleOwnerAuthService(str(root / "other-auth.sqlite"), password_iterations=100_000)
+            other_auth.bootstrap_owner("other-owner", "another-long-test-password")
+            missions = build_single_owner_mission_runtime(
+                auth_service=other_auth,
+                database_path=str(root / "missions.sqlite"),
+                agents=(SpecialistAgent(
+                    "chief-of-staff", "Chief of Staff",
+                    frozenset({"chief-of-staff"}), "emit",
+                ),),
+            )
+            with self.assertRaisesRegex(ValueError, "authenticated single owner"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=api_auth, agent_loop=_loop(), mission_runtime=missions,
+                )
