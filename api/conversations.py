@@ -637,7 +637,6 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_timeline_request"})
                 return await self._respond(send, 200, {
                     "events": list(events), "limit": 100,
-                    "truncated": len(events) == 100,
                     "dispatched": False,
                 })
 
