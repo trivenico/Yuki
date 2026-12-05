@@ -23,10 +23,15 @@ _ZERO = "0" * 64
 _EVENT = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _KEY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _MAX_EVENT_BYTES = 8192
+_EVENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 
 
 class AuditIntegrityError(RuntimeError):
     """The keyed audit chain is missing keys or failed integrity verification."""
+
+
+class AuditIdempotencyConflict(ValueError):
+    """An event ID was reused with a different canonical event payload."""
 
 
 class AuditIntegrityKeyProvider(Protocol):
@@ -65,6 +70,15 @@ class HMACSQLiteAuditLedger:
                     created_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(cryptographic_audit_events)"
+            ).fetchall()}
+            if "event_id" not in columns:
+                db.execute("ALTER TABLE cryptographic_audit_events ADD COLUMN event_id TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_crypto_audit_event_id "
+                "ON cryptographic_audit_events(event_id) WHERE event_id IS NOT NULL"
+            )
             db.executescript("""
                 CREATE TRIGGER IF NOT EXISTS trg_crypto_audit_no_update
                 BEFORE UPDATE ON cryptographic_audit_events
@@ -127,6 +141,11 @@ class HMACSQLiteAuditLedger:
 
     def append(self, event: dict) -> int:
         event_json = self._canonical(event)
+        event_id = event.get("event_id")
+        if event_id is not None and (
+            not isinstance(event_id, str) or not _EVENT_ID.fullmatch(event_id)
+        ):
+            raise ValueError("invalid_audit_event_id")
         try:
             key_id, key = self._keys.current_integrity_key()
             key = self._validate_key(key_id, key)
@@ -151,14 +170,27 @@ class HMACSQLiteAuditLedger:
                 valid_history, _, _ = self._verify_rows(rows)
                 if not valid_history:
                     raise AuditIntegrityError("existing_audit_chain_failed_verification")
+                if event_id is not None:
+                    existing = db.execute(
+                        "SELECT sequence,event_json FROM cryptographic_audit_events WHERE event_id=?",
+                        (event_id,),
+                    ).fetchone()
+                    if existing is not None:
+                        if existing["event_json"] != event_json:
+                            raise AuditIdempotencyConflict(
+                                "audit_event_id_reused_with_different_payload"
+                            )
+                        db.execute("COMMIT")
+                        return existing["sequence"]
                 previous = rows[-1] if rows else None
                 previous_mac = previous["event_mac"] if previous else _ZERO
                 sequence = (previous["sequence"] + 1) if previous else 1
                 event_mac = self._mac(key, sequence, key_id, previous_mac, event_json, created_at)
                 db.execute(
                     "INSERT INTO cryptographic_audit_events "
-                    "(sequence,key_id,event_json,previous_mac,event_mac,created_at) VALUES (?,?,?,?,?,?)",
-                    (sequence, key_id, event_json, previous_mac, event_mac, created_at),
+                    "(sequence,key_id,event_json,previous_mac,event_mac,created_at,event_id) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (sequence, key_id, event_json, previous_mac, event_mac, created_at, event_id),
                 )
                 db.execute("COMMIT")
                 return sequence
