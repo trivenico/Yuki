@@ -40,6 +40,7 @@ class WindowsDeviceSigningKeyStore:
 
     _PREFIX = "device.ed25519."
     _PENDING_POINTER = "device.ed25519.pending.current"
+    _BOUND_PREFIX = "device.ed25519.bound."
     _PENDING = re.compile(r"pending_[0-9a-f]{32}")
     _DEVICE = re.compile(r"dev_[0-9a-f]{32}")
 
@@ -163,9 +164,10 @@ class WindowsDeviceSigningKeyStore:
         device_name = self._PREFIX + device_id
         encoded = self._get(pending_name)
         if encoded is None:
-            # A retry after the device credential was committed is successful.
+            # Retry only when a durable receipt proves this exact binding.
+            bound_device = self._get(self._BOUND_PREFIX + pending_id)
             existing = self._get(device_name)
-            if existing is not None:
+            if bound_device == device_id and existing is not None:
                 self._decode_private(existing)
                 if self._get(self._PENDING_POINTER) == pending_id:
                     self._delete(self._PENDING_POINTER)
@@ -178,6 +180,10 @@ class WindowsDeviceSigningKeyStore:
         self._set(device_name, encoded)
         if self._get(device_name) != encoded:
             raise DeviceSigningKeyStoreError("device_key_binding_verification_failed")
+        receipt_name = self._BOUND_PREFIX + pending_id
+        self._set(receipt_name, device_id)
+        if self._get(receipt_name) != device_id:
+            raise DeviceSigningKeyStoreError("device_key_binding_receipt_failed")
         # Retain pending credential if deletion fails; retry is idempotent.
         if pending_name != device_name:
             self._delete(pending_name)
