@@ -66,6 +66,8 @@ class AuthenticatedInferenceAPI:
                         self.pairing.pair_device, payload["code"], payload["name"],
                         public_key=public_key,
                     )
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
                 except (DevicePairingError, ValueError):
                     return await self._respond(send, 401, {"error": "invalid_pairing_challenge"})
                 return await self._respond(send, 201, {
@@ -86,7 +88,9 @@ class AuthenticatedInferenceAPI:
                     challenge = await asyncio.to_thread(
                         self.pairing.create_device_auth_challenge, challenge_route.group(1)
                     )
-                except (DevicePairingError, RuntimeError):
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
+                except DevicePairingError:
                     return await self._respond(send, 404, {"error": "device_not_found"})
                 return await self._respond(send, 201, {
                     "challenge_id": challenge.challenge_id,
@@ -100,6 +104,8 @@ class AuthenticatedInferenceAPI:
                     signed_device = await asyncio.to_thread(
                         self._verify_signed_request, scope, method, path, payload
                     )
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
                 except (DevicePairingError, ValueError):
                     return await self._respond(send, 401, {"error": "invalid_device_proof"})
                 token = None if signed_device is not None else self._bearer(scope)
