@@ -227,6 +227,22 @@ class AgentIdentityRegistryTests(unittest.TestCase):
                 new_signature=self.key2.sign(proof), actor_id="owner-2", confirm=True,
             )
 
+    def test_key_revocation_is_recorded_in_append_only_audit(self):
+        self.register("key-v1", self.key1)
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        with sqlite3.connect(self.path) as db:
+            event = db.execute(
+                "SELECT owner_id,agent_id,key_id,actor_id FROM agent_key_revocation_events"
+            ).fetchone()
+            self.assertEqual(event, ("owner-1", "jarvis", "key-v1", "owner-1"))
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "agent_revocation_event_immutable"):
+                db.execute("UPDATE agent_key_revocation_events SET actor_id='attacker'")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "agent_revocation_event_immutable"):
+                db.execute("DELETE FROM agent_key_revocation_events")
+
     def test_revoked_key_is_never_resolved(self):
         self.register("key-v1", self.key1)
         self.registry.activate(
