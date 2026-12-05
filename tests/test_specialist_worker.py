@@ -56,10 +56,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
-    def worker(self, handlers):
+    def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers,
+            handlers=handlers, **kwargs,
         )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
@@ -86,6 +86,43 @@ class SpecialistWorkerTests(unittest.TestCase):
         result = self.worker({"code-review": lambda _: "approved result"}).run_once()
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
+
+    def test_signed_delegation_is_verified_before_handler_execution(self):
+        task_id = self.create_task()
+        order = []
+        worker = self.worker(
+            {"code-review": lambda _: order.append("handler") or "reviewed"},
+            verify_delegation=lambda task, agent: order.append(
+                ("verify", task.run_id, agent)
+            ),
+            require_signed_delegation=True,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(order[0], ("verify", task_id, "code-review"))
+        self.assertEqual(order[1], "handler")
+
+    def test_invalid_signed_delegation_fails_without_running_handler(self):
+        task_id = self.create_task()
+        invoked = []
+        def reject(_task, _agent):
+            raise ValueError("invalid signature")
+        result = self.worker(
+            {"code-review": lambda _: invoked.append(True) or "must not run"},
+            verify_delegation=reject,
+            require_signed_delegation=True,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "delegation_verification_failed")
+        self.assertEqual(invoked, [])
+
+    def test_signed_delegation_mode_requires_a_verifier(self):
+        with self.assertRaisesRegex(ValueError, "signed_delegation_verifier_required"):
+            self.worker(
+                {"code-review": lambda _: "must not run"},
+                require_signed_delegation=True,
+            )
 
     def test_cancellation_during_handler_prevents_late_completion(self):
         task_id = self.create_task()
