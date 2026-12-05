@@ -16,6 +16,10 @@ import sqlite3
 from typing import Callable, Iterable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from automation.successor_review_manifest import (
+    SuccessorManifestError, canonical_manifest_digest, normalize_manifest,
+    proposal_manifest_binding,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -36,6 +40,7 @@ class ReviewSuccessorProposal:
     executor_agent_id: str
     reviewer_agent_id: str
     evidence_refs: tuple[str, ...]
+    evidence_manifest: tuple[tuple[str, str, str, str], ...]
     manifest_digest: str
     supersedes_review_id: str
     supersedes_decision_digest: str
@@ -64,18 +69,21 @@ class ReviewSuccessorProposalStore:
         authorize: Callable[[str, str, str], bool],
         predecessor_scope: Callable[[str, str], dict],
         reviewer_eligible: Callable[[str, str, str], bool],
+        manifest_resolver: Callable[[str, dict, tuple[str, ...]], Iterable[tuple]],
         audit: Callable[[dict], None],
     ) -> None:
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be non-empty text.")
         for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope),
-                               ("reviewer_eligible", reviewer_eligible), ("audit", audit)):
+                               ("reviewer_eligible", reviewer_eligible),
+                               ("manifest_resolver", manifest_resolver), ("audit", audit)): 
             if not callable(callback):
                 raise TypeError(f"{name} callback is required.")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._predecessor_scope = predecessor_scope
         self._reviewer_eligible = reviewer_eligible
+        self._manifest_resolver = manifest_resolver
         self._audit = audit
         with self._connect() as db:
             db.execute("""
@@ -87,6 +95,7 @@ class ReviewSuccessorProposalStore:
                     executor_agent_id TEXT NOT NULL,
                     reviewer_agent_id TEXT NOT NULL,
                     evidence_refs_json TEXT NOT NULL,
+                    evidence_manifest_json TEXT,
                     manifest_digest TEXT NOT NULL,
                     supersedes_review_id TEXT NOT NULL UNIQUE,
                     supersedes_decision_digest TEXT NOT NULL,
@@ -105,6 +114,9 @@ class ReviewSuccessorProposalStore:
                     UNIQUE(owner_id, plan_id, subtask_id, manifest_digest)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(independent_review_successors)")}
+            if "evidence_manifest_json" not in columns:
+                db.execute("ALTER TABLE independent_review_successors ADD COLUMN evidence_manifest_json TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
                 ON independent_review_successors(owner_id, created_at DESC)
@@ -119,7 +131,8 @@ class ReviewSuccessorProposalStore:
                 )
             """)
             db.executescript("""
-                CREATE TRIGGER IF NOT EXISTS trg_review_successor_immutable_fields
+                DROP TRIGGER IF EXISTS trg_review_successor_immutable_fields;
+                CREATE TRIGGER trg_review_successor_immutable_fields
                 BEFORE UPDATE ON independent_review_successors
                 WHEN
                     NEW.successor_review_id IS NOT OLD.successor_review_id OR
@@ -129,6 +142,7 @@ class ReviewSuccessorProposalStore:
                     NEW.executor_agent_id IS NOT OLD.executor_agent_id OR
                     NEW.reviewer_agent_id IS NOT OLD.reviewer_agent_id OR
                     NEW.evidence_refs_json IS NOT OLD.evidence_refs_json OR
+                    NEW.evidence_manifest_json IS NOT OLD.evidence_manifest_json OR
                     NEW.manifest_digest IS NOT OLD.manifest_digest OR
                     NEW.supersedes_review_id IS NOT OLD.supersedes_review_id OR
                     NEW.supersedes_decision_digest IS NOT OLD.supersedes_decision_digest OR
@@ -285,6 +299,8 @@ class ReviewSuccessorProposalStore:
             plan_id=row["plan_id"], subtask_id=row["subtask_id"],
             executor_agent_id=row["executor_agent_id"], reviewer_agent_id=row["reviewer_agent_id"],
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            evidence_manifest=normalize_manifest(json.loads(row["evidence_manifest_json"]))
+                if row["evidence_manifest_json"] is not None else (),
             manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
             supersedes_decision_digest=row["supersedes_decision_digest"],
             source_task_id=row["source_task_id"], mission_version=row["mission_version"],
