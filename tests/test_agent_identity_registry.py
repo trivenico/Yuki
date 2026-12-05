@@ -10,6 +10,10 @@ except ImportError:
     Ed25519PrivateKey = None
 
 from automation.agent_identity_registry import AgentIdentityError, AgentIdentityRegistry
+from automation.signed_delegation import (
+    DelegationEnvelopeError, DelegationReplayStore,
+    Ed25519DelegationSigner, Ed25519DelegationVerifier,
+)
 
 
 @unittest.skipIf(Ed25519PrivateKey is None, "cryptography extra is not installed")
@@ -104,6 +108,48 @@ class AgentIdentityRegistryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(AgentIdentityError, "already_registered"):
             self.register("key-v1", self.key1)
+
+    def test_registry_resolver_verifies_envelopes_and_revocation_takes_effect(self):
+        self.register("jarvis-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="jarvis-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-v1", private_key=self.key1,
+        )
+        replay_store = DelegationReplayStore(
+            str(Path(self.tmp.name) / "replay.sqlite3")
+        )
+        verifier = Ed25519DelegationVerifier(
+            resolve_public_key=self.registry.resolve_public_key,
+            replay_store=replay_store,
+            clock=lambda: datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )
+        def envelope():
+            return signer.issue(
+                recipient_id="reviewer-agent", owner_id="owner-1",
+                task_id="task-123", action_id="independent-review",
+                permission_scope=("agent:review:execute",),
+                payload=b'{"task":"review"}', idempotency_key="review-123",
+                audience="yuki-specialist-worker",
+                now=datetime(2026, 12, 5, tzinfo=timezone.utc),
+            )
+        def verify(value):
+            verifier.verify_and_consume(
+                value, recipient_id="reviewer-agent", owner_id="owner-1",
+                task_id="task-123", action_id="independent-review",
+                audience="yuki-specialist-worker",
+                required_permission="agent:review:execute",
+                payload=b'{"task":"review"}',
+            )
+        verify(envelope())
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="jarvis-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        with self.assertRaisesRegex(DelegationEnvelopeError, "signature_invalid"):
+            verify(envelope())
 
     def test_key_material_and_identity_are_immutable(self):
         self.register("key-v1", self.key1)
