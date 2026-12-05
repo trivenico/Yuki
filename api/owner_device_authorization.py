@@ -1,8 +1,9 @@
 """Authenticated owner controls for remote desktop authorization grants.
 
-This adapter exposes only owner-session operations. It does not accept a
-remote grant token as a bearer credential and does not expose begin, poll,
-redeem, challenge, or privileged signed-request operations.
+This adapter exposes owner-session management operations plus a public,
+credential-free device-flow status poll. It does not accept a remote grant
+token as a bearer credential and does not expose begin, redeem, challenge,
+or privileged signed-request operations.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ _POLL_PATH = "/v1/owner-device/authorizations/poll"
 
 
 class AuthenticatedOwnerDeviceAuthorizationAPI:
-    """Add owner-session approval and grant inventory/revocation routes."""
+    """Add owner-session controls and a credential-free device status poll."""
 
     def __init__(self, app, auth_service: BuiltInAuthService,
                  store: OwnerDeviceAuthorizationStore):
