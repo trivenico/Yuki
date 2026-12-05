@@ -196,3 +196,16 @@ The first persistence/state-machine slice now exists in `core/owner_device_autho
 **Important incomplete security boundary:** this is a store/state-machine slice, not a complete remote-owner authorization feature. No HTTP endpoints, browser approval UI, polling endpoint, rate limiter, refresh-token rotation, signed per-request grant verifier, audit integration, production composition wiring, or Windows grant client exists yet. The returned access token must not be accepted as a bearer credential by any route. A proof-of-possession challenge/verifier for every privileged request must be implemented before the token is usable. The store deliberately does not expose a bearer-only `authorize_token` method.
 
 Tests have been authored but not executed in this GitHub-only session. The flow remains unavailable for production use until all rollout gates above pass.
+
+
+### Signed request proof implementation slice
+
+The store now also supports challenge-bound Ed25519 proof-of-possession for individual requests:
+
+- A challenge is issued only for a live, non-revoked grant and an already-approved scope. Challenge issuance identifies the grant; it does not authorize the requested operation.
+- Each challenge is single-use, expires after 60 seconds, and is bound server-side to the grant, configured origin, HTTP method, canonical path, SHA-256 request-body digest, scope, and issue time.
+- The desktop signs a versioned canonical JSON payload with a distinct request domain separator. The server reconstructs that payload from stored challenge state and the actual request, then verifies it with the enrolled Ed25519 public key.
+- Challenge consumption and verification are serialized in one SQLite write transaction. Replayed, expired, altered, wrong-key, revoked-grant, wrong-scope, and mismatched request attempts fail closed.
+- Request paths are constrained to unambiguous ASCII origin-form paths; query strings, fragments, dot segments, repeated slashes, encoded separators, and backslashes are rejected.
+
+The store methods are not yet connected to HTTP middleware or application routes. The API layer must pass the configured canonical origin (never an untrusted Host/Forwarded value), hash the exact raw request body bytes, and verify before any side effect. Challenge issuance needs endpoint-level rate limiting and monitoring. This implementation does not yet provide refresh-token rotation or a Windows credential-store client. No privileged endpoint should be considered protected until middleware integration and end-to-end tests are complete.
