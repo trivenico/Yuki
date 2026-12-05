@@ -326,3 +326,45 @@ def test_owner_grant_revocation_is_owner_scoped_and_requires_confirmation(tmp_pa
         authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
     ) is True
 
+def test_owner_grant_lifecycle_audit_is_append_only_and_owner_scoped(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending, scopes=("devices:read",))
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id,
+        device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(
+        device_code=pending.device_code,
+        signature=private.sign(proof),
+    )
+    issued = store.list_grant_events(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id
+    )
+    assert [event.event_type for event in issued] == ["issued"]
+    assert issued[0].actor_owner_id == "owner-1"
+    assert store.list_grant_events(
+        authenticated_owner_id="another-owner", grant_id=grant.grant_id
+    ) == ()
+
+    assert store.revoke(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
+    ) is True
+    events = store.list_grant_events(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id
+    )
+    assert [event.event_type for event in events] == ["issued", "revoked"]
+    assert events[0].event_id < events[1].event_id
+
+    with store._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "UPDATE owner_device_grant_events SET event_type='issued' WHERE event_id=?",
+                (events[0].event_id,),
+            )
+        with pytest.raises(Exception, match="retained"):
+            db.execute(
+                "DELETE FROM owner_device_grant_events WHERE event_id=?",
+                (events[0].event_id,),
+            )
+
