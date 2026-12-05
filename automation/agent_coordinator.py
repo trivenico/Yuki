@@ -1431,10 +1431,10 @@ class SpecialistAgentCoordinator:
                         "created_at": event.created_at,
                     }
                     retry_of = (
-                    event.payload.get("retry_of")
-                    if event.kind == "task.created" and isinstance(event.payload, dict)
-                    else None
-                )
+                        event.payload.get("retry_of")
+                        if event.kind == "task.created" and isinstance(event.payload, dict)
+                        else None
+                    )
                     # Task IDs are opaque runtime identifiers, not agent-plan
                     # identifiers. Validate their bounded shape without imposing
                     # the coordinator's stricter public subtask-ID grammar.
@@ -1442,7 +1442,7 @@ class SpecialistAgentCoordinator:
                         isinstance(retry_of, str)
                         and retry_of
                         and len(retry_of) <= 200
-                        and "\\x00" not in retry_of
+                        and "\x00" not in retry_of
                     ):
                         item["retry_of"] = retry_of
                         if retry_of not in seen:
