@@ -63,7 +63,7 @@ def render_agent_plans(coordinator, actor_id: str, *, limit: int = 25) -> str:
             counts[subtask.status] = counts.get(subtask.status, 0) + 1
         summary = ", ".join(f"{state}={count}" for state, count in sorted(counts.items()))
         lines.append(f"{plan.plan_id} | tasks={len(plan.subtasks)} | {summary or 'no tasks'}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def render_agent_plan(coordinator, actor_id: str, plan_id: str) -> str:
@@ -88,4 +88,4 @@ def render_agent_plan(coordinator, actor_id: str, plan_id: str) -> str:
         lines.append(
             f"  evidence={item.verification_status or 'not-configured'}"
         )
-    return "\\n".join(lines)
+    return "\n".join(lines)
