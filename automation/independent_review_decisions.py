@@ -18,6 +18,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _CRITERION_STATES = frozenset({"verified", "failed", "inconclusive", "evidence_insufficient"})
 _DECISION_STATES = frozenset({"verified", "failed", "inconclusive", "evidence_insufficient"})
 _MAX_CRITERIA = 20
@@ -155,7 +156,7 @@ class IndependentReviewDecisionStore:
             if criterion_id in seen or criterion_id not in expected:
                 raise ValueError("assessment criterion IDs must exactly match the approved manifest.")
             seen.add(criterion_id)
-            if item.status not in _CRITERION_STATES:
+            if not isinstance(item.status, str) or item.status not in _CRITERION_STATES:
                 raise ValueError("unsupported criterion assessment status.")
             if not isinstance(item.evidence_refs, tuple) or not item.evidence_refs:
                 raise ValueError("each assessment must cite at least one evidence reference.")
@@ -221,7 +222,9 @@ class IndependentReviewDecisionStore:
             raise IndependentReviewDecisionDenied("trusted review scope is invalid.")
         owner = self._identifier(scope.get("owner_id"), "owner_id")
         scoped_reviewer = self._identifier(scope.get("reviewer_agent_id"), "reviewer_agent_id")
-        task_id = self._identifier(scope.get("reviewer_task_id"), "reviewer_task_id")
+        task_id = scope.get("reviewer_task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise IndependentReviewDecisionDenied("reviewer task identity is invalid.")
         digest = scope.get("manifest_digest")
         if (
             scoped_reviewer != reviewer or not isinstance(digest, str)
