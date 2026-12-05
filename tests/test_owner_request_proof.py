@@ -31,7 +31,6 @@ def create_grant(tmp_path):
     )
     store.approve(user_code=pending.user_code, authenticated_owner_id="owner-1",
                   approved_scopes=("devices:read", "devices:pair"), confirm=True)
-    approve(store, pending)
     proof = owner_authorization_proof_bytes(
         transaction_id=pending.transaction_id, device_code=pending.device_code,
         server_origin="https://yuki.example",
