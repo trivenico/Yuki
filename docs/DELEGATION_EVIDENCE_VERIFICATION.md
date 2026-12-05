@@ -213,3 +213,22 @@ audited cancellation transition. A concurrent completion is reconciled from
 the authoritative task record rather than overwritten. Cancellation does not
 start or dispatch work. The endpoint returns the resulting plan state so the
 cockpit can show partial completion alongside cancelled work.
+
+
+## Explicit delegation execution
+
+The authenticated
+`POST /v1/agent-plans/{plan_id}/execute` endpoint is opt-in and requires the
+exact body `{"confirm": true}`. The host must inject a configured
+`DelegationLoop`; otherwise the endpoint returns unavailable. The loop
+reuses the existing coordinator and bounded worker, with coordinator
+authorization for dispatch and plan ownership checks. Its iteration, worker,
+and task limits retain the loop's conservative defaults.
+
+Mission materialization deliberately marks every subtask as approval-required.
+Consequently, an execution request can materialize dependency-ready runtime
+tasks, but the loop stops at the approval boundary and does not invoke the
+worker until those tasks are separately approved. The API reports
+`awaiting_approval` distinctly and always labels the result as not yet
+verified; a worker's success is not represented as mission completion.
+Cancellation remains available through the separate explicit cancel endpoint.

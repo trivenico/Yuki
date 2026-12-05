@@ -16,6 +16,7 @@ from learning.control_plane import LearningControlPlane
 from learning.improvement_proposals import ImprovementProposalStore
 from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.delegation_loop import DelegationLoop
 from automation.task_runtime import TaskRuntime
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
@@ -220,6 +221,60 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(coordinator.get_plan(
             actor_id=self.user.user_id, plan_id=plan.plan_id,
         ).subtasks[0].status, "pending")
+
+    def test_explicit_plan_execution_stops_for_task_approval_without_running_worker(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-execute.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-execute.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {
+                    "agent:plan", "agent:read", "agent:dispatch",
+                }
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-execute",
+            subtasks=[SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                requires_approval=True,
+            )],
+        )
+        class Worker:
+            called = False
+            def run_concurrently(self, **kwargs):
+                self.called = True
+                return []
+        worker = Worker()
+        self.app.agent_coordinator = coordinator
+        self.app.delegation_loop = DelegationLoop(coordinator, worker)
+        path = f"/v1/agent-plans/{plan.plan_id}/execute"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["stop_reason"], "awaiting_approval")
+        self.assertTrue(data["execution_requested"])
+        self.assertFalse(data["completed"])
+        self.assertFalse(worker.called)
+        self.assertEqual(data["plan"]["subtasks"][0]["status"], "queued")
+        self.assertTrue(data["plan"]["subtasks"][0]["requires_approval"])
+        self.assertIsNotNone(data["plan"]["subtasks"][0]["task_id"])
+
+    def test_plan_execution_requires_configured_loop_and_dispatch_permission(self):
+        status, data, _ = self.request(
+            "POST", "/v1/agent-plans/12345678-1234-1234-1234-123456789012/execute",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "delegation_execution_unavailable")
 
     def test_agent_plan_endpoint_reports_unconfigured_host(self):
         status, data, _ = self.request(
