@@ -146,6 +146,14 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                allowed = await asyncio.to_thread(
+                    self.auth.allow_login_attempt, payload["username"],
+                )
+                if not allowed:
+                    return await self._respond(
+                        send, 429, {"error": "login_rate_limited"},
+                        extra_headers=[(b"retry-after", b"60")],
+                    )
                 try:
                     issued = await asyncio.to_thread(
                         self.auth.authenticate, payload["username"], payload["password"]
