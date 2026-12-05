@@ -17,10 +17,12 @@ class SingleOwnerMissionAuthorizerTests(unittest.TestCase):
             auth = self._owner(root)
             policy = SingleOwnerMissionAuthorizer(auth)
             self.assertTrue(policy.authorize(policy.owner_id, "mission:propose"))
-            self.assertTrue(policy.authorize(policy.owner_id, "task:approve", policy.owner_id))
+            self.assertTrue(policy.authorize(policy.owner_id, "task:approve", "task-123"))
+            self.assertTrue(policy.authorize(policy.owner_id, "agent:dispatch", "plan-456"))
             self.assertFalse(policy.authorize(policy.owner_id, "unknown:action"))
             self.assertFalse(policy.authorize("another-owner", "mission:propose"))
-            self.assertFalse(policy.authorize(policy.owner_id, "mission:approve", "specialist-agent"))
+            self.assertFalse(policy.authorize("specialist-agent", "mission:approve", "proposal-123"))
+            self.assertFalse(policy.authorize(policy.owner_id, "task:approve", "bad\\x00resource"))
 
     def test_rejects_multi_user_auth_service_type(self):
         with tempfile.TemporaryDirectory() as root:
