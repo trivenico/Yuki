@@ -46,10 +46,20 @@ Use `after_sequence` and `limit` (1-100) to poll incrementally.
 
 This setting does **not** authorize specialist task execution. Do not treat
 proposal approval or task materialization as permission to run a worker. A
-future execution profile must separately define an owner-controlled permit,
-bounded concurrency and task budgets, cancellation, provider allow-lists,
-worker health, and graceful shutdown/recovery. Cloud providers must remain
-explicit opt-in and must never be used as silent fallback.
+The reusable `WorkerSupervisor` is a finite-cycle service, not a daemon: a
+trusted host must explicitly invoke `run_cycle()` under its own lifecycle and
+schedule. It applies bounded task/concurrency limits, records expired leases as
+`interrupted`, and deliberately does not replay them. When composed with a
+provider-backed worker, the mission runtime creates this supervisor but never
+starts it. The supervisor uses a distinct `yuki-worker-supervisor` service
+principal with only `task:recover`; the specialist worker cannot recover leases
+or approve, create, cancel, or dispatch tasks. The host must still supply an
+explicit execution permit before a worker can claim tasks.
+
+A future production execution profile must additionally provide owner-controlled
+permit management, durable cancellation signalling, health monitoring, graceful
+shutdown, and operational alerting. Cloud providers must remain explicit opt-in
+and must never be used as silent fallback.
 
 ## Operational notes
 
