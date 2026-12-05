@@ -215,3 +215,16 @@ The store now also supports challenge-bound Ed25519 proof-of-possession for indi
 The store methods are not yet connected to HTTP middleware or application routes. The API layer must pass the configured canonical origin (never an untrusted Host/Forwarded value), hash the exact raw request body bytes, and verify before any side effect. The store applies a per-grant issuance limit; the API still needs endpoint-level abuse controls and monitoring. This implementation does not yet provide refresh-token rotation or a Windows credential-store client. No privileged endpoint should be considered protected until middleware integration and end-to-end tests are complete.
 
 - Challenge issuance is capped at 30 per grant per rolling 60-second window inside the same SQLite transaction, preventing simple challenge flooding from consuming unbounded rows.
+
+### Authenticated owner management API slice
+
+The ASGI runtime now optionally accepts an `OwnerDeviceAuthorizationStore` and mounts an owner-session adapter at these routes:
+
+- `POST /v1/owner-device/authorizations/approve` — requires the authenticated single-owner session, exact JSON fields `user_code`, `scopes`, and `confirm: true`. Store validation prevents scope escalation.
+- `POST /v1/owner-device/authorizations/deny` — requires the authenticated single-owner session and explicit `confirm: true`.
+- `GET /v1/owner-device/grants` — returns an allow-listed inventory projection; no token, private key, challenge, or request body is returned.
+- `DELETE /v1/owner-device/grants/{grant_id}` — requires a JSON body containing only `confirm: true`, and revokes only a grant owned by the authenticated owner.
+
+The adapter rejects duplicate Authorization headers, requires exactly one application/json Content-Type for mutations, rejects duplicate JSON object keys and oversized bodies, and returns no-store responses. It derives the owner ID only from the existing authenticated owner session. It never accepts a grant access token as a bearer credential and does not expose begin, poll, redeem, challenge issuance, or signed privileged-operation routes.
+
+This is a management API slice, not a usable remote pairing flow. The ASGI runtime wiring is opt-in through the explicit `owner_device_authorization` dependency; the default web launcher does not instantiate or enable it. Public enrollment/polling, configured-origin handling, API/network rate limiting, audit integration, Windows Credential Manager, desktop proof signing, proof-verification middleware, and end-to-end OCI/Windows tests remain required. Do not enable remote device administration or advertise Windows-to-OCI pairing as available until those gates are complete.
