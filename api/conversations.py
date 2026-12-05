@@ -11,6 +11,7 @@ import json
 import re
 import queue
 import threading
+from urllib.parse import parse_qs
 from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
@@ -263,6 +264,49 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            task_events_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/events", path)
+            if method == "GET" and task_events_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                    if set(query) - {"after_sequence", "limit"} or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("invalid event query")
+                    after_sequence = int(query.get("after_sequence", ["0"])[0])
+                    limit = int(query.get("limit", ["100"])[0])
+                    if after_sequence < 0 or not 1 <= limit <= 100:
+                        raise ValueError("event query out of range")
+                except (UnicodeDecodeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_event_query"})
+                try:
+                    events = await asyncio.to_thread(
+                        self.task_runtime.events,
+                        actor_id=user.user_id,
+                        task_id=task_events_match.group(1),
+                        after_sequence=after_sequence,
+                        limit=limit,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_read_forbidden"})
+                except (KeyError, ValueError):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "task_events_unavailable"})
+                return await self._respond(send, 200, {
+                    "events": [{
+                        "event_id": event.event_id,
+                        "task_id": event.task_id,
+                        "sequence": event.sequence,
+                        "kind": event.kind,
+                        "actor_id": event.actor_id,
+                        "created_at": event.created_at,
+                    } for event in events],
+                    "count": len(events),
+                    "after_sequence": after_sequence,
+                    "limit": limit,
+                    "payloads_included": False,
+                })
 
             task_detail_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})", path)
             if method == "GET" and task_detail_match:
