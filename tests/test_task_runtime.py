@@ -276,6 +276,18 @@ class TaskRuntimeTests(unittest.TestCase):
                                  expected_version=cancelled.version)
 
 
+    def test_cancel_refuses_running_task_without_faking_execution_stop(self):
+        task = self.create("cancel-running")
+        claimed = self.claim(task)
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.cancel(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version,
+            )
+        current = self.store.get(task.task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "worker-a")
+
     def test_retry_requires_permission_and_failed_or_interrupted_state(self):
         task = self.create("retry-permission")
         with self.assertRaises(PermissionError):
