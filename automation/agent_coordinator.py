@@ -1404,14 +1404,20 @@ class SpecialistAgentCoordinator:
         with self._connect() as db:
             row = db.execute(
                 """
-                SELECT h.outcome
-                FROM agent_subtask_active_semantic_reviews a
-                JOIN agent_subtask_semantic_review_history h
-                  ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
-                 AND h.review_id=a.active_review_id
-                WHERE a.plan_id=? AND a.subtask_id=?
+                SELECT outcome FROM (
+                    SELECT h.outcome AS outcome, 0 AS priority
+                    FROM agent_subtask_active_semantic_reviews a
+                    JOIN agent_subtask_semantic_review_history h
+                      ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                     AND h.review_id=a.active_review_id
+                    WHERE a.plan_id=? AND a.subtask_id=?
+                    UNION ALL
+                    SELECT l.outcome AS outcome, 1 AS priority
+                    FROM agent_subtask_semantic_reviews l
+                    WHERE l.plan_id=? AND l.subtask_id=?
+                ) ORDER BY priority LIMIT 1
                 """,
-                (plan_id, subtask_id),
+                (plan_id, subtask_id, plan_id, subtask_id),
             ).fetchone()
         return "pending" if row is None else row["outcome"]
 
@@ -1501,14 +1507,22 @@ class SpecialistAgentCoordinator:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 """
-                SELECT h.review_id, h.decision_digest, h.outcome
-                FROM agent_subtask_active_semantic_reviews a
-                JOIN agent_subtask_semantic_review_history h
-                  ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
-                 AND h.review_id=a.active_review_id
-                WHERE a.plan_id=? AND a.subtask_id=?
+                SELECT review_id, decision_digest, outcome FROM (
+                    SELECT h.review_id AS review_id, h.decision_digest AS decision_digest,
+                           h.outcome AS outcome, 0 AS priority
+                    FROM agent_subtask_active_semantic_reviews a
+                    JOIN agent_subtask_semantic_review_history h
+                      ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                     AND h.review_id=a.active_review_id
+                    WHERE a.plan_id=? AND a.subtask_id=?
+                    UNION ALL
+                    SELECT l.review_id AS review_id, l.decision_digest AS decision_digest,
+                           l.outcome AS outcome, 1 AS priority
+                    FROM agent_subtask_semantic_reviews l
+                    WHERE l.plan_id=? AND l.subtask_id=?
+                ) ORDER BY priority LIMIT 1
                 """,
-                (proposal.plan_id, proposal.subtask_id),
+                (proposal.plan_id, proposal.subtask_id, proposal.plan_id, proposal.subtask_id),
             ).fetchone()
             if existing is not None:
                 if existing["decision_digest"] == decision.decision_digest:
@@ -1708,14 +1722,20 @@ class SpecialistAgentCoordinator:
                 semantic_review_status=(
                     db.execute(
                         """
-                        SELECT h.outcome
-                        FROM agent_subtask_active_semantic_reviews a
-                        JOIN agent_subtask_semantic_review_history h
-                          ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
-                         AND h.review_id=a.active_review_id
-                        WHERE a.plan_id=? AND a.subtask_id=?
+                        SELECT outcome FROM (
+                            SELECT h.outcome AS outcome, 0 AS priority
+                            FROM agent_subtask_active_semantic_reviews a
+                            JOIN agent_subtask_semantic_review_history h
+                              ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                             AND h.review_id=a.active_review_id
+                            WHERE a.plan_id=? AND a.subtask_id=?
+                            UNION ALL
+                            SELECT l.outcome AS outcome, 1 AS priority
+                            FROM agent_subtask_semantic_reviews l
+                            WHERE l.plan_id=? AND l.subtask_id=?
+                        ) ORDER BY priority LIMIT 1
                         """,
-                        (plan_id, s["subtask_id"]),
+                        (plan_id, s["subtask_id"], plan_id, s["subtask_id"]),
                     ).fetchone() or {"outcome": "pending"}
                 )["outcome"],
             ) for s in subtasks),
