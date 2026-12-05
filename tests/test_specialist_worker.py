@@ -36,7 +36,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -84,6 +84,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_slow_handler_renews_lease_without_invalidating_completion(self):
+        import time
+        task_id = self.create_task()
+        worker = self.worker(
+            {"code-review": lambda _: (time.sleep(2.5) or "slow result")},
+            lease_seconds=2,
+            heartbeat_interval_seconds=1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.version, 2)
 
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
