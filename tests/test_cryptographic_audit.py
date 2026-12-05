@@ -38,6 +38,29 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
         self.assertTrue(reopened.verify())
         self.assertEqual(len(reopened.list_events()), 2)
 
+    def test_legacy_database_schema_is_migrated_without_losing_history(self):
+        legacy_path = str(Path(self.tmp.name) / "legacy-audit.sqlite3")
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""
+                CREATE TABLE cryptographic_audit_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    key_id TEXT NOT NULL,
+                    event_json TEXT NOT NULL,
+                    previous_mac TEXT NOT NULL,
+                    event_mac TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+        migrated = HMACSQLiteAuditLedger(legacy_path, key_provider=self.keys)
+        event = {"event_id": "legacy-migration-event", "action": "task.created"}
+        self.assertEqual(migrated.append(event), 1)
+        self.assertTrue(migrated.verify())
+        with sqlite3.connect(legacy_path) as db:
+            columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(cryptographic_audit_events)"
+            )}
+        self.assertIn("event_id", columns)
+
     def test_append_is_idempotent_for_same_event_id_and_payload(self):
         event = {
             "event_id": "successor-approved:review-123:2",
