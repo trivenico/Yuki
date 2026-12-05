@@ -38,6 +38,12 @@ class SingleOwnerMissionRuntime:
     delegation_loop: DelegationLoop | None
     worker_supervisor: WorkerSupervisor | None
 
+    def shutdown(self, timeout: float = 10.0) -> bool:
+        """Signal the worker to stop and wait boundedly for active handlers."""
+        if self.worker is None:
+            return True
+        return self.worker.shutdown(timeout)
+
     def __post_init__(self) -> None:
         """Reject partially wired or cross-runtime service graphs."""
         if not isinstance(self.authorizer, SingleOwnerMissionAuthorizer):
