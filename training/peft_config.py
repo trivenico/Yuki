@@ -73,7 +73,7 @@ def create_training_manifest(spec: PEFTTrainingSpec) -> dict[str, object]:
     ):
         if not isinstance(value, str) or not _SHA256.fullmatch(value):
             raise TrainingConfigError(f"{name} must be a SHA-256 digest")
-    if spec.method not in _METHODS:
+    if not isinstance(spec.method, str) or spec.method not in _METHODS:
         raise TrainingConfigError("unsupported training method")
     if not isinstance(spec.target_modules, tuple) or not 1 <= len(spec.target_modules) <= 32:
         raise TrainingConfigError("target_modules must contain between 1 and 32 module names")
