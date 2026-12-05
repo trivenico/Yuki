@@ -150,7 +150,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         envelope_store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
         envelope_store.put(envelope, created_at=now)
-        shared_journal = str(Path(self.tmp.name) / "delegation-journal.sqlite3")
+        shared_journal = self.store.database_path
         receipts = DelegationExecutionReceiptStore(shared_journal)
         class IdentityRegistry:
             def resolve_public_key(self, owner_id, issuer_id, key_id):
