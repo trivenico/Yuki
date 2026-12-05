@@ -179,3 +179,20 @@ Challenge consumption and the privileged mutation must be serialized so a challe
 - If refresh tokens are introduced, issue them only after a fresh proof-of-possession check. Rotate the refresh token and update its predecessor state in one transaction. A second use of a rotated token revokes the entire grant family and emits a security audit event.
 - The browser approval must not return an access or refresh token. Only the desktop's proof-bound redemption can receive the one-time token response.
 - A grant's approved scopes may be equal to or narrower than the requested scopes, never broader. Reject unknown scopes instead of silently accepting them.
+
+
+## Implementation status (2026-12-05)
+
+The first persistence/state-machine slice now exists in `core/owner_device_authorization.py`, with focused tests in `tests/test_owner_device_authorization.py`:
+
+- HTTPS-only normalized server-origin binding and same-origin verification URI validation.
+- Ed25519 public-key validation and SHA-256 public-key fingerprint.
+- High-entropy device code and human-enterable user code; only their SHA-256 hashes are persisted.
+- Explicit owner confirmation, owner ID supplied by the trusted authenticated API layer, and approved scopes constrained to the originally requested allow-list.
+- Transactional pending-to-approved/denied and approved-to-redeemed transitions using SQLite `BEGIN IMMEDIATE`.
+- Proof-of-possession at redemption over a domain-separated canonical payload binding transaction ID, device-code digest, and server origin.
+- One-time access-token issuance; only the token hash is stored. Owner-scoped grant inventory and explicit revocation are implemented.
+
+**Important incomplete security boundary:** this is a store/state-machine slice, not a complete remote-owner authorization feature. No HTTP endpoints, browser approval UI, polling endpoint, rate limiter, refresh-token rotation, signed per-request grant verifier, audit integration, production composition wiring, or Windows grant client exists yet. The returned access token must not be accepted as a bearer credential by any route. A proof-of-possession challenge/verifier for every privileged request must be implemented before the token is usable. The store deliberately does not expose a bearer-only `authorize_token` method.
+
+Tests have been authored but not executed in this GitHub-only session. The flow remains unavailable for production use until all rollout gates above pass.
