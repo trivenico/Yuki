@@ -324,10 +324,10 @@ class YukiConversationAPI:
                     return await self._respond(send, 404, {"error": "not_found"})
                 except WorkflowConflict:
                     return await self._respond(send, 409, {"error": "mission_proposal_conflict"})
-                except (ValueError, TypeError):
-                    return await self._respond(send, 400, {"error": "invalid_mission_approval"})
                 except AgentPlanError:
                     return await self._respond(send, 409, {"error": "mission_capabilities_changed"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_mission_approval"})
                 return await self._respond(send, 200, {
                     "proposal": asdict(approved),
                     "plan_materialization_pending": True,
