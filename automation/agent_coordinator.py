@@ -878,7 +878,11 @@ class SpecialistAgentCoordinator:
                     if verification_status != "verified":
                         waiting = True
                         break
-                    if self._semantic_review_status(plan_id, dep_id) != "verified":
+                    semantic_status = self._semantic_review_status(plan_id, dep_id)
+                    if semantic_status in {"failed", "evidence_insufficient"}:
+                        blocked = True
+                        break
+                    if semantic_status != "verified":
                         # Hash integrity is necessary but never sufficient for
                         # semantic completion or downstream delegation.
                         waiting = True
