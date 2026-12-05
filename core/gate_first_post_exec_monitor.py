@@ -67,7 +67,7 @@ class DockerGatePostExecMonitor:
                 except Exception:
                     cancelled = True
                 if cancelled:
-                    self.docker_client.remove(container_name=container.name)
+                    self.docker_client.remove_container(container_id=container.container_id)
                     break
             if time.monotonic() >= deadline:
                 timed_out = True
