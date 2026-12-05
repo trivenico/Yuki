@@ -299,7 +299,7 @@ class OwnerDeviceAuthorizationStore:
             db.execute("DELETE FROM owner_authorization_attempts WHERE attempted_at<?",
                        (issued_at - window_seconds,))
             attempts = db.execute(
-                "SELECT COUNT(*) FROM owner_authorization_attempts WHERE owner_hash=? AND attempted_at>?",
+                "SELECT COUNT(*) FROM owner_authorization_attempts WHERE owner_hash=? AND attempted_at>=?",
                 (owner_hash, issued_at - window_seconds),
             ).fetchone()[0]
             if attempts >= max_attempts:
