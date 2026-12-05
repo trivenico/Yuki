@@ -1399,6 +1399,54 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn("result", data["tasks"][0])
         self.assertNotIn("error_code", data["tasks"][0])
 
+    def test_authenticated_task_detail_is_redacted_and_requires_task_read(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-detail-workflows.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-detail-1",
+            name="Private task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["task"]["task_id"], task.task_id)
+        self.assertEqual(data["task"]["name"], "Private task")
+        self.assertFalse(data["details_included"])
+        self.assertNotIn("steps", data["task"])
+        self.assertNotIn("result", data["task"])
+        self.assertNotIn("error_code", data["task"])
+
+    def test_task_detail_does_not_bypass_task_read_authorization(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-detail-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-detail-denied-1",
+            name="Private task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_read_forbidden"})
+
     def test_task_dashboard_is_unavailable_when_runtime_is_not_mounted(self):
         status, data, _ = self.request(
             "GET", "/v1/tasks", token=self.issued.token,
