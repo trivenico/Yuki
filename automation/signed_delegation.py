@@ -6,6 +6,7 @@ grant permissions, approve a task, or replace TaskRuntime authorization.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -174,7 +175,7 @@ class DelegationReplayStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA busy_timeout=5000")
