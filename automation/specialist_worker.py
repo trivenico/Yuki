@@ -14,7 +14,6 @@ from uuid import uuid4
 
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.signed_delegation import DelegationExecutionReceiptStore
-from datetime import datetime, timezone
 from automation.specialist_result import SpecialistResult
 
 _MAX_INPUT_CHARS = 2_000
