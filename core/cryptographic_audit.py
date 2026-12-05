@@ -148,7 +148,8 @@ class HMACSQLiteAuditLedger:
                 # Never extend a ledger whose existing history is already corrupt.
                 # The IMMEDIATE transaction keeps this verification and append atomic
                 # with respect to concurrent writers.
-                if not self._verify_rows(rows):
+                valid_history, _, _ = self._verify_rows(rows)
+                if not valid_history:
                     raise AuditIntegrityError("existing_audit_chain_failed_verification")
                 previous = rows[-1] if rows else None
                 previous_mac = previous["event_mac"] if previous else _ZERO
