@@ -332,16 +332,26 @@ class WorkflowRunStore:
                 # Re-resolve the immutable spec against the trusted registry at
                 # claim time; persisted IDs/digests alone are not authority.
                 try:
-                    spec_is_current = spec_validator(
+                    validation = spec_validator(
                         candidate["agent_execution_spec_id"],
                         candidate["agent_execution_spec_sha256"],
-                    ) is True
+                    )
+                    spec_is_current = (
+                        type(validation) is tuple and len(validation) == 2
+                        and validation[0] is True and type(validation[1]) is bool
+                    )
+                    spec_requires_approval = validation[1] if spec_is_current else True
                 except Exception:
                     spec_is_current = False
+                    spec_requires_approval = True
                 if not spec_is_current:
                     continue
+                approval_required = (
+                    spec_requires_approval
+                    or self._requires_approval(json.loads(candidate["definition_json"]))
+                )
                 approval_is_valid = (
-                    not self._requires_approval(json.loads(candidate["definition_json"]))
+                    not approval_required
                     or (
                         candidate["approved_by"] and candidate["approved_at"]
                         and candidate["approved_session_hash"]
@@ -366,7 +376,7 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(claimed)
 
-    def claim_next_executable(self, *, worker_id: str, spec_validator: Callable[[str, str], bool], lease_seconds: int = 60) -> WorkflowRun | None:
+    def claim_next_executable(self, *, worker_id: str, spec_validator: Callable[[str, str], tuple[bool, bool]], lease_seconds: int = 60) -> WorkflowRun | None:
         """Claim only queued runs with durable owner and registered-spec identity.
 
         Generic workflow runs remain claimable through claim_next(), but cannot
