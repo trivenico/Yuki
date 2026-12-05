@@ -139,11 +139,13 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     client.start = lambda **kwargs: None
     client.remove_container = lambda **kwargs: True
 
+    session_arguments = []
+
     class FakeSession:
         private_gate_directory = "/private/gate"
         gate_arguments = ("--gate",)
         def __init__(self, **kwargs):
-            pass
+            session_arguments.append(kwargs)
         def open(self):
             return None
         def close(self):
@@ -201,6 +203,7 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     ]
     assert events[0][1] == events[1][1] == container.container_id
     assert events[1][2] is None
+    assert session_arguments[0]["expected_command"] == profile.command
     assert list(private_root.iterdir()) == []
 
 def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
