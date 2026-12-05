@@ -15,15 +15,33 @@ from core.owner_device_authorization import (
 
 
 def create_grant(tmp_path):
-    from test_owner_device_authorization import setup_request, approve
-    store, private, pending, clock = setup_request(tmp_path)
+    from datetime import datetime, timezone
+    clock_value = [datetime(2026, 12, 5, tzinfo=timezone.utc)]
+    store = OwnerDeviceAuthorizationStore(
+        tmp_path / "owner-grants.sqlite3", clock=lambda: clock_value[0])
+    private = ed25519.Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        encoding=crypto_serialization.Encoding.Raw,
+        format=crypto_serialization.PublicFormat.Raw,
+    )
+    pending = store.begin(
+        server_origin="https://yuki.example", client_name="Windows PC",
+        public_key=public, requested_scopes=("devices:read", "devices:pair"),
+        verification_uri="https://yuki.example/owner/authorize",
+    )
+    store.approve(user_code=pending.user_code, authenticated_owner_id="owner-1",
+                  approved_scopes=("devices:read", "devices:pair"), confirm=True)
     approve(store, pending)
     proof = owner_authorization_proof_bytes(
         transaction_id=pending.transaction_id, device_code=pending.device_code,
         server_origin="https://yuki.example",
     )
     grant = store.redeem(device_code=pending.device_code, signature=private.sign(proof))
-    return store, private, grant, clock
+    class ClockProxy:
+        def advance(self, seconds):
+            from datetime import timedelta
+            clock_value[0] += timedelta(seconds=seconds)
+    return store, private, grant, ClockProxy()
 
 
 def challenge_and_signature(store, private, grant, *, method="POST",
