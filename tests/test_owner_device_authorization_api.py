@@ -61,21 +61,15 @@ def setup(tmp_path):
 
 
 def test_owner_approval_requires_authenticated_session_and_explicit_confirmation(tmp_path):
-    _, token, store, pending = setup(tmp_path)
-    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), _auth_for(token, tmp_path), store)
-    status, body = request(api, "/v1/owner-device/authorizations/approve", method="POST",
-                            payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True})
+    auth, token, store, pending = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    status, _ = request(api, "/v1/owner-device/authorizations/approve", method="POST",
+                        payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": True})
     assert status == 401
-    status, body = request(api, "/v1/owner-device/authorizations/approve", method="POST", token=token,
-                            payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": False})
+    status, _ = request(api, "/v1/owner-device/authorizations/approve", method="POST", token=token,
+                        payload={"user_code": pending.user_code, "scopes": ["devices:read"], "confirm": False})
     assert status == 400
     assert store.list_grants(authenticated_owner_id="owner") == ()
-
-
-def _auth_for(token, tmp_path):
-    auth = SingleOwnerAuthService(str(tmp_path / "auth.sqlite3"), password_iterations=100_000)
-    auth.bootstrap_owner("owner", "a-long-test-password")
-    return auth
 
 
 def test_owner_approval_and_grant_inventory_use_allowlisted_projection(tmp_path):
