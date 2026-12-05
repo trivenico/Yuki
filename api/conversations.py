@@ -222,7 +222,7 @@ class YukiConversationAPI:
                     # Re-validate the generated object at the API boundary; this
                     # endpoint only previews and never persists or dispatches it.
                     draft = parse_untrusted_mission_draft({
-                        "objective": draft.objective,
+                        "objective": payload["objective"].strip(),
                         "summary": draft.summary,
                         "subtasks": [{
                             "subtask_id": item.subtask_id,
