@@ -6,7 +6,10 @@ trusted owner authorization callback and explicit confirmation.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import secrets
 import sqlite3
 from typing import Callable
 
@@ -45,6 +48,32 @@ class AgentIdentityRegistry:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_one_active_key
                 ON agent_signing_keys(owner_id,agent_id) WHERE state='active';
+                CREATE TABLE IF NOT EXISTS agent_key_rotations (
+                    challenge_hash TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    old_key_id TEXT NOT NULL,
+                    new_key_id TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_agent_key_rotations_identity
+                ON agent_key_rotations(owner_id,agent_id);
+                CREATE TABLE IF NOT EXISTS agent_key_rotation_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    old_key_id TEXT NOT NULL,
+                    new_key_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS trg_agent_rotation_event_no_update
+                BEFORE UPDATE ON agent_key_rotation_events
+                BEGIN SELECT RAISE(ABORT,'agent_rotation_event_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_rotation_event_no_delete
+                BEFORE DELETE ON agent_key_rotation_events
+                BEGIN SELECT RAISE(ABORT,'agent_rotation_event_immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS trg_agent_key_identity_immutable
                 BEFORE UPDATE OF owner_id,agent_id,key_id,public_key,created_at
                 ON agent_signing_keys
@@ -167,6 +196,160 @@ class AgentIdentityRegistry:
                 "UPDATE agent_signing_keys SET state='active',updated_at=? "
                 "WHERE owner_id=? AND agent_id=? AND key_id=?",
                 (now, owner_id, agent_id, key_id),
+            )
+            db.commit()
+
+    @staticmethod
+    def rotation_proof_bytes(
+        *, owner_id: str, agent_id: str, old_key_id: str,
+        new_key_id: str, challenge: str,
+    ) -> bytes:
+        """Canonical domain-separated bytes both keys must sign."""
+        AgentIdentityRegistry._ids(owner_id, agent_id, old_key_id)
+        AgentIdentityRegistry._ids(owner_id, agent_id, new_key_id)
+        if not isinstance(challenge, str) or not 32 <= len(challenge) <= 128:
+            raise AgentIdentityError("invalid_rotation_challenge")
+        payload = {
+            "version": 1,
+            "domain": "YUKI-AGENT-KEY-ROTATION-ED25519",
+            "owner_id": owner_id,
+            "agent_id": agent_id,
+            "old_key_id": old_key_id,
+            "new_key_id": new_key_id,
+            "challenge": challenge,
+        }
+        return b"YUKI-AGENT-KEY-ROTATION-ED25519\\x00" + json.dumps(
+            payload, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+
+    def begin_rotation(
+        self, *, owner_id: str, agent_id: str, old_key_id: str,
+        new_key_id: str, actor_id: str, confirm: bool = False,
+        ttl_seconds: int = 300,
+    ) -> tuple[str, str]:
+        self._ids(owner_id, agent_id, old_key_id)
+        self._ids(owner_id, agent_id, new_key_id)
+        if old_key_id == new_key_id:
+            raise AgentIdentityError("rotation_keys_must_differ")
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise AgentIdentityError("invalid_actor_id")
+        if confirm is not True:
+            raise AgentIdentityError("explicit_confirmation_required")
+        if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 600:
+            raise AgentIdentityError("invalid_rotation_ttl")
+        if self._authorize(actor_id, owner_id, "agent:identity:rotate") is not True:
+            raise AgentIdentityError("identity_rotation_not_authorized")
+        now_dt = self._clock()
+        now = self._now()
+        expires_at = (now_dt.astimezone(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
+        challenge = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(challenge.encode("ascii")).hexdigest()
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            active = db.execute(
+                "SELECT key_id FROM agent_signing_keys WHERE owner_id=? AND agent_id=? AND state='active'",
+                (owner_id, agent_id),
+            ).fetchone()
+            target = db.execute(
+                "SELECT state FROM agent_signing_keys WHERE owner_id=? AND agent_id=? AND key_id=?",
+                (owner_id, agent_id, new_key_id),
+            ).fetchone()
+            if active is None or active[0] != old_key_id:
+                raise AgentIdentityError("active_rotation_source_mismatch")
+            if target is None or target[0] != "retired":
+                raise AgentIdentityError("rotation_target_not_registered_or_retired")
+            db.execute(
+                "DELETE FROM agent_key_rotations WHERE expires_at<=?",
+                (now,),
+            )
+            existing = db.execute(
+                "SELECT 1 FROM agent_key_rotations WHERE owner_id=? AND agent_id=?",
+                (owner_id, agent_id),
+            ).fetchone()
+            if existing:
+                raise AgentIdentityError("rotation_already_pending")
+            db.execute(
+                "INSERT INTO agent_key_rotations "
+                "(challenge_hash,owner_id,agent_id,old_key_id,new_key_id,expires_at,created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (digest, owner_id, agent_id, old_key_id, new_key_id, expires_at, now),
+            )
+            db.commit()
+        return challenge, expires_at
+
+    def complete_rotation(
+        self, *, owner_id: str, agent_id: str, old_key_id: str,
+        new_key_id: str, challenge: str, old_signature: bytes,
+        new_signature: bytes, actor_id: str, confirm: bool = False,
+    ) -> None:
+        self._ids(owner_id, agent_id, old_key_id)
+        self._ids(owner_id, agent_id, new_key_id)
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise AgentIdentityError("invalid_actor_id")
+        if confirm is not True:
+            raise AgentIdentityError("explicit_confirmation_required")
+        if self._authorize(actor_id, owner_id, "agent:identity:rotate") is not True:
+            raise AgentIdentityError("identity_rotation_not_authorized")
+        if not isinstance(challenge, str) or not 32 <= len(challenge) <= 128:
+            raise AgentIdentityError("invalid_rotation_challenge")
+        if not isinstance(old_signature, bytes) or len(old_signature) != 64:
+            raise AgentIdentityError("invalid_old_key_proof")
+        if not isinstance(new_signature, bytes) or len(new_signature) != 64:
+            raise AgentIdentityError("invalid_new_key_proof")
+        proof = self.rotation_proof_bytes(
+            owner_id=owner_id, agent_id=agent_id, old_key_id=old_key_id,
+            new_key_id=new_key_id, challenge=challenge,
+        )
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        now = self._now()
+        digest = hashlib.sha256(challenge.encode("ascii")).hexdigest()
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            pending = db.execute(
+                "SELECT expires_at FROM agent_key_rotations WHERE challenge_hash=? "
+                "AND owner_id=? AND agent_id=? AND old_key_id=? AND new_key_id=?",
+                (digest, owner_id, agent_id, old_key_id, new_key_id),
+            ).fetchone()
+            if pending is None or pending[0] <= now:
+                raise AgentIdentityError("rotation_challenge_unavailable")
+            rows = db.execute(
+                "SELECT key_id,public_key,state FROM agent_signing_keys "
+                "WHERE owner_id=? AND agent_id=? AND key_id IN (?,?)",
+                (owner_id, agent_id, old_key_id, new_key_id),
+            ).fetchall()
+            keys = {row[0]: row for row in rows}
+            if (old_key_id not in keys or new_key_id not in keys
+                    or keys[old_key_id][2] != "active"
+                    or keys[new_key_id][2] != "retired"):
+                raise AgentIdentityError("rotation_key_state_changed")
+            try:
+                Ed25519PublicKey.from_public_bytes(keys[old_key_id][1]).verify(old_signature, proof)
+                Ed25519PublicKey.from_public_bytes(keys[new_key_id][1]).verify(new_signature, proof)
+            except (InvalidSignature, ValueError):
+                raise AgentIdentityError("rotation_proof_invalid") from None
+            # The challenge, key transition, and audit event commit atomically.
+            db.execute(
+                "UPDATE agent_signing_keys SET state='retired',updated_at=? "
+                "WHERE owner_id=? AND agent_id=? AND key_id=? AND state='active'",
+                (now, owner_id, agent_id, old_key_id),
+            )
+            db.execute(
+                "UPDATE agent_signing_keys SET state='active',updated_at=? "
+                "WHERE owner_id=? AND agent_id=? AND key_id=? AND state='retired'",
+                (now, owner_id, agent_id, new_key_id),
+            )
+            db.execute("DELETE FROM agent_key_rotations WHERE challenge_hash=?", (digest,))
+            db.execute(
+                "INSERT INTO agent_key_rotation_events "
+                "(owner_id,agent_id,old_key_id,new_key_id,actor_id,occurred_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (owner_id, agent_id, old_key_id, new_key_id, actor_id, now),
             )
             db.commit()
 
