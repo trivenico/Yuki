@@ -303,6 +303,8 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 allowed_workflow_names=effective_workflow_names,
                 claim_allowed=self.claim_allowed,
+                verify_delegation=self.verify_delegation,
+                require_signed_delegation=self.require_signed_delegation,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
