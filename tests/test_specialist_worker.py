@@ -88,15 +88,20 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_slow_handler_renews_lease_without_invalidating_completion(self):
         import time
         task_id = self.create_task()
+        observed_versions = []
+        def slow_handler(_):
+            observed_versions.append(self.store.get(task_id).version)
+            time.sleep(2.5)
+            return "slow result"
         worker = self.worker(
-            {"code-review": lambda _: (time.sleep(2.5) or "slow result")},
+            {"code-review": slow_handler},
             lease_seconds=2,
             heartbeat_interval_seconds=1,
         )
         result = worker.run_once()
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
-        self.assertEqual(result.version, 2)
+        self.assertEqual(result.version, observed_versions[0] + 1)
 
     def test_cooperative_shutdown_stops_cancellable_handler_and_fails_task(self):
         from threading import Event, Thread
