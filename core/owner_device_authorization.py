@@ -139,7 +139,8 @@ def owner_authorization_proof_bytes(*, transaction_id: str, device_code: str,
     origin = _origin(server_origin)
     if not isinstance(transaction_id, str) or not _ID.fullmatch(transaction_id):
         raise ValueError("transaction_id_invalid")
-    if not isinstance(device_code, str) or not 32 <= len(device_code) <= 256:
+    if (not isinstance(device_code, str) or not device_code.isascii()
+            or not 32 <= len(device_code) <= 256):
         raise ValueError("device_code_invalid")
     body = json.dumps({
         "device_code_sha256": hashlib.sha256(device_code.encode("ascii")).hexdigest(),
@@ -440,7 +441,9 @@ class OwnerDeviceAuthorizationStore:
                        (owner_id, row["transaction_id"]))
 
     def redeem(self, *, device_code: str, signature: bytes) -> OwnerDeviceGrant:
-        if not isinstance(device_code, str) or not 32 <= len(device_code) <= 256 or not isinstance(signature, bytes) or len(signature) != 64:
+        if (not isinstance(device_code, str) or not device_code.isascii()
+                or not 32 <= len(device_code) <= 256
+                or not isinstance(signature, bytes) or len(signature) != 64):
             raise OwnerDeviceAuthorizationError("authorization_not_available")
         now = self._now()
         code_hash = hashlib.sha256(device_code.encode("ascii")).hexdigest()
