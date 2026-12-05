@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,13 @@ from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor
 from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor, GateFirstExecutionError
 from core.sandbox_executor import SandboxExecutionProfile
 from core.sandbox_policy import SandboxPolicy
+
+
+def _spec_digest(spec):
+    return hashlib.sha256(json.dumps(
+        spec.to_dict(), ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
 
 
 def _docker_client(tmp_path, runner=None):
@@ -141,7 +149,7 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     )
     task = SimpleNamespace(
         run_id="task-1", owner_id="owner-1", state="running",
-        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",\n        agent_execution_spec_sha256=_spec_digest(spec),
     )
     events = []
     with pytest.raises(error_type, match="monitor failed"):
