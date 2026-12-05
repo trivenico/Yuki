@@ -109,6 +109,15 @@ class ReviewSuccessorProposalStore:
                 CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
                 ON independent_review_successors(owner_id, created_at DESC)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS review_successor_audit_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    event_json TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    delivered_at TEXT
+                )
+            """)
             db.executescript("""
                 CREATE TRIGGER IF NOT EXISTS trg_review_successor_immutable_fields
                 BEFORE UPDATE ON independent_review_successors
@@ -166,6 +175,37 @@ class ReviewSuccessorProposalStore:
             raise
         finally:
             db.close()
+
+    def flush_audit_outbox(self, *, limit: int = 50) -> int:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id, event_json FROM review_successor_audit_outbox "
+                "WHERE delivered_at IS NULL ORDER BY created_at, event_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        delivered = 0
+        for row in rows:
+            try:
+                event = json.loads(row["event_json"])
+                event["event_id"] = row["event_id"]
+                self._audit(event)
+            except Exception:
+                with self._connect() as db:
+                    db.execute(
+                        "UPDATE review_successor_audit_outbox SET attempts=attempts+1 WHERE event_id=?",
+                        (row["event_id"],),
+                    )
+                continue
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE review_successor_audit_outbox SET attempts=attempts+1, delivered_at=? "
+                    "WHERE event_id=? AND delivered_at IS NULL",
+                    (datetime.now(timezone.utc).isoformat(), row["event_id"]),
+                )
+            delivered += 1
+        return delivered
 
     @staticmethod
     def _identifier(value: str, field: str) -> str:
@@ -311,32 +351,44 @@ class ReviewSuccessorProposalStore:
                 ).fetchone()
                 if existing is not None:
                     if (
-                        existing["supersedes_review_id"] == predecessor_id
-                        and existing["manifest_digest"] == manifest
+                        existing["supersedes_review_id"] != predecessor_id
+                        or existing["manifest_digest"] != manifest
                     ):
-                        return self._read(existing)
-                    raise ReviewSuccessorConflict("idempotency key was used for a different successor proposal.")
-                successor_id = secrets.token_hex(16)
-                db.execute("""
-                    INSERT INTO independent_review_successors(
-                        successor_review_id, owner_id, plan_id, subtask_id,
-                        executor_agent_id, reviewer_agent_id, evidence_refs_json, manifest_digest,
-                        supersedes_review_id, supersedes_decision_digest, source_task_id,
-                        mission_version, idempotency_key, status, version, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
-                """, (
-                    successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
-                    manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
-                    predecessor["mission_version"], idem, now, now,
-                ))
-                row = db.execute(
-                    "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
-                    (successor_id,),
-                ).fetchone()
+                        raise ReviewSuccessorConflict("idempotency key was used for a different successor proposal.")
+                    row = existing
+                    successor_id = row["successor_review_id"]
+                else:
+                    successor_id = secrets.token_hex(16)
+                    db.execute("""
+                        INSERT INTO independent_review_successors(
+                            successor_review_id, owner_id, plan_id, subtask_id,
+                            executor_agent_id, reviewer_agent_id, evidence_refs_json, manifest_digest,
+                            supersedes_review_id, supersedes_decision_digest, source_task_id,
+                            mission_version, idempotency_key, status, version, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                    """, (
+                        successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
+                        manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
+                        predecessor["mission_version"], idem, now, now,
+                    ))
+                    row = db.execute(
+                        "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
+                        (successor_id,),
+                    ).fetchone()
+                event_id = "successor-proposed:" + successor_id
+                event = {
+                    "actor_id": owner, "action": "independent_review.successor_proposed",
+                    "resource": predecessor_id, "successor_review_id": successor_id,
+                    "recorded_at": row["created_at"],
+                }
+                db.execute(
+                    "INSERT OR IGNORE INTO review_successor_audit_outbox(event_id, event_json, created_at) "
+                    "VALUES (?, ?, ?)",
+                    (event_id, json.dumps(event, sort_keys=True, separators=(",", ":")), now),
+                )
         except sqlite3.IntegrityError as exc:
             raise ReviewSuccessorConflict("a successor already exists for this predecessor or manifest.") from exc
-        self._audit({"actor_id": owner, "action": "independent_review.successor_proposed",
-                     "resource": predecessor_id, "successor_review_id": successor_id})
+        self.flush_audit_outbox(limit=10)
         return self._read(row)
 
     def get(self, *, owner_id: str, successor_review_id: str) -> ReviewSuccessorProposal:
@@ -403,6 +455,16 @@ class ReviewSuccessorProposalStore:
                 "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
                 (successor,),
             ).fetchone()
-        self._audit({"actor_id": owner, "action": "independent_review.successor_approved",
-                     "resource": successor, "predecessor_review_id": updated["supersedes_review_id"]})
+            event_id = "successor-approved:" + successor + ":" + str(updated["version"])
+            event = {
+                "actor_id": owner, "action": "independent_review.successor_approved",
+                "resource": successor, "predecessor_review_id": updated["supersedes_review_id"],
+                "recorded_at": updated["approved_at"],
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO review_successor_audit_outbox(event_id, event_json, created_at) "
+                "VALUES (?, ?, ?)",
+                (event_id, json.dumps(event, sort_keys=True, separators=(",", ":")), now),
+            )
+        self.flush_audit_outbox(limit=10)
         return self._read(updated)
