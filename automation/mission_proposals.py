@@ -257,7 +257,7 @@ class MissionProposalStore:
         return MissionProposal(
             proposal_id=row["proposal_id"], owner_id=row["owner_id"],
             idempotency_key=row["idempotency_key"], objective=row["objective"],
-            summary=row["summary"], status=row["status"],
+            summary=row["summary"],
             created_at=row["created_at"], proposal_digest=row["request_digest"],
             subtasks=subtasks,
             status=("approved_pending_plan" if row["approval_digest"] is not None else row["status"]),
