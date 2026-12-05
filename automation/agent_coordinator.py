@@ -590,6 +590,75 @@ class SpecialistAgentCoordinator:
             })
         return tuple(assignments)
 
+    def recommend_independent_reviewers(
+        self, *, actor_id: str, plan_id: str, min_sample_size: int = 5,
+    ) -> tuple[dict[str, object], ...]:
+        """Preview distinct reviewer specialists for succeeded plan subtasks.
+
+        Reviewers must be enabled and advertise a review or verification capability.
+        This method is advisory only: it does not create review tasks or alter plans.
+        """
+        if type(min_sample_size) is not int or not 1 <= min_sample_size <= 100:
+            raise ValueError("min_sample_size must be between 1 and 100.")
+        plan = self.get_plan(actor_id=actor_id, plan_id=plan_id)
+        operations = self.specialist_operations(actor_id=actor_id)
+        by_id = {item["agent_id"]: item for item in operations["specialists"]}
+        with self._agent_lock:
+            agents = dict(self.agents)
+        review_agents = {
+            agent_id: agent for agent_id, agent in agents.items()
+            if agent.enabled and ({"review", "verification"} & agent.capabilities)
+        }
+        results = []
+        for subtask in plan.subtasks:
+            if subtask.status != "succeeded" or subtask.task_id is None:
+                continue
+            candidates = []
+            for agent_id, agent in review_agents.items():
+                if agent_id == subtask.agent_id:
+                    continue
+                report = by_id.get(agent_id)
+                if report is None:
+                    continue
+                metrics = report["performance"]
+                workload = report["workload"]
+                terminal_n = metrics["terminal_sample_size"]
+                verification_n = (
+                    metrics["verified"] + metrics["verification_failed"]
+                    + metrics["verification_inconclusive"]
+                )
+                evidence_ready = terminal_n >= min_sample_size and verification_n >= min_sample_size
+                candidates.append({
+                    "agent_id": agent_id,
+                    "name": agent.name,
+                    "active_workload": workload["queued"] + workload["running"] + workload["waiting_approval"],
+                    "terminal_sample_size": terminal_n,
+                    "verification_sample_size": verification_n,
+                    "evidence_verification_rate": metrics["evidence_verification_rate"] if evidence_ready else None,
+                    "historical_signals_used": evidence_ready,
+                })
+            candidates.sort(key=lambda item: (
+                0 if item["historical_signals_used"] else 1,
+                -(item["evidence_verification_rate"] if item["historical_signals_used"] else 0),
+                item["active_workload"],
+                item["agent_id"],
+            ))
+            results.append({
+                "subtask_id": subtask.subtask_id,
+                "executor_agent_id": subtask.agent_id,
+                "verification_status": subtask.verification_status,
+                "recommended_reviewer_id": candidates[0]["agent_id"] if candidates else None,
+                "candidate_count": len(candidates),
+                "candidates": tuple(candidates[:5]),
+                "min_sample_size": min_sample_size,
+                "independent_reviewer_required": True,
+                "read_only": True,
+                "review_task_created": False,
+                "assignment_changed": False,
+                "dispatched": False,
+            })
+        return tuple(results)
+
     def recommend_specialists(
         self, *, actor_id: str, subtasks: Iterable[SubtaskSpec],
         plan_limit: int = 50, min_sample_size: int = 5,
