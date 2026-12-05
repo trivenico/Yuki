@@ -634,6 +634,22 @@ class YukiConversationAPI:
                 overview["attention"] = list(overview["attention"])
                 return await self._respond(send, 200, overview)
 
+            if method == "GET" and path == "/v1/specialists/operations":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    report = await asyncio.to_thread(
+                        self.agent_coordinator.specialist_operations,
+                        actor_id=user.user_id,
+                        plan_limit=50,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "specialist_operations_forbidden"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_specialist_operations_request"})
+                report["specialists"] = list(report["specialists"])
+                return await self._respond(send, 200, report)
+
             agent_plan_diagnostics_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/diagnostics", path,
             )
