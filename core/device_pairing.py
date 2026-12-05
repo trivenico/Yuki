@@ -224,6 +224,55 @@ class DevicePairingService:
         with self._connect() as db:
             return self.authenticate_device_in_transaction(db, token)
 
+    def create_device_auth_challenge(self, device_id: str, *, ttl_seconds: int = 60) -> DeviceAuthChallenge:
+        """Issue a fresh challenge for a device enrolled with an Ed25519 public key."""
+        if Ed25519PublicKey is None:
+            raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            raise DevicePairingError("Invalid device identity.")
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 15 <= ttl_seconds <= 180:
+            raise ValueError("ttl_seconds must be between 15 and 180")
+        now = _now()
+        challenge_id = "dch_" + uuid.uuid4().hex
+        nonce = secrets.token_bytes(32)
+        expires = now + timedelta(seconds=ttl_seconds)
+        with self._connect() as db:
+            row = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL", (device_id,)).fetchone()
+            if row is None:
+                raise DevicePairingError("Invalid device identity.")
+            db.execute("INSERT INTO device_auth_challenges(challenge_id,device_id,challenge,created_at,expires_at) VALUES(?,?,?,?,?)", (challenge_id, device_id, nonce, _stamp(now), _stamp(expires)))
+            db.execute("DELETE FROM device_auth_challenges WHERE expires_at<=?", (_stamp(now),))
+        message = b"YUKI-DEVICE-AUTH-ED25519\\x00" + challenge_id.encode("ascii") + b"\\x00" + device_id.encode("ascii") + b"\\x00" + nonce
+        return DeviceAuthChallenge(challenge_id, message, _stamp(expires))
+
+    def authenticate_device_signature(self, device_id: str, challenge_id: str, signature: bytes) -> PairedDevice:
+        """Verify a device proof and atomically consume its challenge exactly once."""
+        if Ed25519PublicKey is None:
+            raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
+        if not isinstance(device_id, str) or not isinstance(challenge_id, str) or not isinstance(signature, bytes) or len(signature) != 64:
+            raise DevicePairingError("Invalid device proof.")
+        now = _now()
+        with self._connect() as db:
+            row = db.execute("SELECT c.challenge,c.expires_at,c.consumed_at,d.owner_id,d.name,d.created_at,d.public_key,d.revoked_at FROM device_auth_challenges c JOIN paired_devices d ON d.device_id=c.device_id WHERE c.challenge_id=? AND c.device_id=?", (challenge_id, device_id)).fetchone()
+        if row is None or row["consumed_at"] is not None or row["revoked_at"] is not None or row["public_key"] is None or row["expires_at"] <= _stamp(now):
+            raise DevicePairingError("Invalid device proof.")
+        message = b"YUKI-DEVICE-AUTH-ED25519\\x00" + challenge_id.encode("ascii") + b"\\x00" + device_id.encode("ascii") + b"\\x00" + bytes(row["challenge"])
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes(row["public_key"])).verify(signature, message)
+        except (InvalidSignature, ValueError, TypeError, UnicodeEncodeError) as exc:
+            raise DevicePairingError("Invalid device proof.") from exc
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT consumed_at,expires_at FROM device_auth_challenges WHERE challenge_id=? AND device_id=?", (challenge_id, device_id)).fetchone()
+            active = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key=?", (device_id, row["public_key"])).fetchone()
+            if current is None or current["consumed_at"] is not None or current["expires_at"] <= _stamp(_now()) or active is None:
+                raise DevicePairingError("Invalid device proof.")
+            changed = db.execute("UPDATE device_auth_challenges SET consumed_at=? WHERE challenge_id=? AND consumed_at IS NULL AND expires_at>?", (_stamp(_now()), challenge_id, _stamp(_now()))).rowcount
+            if changed != 1:
+                raise DevicePairingError("Invalid device proof.")
+            last_seen = _stamp(_now())
+            db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL", (last_seen, device_id))
+        return PairedDevice(device_id, row["owner_id"], row["name"], row["created_at"], last_seen)
     def owns_active_device_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
