@@ -8,7 +8,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import json
 import re
 import secrets
@@ -16,6 +15,10 @@ import sqlite3
 from typing import Callable, Iterable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from automation.successor_review_manifest import (
+    SuccessorManifestError, canonical_manifest_digest, normalize_manifest,
+    proposal_manifest_binding,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -36,6 +39,7 @@ class ReviewSuccessorProposal:
     executor_agent_id: str
     reviewer_agent_id: str
     evidence_refs: tuple[str, ...]
+    evidence_manifest: tuple[tuple[str, str, str, str], ...]
     manifest_digest: str
     supersedes_review_id: str
     supersedes_decision_digest: str
@@ -64,18 +68,21 @@ class ReviewSuccessorProposalStore:
         authorize: Callable[[str, str, str], bool],
         predecessor_scope: Callable[[str, str], dict],
         reviewer_eligible: Callable[[str, str, str], bool],
+        manifest_resolver: Callable[[str, dict, tuple[str, ...]], Iterable[tuple]],
         audit: Callable[[dict], None],
     ) -> None:
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be non-empty text.")
         for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope),
-                               ("reviewer_eligible", reviewer_eligible), ("audit", audit)):
+                               ("reviewer_eligible", reviewer_eligible),
+                               ("manifest_resolver", manifest_resolver), ("audit", audit)):
             if not callable(callback):
                 raise TypeError(f"{name} callback is required.")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._predecessor_scope = predecessor_scope
         self._reviewer_eligible = reviewer_eligible
+        self._manifest_resolver = manifest_resolver
         self._audit = audit
         with self._connect() as db:
             db.execute("""
@@ -87,6 +94,7 @@ class ReviewSuccessorProposalStore:
                     executor_agent_id TEXT NOT NULL,
                     reviewer_agent_id TEXT NOT NULL,
                     evidence_refs_json TEXT NOT NULL,
+                    evidence_manifest_json TEXT,
                     manifest_digest TEXT NOT NULL,
                     supersedes_review_id TEXT NOT NULL UNIQUE,
                     supersedes_decision_digest TEXT NOT NULL,
@@ -105,6 +113,9 @@ class ReviewSuccessorProposalStore:
                     UNIQUE(owner_id, plan_id, subtask_id, manifest_digest)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(independent_review_successors)")}
+            if "evidence_manifest_json" not in columns:
+                db.execute("ALTER TABLE independent_review_successors ADD COLUMN evidence_manifest_json TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
                 ON independent_review_successors(owner_id, created_at DESC)
@@ -119,7 +130,8 @@ class ReviewSuccessorProposalStore:
                 )
             """)
             db.executescript("""
-                CREATE TRIGGER IF NOT EXISTS trg_review_successor_immutable_fields
+                DROP TRIGGER IF EXISTS trg_review_successor_immutable_fields;
+                CREATE TRIGGER trg_review_successor_immutable_fields
                 BEFORE UPDATE ON independent_review_successors
                 WHEN
                     NEW.successor_review_id IS NOT OLD.successor_review_id OR
@@ -129,6 +141,7 @@ class ReviewSuccessorProposalStore:
                     NEW.executor_agent_id IS NOT OLD.executor_agent_id OR
                     NEW.reviewer_agent_id IS NOT OLD.reviewer_agent_id OR
                     NEW.evidence_refs_json IS NOT OLD.evidence_refs_json OR
+                    NEW.evidence_manifest_json IS NOT OLD.evidence_manifest_json OR
                     NEW.manifest_digest IS NOT OLD.manifest_digest OR
                     NEW.supersedes_review_id IS NOT OLD.supersedes_review_id OR
                     NEW.supersedes_decision_digest IS NOT OLD.supersedes_decision_digest OR
@@ -280,11 +293,16 @@ class ReviewSuccessorProposalStore:
 
     @staticmethod
     def _read(row: sqlite3.Row) -> ReviewSuccessorProposal:
+        if row["evidence_manifest_json"] is None:
+            raise ReviewSuccessorConflict(
+                "legacy proposal has no immutable approved evidence manifest; fail closed."
+            )
         return ReviewSuccessorProposal(
             successor_review_id=row["successor_review_id"], owner_id=row["owner_id"],
             plan_id=row["plan_id"], subtask_id=row["subtask_id"],
             executor_agent_id=row["executor_agent_id"], reviewer_agent_id=row["reviewer_agent_id"],
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            evidence_manifest=normalize_manifest(json.loads(row["evidence_manifest_json"])),
             manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
             supersedes_decision_digest=row["supersedes_decision_digest"],
             source_task_id=row["source_task_id"], mission_version=row["mission_version"],
@@ -294,19 +312,20 @@ class ReviewSuccessorProposalStore:
         )
 
     @staticmethod
-    def _manifest_digest(
-        *, plan_id: str, subtask_id: str, executor_agent_id: str, reviewer_agent_id: str,
-        refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
-        source_task_id: str, mission_version: int,
-    ) -> str:
-        canonical = json.dumps({
-            "plan_id": plan_id, "subtask_id": subtask_id,
-            "executor_agent_id": executor_agent_id, "reviewer_agent_id": reviewer_agent_id,
-            "evidence_refs": refs, "supersedes_review_id": predecessor_id,
-            "supersedes_decision_digest": predecessor_digest,
-            "source_task_id": source_task_id, "mission_version": mission_version,
-        }, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    def _manifest_digest(*, binding: dict, manifest: tuple[tuple[str, str, str, str], ...]) -> str:
+        return canonical_manifest_digest(binding=binding, manifest=manifest)
+
+    @staticmethod
+    def _binding(*, owner: str, plan: str, subtask: str, executor: str, reviewer: str,
+                 refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
+                 source_task_id: str, mission_version: int) -> dict:
+        return proposal_manifest_binding(
+            owner_id=owner, plan_id=plan, subtask_id=subtask,
+            executor_agent_id=executor, reviewer_agent_id=reviewer,
+            evidence_refs=refs, supersedes_review_id=predecessor_id,
+            supersedes_decision_digest=predecessor_digest,
+            source_task_id=source_task_id, mission_version=mission_version,
+        )
 
     def create(
         self, *, owner_id: str, supersedes_review_id: str,
@@ -339,12 +358,25 @@ class ReviewSuccessorProposalStore:
         plan = predecessor["plan_id"]
         subtask = predecessor["subtask_id"]
         predecessor_digest = predecessor["decision_digest"]
-        manifest = self._manifest_digest(
-            plan_id=plan, subtask_id=subtask, executor_agent_id=executor,
-            reviewer_agent_id=reviewer, refs=refs, predecessor_id=predecessor_id,
-            predecessor_digest=predecessor_digest, source_task_id=predecessor["source_task_id"],
+        try:
+            evidence_manifest = normalize_manifest(
+                self._manifest_resolver(owner, predecessor, refs)
+            )
+        except (SuccessorManifestError, TypeError, ValueError) as exc:
+            raise ReviewSuccessorConflict("trusted successor evidence manifest is invalid.") from exc
+        except Exception as exc:
+            raise ReviewSuccessorConflict("trusted successor evidence manifest is unavailable.") from exc
+        manifest_refs = tuple(sorted({entry[1] for entry in evidence_manifest}))
+        if manifest_refs != refs:
+            raise ReviewSuccessorConflict("trusted successor manifest references do not match the requested evidence scope.")
+        binding = self._binding(
+            owner=owner, plan=plan, subtask=subtask, executor=executor, reviewer=reviewer,
+            refs=refs, predecessor_id=predecessor_id, predecessor_digest=predecessor_digest,
+            source_task_id=predecessor["source_task_id"],
             mission_version=predecessor["mission_version"],
         )
+        manifest = self._manifest_digest(binding=binding, manifest=evidence_manifest)
+        evidence_manifest_json = json.dumps(evidence_manifest, separators=(",", ":"), ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
         try:
             with self._connect() as db:
@@ -366,13 +398,13 @@ class ReviewSuccessorProposalStore:
                     db.execute("""
                         INSERT INTO independent_review_successors(
                             successor_review_id, owner_id, plan_id, subtask_id,
-                            executor_agent_id, reviewer_agent_id, evidence_refs_json, manifest_digest,
-                            supersedes_review_id, supersedes_decision_digest, source_task_id,
+                            executor_agent_id, reviewer_agent_id, evidence_refs_json, evidence_manifest_json,
+                            manifest_digest, supersedes_review_id, supersedes_decision_digest, source_task_id,
                             mission_version, idempotency_key, status, version, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
                     """, (
                         successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
-                        manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
+                        evidence_manifest_json, manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
                         predecessor["mission_version"], idem, now, now,
                     ))
                     row = db.execute(
@@ -435,7 +467,27 @@ class ReviewSuccessorProposalStore:
                 raise ReviewSuccessorConflict("successor proposal digest or version changed.")
             if row["status"] != "pending_approval":
                 raise ReviewSuccessorConflict("successor proposal is not awaiting approval.")
+            if row["evidence_manifest_json"] is None:
+                raise ReviewSuccessorConflict("legacy proposal has no approved manifest; fail closed.")
             predecessor = self._resolve_predecessor(owner, row["supersedes_review_id"])
+            stored_manifest = normalize_manifest(json.loads(row["evidence_manifest_json"]))
+            refs = tuple(json.loads(row["evidence_refs_json"]))
+            try:
+                current_manifest = normalize_manifest(
+                    self._manifest_resolver(owner, predecessor, refs)
+                )
+            except Exception as exc:
+                raise ReviewSuccessorConflict("trusted successor manifest cannot be revalidated.") from exc
+            binding = self._binding(
+                owner=owner, plan=row["plan_id"], subtask=row["subtask_id"],
+                executor=row["executor_agent_id"], reviewer=row["reviewer_agent_id"],
+                refs=refs, predecessor_id=row["supersedes_review_id"],
+                predecessor_digest=row["supersedes_decision_digest"],
+                source_task_id=row["source_task_id"], mission_version=row["mission_version"],
+            )
+            recomputed_digest = self._manifest_digest(binding=binding, manifest=stored_manifest)
+            if current_manifest != stored_manifest or recomputed_digest != row["manifest_digest"]:
+                raise ReviewSuccessorConflict("approved successor manifest changed or failed digest verification.")
             if (
                 predecessor["plan_id"] != row["plan_id"]
                 or predecessor["subtask_id"] != row["subtask_id"]
