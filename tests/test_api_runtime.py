@@ -73,6 +73,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(), mission_runtime=mission,
             )
             self.assertIs(runtime.mission_runtime, mission)
+            self.assertIs(runtime.app.worker_event_store, mission.worker_event_store)
+            self.assertEqual(runtime.app.worker_event_owner_id, mission.authorizer.owner_id)
             self.assertTrue(runtime.close())
             self.assertIsNone(mission.worker.run_once())
             self.assertTrue(runtime.close())
