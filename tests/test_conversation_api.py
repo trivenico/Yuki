@@ -626,6 +626,24 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(data["retried"])
         self.assertEqual(data["plan"]["subtasks"][0]["status"], "pending")
 
+    def test_agent_plan_timeline_is_authenticated_read_only_and_redacted(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-timeline",
+            subtasks=[SubtaskSpec("collect", "Private objective text", ("research",),
+                                  requires_approval=False)],
+        )
+        coordinator.advance(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request(
+            "GET", f"/v1/agent-plans/{plan.plan_id}/timeline", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(data["dispatched"])
+        self.assertTrue(data["events"])
+        self.assertTrue(all("payload" not in event for event in data["events"]))
+        self.assertTrue(all("actor_id" not in event for event in data["events"]))
+
     def test_agent_plan_retry_requires_confirmation_and_creates_fresh_approval_gated_task(self):
         coordinator = self._mission_test_coordinator()
         plan = coordinator.submit(
