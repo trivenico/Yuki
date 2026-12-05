@@ -473,3 +473,19 @@ different artifact, or changes its expected content hash. Approval reloads the
 mission and compares the complete criterion tuples before advancing the
 proposal. Older proposal rows without this complete manifest fail closed during
 coordinator approval and must be reproposed against the current contract.
+
+
+## Task-scoped evidence resolution
+
+The task artifact resolver treats references as opaque identifiers, never as
+paths or URLs. Before loading bytes, it pages the authenticated TaskRuntime
+event stream and requires an exact reference to have been journaled as a
+task.artifact event for the same task. The trusted byte-loader callback is
+scoped by owner ID, task ID, and reference; it remains responsible for reading
+from a configured artifact store and must not interpret the reference as an
+arbitrary location. Returned content is limited to 2 MiB.
+
+This adapter does not create an artifact store or make worker-supplied
+references trusted by themselves. Deployments must inject a trusted byte loader
+backed by their configured storage boundary. It is not wired to reviewer task
+materialization or dispatch.
