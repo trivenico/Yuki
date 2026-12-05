@@ -121,7 +121,11 @@ class Ed25519DelegationSigner:
         self.issuer_id = _identifier(issuer_id, "issuer_id")
         if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
             raise DelegationEnvelopeError("invalid_key_id")
-        if not callable(getattr(private_key, "sign", None)):
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        except ImportError:
+            raise RuntimeError("cryptography_dependency_required") from None
+        if not isinstance(private_key, Ed25519PrivateKey):
             raise TypeError("ed25519_private_key_required")
         self.key_id, self._private_key = key_id, private_key
 
@@ -255,10 +259,17 @@ class Ed25519DelegationVerifier:
         if expires <= issued or expires - issued > _MAX_TTL:
             raise DelegationEnvelopeError("invalid_delegation_lifetime")
         try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            if not _ID.fullmatch(envelope.issuer_id) or not _KEY_ID.fullmatch(envelope.key_id):
+                raise ValueError("invalid_signing_identity")
             public_key = self._resolve(envelope.issuer_id, envelope.key_id)
+            if not isinstance(public_key, Ed25519PublicKey):
+                raise ValueError("ed25519_public_key_required")
             signature = base64.urlsafe_b64decode(
                 envelope.signature + "=" * (-len(envelope.signature) % 4)
             )
+            if len(signature) != 64:
+                raise ValueError("invalid_signature_length")
             public_key.verify(
                 signature, _DOMAIN + _canonical(envelope.unsigned_dict())
             )
