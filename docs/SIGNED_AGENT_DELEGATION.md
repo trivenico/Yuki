@@ -131,3 +131,7 @@ because it is read-only during verification.
 - A local attacker controlling both the Yuki process and its OS key store can
   still misuse signing keys. Hardware-backed keys and independent audit
   anchoring remain deployment hardening work.
+
+## Interrupted execution inspection
+
+TaskRuntime exposes an owner-authorized, read-only inspection method for a signed execution receipt. The caller must hold `agent:delegation:reconcile` for the exact task. The workflow journal and receipt store must resolve to the same SQLite file. The response is a redacted projection: task state/version, lease owner/expiry and active status, receipt identity/digests/state, and recent event sequence/type/timestamps. It does not return task definitions, results, nonce values, event payloads, or raw delegation envelopes. Inspection never changes state, reclaims a lease, or replays a handler. A started receipt remains unresolved; explicit state reconciliation is a separate follow-up and must require stronger evidence and owner confirmation.
