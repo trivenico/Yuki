@@ -616,6 +616,24 @@ class YukiConversationAPI:
                     "dispatched": False,
                 })
 
+            agent_plan_overview_match = re.fullmatch(r"/v1/agent-plans/overview", path)
+            if agent_plan_overview_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    overview = await asyncio.to_thread(
+                        self.agent_coordinator.executive_overview,
+                        actor_id=user.user_id,
+                        limit=25,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_overview_forbidden"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_overview_request"})
+                overview["plans"] = list(overview["plans"])
+                overview["attention"] = list(overview["attention"])
+                return await self._respond(send, 200, overview)
+
             agent_plan_diagnostics_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/diagnostics", path,
             )
