@@ -276,7 +276,7 @@ class SpecialistTaskWorker:
         _active_tokens: set | None = None,
         _active_tokens_lock: Condition | None = None,
         _health_state: dict | None = None,
-        on_lease_heartbeat_lost: Callable[[], None] | None = None,
+        on_lease_heartbeat_lost: Callable[[str], None] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -631,7 +631,7 @@ class SpecialistTaskWorker:
                     stop.set()
                     if self.on_lease_heartbeat_lost is not None:
                         try:
-                            self.on_lease_heartbeat_lost()
+                            self.on_lease_heartbeat_lost(self.worker_id)
                         except Exception:
                             # Audit telemetry is best-effort and cannot change the
                             # lease-loss cancellation or task failure outcome.
