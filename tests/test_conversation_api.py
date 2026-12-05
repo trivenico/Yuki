@@ -263,7 +263,8 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(data["stop_reason"], "awaiting_approval")
         self.assertFalse(data["completed"])
         self.assertFalse(worker.called)
-        self.assertEqual(data["plan"]["subtasks"][0]["status"], "awaiting_approval")
+        self.assertEqual(data["plan"]["subtasks"][0]["status"], "queued")
+        self.assertTrue(data["plan"]["subtasks"][0]["requires_approval"])
         self.assertIsNotNone(data["plan"]["subtasks"][0]["task_id"])
 
     def test_plan_execution_requires_configured_loop_and_dispatch_permission(self):
