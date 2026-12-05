@@ -52,14 +52,20 @@ class SingleOwnerMissionAuthorizer:
     def owner_id(self) -> str:
         return self._owner_id
 
-    def authorize(self, owner_id: str, action: str, actor_id: str = "") -> bool:
-        """Authorize only allowlisted owner actions; unknowns and agents deny."""
-        if not isinstance(owner_id, str) or owner_id != self._owner_id:
+    def authorize(self, principal_id: str, action: str, resource_id: str = "") -> bool:
+        """Authorize an owner principal for an allowlisted action on a resource.
+
+        The callback contract is (authenticated principal, action, resource ID).
+        The third argument is NOT an actor identity: TaskRuntime and the
+        coordinator pass task/plan/agent IDs there. Identity is checked solely
+        against the first argument, which API services must derive from the
+        authenticated server-side session, never from model output.
+        """
+        if not isinstance(principal_id, str) or principal_id != self._owner_id:
             return False
         if not isinstance(action, str) or action not in self._ACTIONS:
             return False
-        # MissionProposalStore's trusted callback contract has no actor argument.
-        # When a service supplies one, it must be the authenticated sole owner.
-        if actor_id not in ("", self._owner_id):
+        if (not isinstance(resource_id, str) or len(resource_id) > 200
+                or "\x00" in resource_id):
             return False
         return True
