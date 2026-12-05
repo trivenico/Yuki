@@ -178,7 +178,7 @@ class ReviewEvidenceStore:
                 if row is not None and row[2] != media_type:
                     raise ReviewEvidenceInvalid("the same task artifact digest cannot be registered under a different media type.")
                 if row is None:
-                    ref = secrets.token_urlsafe(32)
+                    ref = secrets.token_hex(24)
                     db.execute(
                         "INSERT INTO review_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (ref, actor, task_id, media_type, len(content), digest, sqlite3.Binary(content), now),
