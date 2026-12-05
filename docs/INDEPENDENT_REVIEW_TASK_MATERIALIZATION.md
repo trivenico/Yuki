@@ -10,7 +10,7 @@ The materializer converts an owner-approved independent-review proposal into one
 - Calls a trusted evidence-availability resolver for every exact (reference, digest) pair. It does not read or copy evidence bytes.
 - Uses a stable TaskRuntime idempotency key so retry after a crash cannot create a second reviewer task.
 - Creates a distinct task assigned to the review specialist's registered action and sets requires_approval=true.
-- Task argument contains only bounded review metadata, approved evidence references, hashes, and untrusted-evidence handling instructions. It does not contain source task descriptions, original prompts, or evidence bytes.
+- Task argument contains only bounded routing metadata, the review ID, the approved manifest digest, and untrusted-evidence handling instructions. It does not contain evidence references, hashes, source task descriptions, original prompts, or evidence bytes; the future worker must load the approved manifest through a trusted review service.
 - A durable mapping records review ID, owner, task ID, and approved manifest digest. Conflicting mappings fail closed.
 
 ## Deliberate non-goals
