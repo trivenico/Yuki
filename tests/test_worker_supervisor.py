@@ -93,7 +93,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
-            recovery_actor_id="supervisor-service", execution_permit=lambda: True, execution_permit=lambda: True,
+            recovery_actor_id="supervisor-service", execution_permit=lambda: True,
         ).run_cycle()
         self.assertEqual(report.processed_count, 2)
         self.assertEqual(report.succeeded_count, 2)
@@ -108,12 +108,28 @@ class WorkerSupervisorTests(unittest.TestCase):
                        (task_id,))
         report = WorkerSupervisor(
             self.runtime, self.worker, recovery_actor_id="supervisor-service",
+            execution_permit=lambda: True,
         ).run_cycle()
         self.assertEqual(report.recovered_task_ids, (task_id,))
         self.assertEqual(report.processed_count, 0)
         self.assertEqual(self.store.get(task_id).state, "interrupted")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
+
+    def test_disabled_execution_does_not_recover_expired_leases(self):
+        task_id = self.create_task("recovery-disabled")
+        claimed = self.store.claim_next(worker_id="crashed-worker", lease_seconds=60)
+        self.assertEqual(claimed.run_id, task_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task_id,),
+            )
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+        ).run_cycle()
+        self.assertEqual(report.recovered_task_ids, ())
+        self.assertEqual(self.store.get(task_id).state, "running")
 
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
