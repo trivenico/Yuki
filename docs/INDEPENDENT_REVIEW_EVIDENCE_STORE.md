@@ -11,7 +11,7 @@ automation/review_evidence_store.py provides a narrow owner-scoped byte store fo
 - It never accepts filesystem paths, URLs, shell commands, or caller-selected storage locations.
 - References are random opaque identifiers. Rows are owner-scoped and immutable; duplicate owner/task/digest registration is idempotent.
 - A read requires the dedicated evidence-read capability and a live callback confirming that the exact reference and expected digest occur in the approved review manifest.
-- Source-task success is rechecked at read time. Stored bytes are rehashed before release.
+- `has_for_review` checks exact approved reference/digest availability and source-task state using metadata only; it does not load content bytes.\n- Source-task success is rechecked at read time. Stored bytes are rehashed before release.
 - Audit records contain actor, action, resource, outcome, and timestamp only; no evidence bytes or digest.
 - There is no list, update, or delete API. Retention/deletion must be designed with the owner-data lifecycle before production use.
 

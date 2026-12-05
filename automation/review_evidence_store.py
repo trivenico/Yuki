@@ -178,7 +178,7 @@ class ReviewEvidenceStore:
                 if row is not None and row[2] != media_type:
                     raise ReviewEvidenceInvalid("the same task artifact digest cannot be registered under a different media type.")
                 if row is None:
-                    ref = secrets.token_urlsafe(32)
+                    ref = secrets.token_hex(24)
                     db.execute(
                         "INSERT INTO review_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (ref, actor, task_id, media_type, len(content), digest, sqlite3.Binary(content), now),
@@ -189,6 +189,43 @@ class ReviewEvidenceStore:
             raise ReviewEvidenceError("evidence could not be stored safely.") from exc
         self._audit_event(actor, "register", task_id, "succeeded")
         return ReviewEvidence(*row)
+
+    def has_for_review(
+        self, *, actor_id: str, review_id: str,
+        evidence_ref: str, expected_sha256: str,
+    ) -> bool:
+        """Check approved evidence availability without loading its content bytes."""
+        actor = self._actor(actor_id)
+        review = self._identifier(review_id, "review_id")
+        if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_ref):
+            raise ReviewEvidenceInvalid("evidence_ref is invalid.")
+        if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
+            raise ReviewEvidenceInvalid("expected_sha256 must be lowercase SHA-256.")
+        if not self._allowed(actor, "agent:evidence:read", review):
+            self._audit_event(actor, "availability", review, "denied")
+            raise ReviewEvidenceDenied("review evidence access is not authorized.")
+        try:
+            allowed = self._review_allows_evidence(actor, review, evidence_ref, expected_sha256) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            self._audit_event(actor, "availability", review, "denied_scope")
+            return False
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT source_task_id, size_bytes, sha256 FROM review_evidence "
+                "WHERE evidence_ref=? AND owner_id=?",
+                (evidence_ref, actor),
+            ).fetchone()
+        if row is None:
+            self._audit_event(actor, "availability", review, "not_found")
+            return False
+        task_id, size_bytes, digest = row
+        if digest != expected_sha256 or size_bytes < 1 or not self._task_succeeded(actor, task_id):
+            self._audit_event(actor, "availability", review, "unavailable")
+            return False
+        self._audit_event(actor, "availability", review, "available")
+        return True
 
     def resolve_for_review(
         self, *, actor_id: str, review_id: str,

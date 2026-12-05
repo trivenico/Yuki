@@ -34,6 +34,19 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
             content=content, media_type="text/markdown",
         )
 
+    def test_availability_check_does_not_require_byte_resolution(self):
+        content = b"available evidence"
+        item = self._register(content)
+        self.allowed_refs.add((item.evidence_ref, item.sha256))
+        self.assertTrue(self.store.has_for_review(
+            actor_id="owner-a", review_id="review-1",
+            evidence_ref=item.evidence_ref, expected_sha256=item.sha256,
+        ))
+        self.assertFalse(self.store.has_for_review(
+            actor_id="owner-a", review_id="review-1",
+            evidence_ref=item.evidence_ref, expected_sha256="0" * 64,
+        ))
+
     def test_register_and_resolve_exact_approved_manifest_item(self):
         content = b"# report\nresult: pass\n"
         item = self._register(content)
