@@ -114,9 +114,6 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
             self.store.bind_device("../pending", "dev_" + "d" * 32)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_concurrent_pending_creation_keeps_one_recoverable_key(self):
         def create():
             try:
@@ -160,3 +157,7 @@ if __name__ == "__main__":
         with self.assertRaisesRegex(DeviceSigningKeyStoreError, "pending_device_key_not_found"):
             self.store.bind_device(pending_id, device_id)
 
+
+
+if __name__ == "__main__":
+    unittest.main()
