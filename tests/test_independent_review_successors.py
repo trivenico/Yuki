@@ -1,0 +1,110 @@
+"""Tests for owner-authorized, predecessor-bound successor reviews."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.independent_review_successors import (
+    ReviewSuccessorConflict, ReviewSuccessorProposalStore,
+)
+
+
+class ReviewSuccessorProposalStoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.scope = {
+            "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
+            "review_id": "review-old", "decision_digest": "a" * 64,
+            "outcome": "failed", "evidence_refs": ("evidence-old",),
+            "source_task_id": "task-source", "mission_version": 7,
+            "source_task_state": "succeeded",
+        }
+        self.events = []
+        self.store = ReviewSuccessorProposalStore(
+            str(Path(temp.name) / "successors.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "owner-1" and action in {
+                    "agent:review:reopen", "agent:review:read",
+                }
+            ),
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            audit=self.events.append,
+        )
+
+    def _create(self, **overrides):
+        args = {
+            "owner_id": "owner-1", "supersedes_review_id": "review-old",
+            "executor_agent_id": "builder", "reviewer_agent_id": "independent-reviewer",
+            "evidence_refs": ("evidence-new-1", "evidence-new-2"),
+            "idempotency_key": "correction-1", "confirm": True,
+        }
+        args.update(overrides)
+        return self.store.create(**args)
+
+    def test_owner_confirmed_successor_binds_predecessor_and_fresh_evidence(self):
+        proposal = self._create()
+        self.assertEqual(proposal.status, "pending_approval")
+        self.assertEqual(proposal.supersedes_review_id, "review-old")
+        self.assertEqual(proposal.supersedes_decision_digest, "a" * 64)
+        self.assertNotEqual(proposal.manifest_digest, "a" * 64)
+        self.assertEqual(proposal.evidence_refs, ("evidence-new-1", "evidence-new-2"))
+        approved = self.store.approve(
+            owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+            expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
+        )
+        self.assertEqual(approved.status, "approved_pending_task")
+        self.assertEqual(approved.version, 2)
+        self.assertEqual(approved.approved_by, "owner-1")
+
+    def test_requires_explicit_confirmation_and_dedicated_owner_permission(self):
+        with self.assertRaises(ValueError):
+            self._create(confirm=False)
+        denied = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: False,
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            audit=self.events.append,
+        )
+        with self.assertRaises(PermissionError):
+            denied.create(
+                owner_id="owner-1", supersedes_review_id="review-old",
+                executor_agent_id="builder", reviewer_agent_id="independent-reviewer",
+                evidence_refs=("evidence-new",), idempotency_key="denied", confirm=True,
+            )
+
+    def test_rejects_reused_evidence_and_verified_predecessor(self):
+        with self.assertRaises(ValueError):
+            self._create(evidence_refs=("evidence-old",))
+        self.scope["outcome"] = "verified"
+        with self.assertRaises(ReviewSuccessorConflict):
+            self._create(idempotency_key="verified-predecessor")
+
+    def test_only_one_successor_can_claim_a_predecessor(self):
+        first = self._create()
+        with self.assertRaises(ReviewSuccessorConflict):
+            self._create(idempotency_key="competing-successor")
+        replay = self._create()
+        self.assertEqual(replay.successor_review_id, first.successor_review_id)
+
+    def test_approval_revalidates_predecessor_digest_and_mission_version(self):
+        proposal = self._create()
+        self.scope["decision_digest"] = "b" * 64
+        with self.assertRaises(ReviewSuccessorConflict):
+            self.store.approve(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+                expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
+            )
+
+    def test_owner_scope_and_version_are_enforced(self):
+        proposal = self._create()
+        with self.assertRaises(PermissionError):
+            self.store.get(owner_id="owner-2", successor_review_id=proposal.successor_review_id)
+        with self.assertRaises(ReviewSuccessorConflict):
+            self.store.approve(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+                expected_digest=proposal.manifest_digest, expected_version=2, confirm=True,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
