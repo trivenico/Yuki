@@ -757,6 +757,60 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def retry_subtask(
+        self, *, actor_id: str, plan_id: str, subtask_id: str,
+        expected_version: int,
+    ) -> AgentPlan:
+        """Create and attach a fresh task for one failed/interrupted mission subtask."""
+        if not self._allowed(actor_id, "agent:dispatch", plan_id):
+            raise PermissionError("agent retry is not authorized.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        with self._connect() as db:
+            plan = db.execute(
+                "SELECT owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+            ).fetchone()
+            if plan is None:
+                raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
+            row = db.execute(
+                """SELECT * FROM agent_plan_subtasks
+                   WHERE plan_id=? AND subtask_id=?""",
+                (plan_id, subtask_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError("agent plan subtask not found.")
+            original_task_id = row["task_id"]
+            status = row["status"]
+        if status not in {"failed"} or not original_task_id:
+            raise ValueError("only a failed mission subtask with an attached task can be retried.")
+        original = self.runtime.get(actor_id=actor_id, task_id=original_task_id)
+        if original.version != expected_version:
+            raise WorkflowConflict("task version changed; reload before retrying.")
+        if original.state not in {"failed", "interrupted"}:
+            raise ValueError("the authoritative task is not retryable.")
+        retried = self.runtime.retry_failed(
+            actor_id=actor_id, task_id=original_task_id,
+            expected_version=expected_version,
+        )
+        with self._connect() as db:
+            cursor = db.execute(
+                """UPDATE agent_plan_subtasks SET task_id=?, status=?
+                   WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'""",
+                (retried.task_id, retried.state, plan_id, subtask_id, original_task_id),
+            )
+            attached = cursor.rowcount == 1
+        if not attached:
+            current = self.runtime.get(actor_id=actor_id, task_id=retried.task_id)
+            if current.state in {"queued", "waiting_approval"}:
+                self.runtime.cancel(
+                    actor_id=actor_id, task_id=retried.task_id,
+                    expected_version=current.version,
+                )
+            raise WorkflowConflict("mission subtask changed while retry was being attached.")
+        return self.get_plan(actor_id=actor_id, plan_id=plan_id)
+
     def cancel_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
         """Cancel every non-terminal subtask in a plan using versioned task transitions.
 
