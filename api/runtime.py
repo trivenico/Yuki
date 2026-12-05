@@ -11,6 +11,7 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
+from api.owner_device_authorization import AuthenticatedOwnerDeviceAuthorizationAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import SingleOwnerAuthService
 from core.conversation_application_runtime import (
@@ -18,6 +19,7 @@ from core.conversation_application_runtime import (
     build_conversation_application_runtime,
 )
 from core.device_pairing import DevicePairingService
+from core.owner_device_authorization import OwnerDeviceAuthorizationStore
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -80,6 +82,7 @@ def build_conversation_runtime(
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
+    owner_device_authorization: OwnerDeviceAuthorizationStore | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -111,6 +114,8 @@ def build_conversation_runtime(
         raise TypeError("auth_service must be a SingleOwnerAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if owner_device_authorization is not None and not isinstance(owner_device_authorization, OwnerDeviceAuthorizationStore):
+        raise TypeError("owner_device_authorization must be an OwnerDeviceAuthorizationStore")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -222,6 +227,10 @@ def build_conversation_runtime(
         if mcp_runtime is not None:
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
+            )
+        if owner_device_authorization is not None:
+            app = AuthenticatedOwnerDeviceAuthorizationAPI(
+                app, auth_service, owner_device_authorization,
             )
         return ConversationRuntime(app, application)
     except Exception:
