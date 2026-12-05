@@ -49,6 +49,38 @@ class WebLauncherTests(unittest.TestCase):
             first.close()
             second.close()
 
+    def test_mission_runtime_is_opt_in_and_worker_remains_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {
+                "YUKI_BOOTSTRAP_OWNER_USERNAME": "single.owner",
+                "YUKI_BOOTSTRAP_OWNER_PASSWORD": "A sufficiently long owner password 8!",
+                "YUKI_MISSION_RUNTIME_ENABLED": "true",
+            }
+            with patch.dict("os.environ", environment), patch.object(
+                run_web, "load_config", return_value={
+                    "workspace": directory, "storage_backend": "sqlite",
+                    "provider": "openai",
+                }
+            ), patch.object(run_web, "create_provider", return_value=_Provider()):
+                app = run_web.create_app()
+            self.assertIsNotNone(app.app.agent_coordinator)
+            self.assertIsNotNone(app.app.mission_proposals)
+            self.assertIsNotNone(app.app.mission_materializer)
+            self.assertIsNone(app.app.delegation_loop)
+            self.assertTrue((Path(directory) / "missions.sqlite3").exists())
+            app.close()
+
+    def test_mission_runtime_requires_a_bootstrapped_single_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict("os.environ", {"YUKI_MISSION_RUNTIME_ENABLED": "true"}, clear=False), patch.object(
+                run_web, "load_config", return_value={
+                    "workspace": directory, "storage_backend": "sqlite",
+                    "provider": "openai",
+                }
+            ), patch.object(run_web, "create_provider", return_value=_Provider()):
+                with self.assertRaisesRegex(RuntimeError, "exactly one bootstrapped owner"):
+                    run_web.create_app()
+
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
 
