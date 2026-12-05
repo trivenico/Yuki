@@ -76,8 +76,17 @@ object. SQLite triggers reject event updates and deletes. The journal rejects
 arbitrary metadata; task IDs, prompts, arguments, results, provider exception
 text, credentials, and other task payloads are never written. The store's
 owner-scoped inspection method uses an `after_sequence` cursor and a maximum
-page size of 100; an authenticated owner-only HTTP inspection endpoint is not
-yet exposed.
+page size of 100. `GET /v1/workers/events` exposes the same bounded feed only to
+the authenticated administrator whose ID matches the composed single owner;
+query parameters are limited to `after_sequence` and `limit` (1-100).
+
+The finite-cycle supervisor records redacted `lease_recovered` counts and a
+`supervisor_cycle_completed` summary, including disabled, permit-error and
+stopping outcomes. The summary contains only bounded counts and fixed status
+codes, never task identifiers. A journal write failure does not grant or revoke
+execution permission and does not interrupt the worker cycle; the returned
+cycle report marks `telemetry_degraded` so the host can alert on missing
+observability.
 
 The cursor/page bound limits each read, not total database growth. Because the
 lifecycle ledger is append-only, physical retention requires an explicit
