@@ -197,7 +197,7 @@ class IndependentReviewContextResolver:
         if (
             manifest != proposal.evidence_manifest or not 1 <= len(manifest) <= _MAX_CRITERIA
             or any(not isinstance(item[3], str) or not item[3].strip() for item in manifest)
-        ): 
+        ):
             self._audit_event(actor, review_id, reviewer_task_id, "source_manifest_changed")
             raise IndependentReviewContextDenied("source criteria no longer match the approved manifest.")
 
