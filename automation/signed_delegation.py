@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import base64
 import hashlib
 import json
@@ -411,6 +412,9 @@ def build_worker_delegation_verifier(
         raise TypeError("delegation_replay_store_required")
     if not isinstance(execution_receipts, DelegationExecutionReceiptStore):
         raise TypeError("delegation_execution_receipt_store_required")
+    if (Path(replay_store.database_path).resolve()
+            != Path(execution_receipts.database_path).resolve()):
+        raise ValueError("delegation_replay_and_receipt_stores_must_share_database")
     if not callable(owner_for_task) or not callable(permission_scope_for_task):
         raise TypeError("trusted_task_policy_resolvers_required")
     audience = _identifier(audience, "audience")
@@ -448,26 +452,21 @@ def build_worker_delegation_verifier(
         # Reserve the task execution before consuming its signed nonce. If the
         # process crashes at any point afterward, the durable receipt prevents
         # an automatic second handler invocation.
+        # Verify all signature and scope fields without consuming the nonce.
+        # The receipt store then commits nonce consumption and execution
+        # reservation atomically in the same SQLite database.
+        verifier.verify_and_consume(
+            envelope, recipient_id=recipient_id, owner_id=owner_id,
+            task_id=task_id, action_id=action_id, audience=audience,
+            required_permission=permission, payload=payload,
+            consume=False, expected_permission_scope=permission_scope,
+        )
         receipt_digest = execution_receipts.begin(
             envelope, worker_id=_identifier(
                 getattr(task, "lease_owner", None) or "worker",
                 "worker_id",
             ), started_at=clock(),
         )
-        try:
-            verifier.verify_and_consume(
-                envelope, recipient_id=recipient_id, owner_id=owner_id,
-                task_id=task_id, action_id=action_id, audience=audience,
-                required_permission=permission, payload=payload,
-                expected_permission_scope=permission_scope,
-            )
-        except Exception:
-            execution_receipts.finish(
-                owner_id=owner_id, task_id=task_id,
-                envelope_sha256=receipt_digest, state="failed",
-                finished_at=clock(), error_code="delegation_verification_failed",
-            )
-            raise
         return owner_id, receipt_digest
 
     return verify
@@ -488,6 +487,15 @@ class DelegationExecutionReceiptStore:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA busy_timeout=5000")
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS delegation_nonces (
+                    issuer_id TEXT NOT NULL,
+                    audience TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    consumed_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    PRIMARY KEY (issuer_id, audience, nonce)
+                );
                 CREATE TABLE IF NOT EXISTS delegation_execution_receipts (
                     owner_id TEXT NOT NULL,
                     task_id TEXT NOT NULL,
@@ -538,6 +546,19 @@ class DelegationExecutionReceiptStore:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
+                # Reserve the execution and consume the nonce in this same
+                # SQLite transaction. The replay and receipt tables share this DB.
+                db.execute(
+                    "DELETE FROM delegation_nonces WHERE expires_at < ?",
+                    (timestamp,),
+                )
+                db.execute(
+                    "INSERT INTO delegation_nonces "
+                    "(issuer_id,audience,nonce,task_id,consumed_at,expires_at) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (envelope.issuer_id,envelope.audience,envelope.nonce,
+                     envelope.task_id,timestamp,envelope.expires_at),
+                )
                 db.execute(
                     "INSERT INTO delegation_execution_receipts "
                     "(owner_id,task_id,issuer_id,audience,nonce,envelope_sha256,"
@@ -548,7 +569,7 @@ class DelegationExecutionReceiptStore:
                 db.commit()
             return digest
         except sqlite3.IntegrityError:
-            raise DelegationEnvelopeError("delegation_execution_already_started") from None
+            raise DelegationEnvelopeError("delegation_replay_or_execution_already_started") from None
 
     def finish(
         self, *, owner_id: str, task_id: str, envelope_sha256: str,
