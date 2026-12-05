@@ -58,8 +58,8 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
             subtasks=[SubtaskSpec(
                 "research", "Collect and summarize approved sources", ("research",),
                 acceptance_criteria=(
-                    EvidenceCriterion("report", "artifact-report", "a" * 64),
-                    EvidenceCriterion("tests", "artifact-test-results", "b" * 64),
+                    EvidenceCriterion("report", "artifact-report", "a" * 64, "The report must answer the stated research question with traceable source evidence."),
+                    EvidenceCriterion("tests", "artifact-test-results", "b" * 64, "Automated tests must pass and include their execution output."),
                 ),
             )],
         )
@@ -88,8 +88,8 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
         self.assertEqual(
             proposal.evidence_manifest,
             (
-                ("report", "artifact-report", "a" * 64),
-                ("tests", "artifact-test-results", "b" * 64),
+                ("report", "artifact-report", "a" * 64, "The report must answer the stated research question with traceable source evidence."),
+                ("tests", "artifact-test-results", "b" * 64, "Automated tests must pass and include their execution output."),
             ),
         )
         self.assertEqual(proposal.status, "pending_approval")
@@ -134,8 +134,8 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
                     "UPDATE agent_plan_subtasks SET acceptance_criteria_json=? "
                     "WHERE plan_id=? AND subtask_id=?",
                     (json.dumps([
-                        {"criterion_id": "report", "evidence_ref": "artifact-report", "expected_sha256": "c" * 64},
-                        {"criterion_id": "tests", "evidence_ref": "artifact-test-results", "expected_sha256": "b" * 64},
+                        {"criterion_id": "report", "evidence_ref": "artifact-report", "expected_sha256": "c" * 64, "acceptance_statement": "The report must answer the stated research question with traceable source evidence."},
+                        {"criterion_id": "tests", "evidence_ref": "artifact-test-results", "expected_sha256": "b" * 64, "acceptance_statement": "Automated tests must pass and include their execution output."},
                     ]), plan.plan_id, "research"),
                 )
             with self.assertRaises(IndependentReviewConflict):
