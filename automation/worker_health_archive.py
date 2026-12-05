@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Callable, Iterable
 
 from automation.worker_health_store import (
-    WorkerLifecycleEvent, _EVENT_KINDS, _ID, _METADATA_KEYS,
+    WorkerLifecycleEvent, _EVENT_KINDS, _ID,
     WorkerHealthEventStore,
 )
 
