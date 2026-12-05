@@ -72,3 +72,12 @@ The owner device-enrollment flow should:
 6. After owner-authenticated server-side revocation succeeds, call `delete_device_key(device_id)` to remove the local private key. Do not delete local key material before the server has accepted revocation.
 
 The key-store tests use an injected in-memory credential backend and do not claim to validate Windows Credential Manager behavior. A Windows CI/runtime validation and an end-to-end enrollment test remain required. Device-key rotation is not yet exposed as an in-place API operation; until that lifecycle is implemented, rotate by owner-authorized revocation and fresh enrollment on the replacement device.
+
+
+## Desktop-to-OCI owner-session boundary
+
+The native desktop currently authenticates against its local profile database (`auth.sqlite3`) through `DesktopSessionManager`. The remote inference API resolves owner sessions against the server's own `BuiltInAuthService` database. These are separate trust domains: a local desktop session token is not an OCI owner credential and must never be forwarded to the remote API as though it were one.
+
+Consequently, the Windows key-store and signed worker transport can be composed locally, but automatic desktop-to-OCI enrollment is not complete. The desktop needs a separately established remote-owner session before it can call owner-only pairing, inventory, or revocation endpoints. That remote session must be acquired through an explicit secure authorization flow, stored separately in the OS credential manager, scoped to the configured Yuki server, and independently revocable. Do not solve this by copying local session rows, sharing SQLite databases across machines, accepting an owner ID from the desktop, or reusing a local token.
+
+The current API does not yet expose a dedicated desktop remote-owner authorization/device-code flow. Until that is implemented and reviewed, enrollment against a remote OCI server must use an already authenticated owner session from that server's supported owner interface. Local desktop sign-in alone does not authorize remote device administration.
