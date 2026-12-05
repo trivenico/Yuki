@@ -2,7 +2,11 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from automation.delegation_verifier import EvidenceCriterion
+from automation.independent_review_decisions import ReviewCriterionAssessment
 from automation.agent_coordinator import (
     AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
@@ -23,7 +27,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
         )
         self.agent_auth = lambda actor, action, plan: actor == "alice" and action in {
-            "agent:plan", "agent:dispatch", "agent:read", "agent:cancel", "agent:register", "agent:manage"
+            "agent:plan", "agent:dispatch", "agent:read", "agent:cancel", "agent:register", "agent:manage", "agent:review:reconcile"
         }
         self.agents = [
             SpecialistAgent("research", "Research specialist", frozenset({"research", "summarize"}),
@@ -34,6 +38,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                             "emit"),
             SpecialistAgent("disabled", "Disabled specialist", frozenset({"research"}),
                             "emit", enabled=False),
+            SpecialistAgent("reviewer", "Independent reviewer", frozenset({"review"}),
+                            "emit"),
         ]
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db, self.agents, authorize=self.agent_auth,
@@ -902,6 +908,98 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual([item.status for item in restored.subtasks[0].verification_history],
                          ["failed", "verified"])
 
+
+    def test_semantic_review_is_required_after_digest_verification(self):
+        criterion = EvidenceCriterion(
+            "report", "artifact-report", "a" * 64,
+            "The report must answer the approved question with traceable evidence.",
+        )
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-required",
+            subtasks=[SubtaskSpec(
+                "research", "Prepare research report", ("research",),
+                acceptance_criteria=(criterion,),
+            )],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
+                ("task_source-123", plan.plan_id, "research"),
+            )
+            db.execute(
+                "INSERT INTO agent_subtask_verifications(plan_id,subtask_id,status,report_json,created_at) VALUES(?,?,?,?,?)",
+                (plan.plan_id, "research", "verified", '{"status":"verified","criteria":[]}', "2026-12-05T00:00:00+00:00"),
+            )
+        pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(pending.subtasks[0].verification_status, "verified")
+        self.assertEqual(pending.subtasks[0].semantic_review_status, "pending")
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+            diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(diagnosis["diagnoses"][0]["reason_code"], "independent_review_pending")
+
+        proposal = SimpleNamespace(
+            owner_id="alice", status="approved_pending_task", plan_id=plan.plan_id,
+            subtask_id="research", review_id="review-123", reviewer_agent_id="reviewer",
+            executor_agent_id="research", evidence_manifest=(
+                ("report", "artifact-report", "a" * 64, criterion.acceptance_statement),
+            ), evidence_manifest_digest="b" * 64,
+        )
+        decision = SimpleNamespace(
+            owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
+            reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
+            outcome="verified", decision_digest="c" * 64,
+            assessments=(ReviewCriterionAssessment(
+                criterion_id="report", status="verified",
+                evidence_refs=("artifact-report",),
+                acceptance_statement=criterion.acceptance_statement,
+                rationale="Evidence satisfies the approved requirement.",
+            ),),
+        )
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+            outcome = self.coordinator.record_independent_review(
+                actor_id="alice", proposal=proposal, decision=decision,
+            )
+        self.assertEqual(outcome, "verified")
+        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(final.subtasks[0].semantic_review_status, "verified")
+        self.assertEqual(
+            self.coordinator.record_independent_review(
+                actor_id="alice", proposal=proposal, decision=decision,
+            ),
+            "verified",
+        )
+
+    def test_failed_semantic_review_does_not_unblock_dependent_subtasks(self):
+        criterion = EvidenceCriterion(
+            "report", "artifact-report", "a" * 64,
+            "The report must answer the approved question.",
+        )
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-failed-gate",
+            subtasks=[
+                SubtaskSpec("research", "Prepare report", ("research",), acceptance_criteria=(criterion,)),
+                SubtaskSpec("write", "Use approved report", ("write",), depends_on=("research",)),
+            ],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
+                ("task_source-456", plan.plan_id, "research"),
+            )
+            db.execute(
+                "INSERT INTO agent_subtask_verifications(plan_id,subtask_id,status,report_json,created_at) VALUES(?,?,?,?,?)",
+                (plan.plan_id, "research", "verified", '{"status":"verified","criteria":[]}', "2026-12-05T00:00:00+00:00"),
+            )
+            db.execute(
+                "INSERT INTO agent_subtask_semantic_reviews(plan_id,subtask_id,review_id,reviewer_agent_id,reviewer_task_id,manifest_digest,outcome,decision_digest,decision_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (plan.plan_id, "research", "review-456", "writer", "task-reviewer-456", "b" * 64,
+                 "failed", "c" * 64, "{}", "2026-12-05T00:00:00+00:00"),
+            )
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None)):
+            result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        dependent = next(item for item in result.subtasks if item.subtask_id == "write")
+        self.assertIsNone(dependent.task_id)
+        self.assertEqual(dependent.status, "blocked")
 
     def test_plan_listing_is_owner_scoped_bounded_and_newest_first(self):
         first = self.coordinator.submit(actor_id="alice", idempotency_key="list-first", subtasks=[
