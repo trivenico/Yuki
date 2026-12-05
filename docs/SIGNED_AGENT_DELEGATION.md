@@ -101,11 +101,12 @@ handler invocation. Do not simply permit nonce reuse.
   from trusted coordinator/task state, load the envelope from
   `SignedDelegationStore`, reconstruct the exact task-step bytes, resolve the
   public key through `AgentIdentityRegistry.resolve_public_key`, and call
-  `build_worker_delegation_verifier()` supplies this callback when given the
-  immutable store, identity registry, replay store, trusted owner-for-task
-  resolver and trusted required-permission-for-task resolver. It reconstructs
-  the canonical task payload and verifies expected recipient, action, audience
-  and permission before consuming the nonce.
+  `Ed25519DelegationVerifier.verify_and_consume`. The
+  `build_worker_delegation_verifier()` factory assembles this callback from
+  the immutable store, identity registry, replay store, trusted owner-for-task
+  resolver and trusted permission-scope-for-task resolver. It reconstructs
+  the canonical task payload and verifies the exact permission scope,
+  recipient, action and audience before consuming the nonce.
 - Never pass envelopes through untrusted task descriptions, model output or
   worker arguments. Do not enable signed-only workers until both issuance and
   trusted verification callbacks are configured.
