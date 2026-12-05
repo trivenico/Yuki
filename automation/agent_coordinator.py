@@ -589,7 +589,7 @@ class SpecialistAgentCoordinator:
                         # Keep the roster available, but never invent workload state.
                         task = None
                     if task is not None:
-                        if task.approval_pending:
+                        if getattr(task, "approval_pending", False):
                             workload_state = "waiting_approval"
                         else:
                             workload_state = task.state
@@ -1184,7 +1184,7 @@ class SpecialistAgentCoordinator:
                     status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
                 else:
                     status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
-            elif task.state == "waiting_approval" or task.approval_pending:
+            elif task.state == "waiting_approval" or getattr(task, "approval_pending", False):
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
                 status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
@@ -1380,16 +1380,22 @@ class SpecialistAgentCoordinator:
         # compensatable; require cancellation authority before creating it.
         if not self.runtime._allowed(actor_id, "task:cancel", original_task_id):
             raise PermissionError("task cancellation permission is required for safe retry.")
+        requires_approval = any(
+            step.get("requires_approval", True) is True for step in original.definition
+        )
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original_task_id,
             expected_version=expected_version,
         )
+        # A retry is a fresh execution and must not inherit the original
+        # task's approval. Preserve the approval gate from the original
+        # definition even when the new record's state is still "queued".
+        retry_status = "waiting_approval" if requires_approval else retried.state
         with self._connect() as db:
             cursor = db.execute(
                 """UPDATE agent_plan_subtasks SET task_id=?, status=?
                    WHERE plan_id=? AND subtask_id=? AND task_id=? AND status='failed'""",
-                (retried.task_id, "waiting_approval" if retried.approval_pending else retried.state,
-                 plan_id, subtask_id, original_task_id),
+                (retried.task_id, retry_status, plan_id, subtask_id, original_task_id),
             )
             attached = cursor.rowcount == 1
         if not attached:
