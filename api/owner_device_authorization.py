@@ -1,0 +1,173 @@
+"""Authenticated owner controls for remote desktop authorization grants.
+
+This adapter exposes only owner-session operations. It does not accept a
+remote grant token as a bearer credential and does not expose begin, poll,
+redeem, challenge, or privileged signed-request operations.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from core.auth import BuiltInAuthService
+from core.owner_device_authorization import (
+    OwnerDeviceAuthorizationError,
+    OwnerDeviceAuthorizationStore,
+)
+
+_MAX_BODY = 4096
+_GRANT_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_APPROVE_PATH = "/v1/owner-device/authorizations/approve"
+_DENY_PATH = "/v1/owner-device/authorizations/deny"
+_GRANTS_PATH = "/v1/owner-device/grants"
+
+
+class AuthenticatedOwnerDeviceAuthorizationAPI:
+    """Add owner-session approval and grant inventory/revocation routes."""
+
+    def __init__(self, app, auth_service: BuiltInAuthService,
+                 store: OwnerDeviceAuthorizationStore):
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService")
+        if not isinstance(store, OwnerDeviceAuthorizationStore):
+            raise TypeError("store must be an OwnerDeviceAuthorizationStore")
+        self.app = app
+        self.auth = auth_service
+        self.store = store
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        method = scope.get("method", "GET").upper()
+        path = scope.get("path", "")
+        grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
+        if not (
+            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH})
+            or (method == "GET" and path == _GRANTS_PATH)
+            or (method == "DELETE" and grant_match is not None)
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        user = await self._principal(scope)
+        if user is None:
+            await self._respond(send, 401, {"error": "authentication_required"})
+            return
+        try:
+            if method == "GET":
+                grants = await asyncio.to_thread(
+                    self.store.list_grants, authenticated_owner_id=user.user_id,
+                )
+                await self._respond(send, 200, {"grants": [
+                    {
+                        "grant_id": item.grant_id,
+                        "client_name": item.client_name,
+                        "server_origin": item.server_origin,
+                        "public_key_fingerprint": item.public_key_fingerprint,
+                        "scopes": list(item.scopes),
+                        "created_at": item.created_at,
+                        "expires_at": item.expires_at,
+                        "revoked_at": item.revoked_at,
+                    } for item in grants
+                ]})
+                return
+
+            if method == "DELETE":
+                grant_id = grant_match.group(1)
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                    return
+                revoked = await asyncio.to_thread(
+                    self.store.revoke, authenticated_owner_id=user.user_id,
+                    grant_id=grant_id, confirm=True,
+                )
+                await self._respond(send, 200, {"revoked": revoked})
+                return
+
+            payload = await self._body(receive)
+            if method == "POST" and path == _APPROVE_PATH:
+                if set(payload) != {"user_code", "scopes", "confirm"} or payload.get("confirm") is not True:
+                    await self._respond(send, 400, {"error": "invalid_request"})
+                    return
+                await asyncio.to_thread(
+                    self.store.approve, user_code=payload["user_code"],
+                    authenticated_owner_id=user.user_id,
+                    approved_scopes=payload["scopes"], confirm=True,
+                )
+                await self._respond(send, 200, {"approved": True})
+                return
+            if method == "POST" and path == _DENY_PATH:
+                if set(payload) != {"user_code", "confirm"} or payload.get("confirm") is not True:
+                    await self._respond(send, 400, {"error": "invalid_request"})
+                    return
+                await asyncio.to_thread(
+                    self.store.deny, user_code=payload["user_code"],
+                    authenticated_owner_id=user.user_id, confirm=True,
+                )
+                await self._respond(send, 200, {"denied": True})
+                return
+        except (ValueError, TypeError):
+            await self._respond(send, 400, {"error": "invalid_request"})
+        except OwnerDeviceAuthorizationError:
+            await self._respond(send, 404, {"error": "authorization_not_available"})
+
+    async def _principal(self, scope):
+        headers = {
+            key.lower(): value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and isinstance(value, bytes)
+        }
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None
+        return await asyncio.to_thread(self.auth.resolve_session, token)
+
+    @staticmethod
+    async def _body(receive):
+        chunks = bytearray()
+        while True:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                raise ValueError("client_disconnected")
+            if event["type"] != "http.request":
+                continue
+            chunks.extend(event.get("body", b""))
+            if len(chunks) > _MAX_BODY:
+                raise ValueError("request_body_too_large")
+            if not event.get("more_body", False):
+                break
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate_json_key")
+                result[key] = value
+            return result
+        try:
+            payload = json.loads(
+                chunks.decode("utf-8"),
+                object_pairs_hook=unique_object,
+                parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid_json_constant")),
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("invalid_json") from None
+        if not isinstance(payload, dict):
+            raise ValueError("json_object_required")
+        return payload
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start", "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
