@@ -197,6 +197,8 @@ class ReviewEvidenceStore:
         """Check approved evidence availability without loading its content bytes."""
         actor = self._actor(actor_id)
         review = self._identifier(review_id, "review_id")
+        if max_bytes is not None and (type(max_bytes) is not int or not 1 <= max_bytes <= _MAX_EVIDENCE_BYTES):
+            raise ReviewEvidenceInvalid("max_bytes must be between 1 byte and the 2 MiB evidence limit.")
         if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_ref):
             raise ReviewEvidenceInvalid("evidence_ref is invalid.")
         if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
@@ -230,6 +232,7 @@ class ReviewEvidenceStore:
     def resolve_for_review(
         self, *, actor_id: str, review_id: str,
         evidence_ref: str, expected_sha256: str,
+        max_bytes: int | None = None,
     ) -> ResolvedReviewEvidence:
         """Release bytes only for the exact evidence tuple in an approved review."""
         actor = self._actor(actor_id)
@@ -251,18 +254,29 @@ class ReviewEvidenceStore:
 
         with self._connect() as db:
             row = db.execute(
-                "SELECT source_task_id, media_type, size_bytes, sha256, content, created_at "
+                "SELECT source_task_id, media_type, size_bytes, sha256, created_at "
                 "FROM review_evidence WHERE evidence_ref=? AND owner_id=?",
                 (evidence_ref, actor),
             ).fetchone()
         if row is None:
             self._audit_event(actor, "resolve", review, "not_found")
             raise ReviewEvidenceDenied("evidence is unavailable.")
-        task_id, media_type, size_bytes, digest, content, created_at = row
+        task_id, media_type, size_bytes, digest, created_at = row
         if not self._task_succeeded(actor, task_id):
             self._audit_event(actor, "resolve", review, "source_task_unavailable")
             raise ReviewEvidenceDenied("source task is no longer eligible for review.")
-        payload = bytes(content)
+        if max_bytes is not None and size_bytes > max_bytes:
+            self._audit_event(actor, "resolve", review, "context_limit_exceeded")
+            raise ReviewEvidenceInvalid("evidence exceeds the remaining review context byte budget.")
+        with self._connect() as db:
+            content_row = db.execute(
+                "SELECT content FROM review_evidence WHERE evidence_ref=? AND owner_id=?",
+                (evidence_ref, actor),
+            ).fetchone()
+        if content_row is None:
+            self._audit_event(actor, "resolve", review, "not_found")
+            raise ReviewEvidenceDenied("evidence is unavailable.")
+        payload = bytes(content_row[0])
         observed = hashlib.sha256(payload).hexdigest()
         if observed != digest or observed != expected_sha256 or len(payload) != size_bytes:
             self._audit_event(actor, "resolve", review, "integrity_failure")
