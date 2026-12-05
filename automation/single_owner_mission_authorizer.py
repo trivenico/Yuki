@@ -95,7 +95,7 @@ class SingleOwnerMissionAuthorizer:
             return (
                 isinstance(resource_id, str)
                 and len(resource_id) <= 200
-                and "\\x00" not in resource_id
+                and "\x00" not in resource_id
                 and action == "task:recover"
             )
         if principal_id == self.WORKER_PRINCIPAL_ID:
