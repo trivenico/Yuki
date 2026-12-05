@@ -2,7 +2,7 @@
 
 Creation is idempotent and deliberately separate from task approval/dispatch.
 Evidence bytes are never copied into the task definition; the worker receives
-only the exact approved evidence references and digests.
+only the approved review ID and manifest digest.
 """
 from __future__ import annotations
 
@@ -164,7 +164,9 @@ class IndependentReviewTaskMaterializer:
 
         task = self.runtime.enqueue(
             actor_id=actor,
-            idempotency_key="independent-review:" + hashlib.sha256(\n                (actor + "\\0" + proposal.review_id).encode("utf-8")\n            ).hexdigest(),
+            idempotency_key="independent-review:" + hashlib.sha256(
+                (actor + chr(0) + proposal.review_id).encode("utf-8")
+            ).hexdigest(),
             name=f"review-{proposal.reviewer_agent_id}-{proposal.review_id[:16]}",
             steps=[{
                 "name": "independent_review",
@@ -175,7 +177,21 @@ class IndependentReviewTaskMaterializer:
         )
 
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:\n            db.execute("BEGIN IMMEDIATE")\n            existing = db.execute(\n                "SELECT owner_id, task_id, manifest_digest FROM independent_review_task_materializations "\n                "WHERE review_id=?", (proposal.review_id,),\n            ).fetchone()\n            if existing is None:\n                db.execute(\n                    "INSERT INTO independent_review_task_materializations "\n                    "(review_id, owner_id, task_id, manifest_digest, created_at) VALUES (?, ?, ?, ?, ?)",\n                    (proposal.review_id, actor, task.task_id, proposal.evidence_manifest_digest, now),\n                )\n            elif existing != (actor, task.task_id, proposal.evidence_manifest_digest):\n                raise IndependentReviewConflict("review task materialization mapping conflicts with the approved scope")\n        return self.runtime.get(actor_id=actor, task_id=task.task_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT owner_id, task_id, manifest_digest FROM independent_review_task_materializations "
+                "WHERE review_id=?", (proposal.review_id,),
+            ).fetchone()
+            if existing is None:
+                db.execute(
+                    "INSERT INTO independent_review_task_materializations "
+                    "(review_id, owner_id, task_id, manifest_digest, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (proposal.review_id, actor, task.task_id, proposal.evidence_manifest_digest, now),
+                )
+            elif existing != (actor, task.task_id, proposal.evidence_manifest_digest):
+                raise IndependentReviewConflict("review task materialization mapping conflicts with the approved scope")
+        return self.runtime.get(actor_id=actor, task_id=task.task_id)
 
     def _source_task_id(self, actor: str, proposal) -> str:
         plan = self.coordinator.get_plan(actor_id=actor, plan_id=proposal.plan_id)
