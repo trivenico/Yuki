@@ -60,6 +60,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             service_actor_id="worker-service",
             provider_manager=FakeProviderManager(),
             agent_roles=roles,
+            claim_allowed=lambda: True,  # explicit host permit in test harness
         )
 
     def test_builds_worker_for_enabled_catalog_backed_agent(self):
