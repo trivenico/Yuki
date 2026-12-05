@@ -229,7 +229,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertTrue(report["read_only"])
         self.assertFalse(report["dispatched"])
         self.assertEqual(report["plan_count"], 1)
-        specialist = next(item for item in report["specialists"] if item["agent_id"] == "researcher")
+        specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
         self.assertEqual(specialist["workload"]["total"], 1)
         self.assertEqual(specialist["workload"]["waiting_approval"], 1)
         self.assertEqual(specialist["workload_scope"], "owner_recent_missions")
