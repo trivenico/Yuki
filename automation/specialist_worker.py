@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from threading import BoundedSemaphore, Condition, Event, Lock, Thread
 from typing import Callable, Mapping
@@ -21,6 +22,19 @@ from automation.workflow_store import WorkflowConflict
 _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+
+@dataclass(frozen=True)
+class SpecialistWorkerHealth:
+    """Redacted, process-local health snapshot; never includes task content."""
+
+    worker_id: str
+    status: str
+    handler_count: int
+    active_handler_count: int
+    shutdown_requested: bool
+    execution_permit_configured: bool
+    last_heartbeat_at: str | None
+
 
 class SpecialistExecutionCancelled(RuntimeError):
     """A cooperative specialist stop that must not produce a success result."""
@@ -260,6 +274,7 @@ class SpecialistTaskWorker:
         _shutdown_event: Event | None = None,
         _active_tokens: set | None = None,
         _active_tokens_lock: Condition | None = None,
+        _health_state: dict | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -291,6 +306,8 @@ class SpecialistTaskWorker:
         self._shutdown_event = _shutdown_event or Event()
         self._active_tokens = _active_tokens if _active_tokens is not None else set()
         self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Condition()
+        self._health_state = _health_state if _health_state is not None else {"last_heartbeat_at": None}
+        self._execution_permit_configured = claim_allowed is not None
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
@@ -330,6 +347,28 @@ class SpecialistTaskWorker:
             raise ValueError("workflow_and_delegation_journals_must_share_database")
         self.require_signed_delegation = require_signed_delegation
         self.execution_receipts = execution_receipts
+
+    def health_snapshot(self) -> SpecialistWorkerHealth:
+        """Return process-local worker health without exposing task or prompt data."""
+        with self._active_tokens_lock:
+            active = len(self._active_tokens)
+            stopping = self._shutdown_event.is_set()
+            last_heartbeat = self._health_state.get("last_heartbeat_at")
+        status = (
+            "stopping" if stopping else
+            "busy" if active else
+            "idle" if self._execution_permit_configured else
+            "disabled"
+        )
+        return SpecialistWorkerHealth(
+            worker_id=self.worker_id,
+            status=status,
+            handler_count=len(self.handlers),
+            active_handler_count=active,
+            shutdown_requested=stopping,
+            execution_permit_configured=self._execution_permit_configured,
+            last_heartbeat_at=last_heartbeat,
+        )
 
     @property
     def shutdown_requested(self) -> bool:
@@ -411,6 +450,7 @@ class SpecialistTaskWorker:
                 verify_delegation=self.verify_delegation,
                 require_signed_delegation=self.require_signed_delegation,
                 execution_receipts=self.execution_receipts,
+                _health_state=self._health_state,
                 lease_seconds=self.lease_seconds,
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
                 cancellable_handlers=tuple(self.cancellable_handlers),
@@ -570,6 +610,8 @@ class SpecialistTaskWorker:
                         expected_version=claimed.version,
                         lease_seconds=self.lease_seconds,
                     )
+                    with self._active_tokens_lock:
+                        self._health_state["last_heartbeat_at"] = datetime.now(timezone.utc).isoformat()
                 except Exception:
                     token.cancel("lease_lost")
                     stop.set()
