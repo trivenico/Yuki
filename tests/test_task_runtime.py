@@ -61,7 +61,14 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(task.owner_id, "alice")
         self.assertEqual(task.agent_execution_spec_id, "coding-spec-v1")
         self.assertEqual(len(task.agent_execution_spec_sha256), 64)
-        claimed = self.store.claim_next(worker_id="worker-a")
+        approved = trusted_runtime.approve(
+            actor_id="alice", task_id=task.task_id,
+            session_id="owner-session-identity-bound", expected_version=task.version,
+        )
+        claimed = trusted_runtime.claim_next_executable(
+            actor_id="alice", worker_id="alice", lease_seconds=45,
+        )
+        self.assertEqual(claimed.task_id, task.task_id)
         self.assertEqual(claimed.owner_id, "alice")
         self.assertEqual(claimed.agent_execution_spec_id, "coding-spec-v1")
         self.assertEqual(claimed.agent_execution_spec_sha256, task.agent_execution_spec_sha256)
