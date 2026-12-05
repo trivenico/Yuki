@@ -466,7 +466,7 @@ class SpecialistAgentCoordinator:
                 counts["total"] += 1
                 if subtask.status in counts:
                     counts[subtask.status] += 1
-        performance: dict[str, dict[str, int | float | None]] = {}
+        performance: dict[str, dict[str, object]] = {}
         for item in specialists:
             agent_id = item["agent_id"]
             counts = workload[agent_id]
