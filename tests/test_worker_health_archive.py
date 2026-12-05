@@ -116,7 +116,7 @@ class WorkerHealthArchiveTests(unittest.TestCase):
             import hashlib
             item = archive["manifest"]["events"][0]
             item["hash"] = hashlib.sha256(
-                b"YUKI-WORKER-LIFECYCLE-EVENT\\x00" + bytes.fromhex(item["previous_hash"]) + _canonical(payload)
+                b"YUKI-WORKER-LIFECYCLE-EVENT\x00" + bytes.fromhex(item["previous_hash"]) + _canonical(payload)
             ).hexdigest()
             archive["manifest"]["final_event_hash"] = item["hash"]
             manifest_bytes = _canonical(archive["manifest"])
