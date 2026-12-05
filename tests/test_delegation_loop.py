@@ -9,6 +9,7 @@ class FakeCoordinator:
     def __init__(self, statuses):
         self.statuses = list(statuses)
         self.calls = 0
+        self.subtask_fields = {}
 
     def get_plan(self, *, actor_id, plan_id):
         return SimpleNamespace(subtasks=(SimpleNamespace(
@@ -51,6 +52,30 @@ class DelegationLoopTests(unittest.TestCase):
         self.assertEqual(result.tasks_completed_this_run, 1)
         self.assertEqual(worker.calls, 1)
         self.assertEqual(worker.last_allowed_workflow_names, ("agent-agent-test-subtask",))
+
+    def test_waits_for_independent_review_after_digest_verification(self):
+        coordinator = FakeCoordinator(["succeeded"])
+        coordinator.subtask_fields = {
+            "acceptance_criteria": ("approved-criterion",),
+            "verification_status": "verified",
+            "semantic_review_status": "pending",
+        }
+        worker = FakeWorker([[]])
+        result = DelegationLoop(coordinator, worker).run(actor_id="owner", plan_id="plan")
+        self.assertEqual(result.stop_reason, "awaiting_independent_review")
+        self.assertEqual(worker.calls, 0)
+
+    def test_reports_verified_only_after_both_verification_gates(self):
+        coordinator = FakeCoordinator(["succeeded"])
+        coordinator.subtask_fields = {
+            "acceptance_criteria": ("approved-criterion",),
+            "verification_status": "verified",
+            "semantic_review_status": "verified",
+        }
+        result = DelegationLoop(coordinator, FakeWorker([[]])).run(
+            actor_id="owner", plan_id="plan",
+        )
+        self.assertEqual(result.stop_reason, "all_tasks_verified")
 
     def test_stops_when_no_worker_makes_progress(self):
         coordinator = FakeCoordinator(["running", "running"])
