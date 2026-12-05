@@ -8,7 +8,10 @@ SQLite database by a trusted OS credential store or managed KMS adapter.
 - Every MAC binds a domain separator, schema version, monotonic sequence,
   key identifier, previous MAC, canonical event and UTC timestamp.
 - SQLite triggers reject row updates and deletes. HMAC verification detects
-  database edits, row substitution, truncation of interior rows and reordering.
+  database edits, row substitution, missing interior rows and reordering.
+- A valid suffix truncation cannot be detected from the database alone. Call
+  `head()` periodically and store its sequence/MAC in a separately administered
+  append-only system; pass that trusted value as `expected_head` during verify.
 - The integrity key is independent from AES-GCM encryption keys and is never
   written to the database.
 - Historical key lookup is required to verify records after key rotation.
