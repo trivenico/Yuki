@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 
@@ -315,3 +316,60 @@ def test_api_rejects_invalid_configured_canonical_origin(tmp_path, origin):
         AuthenticatedOwnerDeviceAuthorizationAPI(
             Downstream(), auth, store, canonical_server_origin=origin,
         )
+
+
+def test_public_begin_uses_configured_origin_and_returns_one_time_codes(tmp_path):
+    auth, _, store, _, private = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://Yuki.example:443/",
+    )
+    public_key = private.public_key().public_bytes(
+        encoding=cryptography.Encoding.Raw,
+        format=cryptography.PublicFormat.Raw,
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/begin", method="POST",
+        payload={
+            "client_name": "Yuki Windows",
+            "public_key": base64.urlsafe_b64encode(public_key).decode().rstrip("="),
+            "scopes": ["device:status"],
+        },
+    )
+    assert status == 201
+    assert body["device_code"] and body["user_code"]
+    assert body["verification_uri"] == "https://yuki.example/device/authorize"
+    assert body["interval_seconds"] == 5
+    with store._connect() as db:
+        row = db.execute(
+            "SELECT server_origin,device_code_hash,user_code_hash FROM owner_authorization_requests"
+        ).fetchone()
+    assert row["server_origin"] == "https://yuki.example"
+    assert row["device_code_hash"] != body["device_code"]
+    assert row["user_code_hash"] != body["user_code"]
+
+
+def test_public_begin_is_disabled_without_configured_origin(tmp_path):
+    auth, _, store, _, private = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    key = private.public_key().public_bytes(
+        encoding=cryptography.Encoding.Raw,
+        format=cryptography.PublicFormat.Raw,
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/begin", method="POST",
+        payload={"client_name":"Desktop","public_key":base64.b64encode(key).decode(),
+                 "scopes":["device:status"]},
+    )
+    assert status == 503 and body == {"error":"device_enrollment_unavailable"}
+
+
+def test_public_begin_rejects_invalid_key_and_scope(tmp_path):
+    auth, _, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/begin", method="POST",
+        payload={"client_name":"Desktop","public_key":"not-a-key","scopes":["admin:*"]},
+    )
+    assert status == 400 and body == {"error":"invalid_request"}
