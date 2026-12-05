@@ -6,6 +6,7 @@ interrupted tasks. Run one cycle from an explicitly managed service/scheduler.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
@@ -32,6 +33,7 @@ class WorkerSupervisor:
         recovery_limit: int = 50,
         max_workers: int = 1,
         recovery_actor_id: str | None = None,
+        execution_permit: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -43,6 +45,9 @@ class WorkerSupervisor:
             raise ValueError("max_tasks_per_cycle must be an integer from 1 to 100.")
         if type(recovery_limit) is not int or not 1 <= recovery_limit <= 100:
             raise ValueError("recovery_limit must be an integer from 1 to 100.")
+        if execution_permit is not None and not callable(execution_permit):
+            raise TypeError("execution_permit must be callable or None.")
+        self.execution_permit = execution_permit
         self.runtime = runtime
         self.worker = worker
         self.max_tasks_per_cycle = max_tasks_per_cycle
@@ -59,6 +64,20 @@ class WorkerSupervisor:
 
     def run_cycle(self) -> WorkerCycleReport:
         """Recover expired leases and process at most the configured number of tasks."""
+        # Recovery mutates durable task state too; it is covered by the same
+        # host-owned execution permit as claiming and processing work.
+        try:
+            permitted = self.execution_permit is not None and self.execution_permit() is True
+        except Exception:
+            permitted = False
+        if not permitted:
+            return WorkerCycleReport(
+                recovered_task_ids=(),
+                processed_count=0,
+                succeeded_count=0,
+                failed_count=0,
+                idle=True,
+            )
         recovered = self.runtime.recover_expired(
             actor_id=self.recovery_actor_id,
             limit=self.recovery_limit,
