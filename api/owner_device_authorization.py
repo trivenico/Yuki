@@ -105,11 +105,11 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 if set(payload) != {"client_name", "public_key", "scopes"}:
                     raise ValueError("invalid_request")
                 encoded_key = payload["public_key"]
-                if not isinstance(encoded_key, str) or not 40 <= len(encoded_key) <= 64:
+                if not isinstance(encoded_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", encoded_key):
                     raise ValueError("public_key_invalid")
                 try:
                     public_key = base64.b64decode(
-                        encoded_key + "=" * (-len(encoded_key) % 4),
+                        encoded_key + "=",
                         altchars=b"-_", validate=True,
                     )
                 except (binascii.Error, ValueError):
