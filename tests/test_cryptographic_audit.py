@@ -42,6 +42,16 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
                        ('{"action":"task.deleted"}',))
         self.assertFalse(self.audit.verify())
 
+    def test_external_head_anchor_detects_tail_truncation(self):
+        self.audit.append({"action": "task.created", "task_id": "task-1"})
+        self.audit.append({"action": "task.completed", "task_id": "task-1"})
+        anchor = self.audit.head()
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER trg_crypto_audit_no_delete")
+            db.execute("DELETE FROM cryptographic_audit_events WHERE sequence=2")
+        self.assertTrue(self.audit.verify())
+        self.assertFalse(self.audit.verify(expected_head=anchor))
+
     def test_event_deletion_and_update_are_blocked(self):
         self.audit.append({"action": "task.created"})
         with sqlite3.connect(self.path) as db:
