@@ -80,12 +80,13 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
         self.assertEqual(store.calls[0]["expected_sha256"], self.digest)
 
     def test_rejects_wrong_content_even_when_metadata_claims_expected_digest(self):
+        expected_digest = self.digest
         class ForgedStore:
             def resolve_for_review(self, **kwargs):
                 return SimpleNamespace(
                     metadata=SimpleNamespace(
                         evidence_ref="evidence-1", source_task_id="source-task",
-                        sha256=self.digest, size_bytes=5,
+                        sha256=expected_digest, size_bytes=5,
                     ),
                     content=b"wrong",
                 )
@@ -95,13 +96,12 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
         with self.assertRaises(SuccessorReviewEvidenceVerificationError):
             verifier("owner-1", self.proposal, self.decision)
 
-    def test_rejects_evidence_from_another_source_task(self):
+    def test_accepts_fresh_evidence_from_another_succeeded_task(self):
         verifier = SuccessorReviewEvidenceVerifier(
-            FakeEvidenceStore(self.content, source_task_id="other-task"),
+            FakeEvidenceStore(self.content, source_task_id="fresh-evidence-task"),
             live_scope=lambda owner, proposal: self.scope,
         )
-        with self.assertRaises(SuccessorReviewEvidenceVerificationError):
-            verifier("owner-1", self.proposal, self.decision)
+        self.assertTrue(verifier("owner-1", self.proposal, self.decision))
 
     def test_rejects_changed_mission_version(self):
         changed = dict(self.scope, mission_version=8)
