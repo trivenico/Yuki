@@ -212,7 +212,11 @@ class WorkflowRunStore:
             agent_execution_spec_id=row["agent_execution_spec_id"],
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]], owner_id: str | None = None, agent_execution_spec_id: str | None = None) -> WorkflowRun:
+    def create(
+        self, *, idempotency_key: str, workflow_name: str,
+        definition: list[dict[str, Any]], owner_id: str | None = None,
+        agent_execution_spec_id: str | None = None,
+    ) -> WorkflowRun:
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
