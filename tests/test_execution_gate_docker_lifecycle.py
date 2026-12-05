@@ -108,7 +108,7 @@ def test_remove_container_uses_full_daemon_id_and_verifies_absence(tmp_path):
             return SimpleNamespace(
                 returncode=1,
                 stdout=b"",
-                stderr=(CONTAINER.container_id + ": no such container").encode(),
+                stderr=("Error: no such container: " + CONTAINER.container_id).encode(),
             )
         raise AssertionError("unexpected Docker command")
 
