@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -214,6 +214,8 @@ class SpecialistTaskWorker:
         verify_delegation: Callable[[object, str], tuple[str, str] | None] | None = None,
         require_signed_delegation: bool = False,
         execution_receipts: DelegationExecutionReceiptStore | None = None,
+        lease_seconds: int = 60,
+        heartbeat_interval_seconds: int = 20,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -230,6 +232,12 @@ class SpecialistTaskWorker:
             if not callable(handler):
                 raise TypeError("each specialist handler must be callable.")
             validated[agent_id] = handler
+        if type(lease_seconds) is not int or not 2 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 2 to 3600.")
+        if type(heartbeat_interval_seconds) is not int or not 1 <= heartbeat_interval_seconds < lease_seconds:
+            raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
+        self.lease_seconds = lease_seconds
+        self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
@@ -322,6 +330,8 @@ class SpecialistTaskWorker:
                 verify_delegation=self.verify_delegation,
                 require_signed_delegation=self.require_signed_delegation,
                 execution_receipts=self.execution_receipts,
+                lease_seconds=self.lease_seconds,
+                heartbeat_interval_seconds=self.heartbeat_interval_seconds,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -343,6 +353,7 @@ class SpecialistTaskWorker:
             return None
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, workflow_names=self.allowed_workflow_names,
+            lease_seconds=self.lease_seconds,
         )
         if claimed is None:
             return None
@@ -389,7 +400,9 @@ class SpecialistTaskWorker:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
-            output = handler(argument)
+            output, heartbeat_lost = self._invoke_with_heartbeat(claimed, handler, argument)
+            if heartbeat_lost:
+                raise RuntimeError("worker lease heartbeat failed; task ownership is uncertain.")
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
@@ -432,6 +445,37 @@ class SpecialistTaskWorker:
                 ),
             )
             return failed
+
+    def _invoke_with_heartbeat(self, claimed, handler, argument: str) -> tuple[str, bool]:
+        """Run a handler while periodically extending its still-live lease."""
+        stop = Event()
+        lost = Event()
+
+        def heartbeat() -> None:
+            while not stop.wait(self.heartbeat_interval_seconds):
+                try:
+                    self.runtime.heartbeat_lease(
+                        actor_id=self.service_actor_id,
+                        task_id=claimed.run_id,
+                        worker_id=self.worker_id,
+                        expected_version=claimed.version,
+                        lease_seconds=self.lease_seconds,
+                    )
+                except Exception:
+                    lost.set()
+                    stop.set()
+                    return
+
+        thread = Thread(target=heartbeat, name="yuki-worker-lease-heartbeat", daemon=True)
+        thread.start()
+        try:
+            output = handler(argument)
+        finally:
+            stop.set()
+            thread.join(timeout=self.heartbeat_interval_seconds + 1)
+        if thread.is_alive():
+            lost.set()
+        return output, lost.is_set()
 
     @staticmethod
     def _agent_id(workflow_name: str, registered_ids) -> str:
