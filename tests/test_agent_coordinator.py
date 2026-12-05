@@ -523,8 +523,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one")
         self.assertIsNotNone(claimed)
         succeeded = self.runtime.complete(
-            actor_id="alice", task_id=task_id, worker_id="worker-one",
-            result={"status": "done"},
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            worker_id="worker-one", result={"status": "done"},
         )
         with self.coordinator._connect() as db:
             db.execute(
