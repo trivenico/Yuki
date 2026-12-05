@@ -148,6 +148,16 @@ class AgentIdentityRegistry:
             ).fetchone()
             if target is None or target[0] == "revoked":
                 raise AgentIdentityError("signing_key_not_activatable")
+            active = db.execute(
+                "SELECT key_id FROM agent_signing_keys "
+                "WHERE owner_id=? AND agent_id=? AND state='active'",
+                (owner_id, agent_id),
+            ).fetchone()
+            if active is not None and active[0] != key_id:
+                # Never let owner confirmation alone replace a live signing
+                # identity. Rotation requires old-key and new-key possession
+                # proofs in a dedicated, replay-protected protocol.
+                raise AgentIdentityError("key_rotation_proof_required")
             db.execute(
                 "UPDATE agent_signing_keys SET state='retired',updated_at=? "
                 "WHERE owner_id=? AND agent_id=? AND state='active'",
