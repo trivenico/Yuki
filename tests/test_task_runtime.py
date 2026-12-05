@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from automation.agent_execution_spec import AgentExecutionSpec
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 
@@ -37,7 +38,16 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(events[0].payload["step_count"], 1)
 
     def test_authenticated_owner_and_execution_spec_are_persisted_and_immutable(self):
-        task = self.runtime.enqueue(
+        spec = AgentExecutionSpec(
+            spec_id="coding-spec-v1", role="coder",
+            instructions="Run approved coding checks",
+            capabilities=("sandbox.execute",),
+        )
+        trusted_runtime = TaskRuntime(
+            self.store, authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            execution_spec_resolver=lambda spec_id: spec if spec_id == spec.spec_id else None,
+        )
+        task = trusted_runtime.enqueue(
             actor_id="alice", idempotency_key="identity-bound",
             name="coding-task", steps=self.steps,
             agent_execution_spec_id="coding-spec-v1",
@@ -47,14 +57,20 @@ class TaskRuntimeTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-a")
         self.assertEqual(claimed.owner_id, "alice")
         self.assertEqual(claimed.agent_execution_spec_id, "coding-spec-v1")
-        loaded = self.runtime.get(actor_id="alice", task_id=task.task_id)
+        loaded = trusted_runtime.get(actor_id="alice", task_id=task.task_id)
         self.assertEqual(loaded.owner_id, "alice")
         self.assertEqual(loaded.agent_execution_spec_id, "coding-spec-v1")
         with self.assertRaises(WorkflowConflict):
-            self.runtime.enqueue(
+            trusted_runtime.enqueue(
                 actor_id="alice", idempotency_key="identity-bound",
                 name="coding-task", steps=self.steps,
                 agent_execution_spec_id="different-spec",
+            )
+        with self.assertRaises(PermissionError):
+            self.runtime.enqueue(
+                actor_id="alice", idempotency_key="unregistered-spec",
+                name="coding-task", steps=self.steps,
+                agent_execution_spec_id="coding-spec-v1",
             )
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
