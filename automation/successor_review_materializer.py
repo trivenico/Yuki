@@ -21,13 +21,10 @@ from automation.independent_review_successors import (
 from automation.task_runtime import TaskRuntime
 from core.sqlite_file_security import prepare_private_sqlite_path
 from automation.successor_review_manifest import (
-    SuccessorManifestError, canonical_manifest_digest, normalize_manifest,
-    proposal_manifest_binding,
+    canonical_manifest_digest, normalize_manifest, proposal_manifest_binding,
 )
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
-_SHA256 = re.compile(r"^[a-f0-9]{64}$")
-_MAX_CRITERIA = 20
 _MAX_ARGUMENT_BYTES = 2_000
 
 
