@@ -1,4 +1,5 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from core.device_signing_key_store import (
     DeviceSigningKeyStoreError,
@@ -115,3 +116,47 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_concurrent_pending_creation_keeps_one_recoverable_key(self):
+        def create():
+            try:
+                return self.store.create_pending_key()
+            except DeviceSigningKeyStoreError as exc:
+                if "pending_enrollment_already_in_progress" in str(exc):
+                    return None
+                raise
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: create(), range(8)))
+
+        created = [result for result in results if result is not None]
+        self.assertEqual(len(created), 1)
+        pending_id, public_key = created[0]
+        self.assertEqual(self.store.recover_pending_key(), (pending_id, public_key))
+        key_credentials = [
+            name for (service, name) in self.backend.values
+            if service == "Yuki.DeviceSigning" and name.startswith("device.ed25519.pending_")
+        ]
+        self.assertEqual(key_credentials, ["device.ed25519." + pending_id])
+
+    def test_signer_callback_fails_after_local_key_deletion(self):
+        pending_id, _ = self.store.create_pending_key()
+        device_id = "dev_" + "e" * 32
+        self.store.bind_device(pending_id, device_id)
+        signer = self.store.signer_for_device(device_id)
+        self.store.delete_device_key(device_id)
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "device_signing_key_not_found"):
+            signer(b"must not sign after deletion")
+
+    def test_binding_receipt_mismatch_never_adopts_another_device_key(self):
+        pending_id, _ = self.store.create_pending_key()
+        device_id = "dev_" + "2" * 32
+        self.store.bind_device(pending_id, device_id)
+        self.backend.delete_password("Yuki.DeviceSigning", "device.ed25519." + pending_id)
+        self.backend.set_password(
+            "Yuki.DeviceSigning", "device.ed25519.bound." + pending_id,
+            "dev_" + "3" * 32,
+        )
+        with self.assertRaisesRegex(DeviceSigningKeyStoreError, "pending_device_key_not_found"):
+            self.store.bind_device(pending_id, device_id)
+
