@@ -7,6 +7,7 @@ because deleting rows would violate this journal's append-only guarantee.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -91,6 +92,7 @@ class WorkerHealthEventStore:
                 BEGIN SELECT RAISE(ABORT, 'worker lifecycle events are append-only'); END
             """)
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
         try:
