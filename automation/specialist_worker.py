@@ -428,6 +428,15 @@ class SpecialistTaskWorker:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
+            if current is not None and current.state == "cancelled":
+                if receipt_context is not None:
+                    self.execution_receipts.finish(
+                        owner_id=receipt_context[0], task_id=claimed.run_id,
+                        envelope_sha256=receipt_context[1], state="interrupted",
+                        finished_at=datetime.now(timezone.utc),
+                        error_code="task_cancelled_during_execution",
+                    )
+                return self.runtime._record(current)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             failed = self.runtime.fail(
