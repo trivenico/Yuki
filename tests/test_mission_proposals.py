@@ -17,7 +17,7 @@ class MissionProposalStoreTests(unittest.TestCase):
         self.store = MissionProposalStore(
             self.path,
             authorize=lambda actor, action, resource: actor in self.allowed and action in {
-                "mission:propose", "mission:read",
+                "mission:propose", "mission:read", "mission:approve",
             },
         )
 
@@ -95,6 +95,54 @@ class MissionProposalStoreTests(unittest.TestCase):
             self.store.create(
                 owner_id="bob", idempotency_key="denied",
                 objective="No", summary="No", subtasks=self._tasks(),
+            )
+
+    def test_approval_is_digest_bound_durable_and_idempotent(self):
+        proposal = self.store.create(
+            owner_id="alice", idempotency_key="approve-me",
+            objective="Prepare a report", summary="Research and write",
+            subtasks=self._tasks(),
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.store.approve(
+                owner_id="alice", proposal_id=proposal.proposal_id,
+                expected_digest="0" * 64,
+            )
+        approved = self.store.approve(
+            owner_id="alice", proposal_id=proposal.proposal_id,
+            expected_digest=proposal.proposal_digest,
+        )
+        self.assertEqual(approved.status, "approved_pending_plan")
+        self.assertEqual(approved.proposal_digest, proposal.proposal_digest)
+        self.assertEqual(self.store.approve(
+            owner_id="alice", proposal_id=proposal.proposal_id,
+            expected_digest=proposal.proposal_digest,
+        ), approved)
+        restarted = MissionProposalStore(
+            self.path,
+            authorize=lambda actor, action, resource: actor == "alice",
+        )
+        self.assertEqual(restarted.get(
+            owner_id="alice", proposal_id=proposal.proposal_id
+        ).status, "approved_pending_plan")
+
+    def test_approval_is_owner_scoped_and_requires_separate_permission(self):
+        proposal = self.store.create(
+            owner_id="alice", idempotency_key="owner-approval",
+            objective="Private objective", summary="Private summary",
+            subtasks=self._tasks(),
+        )
+        self.allowed.add("bob")
+        with self.assertRaises(KeyError):
+            self.store.approve(
+                owner_id="bob", proposal_id=proposal.proposal_id,
+                expected_digest=proposal.proposal_digest,
+            )
+        self.allowed.remove("alice")
+        with self.assertRaises(PermissionError):
+            self.store.approve(
+                owner_id="alice", proposal_id=proposal.proposal_id,
+                expected_digest=proposal.proposal_digest,
             )
 
 
