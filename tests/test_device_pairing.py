@@ -108,3 +108,18 @@ def test_ed25519_challenge_issuance_is_rate_limited_per_device(tmp_path):
         service.create_device_auth_challenge(device.device_id)
     with pytest.raises(DevicePairingRateLimitError):
         service.create_device_auth_challenge(device.device_id)
+
+
+
+def test_owner_pairing_challenge_issuance_is_rate_limited(tmp_path):
+    from core.device_pairing import DevicePairingRateLimitError
+
+    service = DevicePairingService(tmp_path / "devices.sqlite3")
+    for _ in range(10):
+        service.create_pairing_challenge("owner-one")
+    with pytest.raises(DevicePairingRateLimitError):
+        service.create_pairing_challenge("owner-one")
+
+    # The limit is owner-scoped; it must not block another owner.
+    other = service.create_pairing_challenge("owner-two")
+    assert other.code
