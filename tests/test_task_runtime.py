@@ -13,7 +13,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -255,16 +255,16 @@ class TaskRuntimeTests(unittest.TestCase):
                          "task.completed")
 
     def test_worker_lease_heartbeat_requires_dedicated_authorization(self):
-        task = self.create_task("heartbeat-runtime")
+        task = self.create("heartbeat-runtime")
         claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
         renewed = self.runtime.heartbeat_lease(
-            actor_id="worker", task_id=task.task_id, worker_id="worker-a",
+            actor_id="alice", task_id=task.task_id, worker_id="worker-a",
             expected_version=claimed.version, lease_seconds=90,
         )
         self.assertEqual(renewed.version, claimed.version)
         with self.assertRaises(PermissionError):
             self.runtime.heartbeat_lease(
-                actor_id="alice", task_id=task.task_id, worker_id="worker-a",
+                actor_id="supervisor", task_id=task.task_id, worker_id="worker-a",
                 expected_version=claimed.version,
             )
 
