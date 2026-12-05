@@ -56,7 +56,7 @@ principal with only `task:recover`; the specialist worker cannot recover leases
 or approve, create, cancel, or dispatch tasks. The host must supply an explicit
 execution permit before the supervisor can recover leases or the worker can
 claim tasks. Without it, a cycle is read-only
-and returns `status=disabled`; even lease recovery remains disabled. A permit callback exception returns `status=permit_error`. An enabled empty cycle returns `status=idle`.
+and returns `status=disabled`; even lease recovery remains disabled. A permit callback exception returns `status=permit_error`. An enabled empty cycle returns `status=idle`. Specialist handlers now renew their lease through a bounded heartbeat interval while running. Heartbeats require the worker's dedicated `task:lease:renew` permission, reject expired or reassigned leases, and update lease metadata without incrementing the task state version, so they do not invalidate the worker's completion compare-and-swap. A heartbeat failure makes task ownership uncertain and the result is not accepted.
 
 A future production execution profile must additionally provide owner-controlled
 permit management, durable cancellation signalling, health monitoring, graceful
