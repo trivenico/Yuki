@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,7 +105,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             subtasks=(SubtaskSpec("build", "Build the artifact", ("write",)),),
         )
         self.assertEqual(plan.mission_version, 1)
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 "UPDATE agent_plan_subtasks SET description=? WHERE plan_id=? AND subtask_id=?",
                 ("Build the revised artifact", plan.plan_id, "build"),
@@ -515,20 +516,30 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.grants.add("task:retry")
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-retry-stale",
-            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",), requires_approval=False)],
         )
         queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         task_id = queued.subtasks[0].task_id
-        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        claimed = self.store.claim_next(worker_id="worker-one")
+        self.assertIsNotNone(claimed)
+        succeeded = self.runtime.complete(
+            actor_id="alice", task_id=task_id, worker_id="worker-one",
+            result={"status": "done"},
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='failed' WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "collect"),
+            )
         with self.assertRaises(WorkflowConflict):
             self.coordinator.retry_subtask(
                 actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
-                expected_version=task.version + 1,
+                expected_version=succeeded.version + 1,
             )
         with self.assertRaises(ValueError):
             self.coordinator.retry_subtask(
                 actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
-                expected_version=task.version,
+                expected_version=succeeded.version,
             )
 
     def test_reconcile_plan_is_owner_scoped_and_does_not_dispatch(self):
@@ -991,7 +1002,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 acceptance_criteria=(criterion,),
             )],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
                 ("task_source-123", plan.plan_id, "research"),
@@ -1015,7 +1026,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ), evidence_manifest_digest="b" * 64,
         )
         decision = SimpleNamespace(
-            owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
+            owner_id="alice", review_id="review-123", reviewer_agent_id="reviewer",
             reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
             outcome="verified", decision_digest="c" * 64,
             assessments=(ReviewCriterionAssessment(
@@ -1051,7 +1062,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("write", "Use approved report", ("write",), depends_on=("research",)),
             ],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
                 ("task_source-456", plan.plan_id, "research"),
@@ -1104,7 +1115,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             "task-reviewer-legacy", "a" * 64, "failed", "b" * 64,
             '{"review_id":"review-legacy-123","outcome":"failed"}', created,
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 """
                 INSERT INTO agent_subtask_semantic_reviews(
@@ -1121,7 +1132,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         migrated = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(migrated.subtasks[0].semantic_review_status, "failed")
 
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             history = db.execute(
                 """
                 SELECT review_id, outcome, decision_digest, decision_json, created_at
@@ -1156,7 +1167,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         # The database enforces append-only semantics, not just application
         # convention. Existing decision content cannot be rewritten or deleted.
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute(
                     "UPDATE agent_subtask_semantic_review_history SET outcome='verified' WHERE review_id=?",
@@ -1173,7 +1184,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         SpecialistAgentCoordinator(
             self.runtime, self.db_path, (), authorize=self.agent_auth,
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             count = db.execute(
                 "SELECT COUNT(*) FROM agent_subtask_semantic_review_history WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
@@ -1186,7 +1197,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="alice", idempotency_key="semantic-review-pointer-conflict",
             subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("""
                 INSERT INTO agent_subtask_semantic_review_history(
                     plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
