@@ -647,6 +647,7 @@ class YukiConversationAPI:
                         self.successor_review_reconciler.reconcile,
                         actor_id=user.user_id,
                         successor_review_id=successor_reconcile_match.group(1),
+                        confirm=True,
                     )
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "successor_review_reconciliation_forbidden"})
