@@ -55,7 +55,7 @@ class IndependentReviewMaterializerTests(unittest.TestCase):
             actor_id="alice", idempotency_key="materialize-review-plan",
             subtasks=[SubtaskSpec(
                 "research", "Collect source evidence", ("research",),
-                acceptance_criteria=(EvidenceCriterion("report", "artifact-report", "a" * 64),),
+                acceptance_criteria=(EvidenceCriterion("report", "artifact-report", "a" * 64, "The report must answer the stated research question with traceable source evidence."),),
             )],
         )
         with sqlite3.connect(self.db_path) as db:
