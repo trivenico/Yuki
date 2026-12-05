@@ -257,6 +257,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         while not worker._health_state.get("telemetry_degraded") and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertTrue(worker._health_state.get("telemetry_degraded"))
+        self.assertTrue(worker.health_snapshot().telemetry_degraded)
         release.set()
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
