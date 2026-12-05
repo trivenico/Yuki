@@ -33,7 +33,7 @@ class IndependentReviewProposal:
     executor_agent_id: str
     reviewer_agent_id: str
     evidence_refs: tuple[str, ...]
-    evidence_manifest: tuple[tuple[str, str, str], ...]
+    evidence_manifest: tuple[tuple[str, str, str, str], ...]
     evidence_manifest_digest: str
     status: str
     version: int
@@ -141,7 +141,7 @@ class IndependentReviewProposalStore:
         self, *, owner_id: str, plan_id: str, subtask_id: str,
         executor_agent_id: str, reviewer_agent_id: str,
         evidence_refs: Iterable[str],
-        evidence_manifest: Iterable[tuple[str, str, str]],
+        evidence_manifest: Iterable[tuple[str, str, str, str]],
     ) -> IndependentReviewProposal:
         if not self._allowed(owner_id, "agent:review:propose", plan_id):
             raise PermissionError("independent review proposal is not authorized")
@@ -158,15 +158,21 @@ class IndependentReviewProposalStore:
             manifest = tuple(sorted(tuple(item) for item in evidence_manifest))
         except (TypeError, ValueError) as exc:
             raise ValueError("evidence_manifest must contain criterion tuples") from exc
-        if not 1 <= len(manifest) <= _MAX_EVIDENCE_REFS or any(len(item) != 3 for item in manifest):
-            raise ValueError("evidence_manifest must contain 1-20 criterion tuples")
+        if not 1 <= len(manifest) <= _MAX_EVIDENCE_REFS or any(len(item) != 4 for item in manifest):
+            raise ValueError("evidence_manifest must contain 1-20 four-field criterion tuples")
         criterion_ids = set()
         manifest_refs = set()
-        for criterion_id, evidence_ref, expected_sha256 in manifest:
+        for criterion_id, evidence_ref, expected_sha256, acceptance_statement in manifest:
             self._identifier(criterion_id, "criterion_id")
             self._identifier(evidence_ref, "evidence reference")
             if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
                 raise ValueError("evidence criterion digest must be lowercase SHA-256")
+            if (
+                not isinstance(acceptance_statement, str) or not acceptance_statement.strip()
+                or len(acceptance_statement) > 1000 or "\x00" in acceptance_statement
+                or any(ord(char) < 32 and char not in "\n\t" for char in acceptance_statement)
+            ):
+                raise ValueError("acceptance statement must be bounded, non-empty plain text")
             if criterion_id in criterion_ids:
                 raise ValueError("evidence criterion IDs must be unique")
             criterion_ids.add(criterion_id)

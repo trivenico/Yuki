@@ -105,9 +105,11 @@ class IndependentReviewTaskMaterializer:
         if subtask.agent_id != proposal.executor_agent_id:
             raise IndependentReviewConflict("source executor changed")
         manifest = tuple(sorted(
-            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
             for item in subtask.acceptance_criteria
         ))
+        if any(not isinstance(item[3], str) or not item[3].strip() for item in manifest):
+            raise IndependentReviewConflict("source criteria lack owner-approved acceptance statements")
         refs = tuple(sorted({item[1] for item in manifest}))
         if manifest != proposal.evidence_manifest or refs != proposal.evidence_refs:
             raise IndependentReviewConflict("approved evidence manifest no longer matches mission criteria")
@@ -121,7 +123,7 @@ class IndependentReviewTaskMaterializer:
         ):
             raise IndependentReviewConflict("approved reviewer is no longer enabled and eligible")
 
-        for _criterion_id, evidence_ref, expected_digest in manifest:
+        for _criterion_id, evidence_ref, expected_digest, _statement in manifest:
             try:
                 available = self._evidence_available(actor, proposal.review_id, evidence_ref, expected_digest) is True
             except Exception:

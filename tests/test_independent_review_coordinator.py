@@ -58,8 +58,8 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
             subtasks=[SubtaskSpec(
                 "research", "Collect and summarize approved sources", ("research",),
                 acceptance_criteria=(
-                    EvidenceCriterion("report", "artifact-report", "a" * 64),
-                    EvidenceCriterion("tests", "artifact-test-results", "b" * 64),
+                    EvidenceCriterion("report", "artifact-report", "a" * 64, "The report must answer the stated research question with traceable source evidence."),
+                    EvidenceCriterion("tests", "artifact-test-results", "b" * 64, "Automated tests must pass and include their execution output."),
                 ),
             )],
         )
@@ -88,11 +88,28 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
         self.assertEqual(
             proposal.evidence_manifest,
             (
-                ("report", "artifact-report", "a" * 64),
-                ("tests", "artifact-test-results", "b" * 64),
+                ("report", "artifact-report", "a" * 64, "The report must answer the stated research question with traceable source evidence."),
+                ("tests", "artifact-test-results", "b" * 64, "Automated tests must pass and include their execution output."),
             ),
         )
         self.assertEqual(proposal.status, "pending_approval")
+
+    def test_legacy_criterion_without_approved_statement_is_not_reviewable(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="legacy-review-plan",
+            subtasks=[SubtaskSpec(
+                "research", "Collect sources", ("research",),
+                acceptance_criteria=(EvidenceCriterion("report", "artifact-report", "a" * 64),),
+            )],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
+                ("legacy-source-task", plan.plan_id, "research"),
+            )
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+            with self.assertRaises(IndependentReviewConflict):
+                self.reviews.propose(actor_id="alice", plan_id=plan.plan_id, subtask_id="research")
 
     def test_proposal_rejects_nonterminal_authoritative_task(self):
         plan = self.succeeded_plan()
@@ -134,8 +151,8 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
                     "UPDATE agent_plan_subtasks SET acceptance_criteria_json=? "
                     "WHERE plan_id=? AND subtask_id=?",
                     (json.dumps([
-                        {"criterion_id": "report", "evidence_ref": "artifact-report", "expected_sha256": "c" * 64},
-                        {"criterion_id": "tests", "evidence_ref": "artifact-test-results", "expected_sha256": "b" * 64},
+                        {"criterion_id": "report", "evidence_ref": "artifact-report", "expected_sha256": "c" * 64, "acceptance_statement": "The report must answer the stated research question with traceable source evidence."},
+                        {"criterion_id": "tests", "evidence_ref": "artifact-test-results", "expected_sha256": "b" * 64, "acceptance_statement": "Automated tests must pass and include their execution output."},
                     ]), plan.plan_id, "research"),
                 )
             with self.assertRaises(IndependentReviewConflict):

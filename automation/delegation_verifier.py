@@ -24,6 +24,7 @@ class EvidenceCriterion:
     criterion_id: str
     evidence_ref: str
     expected_sha256: str
+    acceptance_statement: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,13 @@ class DelegationEvidenceVerifier:
                 raise ValueError("evidence references must be bounded identifiers.")
             if not isinstance(item.expected_sha256, str) or not _SHA256.fullmatch(item.expected_sha256):
                 raise ValueError("expected_sha256 must be a lowercase SHA-256 digest.")
+            statement = item.acceptance_statement
+            if statement is not None and (
+                not isinstance(statement, str) or not statement.strip()
+                or len(statement) > 1000 or "\x00" in statement
+                or any(ord(char) < 32 and char not in "\n\t" for char in statement)
+            ):
+                raise ValueError("acceptance_statement must be bounded plain text.")
 
     def verify(self, criteria: tuple[EvidenceCriterion, ...]) -> VerificationReport:
         """Return verified only when every required artifact matches its digest."""

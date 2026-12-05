@@ -16,7 +16,7 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.task_state = "succeeded"
         self.events = []
-        self.manifest = (("accuracy", "evidence-1", "a" * 64), ("coverage", "evidence-2", "b" * 64))
+        self.manifest = (("accuracy", "evidence-1", "a" * 64, "The result must match the expected values."), ("coverage", "evidence-2", "b" * 64, "The report must cover all required cases."))
         self.scope = {
             "owner_id": "owner@example.com", "reviewer_agent_id": "reviewer-1",
             "reviewer_task_id": "task_abc-123",
@@ -36,8 +36,8 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
 
     def _assessments(self, first="verified", second="verified"):
         return (
-            ReviewCriterionAssessment("accuracy", first, ("evidence-1",), "The cited evidence supports this criterion."),
-            ReviewCriterionAssessment("coverage", second, ("evidence-2",), "The cited evidence covers the required scope."),
+            ReviewCriterionAssessment("accuracy", first, ("evidence-1",), "The cited evidence supports this criterion.", "The result must match the expected values."),
+            ReviewCriterionAssessment("coverage", second, ("evidence-2",), "The cited evidence covers the required scope.", "The report must cover all required cases."),
         )
 
     def test_owner_rejects_embedded_nul(self):
@@ -47,7 +47,7 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
     def test_records_one_immutable_task_bound_decision(self):
         result = self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
         self.assertEqual(result.outcome, "verified")
-        self.assertEqual(result.reviewer_task_id, "review-task-1")
+        self.assertEqual(result.reviewer_task_id, "task_abc-123")
         self.assertEqual(self.store.get(owner_id="owner-1", review_id="review-1"), result)
 
     def test_replay_is_idempotent_but_changed_decision_conflicts(self):
@@ -56,6 +56,15 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         self.assertEqual(first.decision_digest, again.decision_digest)
         with self.assertRaises(IndependentReviewDecisionConflict):
             self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments(first="failed"))
+
+    def test_assessment_must_repeat_exact_approved_statement(self):
+        assessments = list(self._assessments())
+        assessments[0] = ReviewCriterionAssessment(
+            "accuracy", "verified", ("evidence-1",), "Evidence supports it.",
+            "A different criterion statement.",
+        )
+        with self.assertRaises(ValueError):
+            self.store.record(reviewer_agent_id="reviewer-1", review_id="review-tampered", assessments=assessments)
 
     def test_task_must_be_succeeded(self):
         self.task_state = "running"
@@ -70,15 +79,15 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.record(
                 reviewer_agent_id="reviewer-1", review_id="review-1",
-                assessments=(ReviewCriterionAssessment("accuracy", "verified", ("evidence-1",), "Only one criterion."),
+                assessments=(ReviewCriterionAssessment("accuracy", "verified", ("evidence-1",), "Only one criterion.", "The result must match the expected values."),
                 ),
             )
         with self.assertRaises(ValueError):
             self.store.record(
                 reviewer_agent_id="reviewer-1", review_id="review-1",
                 assessments=(
-                    ReviewCriterionAssessment("accuracy", "verified", ("other-evidence",), "Wrong evidence."),
-                    ReviewCriterionAssessment("coverage", "verified", ("evidence-2",), "Coverage."),
+                    ReviewCriterionAssessment("accuracy", "verified", ("other-evidence",), "Wrong evidence.", "The result must match the expected values."),
+                    ReviewCriterionAssessment("coverage", "verified", ("evidence-2",), "Coverage.", "The report must cover all required cases."),
                 ),
             )
 

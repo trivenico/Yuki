@@ -57,6 +57,15 @@ class DelegationEvidenceVerifierTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verifier.verify((EvidenceCriterion("release", "../secret", "0" * 64),))
 
+    def test_acceptance_statement_is_bounded_plain_text(self):
+        verifier = DelegationEvidenceVerifier(lambda ref: b"x")
+        with self.assertRaises(ValueError):
+            verifier.verify((EvidenceCriterion("release", "artifact-1", "0" * 64, ""),))
+        with self.assertRaises(ValueError):
+            verifier.verify((EvidenceCriterion("release", "artifact-1", "0" * 64, "x" * 1001),))
+        with self.assertRaises(ValueError):
+            verifier.verify((EvidenceCriterion("release", "artifact-1", "0" * 64, "bad\x00statement"),))
+
     def test_empty_criteria_are_rejected(self):
         with self.assertRaises(ValueError):
             DelegationEvidenceVerifier(lambda ref: b"x").verify(())

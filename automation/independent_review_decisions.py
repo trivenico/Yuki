@@ -39,6 +39,7 @@ class ReviewCriterionAssessment:
     status: str
     evidence_refs: tuple[str, ...]
     rationale: str
+    acceptance_statement: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +143,7 @@ class IndependentReviewDecisionStore:
 
     @staticmethod
     def _normalise_assessments(
-        assessments: Iterable[ReviewCriterionAssessment], manifest: tuple[tuple[str, str, str], ...],
+        assessments: Iterable[ReviewCriterionAssessment], manifest: tuple[tuple[str, str, str, str], ...],
     ) -> tuple[ReviewCriterionAssessment, ...]:
         if isinstance(assessments, (str, bytes)):
             raise ValueError("assessments must be a sequence of criterion assessments.")
@@ -152,7 +153,7 @@ class IndependentReviewDecisionStore:
             raise ValueError("assessments must be iterable.") from exc
         if not 1 <= len(values) <= _MAX_CRITERIA or len(values) != len(manifest):
             raise ValueError("assessment count must exactly match the approved criteria.")
-        expected = {criterion_id: evidence_ref for criterion_id, evidence_ref, _digest in manifest}
+        expected = {criterion_id: (evidence_ref, statement) for criterion_id, evidence_ref, _digest, statement in manifest}
         seen: set[str] = set()
         normalised: list[ReviewCriterionAssessment] = []
         for item in values:
@@ -170,12 +171,14 @@ class IndependentReviewDecisionStore:
                 IndependentReviewDecisionStore._identifier(ref, "evidence_ref")
                 for ref in item.evidence_refs
             )))
-            if expected[criterion_id] not in refs:
+            if expected[criterion_id][0] not in refs:
                 raise ValueError("assessment must cite its approved criterion evidence reference.")
+            if item.acceptance_statement != expected[criterion_id][1]:
+                raise ValueError("assessment must bind the exact approved acceptance statement")
             if not isinstance(item.rationale, str) or not item.rationale.strip() or len(item.rationale) > _MAX_RATIONALE or "\x00" in item.rationale:
                 raise ValueError("rationale must be non-empty bounded text.")
             normalised.append(ReviewCriterionAssessment(
-                criterion_id, item.status, refs, item.rationale.strip(),
+                criterion_id, item.status, refs, item.rationale.strip(), item.acceptance_statement,
             ))
         if seen != set(expected):
             raise ValueError("every approved criterion must have exactly one assessment.")
@@ -196,7 +199,7 @@ class IndependentReviewDecisionStore:
     def _read(row: sqlite3.Row) -> IndependentReviewDecision:
         items = json.loads(row["assessments_json"])
         assessments = tuple(ReviewCriterionAssessment(
-            item["criterion_id"], item["status"], tuple(item["evidence_refs"]), item["rationale"],
+            item["criterion_id"], item["status"], tuple(item["evidence_refs"]), item["rationale"], item.get("acceptance_statement"),
         ) for item in items)
         return IndependentReviewDecision(
             row["decision_id"], row["owner_id"], row["review_id"],
@@ -242,8 +245,10 @@ class IndependentReviewDecisionStore:
             raise IndependentReviewDecisionDenied("approved review manifest is invalid.")
         manifest = tuple(sorted(tuple(item) for item in manifest_raw))
         if any(
-            len(item) != 3 or not _ID.fullmatch(item[0]) or not _ID.fullmatch(item[1])
+            len(item) != 4 or not _ID.fullmatch(item[0]) or not _ID.fullmatch(item[1])
             or not isinstance(item[2], str) or not _SHA256.fullmatch(item[2])
+            or not isinstance(item[3], str) or not item[3].strip() or len(item[3]) > 1000
+            or "\x00" in item[3] or any(ord(char) < 32 and char not in "\n\t" for char in item[3])
             for item in manifest
         ):
             raise IndependentReviewDecisionDenied("approved review manifest is malformed.")
@@ -260,6 +265,7 @@ class IndependentReviewDecisionStore:
             {
                 "criterion_id": item.criterion_id, "status": item.status,
                 "evidence_refs": item.evidence_refs, "rationale": item.rationale,
+                "acceptance_statement": item.acceptance_statement,
             } for item in normalised
         ]
         canonical = json.dumps({

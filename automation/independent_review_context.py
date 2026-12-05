@@ -28,6 +28,7 @@ class IndependentReviewContextDenied(PermissionError):
 @dataclass(frozen=True, slots=True)
 class ReviewCriterionEvidence:
     criterion_id: str
+    acceptance_statement: str
     evidence: ResolvedReviewEvidence
 
 
@@ -190,10 +191,13 @@ class IndependentReviewContextResolver:
             raise IndependentReviewContextDenied("source task is no longer succeeded.")
 
         manifest = tuple(sorted(
-            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
             for item in subtask.acceptance_criteria
         ))
-        if manifest != proposal.evidence_manifest or not 1 <= len(manifest) <= _MAX_CRITERIA:
+        if (
+            manifest != proposal.evidence_manifest or not 1 <= len(manifest) <= _MAX_CRITERIA
+            or any(not isinstance(item[3], str) or not item[3].strip() for item in manifest)
+        ):
             self._audit_event(actor, review_id, reviewer_task_id, "source_manifest_changed")
             raise IndependentReviewContextDenied("source criteria no longer match the approved manifest.")
 
@@ -242,7 +246,7 @@ class IndependentReviewContextResolver:
         criteria: list[ReviewCriterionEvidence] = []
         total = 0
         try:
-            for criterion_id, evidence_ref, digest in manifest:
+            for criterion_id, evidence_ref, digest, acceptance_statement in manifest:
                 key = (evidence_ref, digest)
                 evidence = resolved_by_ref.get(key)
                 if evidence is None:
@@ -254,7 +258,7 @@ class IndependentReviewContextResolver:
                     )
                     total += len(evidence.content)
                     resolved_by_ref[key] = evidence
-                criteria.append(ReviewCriterionEvidence(criterion_id, evidence))
+                criteria.append(ReviewCriterionEvidence(criterion_id, acceptance_statement, evidence))
         except Exception:
             self._audit_event(actor, review_id, reviewer_task_id, "evidence_resolution_failed")
             raise
