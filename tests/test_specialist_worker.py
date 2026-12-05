@@ -61,8 +61,18 @@ class SpecialistWorkerTests(unittest.TestCase):
     def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers, **kwargs,
+            handlers=handlers, claim_allowed=lambda: True, **kwargs,
         )
+
+    def test_worker_is_disabled_by_default_without_host_execution_permit(self):
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="disabled-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda _: "must not run"},
+        )
+        self.assertIsNone(worker.run_once())
+        self.assertEqual(self.store.get(task_id).state, "queued")
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
