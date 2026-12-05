@@ -25,6 +25,28 @@ class ToolProtocolError(ValueError):
     """Raised when a provider response is not a valid structured tool envelope."""
 
 
+class ToolDispatchCancelled(RuntimeError):
+    """Raised when cancellation prevents the next tool in a batch from starting."""
+
+    def __init__(self, completed_calls: int):
+        super().__init__("tool dispatch cancelled before the next invocation.")
+        self.completed_calls = completed_calls
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys at every JSON object depth."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ToolProtocolError("duplicate JSON object keys are not allowed.")
+        result[key] = value
+    return result
+
+
+def _reject_non_finite(value: str):
+    raise ToolProtocolError("non-finite JSON numbers are not allowed.")
+
+
 @dataclass(frozen=True)
 class StructuredToolCall:
     call_id: str
@@ -46,8 +68,11 @@ def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
     if len(response) > _MAX_RESPONSE_CHARS or "\x00" in response:
         raise ToolProtocolError("tool response exceeds the protocol size limit.")
     try:
-        payload = json.loads(response)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(
+            response, object_pairs_hook=_unique_object,
+            parse_constant=_reject_non_finite,
+        )
+    except (json.JSONDecodeError, ToolProtocolError, ValueError) as exc:
         raise ToolProtocolError("tool response must be valid JSON.") from exc
     if not isinstance(payload, dict) or set(payload) != {"tool_calls"}:
         raise ToolProtocolError("response must contain only the tool_calls field.")
@@ -87,12 +112,16 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
+    def dispatch(self, response: str, *, cancellation_requested=None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
+        if cancellation_requested is not None and not callable(cancellation_requested):
+            raise TypeError("cancellation_requested must be callable.")
         results = []
         for call in calls:
+            if cancellation_requested is not None and cancellation_requested():
+                raise ToolDispatchCancelled(len(results))
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             output = self._runtime.invoke(call.name, argument)
             results.append(StructuredToolResult(call.call_id, call.name, output))

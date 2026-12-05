@@ -12,11 +12,112 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from ui.desktop.backup import BackupError, create_encrypted_backup, restore_encrypted_backup
+from ui.desktop.backup import (
+    BackupError, create_encrypted_backup, restore_encrypted_backup,
+    validate_coding_task_backup_state,
+)
 
 
 @unittest.skipUnless(importlib.util.find_spec("cryptography"), "cryptography optional extra is not installed")
 class DesktopBackupTests(unittest.TestCase):
+    def test_coding_task_backup_preflight_rejects_unresolved_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = sqlite3.connect(root / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, patch_sha256 TEXT)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'executing', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(root / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL)")
+            evidence.commit()
+            evidence.close()
+            with self.assertRaisesRegex(BackupError, "outcome is unresolved"):
+                validate_coding_task_backup_state(root)
+
+    def test_coding_task_backup_preflight_rejects_inconsistent_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = sqlite3.connect(root / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'approved', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(root / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL)")
+            evidence.execute("INSERT INTO coding_task_execution_evidence VALUES ('missing-task', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            evidence.commit()
+            evidence.close()
+            with self.assertRaisesRegex(BackupError, "does not match"):
+                validate_coding_task_backup_state(root)
+
+    def test_coding_task_backup_preflight_rejects_patch_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = sqlite3.connect(root / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, patch_sha256 TEXT)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'completed', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(root / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL)")
+            evidence.execute("INSERT INTO coding_task_execution_evidence VALUES ('task-1', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')")
+            evidence.commit()
+            evidence.close()
+            with self.assertRaisesRegex(BackupError, "patch digest"):
+                validate_coding_task_backup_state(root)
+
+    def test_coding_task_backup_preflight_rejects_completed_task_without_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = sqlite3.connect(root / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, patch_sha256 TEXT)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'completed', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(root / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL)")
+            evidence.commit()
+            evidence.close()
+            with self.assertRaisesRegex(BackupError, "inventory"):
+                validate_coding_task_backup_state(root)
+
+    def test_coding_task_backup_preflight_accepts_completed_evidence_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = sqlite3.connect(root / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'completed', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(root / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL)")
+            evidence.execute("INSERT INTO coding_task_execution_evidence VALUES ('task-1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+            evidence.commit()
+            evidence.close()
+            validate_coding_task_backup_state(root)
+
+    def test_restore_rejects_backup_with_unresolved_coding_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "profile"
+            source.mkdir()
+            tasks = sqlite3.connect(source / "coding-tasks.sqlite3")
+            tasks.execute("CREATE TABLE coding_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            tasks.execute("INSERT INTO coding_tasks VALUES ('task-1', 'executing')")
+            tasks.commit()
+            tasks.close()
+            evidence = sqlite3.connect(source / "coding-task-evidence.sqlite3")
+            evidence.execute("CREATE TABLE coding_task_execution_evidence (task_id TEXT NOT NULL)")
+            evidence.commit()
+            evidence.close()
+            backup = root / "profile.yukibak"
+            create_encrypted_backup(source, backup, "a sufficiently long passphrase")
+            destination = root / "restored"
+            with self.assertRaisesRegex(BackupError, "outcome is unresolved"):
+                restore_encrypted_backup(backup, destination, "a sufficiently long passphrase")
+            self.assertFalse(destination.exists())
+
     def test_interrupted_backup_does_not_publish_partial_archive(self):
         from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
@@ -304,7 +405,7 @@ class DesktopBackupTests(unittest.TestCase):
             )
             self.assertEqual(restored.list()[0]["text"], "portable private memory")
 
-    def test_failed_profile_publication_rolls_back_new_keyring_entry(self):
+    def test_failed_profile_publication_preserves_imported_key_for_recovery(self):
         from companion.secure_memory import EncryptedMemoryStore
         from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
 
@@ -339,14 +440,94 @@ class DesktopBackupTests(unittest.TestCase):
             )
             destination_keyring = Keyring()
             destination = root / "restored"
-            with patch.object(Path, "rename", side_effect=OSError("simulated publication failure")):
-                with self.assertRaisesRegex(BackupError, "invalid"):
+            account = profile_memory_keyring_account(profile_id)
+            concurrent_value = "concurrent-operation-replacement"
+            def replace_key_then_fail_publication(*args, **kwargs):
+                destination_keyring.set_password("yuki-companion-memory", account, concurrent_value)
+                raise OSError("simulated publication failure")
+            with patch.object(Path, "rename", side_effect=replace_key_then_fail_publication):
+                with self.assertRaisesRegex(BackupError, "keyring entry was preserved"):
                     restore_encrypted_backup(
                         backup, destination, "a sufficiently long passphrase",
                         keyring_module=destination_keyring, import_memory_key=True,
                     )
-            self.assertEqual(destination_keyring.values, {})
+            self.assertEqual(
+                destination_keyring.get_password("yuki-companion-memory", account),
+                concurrent_value,
+            )
             self.assertFalse(destination.exists())
+            from ui.desktop.restore_receipts import inspect_restore_receipt
+            receipts = list(root.glob(".yuki-restore-*.json"))
+            self.assertEqual(len(receipts), 1)
+            operation_id = receipts[0].name.removeprefix(".yuki-restore-").removesuffix(".json")
+            receipt = inspect_restore_receipt(
+                receipts[0], expected_parent=root, operation_id=operation_id,
+            )
+            self.assertEqual(receipt["state"], "RECOVERY_REQUIRED")
+            self.assertEqual(receipt["observed_outcome"], "RECOVERY_REQUIRED")
+
+    def test_restore_reports_published_profile_when_parent_fsync_fails(self):
+        from companion.secure_memory import EncryptedMemoryStore
+        from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
+
+        class Keyring:
+            def __init__(self):
+                self.values = {}
+                self.backend = type("Backend", (), {"priority": 1})()
+            def get_keyring(self):
+                return self.backend
+            def get_password(self, service, account):
+                return self.values.get((service, account))
+            def set_password(self, service, account, value):
+                self.values[(service, account)] = value
+            def delete_password(self, service, account):
+                self.values.pop((service, account), None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "desktop"
+            source.mkdir()
+            profile_id = load_or_create_profile_id(source)
+            source_keyring = Keyring()
+            memory = EncryptedMemoryStore(
+                source / "memory.enc.json", keyring_module=source_keyring,
+                keyring_account=profile_memory_keyring_account(profile_id),
+            )
+            memory.add("published but durability uncertain")
+            backup = root / "portable.yukibak"
+            create_encrypted_backup(
+                source, backup, "a sufficiently long passphrase",
+                memory_key_export=memory.export_key_for_encrypted_backup(profile_id),
+            )
+            destination = root / "restored"
+            destination_keyring = Keyring()
+            with patch(
+                "ui.desktop.backup._fsync_directory",
+                side_effect=OSError("simulated parent directory fsync failure"),
+            ):
+                with self.assertRaisesRegex(BackupError, "Restore was published"):
+                    restore_encrypted_backup(
+                        backup, destination, "a sufficiently long passphrase",
+                        keyring_module=destination_keyring, import_memory_key=True,
+                    )
+            self.assertTrue((destination / ".yuki" / "memory.enc.json").is_file())
+            restored_id = load_or_create_profile_id(destination / ".yuki")
+            restored = EncryptedMemoryStore(
+                destination / ".yuki" / "memory.enc.json",
+                keyring_module=destination_keyring,
+                keyring_account=profile_memory_keyring_account(restored_id),
+            )
+            self.assertEqual(restored.list()[0]["text"], "published but durability uncertain")
+            from ui.desktop.restore_receipts import inspect_restore_receipt
+            receipts = list(root.glob(".yuki-restore-*.json"))
+            self.assertEqual(len(receipts), 1)
+            operation_id = receipts[0].name.removeprefix(".yuki-restore-").removesuffix(".json")
+            receipt = inspect_restore_receipt(
+                receipts[0], expected_parent=root, operation_id=operation_id,
+            )
+            self.assertEqual(receipt["state"], "PREPARED")
+            self.assertEqual(receipt["observed_outcome"], "PUBLISHED_UNCONFIRMED")
+            self.assertTrue(receipt["destination_exists"])
 
     def test_restore_refuses_to_overwrite_an_existing_profile_key(self):
         from companion.secure_memory import EncryptedMemoryStore
@@ -439,6 +620,14 @@ class DesktopBackupTests(unittest.TestCase):
                 )
             self.assertEqual(destination_keyring.values, {})
             self.assertFalse(destination.exists())
+            from ui.desktop.restore_receipts import inspect_restore_receipt
+            receipts = list(root.glob(".yuki-restore-*.json"))
+            self.assertEqual(len(receipts), 1)
+            operation_id = receipts[0].name.removeprefix(".yuki-restore-").removesuffix(".json")
+            receipt = inspect_restore_receipt(
+                receipts[0], expected_parent=root, operation_id=operation_id,
+            )
+            self.assertEqual(receipt["observed_outcome"], "NOT_PUBLISHED")
 
     def test_plaintext_archive_staging_contains_only_wrapped_memory_key(self):
         from companion.secure_memory import EncryptedMemoryStore
@@ -542,7 +731,17 @@ class DesktopBackupTests(unittest.TestCase):
                 additional_files={"workspace/notes.json": workspace / "notes.json"},
             )
             destination = root / "restored-home"
-            restore_encrypted_backup(backup, destination, "a sufficiently long passphrase")
+            result = restore_encrypted_backup(backup, destination, "a sufficiently long passphrase")
+            self.assertEqual(result["restore_state"], "COMMITTED")
+            self.assertTrue(Path(result["restore_receipt"]).is_file())
+            from ui.desktop.restore_receipts import inspect_restore_receipt
+            receipt = inspect_restore_receipt(
+                Path(result["restore_receipt"]),
+                expected_parent=root,
+                operation_id=result["restore_operation_id"],
+            )
+            self.assertEqual(receipt["observed_outcome"], "COMMITTED")
+            self.assertTrue(receipt["destination_inventory_valid"])
             self.assertEqual(
                 (destination / ".yuki" / "owner-profile.json").read_bytes(),
                 b"opaque-profile-data",
@@ -750,6 +949,26 @@ class DesktopBackupTests(unittest.TestCase):
                 self.skipTest("symlinks unavailable")
             with self.assertRaises(BackupError):
                 create_encrypted_backup(link, root / "backup", "a sufficiently long passphrase")
+
+    def test_restore_rejects_existing_empty_destination_without_removing_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "profile.json").write_text('{"owner": true}', encoding="utf-8")
+            backup = root / "backup.yukibak"
+            create_encrypted_backup(source, backup, "a sufficiently long passphrase")
+            destination = root / "restore"
+            destination.mkdir()
+            marker = destination / "caller-owned-empty-dir-marker"
+            marker.write_text("preserve", encoding="utf-8")
+            marker.unlink()
+            with self.assertRaisesRegex(BackupError, "must not already exist"):
+                restore_encrypted_backup(
+                    backup, destination, "a sufficiently long passphrase",
+                )
+            self.assertTrue(destination.is_dir())
+            self.assertEqual(list(destination.iterdir()), [])
 
 
 if __name__ == "__main__":

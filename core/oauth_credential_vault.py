@@ -16,6 +16,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 import re
 import sqlite3
 import time
+import uuid
 from typing import Callable, Protocol
 
 
@@ -41,6 +42,7 @@ class StoredOAuthCredential:
     version: int
     connected_at: int
     refresh_token: str | None = field(default=None, repr=False)
+    lifecycle_generation: int = 1
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
@@ -95,6 +97,58 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_credential_lifecycle (
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation > 0),
+                state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected', 'revoking')),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            # Existing databases were created with a CHECK constraint that did
+            # not include the transient revoking state. SQLite cannot alter a CHECK
+            # constraint in place, so rebuild this small metadata table transactionally.
+            lifecycle_sql = db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='oauth_credential_lifecycle'"
+            ).fetchone()
+            if lifecycle_sql is not None and "'revoking'" not in lifecycle_sql[0]:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    db.execute("ALTER TABLE oauth_credential_lifecycle RENAME TO oauth_credential_lifecycle_legacy")
+                    db.execute("""CREATE TABLE oauth_credential_lifecycle (
+                        owner_id TEXT NOT NULL,
+                        provider_id TEXT NOT NULL,
+                        account_id TEXT NOT NULL,
+                        generation INTEGER NOT NULL CHECK(generation > 0),
+                        state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected', 'revoking')),
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY(owner_id, provider_id, account_id)
+                    )""")
+                    db.execute("""INSERT INTO oauth_credential_lifecycle
+                        (owner_id, provider_id, account_id, generation, state, updated_at)
+                        SELECT owner_id, provider_id, account_id, generation, state, updated_at
+                        FROM oauth_credential_lifecycle_legacy""")
+                    db.execute("DROP TABLE oauth_credential_lifecycle_legacy")
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+            db.execute("""INSERT OR IGNORE INTO oauth_credential_lifecycle
+                (owner_id, provider_id, account_id, generation, state, updated_at)
+                SELECT owner_id, provider_id, account_id, 1, 'connected', updated_at
+                FROM oauth_credentials""")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_dispatch_leases (
+                lease_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation > 0),
+                acquired_at INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_oauth_dispatch_leases_account
+                ON oauth_dispatch_leases(owner_id, provider_id, account_id)""")
 
     @contextmanager
     def _connect(self):
@@ -163,10 +217,34 @@ class SQLiteOAuthCredentialVault:
             return None
         return hmac.new(self._hmac_key, b"oauth-refresh\\0" + token.encode("ascii"), hashlib.sha256).hexdigest()
 
+    def authorization_generation(self, *, owner_id: str, provider_id: str, account_id: str) -> int:
+        """Return the generation an authorization attempt must present when storing its grant."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("""INSERT OR IGNORE INTO oauth_credential_lifecycle
+                    (owner_id, provider_id, account_id, generation, state, updated_at)
+                    VALUES (?, ?, ?, 1, 'available', ?)""",
+                    (owner, provider, account, int(self._clock())))
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None or row[1] == "revoking":
+                    raise OAuthCredentialError("credential_lifecycle_not_authorizable")
+                db.execute("COMMIT")
+                return int(row[0])
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
     def store(
         self, *, owner_id: str, provider_id: str, account_id: str,
         access_token: str, refresh_token: str | None, expires_at: int,
-        scopes,
+        scopes, expected_generation: int | None = None,
     ) -> int:
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
@@ -175,6 +253,8 @@ class SQLiteOAuthCredentialVault:
         refresh = self._token(refresh_token, "refresh_token", required=False)
         if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
             raise OAuthCredentialError("invalid_token_expiry")
+        if expected_generation is not None and (type(expected_generation) is not int or expected_generation < 1):
+            raise OAuthCredentialError("invalid_expected_generation")
         normalized_scopes = self._scopes(scopes)
         access_key, access_cipher = self._encrypt(access, self._aad(owner, provider, account, "access"))
         refresh_key, refresh_cipher = (None, None)
@@ -184,6 +264,16 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                lifecycle = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if lifecycle is not None and lifecycle[1] == "revoking":
+                    raise OAuthCredentialError("credential_lifecycle_not_authorizable")
+                if expected_generation is not None and (
+                    lifecycle is None or lifecycle[0] != expected_generation
+                    or lifecycle[1] not in ("available", "disconnected")
+                ):
+                    raise OAuthCredentialError("stale_authorization_generation")
                 row = db.execute(
                     "SELECT version FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
                     (owner, provider, account),
@@ -199,6 +289,12 @@ class SQLiteOAuthCredentialVault:
                      refresh_key, sqlite3.Binary(refresh_cipher) if refresh_cipher else None,
                      self._refresh_digest(refresh), expires_at,
                      json.dumps(normalized_scopes, separators=(",", ":")), now, now))
+                db.execute("""INSERT INTO oauth_credential_lifecycle
+                    (owner_id, provider_id, account_id, generation, state, updated_at)
+                    VALUES (?, ?, ?, ?, 'connected', ?)
+                    ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                    state='connected', updated_at=excluded.updated_at""",
+                    (owner, provider, account, lifecycle[0] if lifecycle else 1, now))
                 db.execute("COMMIT")
                 return 1
             except Exception:
@@ -211,10 +307,20 @@ class SQLiteOAuthCredentialVault:
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
         with self._connect() as db:
-            row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
-                refresh_ciphertext,expires_at,scopes_json,version,connected_at
-                FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                (owner, provider, account)).fetchone()
+            db.execute("BEGIN")
+            try:
+                row = db.execute("""SELECT access_key_id,access_ciphertext,refresh_key_id,
+                    refresh_ciphertext,expires_at,scopes_json,version,connected_at
+                    FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                lifecycle = db.execute("""SELECT generation FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
         if row is None:
             return None
         access = self._decrypt(row[0], row[1], self._aad(owner, provider, account, "access"), "access_token")
@@ -229,14 +335,16 @@ class SQLiteOAuthCredentialVault:
             owner_id=owner, provider_id=provider, account_id=account,
             access_token=access, expires_at=row[4], scopes=scopes,
             version=row[6], connected_at=row[7], refresh_token=refresh,
+            lifecycle_generation=int(lifecycle[0]) if lifecycle else 1,
         )
 
     def rotate(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int, expected_refresh_token: str,
         access_token: str, refresh_token: str | None, expires_at: int, scopes,
+        expected_generation: int | None = None,
     ) -> int:
-        """Atomically replace a grant only if the refresh-token generation is current."""
+        """Atomically replace a grant only if token and lifecycle generations are current."""
         owner = self._identifier(owner_id, "owner_id")
         provider = self._identifier(provider_id, "provider_id")
         account = self._identifier(account_id, "account_id")
@@ -245,6 +353,10 @@ class SQLiteOAuthCredentialVault:
         refresh = self._token(refresh_token, "refresh_token", required=False)
         if type(expected_version) is not int or expected_version < 1:
             raise OAuthCredentialError("invalid_expected_version")
+        if expected_generation is not None and (
+            type(expected_generation) is not int or expected_generation < 1
+        ):
+            raise OAuthCredentialError("invalid_expected_generation")
         if type(expires_at) is not int or not int(self._clock()) < expires_at <= int(self._clock()) + 31_536_000:
             raise OAuthCredentialError("invalid_token_expiry")
         normalized_scopes = self._scopes(scopes)
@@ -257,6 +369,13 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                lifecycle = db.execute("""SELECT generation, state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if expected_generation is not None and (
+                    lifecycle is None or lifecycle[0] != expected_generation or lifecycle[1] != "connected"
+                ):
+                    raise OAuthCredentialError("stale_authorization_generation")
                 row = db.execute("""SELECT version,refresh_digest FROM oauth_credentials
                     WHERE owner_id=? AND provider_id=? AND account_id=?""",
                     (owner, provider, account)).fetchone()
@@ -301,6 +420,11 @@ class SQLiteOAuthCredentialVault:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                active_leases = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()[0]
+                if active_leases:
+                    raise OAuthCredentialError("credential_dispatches_not_drained")
                 if expected_version is None:
                     cursor = db.execute(
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
@@ -311,8 +435,121 @@ class SQLiteOAuthCredentialVault:
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
                         (owner, provider, account, expected_version),
                     )
+                if expected_version is None or cursor.rowcount == 1:
+                    db.execute("""INSERT INTO oauth_credential_lifecycle
+                        (owner_id, provider_id, account_id, generation, state, updated_at)
+                        VALUES (?, ?, ?, 1, 'disconnected', ?)
+                        ON CONFLICT(owner_id, provider_id, account_id) DO UPDATE SET
+                        generation=generation+1, state='disconnected', updated_at=excluded.updated_at""",
+                        (owner, provider, account, int(self._clock())))
                 db.execute("COMMIT")
                 return cursor.rowcount == 1
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def acquire_dispatch_lease(self, *, owner_id: str, provider_id: str,
+                               account_id: str, generation: int) -> str:
+        """Atomically authorize one outbound request while the credential is connected."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(generation) is not int or generation < 1:
+            raise OAuthCredentialError("invalid_lifecycle_generation")
+        lease_id = uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None or row[0] != generation or row[1] != "connected":
+                    raise OAuthCredentialError("credential_lifecycle_not_dispatchable")
+                db.execute("""INSERT INTO oauth_dispatch_leases
+                    (lease_id,owner_id,provider_id,account_id,generation,acquired_at)
+                    VALUES (?,?,?,?,?,?)""",
+                    (lease_id, owner, provider, account, generation, int(self._clock())))
+                db.execute("COMMIT")
+                return lease_id
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def release_dispatch_lease(self, lease_id: str) -> bool:
+        if not isinstance(lease_id, str) or not re.fullmatch(r"[0-9a-f]{32}", lease_id):
+            raise OAuthCredentialError("invalid_dispatch_lease")
+        with self._connect() as db:
+            cursor = db.execute("DELETE FROM oauth_dispatch_leases WHERE lease_id=?", (lease_id,))
+            return cursor.rowcount == 1
+
+    def begin_disconnect(self, *, owner_id: str, provider_id: str, account_id: str) -> int:
+        """Fence new dispatches and grants while allowing existing leases to drain."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT generation,state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None:
+                    generation = 1
+                    db.execute("""INSERT INTO oauth_credential_lifecycle
+                        (owner_id,provider_id,account_id,generation,state,updated_at)
+                        VALUES (?,?,?,1,'revoking',?)""",
+                        (owner, provider, account, int(self._clock())))
+                elif row[1] == "revoking":
+                    generation = row[0]
+                else:
+                    # Every new disconnect is a lifecycle boundary, including an
+                    # already-disconnected account. This invalidates authorization
+                    # transactions captured before the disconnect began.
+                    generation = row[0] + 1
+                    db.execute("""UPDATE oauth_credential_lifecycle SET generation=?,
+                        state='revoking',updated_at=? WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (generation, int(self._clock()), owner, provider, account))
+                db.execute("COMMIT")
+                return int(generation)
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def active_dispatch_count(self, *, owner_id: str, provider_id: str, account_id: str) -> int:
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            row = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                (owner, provider, account)).fetchone()
+        return int(row[0])
+
+    def finalize_disconnect(self, *, owner_id: str, provider_id: str, account_id: str) -> bool:
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT state FROM oauth_credential_lifecycle
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                count = db.execute("""SELECT COUNT(*) FROM oauth_dispatch_leases
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()[0]
+                if row is None or row[0] != "revoking" or count:
+                    raise OAuthCredentialError("credential_dispatches_not_drained")
+                db.execute("DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=?",
+                           (owner, provider, account))
+                db.execute("""UPDATE oauth_credential_lifecycle SET state='disconnected',updated_at=?
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (int(self._clock()), owner, provider, account))
+                db.execute("COMMIT")
+                return True
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")

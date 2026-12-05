@@ -50,6 +50,13 @@ class TaskContext:
             raise TaskCancelled("task cancelled")
         if current["status"] != "running":
             raise TaskCancelled("task is no longer running")
+        if current["attempts"] != self.task["attempts"]:
+            raise TaskCancelled("task claim generation has changed")
+        lease_expiry = current.get("lease_expires_at")
+        if lease_expiry:
+            from datetime import datetime, timezone
+            if datetime.fromisoformat(lease_expiry) <= datetime.now(timezone.utc):
+                raise TaskDeadlineExceeded("task worker lease expired")
         budget = self.budget_seconds
         if budget is not None and time.monotonic() - self._monotonic_start >= budget:
             raise TaskDeadlineExceeded("task execution budget exceeded")
@@ -100,6 +107,7 @@ class AgentWorker:
             # an invitation to dynamically import or execute an arbitrary name.
             finished = self.store.fail(
                 task["id"], self.worker_id, "No allowlisted handler for task type",
+                lease_generation=task["attempts"],
                 retryable=False,
             )
             return WorkerOutcome(task_id=task["id"], status=finished["status"], error_type="HandlerNotFound")
@@ -110,7 +118,10 @@ class AgentWorker:
             context.check_cancelled()
             result = handler(task["payload"], context)
             context.check_cancelled()
-            finished = self.store.complete(task["id"], self.worker_id, result)
+            finished = self.store.complete(
+                task["id"], self.worker_id, result,
+                lease_generation=task["attempts"],
+            )
             return WorkerOutcome(task_id=task["id"], status=finished["status"])
         except TaskCancelled:
             current = self.store.get(task["id"])
@@ -120,14 +131,22 @@ class AgentWorker:
             # Do not persist exception messages, which may contain prompts,
             # credentials, paths or provider responses. Keep only the type.
             current = self.store.get(task["id"])
-            if current is None or current["status"] != "running" or current.get("worker_id") != self.worker_id:
+            if (
+                current is None
+                or current["status"] != "running"
+                or current.get("worker_id") != self.worker_id
+                or current.get("attempts") != task["attempts"]
+            ):
                 return WorkerOutcome(task_id=task["id"], status=current["status"] if current else "unknown",
                                      error_type=type(exc).__name__)
-            retryable = not isinstance(exc, (TaskDeadlineExceeded, ValueError, TypeError))
+            # A handler exception does not prove that no external side effect
+            # occurred. Never replay it automatically; callers must reconcile
+            # the ambiguous outcome and submit a new task if appropriate.
             try:
                 finished = self.store.fail(
                     task["id"], self.worker_id, f"Handler failed: {type(exc).__name__}",
-                    retryable=retryable,
+                    lease_generation=task["attempts"],
+                    retryable=False,
                 )
                 return WorkerOutcome(task_id=task["id"], status=finished["status"],
                                      error_type=type(exc).__name__)

@@ -5,6 +5,7 @@ from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
     ToolProtocolError,
+    ToolDispatchCancelled,
     parse_tool_calls,
 )
 
@@ -14,9 +15,12 @@ class Policy:
         self.allowed = allowed
         self.requests = []
 
-    def authorize_tool(self, name):
-        self.requests.append(name)
+    def authorize_action(self, action):
+        self.requests.append(action.tool_name)
         return self.allowed
+
+
+LIVE_IDENTITY = lambda owner, session: owner == "owner" and session == "session-1"
 
 
 class StructuredToolProtocolTests(unittest.TestCase):
@@ -28,6 +32,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             {"echo": lambda argument: self.calls.append(json.loads(argument)) or argument},
             self.policy,
             audit=lambda action, outcome: self.audit.append((action, outcome)),
+            owner_id="owner", session_id="session-1", identity_validator=LIVE_IDENTITY,
         )
         self.protocol = StructuredToolProtocol(runtime)
 
@@ -54,6 +59,30 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual([item.call_id for item in results], ["first", "second"])
         self.assertEqual(self.calls, [{"n": 1}, {"n": 2}])
 
+    def test_cancellation_after_first_tool_prevents_later_batch_calls(self):
+        def first_handler(argument):
+            self.calls.append(json.loads(argument))
+            self.cancelled = True
+            return "first completed"
+        runtime = GuardedToolRuntime(
+            {"echo": first_handler}, self.policy,
+            audit=lambda action, outcome: self.audit.append((action, outcome)),
+            owner_id="owner", session_id="session-1", identity_validator=LIVE_IDENTITY,
+        )
+        protocol = StructuredToolProtocol(runtime)
+        self.cancelled = False
+        with self.assertRaises(ToolDispatchCancelled) as raised:
+            protocol.dispatch(
+                self.envelope([
+                    self.call("first", arguments={"n": 1}),
+                    self.call("second", arguments={"n": 2}),
+                ]),
+                cancellation_requested=lambda: self.cancelled,
+            )
+        self.assertEqual(raised.exception.completed_calls, 1)
+        self.assertEqual(self.calls, [{"n": 1}])
+        self.assertEqual(self.policy.requests, ["echo"])
+
     def test_malformed_later_call_prevents_partial_execution(self):
         payload = self.envelope([
             self.call("valid"),
@@ -69,6 +98,29 @@ class StructuredToolProtocolTests(unittest.TestCase):
             parse_tool_calls(self.envelope([self.call("same"), self.call("same")]))
         with self.assertRaises(ToolProtocolError):
             parse_tool_calls(json.dumps({"tool_calls": [], "extra": True}))
+
+    def test_duplicate_json_keys_are_rejected_at_every_depth(self):
+        invalid = (
+            '{"tool_calls":[],"tool_calls":[]}',
+            '{"tool_calls":[{"id":"x","id":"y","name":"echo","arguments":{}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"a":1,"a":2}}]}',
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ToolProtocolError):
+                parse_tool_calls(value)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_non_finite_json_numbers_are_rejected(self):
+        for value in (
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"n":NaN}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"n":Infinity}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"n":-Infinity}}]}',
+        ):
+            with self.subTest(value=value), self.assertRaises(ToolProtocolError):
+                parse_tool_calls(value)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
 
     def test_invalid_shapes_and_limits_are_rejected(self):
         invalid = (

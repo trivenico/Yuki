@@ -10,7 +10,7 @@ import uuid
 from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
-from core.conversation_store import ConversationConflict, ConversationStore
+from core.conversation_store import ConversationConflict, INTERRUPTION_MESSAGE, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 
@@ -189,43 +189,49 @@ class ConversationService:
             # Reconcile durable running records before accepting retries. Never
             # re-execute a model/tool sequence after a process crash: side effects
             # may already have happened before the crash.
-            pending = self.store.list_interrupted_generations(
-                owner_id=owner_id, conversation_id=conversation_id, limit=100
-            )
-            for generation in pending:
-                recovered_request_ids.add(generation["request_id"])
-                conversation_now = self.store.get_conversation(
-                    owner_id=owner_id, conversation_id=conversation_id
+            while True:
+                pending = self.store.list_interrupted_generations(
+                    owner_id=owner_id, conversation_id=conversation_id, limit=100
                 )
-                messages_now = self.store.list_messages(
-                    owner_id=owner_id, conversation_id=conversation_id, limit=200
-                )
-                user_message = next(
-                    (item for item in messages_now if item["message_id"] == generation["user_message_id"]),
-                    None,
-                )
-                following = self.store.list_messages(
-                    owner_id=owner_id, conversation_id=conversation_id,
-                    after_sequence=user_message["sequence"] if user_message else 0,
-                    limit=1,
-                ) if user_message else []
-                if following and following[0]["role"] == "assistant":
-                    self.store.finish_generation(
+                if not pending:
+                    break
+                for generation in pending:
+                    recovered_request_ids.add(generation["request_id"])
+                    user_message = self.store.get_message(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="completed",
+                        message_id=generation["user_message_id"],
                     )
-                elif user_message is not None:
-                    self.store.append_message(
+                    if user_message is None:
+                        raise ConversationConflict(
+                            "generation recovery found a running record without its user message; manual repair is required."
+                        )
+                    following = self.store.list_messages(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        role="assistant",
-                        content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
-                        idempotency_key="assistant:" + generation["request_id"],
-                        expected_version=conversation_now["version"],
+                        after_sequence=user_message["sequence"], limit=1,
                     )
-                    self.store.finish_generation(
-                        owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="interrupted",
-                    )
+                    if following and following[0]["role"] == "assistant":
+                        terminal_status = (
+                            "interrupted"
+                            if following[0]["content"] == INTERRUPTION_MESSAGE
+                            else "completed"
+                        )
+                        finished = self.store.finish_generation(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            request_id=generation["request_id"], status=terminal_status,
+                        )
+                        if not finished:
+                            raise ConversationConflict(
+                                "generation recovery could not finalize a running record; retry after inspecting the stored state."
+                            )
+                    else:
+                        conversation_now = self.store.get_conversation(
+                            owner_id=owner_id, conversation_id=conversation_id
+                        )
+                        self.store.append_interruption_and_finish_generation(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            request_id=generation["request_id"],
+                            expected_version=conversation_now["version"],
+                        )
             # Check ownership and stale versions before invoking a model.
             conversation = self.store.get_conversation(
                 owner_id=owner_id, conversation_id=conversation_id
@@ -294,13 +300,19 @@ class ConversationService:
                 result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
-                status = result.status
+                # Defense in depth: cancellation may arrive after the agent loop's
+                # final check but before this service accepts the result.
+                if cancellation_requested is not None and cancellation_requested():
+                    status = "cancelled"
+                    answer = "Generation was stopped at your request."
+                else:
+                    status = result.status
                 model_turns = result.model_turns
                 tool_calls = result.tool_calls
-                if result.status == "completed":
-                    answer = result.text
-                elif result.status == "cancelled":
+                if status == "cancelled":
                     answer = "Generation was stopped at your request."
+                elif status == "completed":
+                    answer = result.text
                 else:
                     answer = (
                         "I couldn't complete that request within the current execution limits. "
@@ -312,15 +324,10 @@ class ConversationService:
                 status = "failed"
                 answer = "I couldn't complete that request because the AI service or a guarded operation failed."
 
-            assistant_result = self.store.append_message(
+            assistant_result = self.store.append_assistant_and_finish_generation(
                 owner_id=owner_id, conversation_id=conversation_id,
-                role="assistant", content=answer,
-                idempotency_key=f"assistant:{request_id}",
+                request_id=request_id, content=answer,
                 expected_version=user_result["version"], lease_token=lease_token,
-            )
-            self.store.finish_generation(
-                owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id,
                 status=status if status in {"completed", "failed", "cancelled"} else "failed",
             )
             return {

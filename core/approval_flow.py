@@ -1,6 +1,7 @@
 """Durable, one-time approval coordinator for guarded task execution."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import threading
 from typing import Any, Callable
@@ -15,14 +16,52 @@ class ApprovalOutcome:
 
 
 class ApprovalCoordinator:
-    def __init__(self, *, pending_store=None, audit_log=None, max_pending: int = 128):
+    def __init__(
+        self, *, pending_store=None, audit_log=None,
+        guarded_executor: Callable[[Any, dict, str, str], Any] | None = None,
+        max_pending: int = 128, maintenance_fence=None,
+    ):
         if type(max_pending) is not int or not 1 <= max_pending <= 4096:
             raise ValueError("max_pending must be between 1 and 4096.")
+        if maintenance_fence is not None and not callable(getattr(maintenance_fence, "lease", None)):
+            raise TypeError("maintenance_fence must provide lease()")
+        store_fences = [
+            getattr(store, "maintenance_fence", None)
+            for store in (pending_store, audit_log) if store is not None
+        ]
+        if store_fences and any(fence is not store_fences[0] for fence in store_fences[1:]):
+            raise ValueError("Pending and audit stores must share one maintenance fence.")
+        shared_fence = store_fences[0] if store_fences else None
+        if maintenance_fence is not None and shared_fence is not maintenance_fence:
+            raise ValueError("All approval stores must share the coordinator maintenance fence.")
+        self.maintenance_fence = maintenance_fence if maintenance_fence is not None else shared_fence
         self.pending_store = pending_store
         self.audit_log = audit_log
+        if guarded_executor is not None and not callable(guarded_executor):
+            raise TypeError("guarded_executor must be callable when provided")
+        self.guarded_executor = guarded_executor
         self.max_pending = max_pending
         self._pending: dict[str, dict] = {}
         self._pending_lock = threading.Lock()
+
+    @contextmanager
+    def _lease(self):
+        if self.maintenance_fence is None:
+            yield
+        else:
+            with self.maintenance_fence.lease():
+                yield
+
+    def record(self, planner, result, *, actor: str, session_id: str):
+        with self._lease():
+            return self._record(planner, result, actor=actor, session_id=session_id)
+
+    def approve(self, planner, pending_id: str, *, actor: str, session_id: str,
+                confirm: Callable[[dict], bool]) -> ApprovalOutcome:
+        with self._lease():
+            return self._approve(
+                planner, pending_id, actor=actor, session_id=session_id, confirm=confirm,
+            )
 
     @staticmethod
     def _extract_action(planner, result) -> tuple[str, dict, dict]:
@@ -49,7 +88,7 @@ class ApprovalCoordinator:
             raise ValueError("Pending action must be JSON-safe and no larger than 16 KiB.") from exc
         return skill_id, args_snapshot, snapshot
 
-    def record(self, planner, result, *, actor: str, session_id: str):
+    def _record(self, planner, result, *, actor: str, session_id: str):
         if not isinstance(actor, str) or not actor.strip() or len(actor) > 256:
             raise ValueError("A bounded actor identity is required.")
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256:
@@ -87,7 +126,7 @@ class ApprovalCoordinator:
             ) from exc
         return ApprovalOutcome(False, "pending_approval", pending_id=pending_id, result=action)
 
-    def approve(self, planner, pending_id: str, *, actor: str, session_id: str,
+    def _approve(self, planner, pending_id: str, *, actor: str, session_id: str,
                 confirm: Callable[[dict], bool]) -> ApprovalOutcome:
         pending = self._consume(pending_id, actor=actor, session_id=session_id)
         if pending is None:
@@ -111,21 +150,60 @@ class ApprovalCoordinator:
         except Exception:
             return ApprovalOutcome(False, "audit_unavailable", pending_id=pending_id)
 
+        # Never fall back to planner.execute_approved_action: that legacy
+        # route bypasses exact-action guarded dispatch. Production composition
+        # must explicitly inject an adapter backed by GuardedToolRuntime.
+        if self.guarded_executor is None:
+            try:
+                self._audit("execution_blocked", pending_id, actor, pending["skill_id"])
+            except Exception:
+                return ApprovalOutcome(False, "recovery_required", pending_id=pending_id)
+            return ApprovalOutcome(
+                False, "guarded_executor_unavailable", pending_id=pending_id
+            )
+
+        # Persist an attempt marker before crossing the side-effect boundary.
+        # If the executor then raises, the target may already have acted; report
+        # an uncertain outcome rather than falsely claiming execution failed.
         try:
-            result = (
-                planner.agent.execute_approved_action(action)
-                if hasattr(planner, "agent") and hasattr(planner.agent, "execute_approved_action")
-                else planner.execute_approved_action(action)
+            self._audit("execution_started", pending_id, actor, pending["skill_id"])
+        except Exception:
+            return ApprovalOutcome(False, "audit_unavailable", pending_id=pending_id)
+
+        try:
+            result = self.guarded_executor(
+                planner, action, actor, session_id
             )
         except Exception as exc:
             try:
-                self._audit("execution_failed", pending_id, actor, pending["skill_id"])
+                self._audit("outcome_unknown", pending_id, actor, pending["skill_id"])
             except Exception:
                 return ApprovalOutcome(
                     False, "recovery_required", pending_id=pending_id,
                     result={"execution_error": type(exc).__name__, "audit": "unavailable"},
                 )
-            return ApprovalOutcome(False, "execution_failed", pending_id=pending_id, result=type(exc).__name__)
+            return ApprovalOutcome(
+                False, "outcome_unknown", pending_id=pending_id,
+                result=type(exc).__name__,
+            )
+
+        if getattr(result, "ok", True) is False:
+            execution_status = getattr(result, "status", "execution_blocked")
+            audit_event = (
+                "outcome_unknown" if execution_status == "outcome_unknown"
+                else "execution_blocked"
+            )
+            try:
+                self._audit(audit_event, pending_id, actor, pending["skill_id"])
+            except Exception:
+                return ApprovalOutcome(
+                    False, "recovery_required", pending_id=pending_id,
+                    result={"execution_status": execution_status, "audit": "unavailable"},
+                )
+            return ApprovalOutcome(
+                False, execution_status,
+                pending_id=pending_id, result=result,
+            )
 
         try:
             self._audit("executed", pending_id, actor, pending["skill_id"])
@@ -156,6 +234,12 @@ class ApprovalCoordinator:
             return self._pending.pop(pending_id)
 
     def _audit(self, event_type, pending_id, actor, skill_id):
-        if self.audit_log is not None:
-            self.audit_log.append(event_type=event_type, pending_id=pending_id,
-                                  actor=actor, skill_id=skill_id)
+        # Approval is a security boundary: absence of a durable audit sink must
+        # fail closed, never silently turn an approval into unaudited execution.
+        if self.audit_log is None:
+            raise RuntimeError("A durable approval audit sink is required.")
+        append = getattr(self.audit_log, "append", None)
+        if not callable(append):
+            raise RuntimeError("The approval audit sink is unavailable.")
+        append(event_type=event_type, pending_id=pending_id,
+               actor=actor, skill_id=skill_id)

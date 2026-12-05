@@ -101,7 +101,7 @@ class OpenAICompatibleProvider:
         try:
             body = json.loads(raw.decode("utf-8"))
             text = body["choices"][0]["message"]["content"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Cloud provider returned an unsupported response.") from exc
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError("Cloud provider returned no text response.")
@@ -176,7 +176,7 @@ class OpenAICompatibleProvider:
                 raise RuntimeError("Cloud provider returned an unsupported chat response.")
             choice = choices[0]
             message = choice["message"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Cloud provider returned an unsupported chat response.") from exc
         if not isinstance(message, dict):
             raise RuntimeError("Cloud provider returned an invalid chat message.")
@@ -300,8 +300,10 @@ class OpenAICompatibleProvider:
                             raise RuntimeError("Cloud provider returned a malformed stream event.")
                         choice = choices[0]
                         delta = choice.get("delta", {})
-                    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+                    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, IndexError, TypeError) as exc:
                         raise RuntimeError("Cloud provider returned a malformed stream event.") from exc
+                    if finish_reason is not None:
+                        raise RuntimeError("Cloud provider sent an event after the terminal finish reason.")
                     if not isinstance(delta, dict):
                         raise RuntimeError("Cloud provider returned an invalid stream delta.")
                     content = delta.get("content")
@@ -338,13 +340,22 @@ class OpenAICompatibleProvider:
                         if not isinstance(fragment, str) or len(current["arguments"]) + len(fragment) > 8_000:
                             raise RuntimeError("Cloud provider streamed invalid or oversized tool arguments.")
                         current["arguments"] += fragment
-                    if choice.get("finish_reason") is not None:
-                        finish_reason = choice["finish_reason"]
+                    terminal_reason = choice.get("finish_reason")
+                    if terminal_reason is not None:
+                        if (not isinstance(terminal_reason, str)
+                                or terminal_reason not in {"stop", "length", "tool_calls", "content_filter", "function_call"}):
+                            raise RuntimeError("Cloud provider returned an unsupported stream finish reason.")
+                        if finish_reason is not None:
+                            raise RuntimeError("Cloud provider returned multiple stream finish reasons.")
+                        finish_reason = terminal_reason
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Cloud provider streaming request failed; redirects are not followed.") from exc
 
-        if not saw_done and finish_reason is None:
-            raise RuntimeError("Cloud provider stream ended before a completion event.")
+        # A valid Chat Completions SSE response has both a terminal choice
+        # finish_reason and the protocol [DONE] sentinel. Either one alone can
+        # indicate a truncated or malformed stream; never normalize it as complete.
+        if not saw_done or finish_reason is None:
+            raise RuntimeError("Cloud provider stream ended before a complete terminal sequence.")
         normalized_calls = []
         seen_ids = set()
         for index in sorted(tool_parts):
@@ -352,7 +363,7 @@ class OpenAICompatibleProvider:
             try:
                 call_id, name = call["id"], call["name"]
                 arguments = json.loads(call["arguments"])
-            except (json.JSONDecodeError, TypeError) as exc:
+            except (json.JSONDecodeError, RecursionError, TypeError) as exc:
                 raise RuntimeError("Cloud provider returned malformed streamed tool-call data.") from exc
             if (not isinstance(call_id, str) or not call_id or len(call_id) > 64
                     or call_id in seen_ids or not isinstance(name, str)
@@ -445,7 +456,7 @@ class OpenAICompatibleProvider:
                 raise RuntimeError("Cloud provider returned an unsupported tool-call response.")
             choice = choices[0]
             message = choice["message"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Cloud provider returned an unsupported tool-call response.") from exc
         if not isinstance(message, dict):
             raise RuntimeError("Cloud provider returned an invalid tool-call message.")

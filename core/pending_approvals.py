@@ -32,17 +32,20 @@ class StoredPendingAction:
 class SQLitePendingApprovalStore:
     """Bounded, restart-persistent pending approvals with atomic one-time claims."""
 
-    def __init__(self, database_path: str, *, ttl_seconds: int = 300, max_pending: int = 128):
+    def __init__(self, database_path: str, *, ttl_seconds: int = 300, max_pending: int = 128, maintenance_fence=None):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 3600:
             raise ValueError("ttl_seconds must be between 1 and 3600.")
         if type(max_pending) is not int or not 1 <= max_pending <= 4096:
             raise ValueError("max_pending must be between 1 and 4096.")
+        if maintenance_fence is not None and not callable(getattr(maintenance_fence, "lease", None)):
+            raise TypeError("maintenance_fence must provide lease()")
         self.database_path = prepare_private_sqlite_path(database_path)
+        self.maintenance_fence = maintenance_fence
         self.ttl_seconds = ttl_seconds
         self.max_pending = max_pending
-        with self._connect() as db:
+        with self._lease(), self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS pending_approvals (
                 pending_id TEXT PRIMARY KEY,
                 skill_id TEXT NOT NULL,
@@ -60,11 +63,39 @@ class SQLitePendingApprovalStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_pending_approval_expiry ON pending_approvals(expires_at)")
 
     @contextmanager
+    def _lease(self):
+        if self.maintenance_fence is None:
+            yield
+        else:
+            with self.maintenance_fence.lease():
+                yield
+
+    @classmethod
+    def open_readonly(cls, database_path: str, *, maintenance_fence=None):
+        """Open an existing database for diagnostics without schema writes."""
+        path = Path(database_path).expanduser()
+        if path.is_symlink() or not path.is_file():
+            raise FileNotFoundError("An existing non-symlink SQLite database is required.")
+        instance = cls.__new__(cls)
+        instance.database_path = str(path.resolve(strict=True))
+        if maintenance_fence is not None and not callable(getattr(maintenance_fence, "lease", None)):
+            raise TypeError("maintenance_fence must provide lease()")
+        instance.maintenance_fence = maintenance_fence
+        instance._read_only = True
+        return instance
+
+    @contextmanager
     def _connect(self):
         """Yield a SQLite connection and always close it (important on Windows)."""
-        db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
+        if getattr(self, "_read_only", False):
+            uri = Path(self.database_path).as_uri() + "?mode=ro"
+            db = sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None)
+        else:
+            db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
         try:
             db.execute("PRAGMA busy_timeout = 5000")
+            if getattr(self, "_read_only", False):
+                db.execute("PRAGMA query_only = ON")
             yield db
         finally:
             db.close()
@@ -94,7 +125,7 @@ class SQLitePendingApprovalStore:
         actor_hash, session_hash = self._identity_hash(actor), self._identity_hash(session_id)
         item = StoredPendingAction(secrets.token_urlsafe(24), skill_id, json.loads(args_json),
                                    json.loads(action_json), expires, actor_hash, session_hash)
-        with self._connect() as db:
+        with self._lease(), self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 db.execute("DELETE FROM pending_approvals WHERE expires_at <= ?", (now.isoformat(),))
@@ -115,7 +146,7 @@ class SQLitePendingApprovalStore:
         if not isinstance(pending_id, str) or not pending_id:
             return None
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with self._lease(), self._connect() as db:
             row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash
                 FROM pending_approvals WHERE pending_id = ?""", (pending_id,)).fetchone()
             if row is None:
@@ -137,7 +168,7 @@ class SQLitePendingApprovalStore:
             return None
         now = datetime.now(timezone.utc).isoformat()
         actor_hash, session_hash = self._identity_hash(actor), self._identity_hash(session_id)
-        with self._connect() as db:
+        with self._lease(), self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash
@@ -155,9 +186,29 @@ class SQLitePendingApprovalStore:
                 db.execute("ROLLBACK")
                 raise
 
+    def list_recovery_metadata(self, *, limit: int = 10000) -> list[dict[str, Any]]:
+        """Read-only bounded metadata for startup recovery diagnostics."""
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("limit must be between 1 and 10000.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lease(), self._connect() as db:
+            rows = db.execute(
+                """SELECT pending_id, skill_id, expires_at, actor_hash, session_hash
+                   FROM pending_approvals ORDER BY expires_at ASC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [{
+            "pending_id_hash": self._identity_hash(row[0]),
+            "skill_id": row[1],
+            "expires_at": row[2],
+            "expired": row[2] <= now,
+            "actor_hash": row[3],
+            "session_hash": row[4],
+        } for row in rows]
+
     def deny(self, pending_id: str) -> bool:
         if not isinstance(pending_id, str) or not pending_id:
             return False
-        with self._connect() as db:
+        with self._lease(), self._connect() as db:
             cursor = db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
             return cursor.rowcount == 1

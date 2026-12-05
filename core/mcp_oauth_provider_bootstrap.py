@@ -183,6 +183,20 @@ class MCPProviderOAuthBootstrap:
         )
         identity = self._identity_for(config.provider_id)
         oidc = self._oidc_for(config.provider_id) if self._oidc_for else None
+        if oidc is not None:
+            bind_policy = getattr(oidc, "bind_discovery_policy", None)
+            if (not callable(bind_policy) or metadata.jwks_uri is None
+                    or not metadata.id_token_signing_alg_values_supported):
+                raise OAuthMetadataError("oidc_discovery_policy_unavailable")
+            try:
+                bind_policy(
+                    issuer=metadata.issuer,
+                    jwks_uri=metadata.jwks_uri,
+                    client_id=registered.client_id,
+                    allowed_algorithms=metadata.id_token_signing_alg_values_supported,
+                )
+            except Exception:
+                raise OAuthMetadataError("oidc_verifier_discovery_policy_mismatch") from None
         service = OAuthAuthorizationService(
             transaction_store=self._transactions,
             credential_vault=self._vault,

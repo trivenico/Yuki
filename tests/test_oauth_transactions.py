@@ -1,4 +1,6 @@
 import sqlite3
+import os
+import stat
 from contextlib import closing
 import tempfile
 import threading
@@ -58,6 +60,7 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(oauth_transactions)")}
         self.assertIn("oidc_nonce_ciphertext", columns)
+        self.assertIn("lifecycle_generation", columns)
         migrated.create(
             state="legacy-schema-state-123", code_verifier="verifier",
             owner_id="owner", session_id="session",
@@ -69,6 +72,36 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             state="legacy-schema-state-123", owner_id="owner", session_id="session"
         )
         self.assertEqual(result.oidc_nonce, "nonce-value-1234567890")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics")
+    def test_database_file_is_owner_only(self):
+        self._create()
+        mode = stat.S_IMODE(Path(self.path).stat().st_mode)
+        self.assertEqual(mode, 0o600)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlink support required")
+    def test_database_symlink_is_rejected(self):
+        target = str(Path(self.temp.name) / "target.sqlite3")
+        Path(target).write_bytes(b"")
+        link = str(Path(self.temp.name) / "linked.sqlite3")
+        os.symlink(target, link)
+        with self.assertRaises(ValueError):
+            self._store(database_path=link)
+
+
+    def test_lifecycle_generation_round_trips_with_transaction(self):
+        self._create(lifecycle_generation=7)
+        result = self.store.consume(
+            state="state-random-123", owner_id="owner-123", session_id="session-456"
+        )
+        self.assertEqual(result.lifecycle_generation, 7)
+
+    def test_invalid_lifecycle_generation_is_rejected(self):
+        for generation in (0, -1, True):
+            with self.subTest(generation=generation), self.assertRaisesRegex(
+                OAuthTransactionError, "invalid_lifecycle_generation"
+            ):
+                self._create(state="generation-" + str(generation), lifecycle_generation=generation)
 
     def test_round_trip_and_persistence_across_restart(self):
         expires = self._create()
@@ -100,6 +133,7 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             state="state-random-123", owner_id="owner-123", session_id="session-456"
         )
         self.assertIsNone(result.oidc_nonce)
+        self.assertIsNone(result.lifecycle_generation)
 
     def test_sensitive_values_are_not_stored_in_plaintext(self):
         self._create()

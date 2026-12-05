@@ -12,11 +12,55 @@ from yuki_agent import YukiAgent
 from yuki_tools import TOOLS, calculate, run_tool
 from yuki_security import SecurityPolicy, sanitize_text, write_audit_event
 from yuki_providers import ProviderInfo, ProviderManager
-from yuki import handle_command
+from yuki import handle_command, load_memory as yuki_load_memory, save_memory as yuki_save_memory
 from yuki_planner import create_plan, plan_summary
 from yuki_events import EventBus
 from yuki_approvals import ApprovalGate
 
+
+
+class LegacyLearningAuditIntegrityTests(unittest.TestCase):
+    def test_learning_loader_rejects_malformed_records_without_dropping_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "learning.json"
+            path.write_text(json.dumps([{"task": "valid"}, None]), encoding="utf-8")
+            with patch.object(yuki_learning, "HISTORY_FILE", path):
+                with self.assertRaises(RuntimeError):
+                    yuki_learning.load_history()
+                self.assertFalse(yuki_learning.save_history([{"task": "replacement"}]))
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                                 [{"task": "valid"}, None])
+
+    def test_learning_save_rejects_wrong_field_types(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "learning.json"
+            with patch.object(yuki_learning, "HISTORY_FILE", path):
+                self.assertFalse(yuki_learning.save_history([{
+                    "task": "task", "outcome": "ok", "approach": "a",
+                    "lesson": "l", "created_at": 123,
+                }]))
+                self.assertFalse(path.exists())
+
+    def test_audit_loader_rejects_corrupt_file_and_preserves_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "audit.json"
+            path.write_text("{broken", encoding="utf-8")
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                with self.assertRaises(RuntimeError):
+                    yuki_security.load_audit_events()
+                self.assertFalse(yuki_security.write_audit_event("test", "ok"))
+                self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+    def test_audit_loader_rejects_malformed_events(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "audit.json"
+            original = [{"timestamp": "now", "action": "x", "outcome": "ok"}, {}]
+            path.write_text(json.dumps(original), encoding="utf-8")
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                with self.assertRaises(RuntimeError):
+                    yuki_security.load_audit_events()
+                self.assertFalse(yuki_security.write_audit_event("next", "ok"))
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), original)
 
 
 class PlannerTests(unittest.TestCase):
@@ -168,6 +212,35 @@ class SecurityTests(unittest.TestCase):
                 self.assertNotIn("secret", data[0])
 
 
+class LegacyMemoryTests(unittest.TestCase):
+    def test_memory_uses_atomic_persistence_and_round_trips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            with patch("yuki.MEMORY_FILE", path):
+                self.assertEqual(yuki_load_memory(), [])
+                self.assertTrue(yuki_save_memory(["first"]))
+                self.assertEqual(yuki_load_memory(), ["first"])
+
+    def test_memory_compare_and_swap_rejects_stale_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            with patch("yuki.MEMORY_FILE", path):
+                self.assertTrue(yuki_save_memory(["first"]))
+                self.assertTrue(yuki_save_memory(["first", "second"], expected_snapshot=["first"]))
+                self.assertFalse(yuki_save_memory(["stale"], expected_snapshot=["first"]))
+                self.assertEqual(yuki_load_memory(), ["first", "second"])
+
+    def test_corrupt_memory_fails_closed_and_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "memory.json"
+            path.write_text("{broken", encoding="utf-8")
+            with patch("yuki.MEMORY_FILE", path):
+                with self.assertRaises(RuntimeError):
+                    yuki_load_memory()
+                self.assertFalse(yuki_save_memory(["replacement"], expected_snapshot=[]))
+                self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+
 class TaskTests(unittest.TestCase):
     def test_tasks_persist_and_complete(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -230,6 +303,53 @@ class LearningTests(unittest.TestCase):
         self.assertIn("\nsecond [low]", result)
         self.assertNotIn("\\nsecond [low]", result)
 
+
+
+class LegacyMainLifecycleTests(unittest.TestCase):
+    def test_main_closes_provider_manager_on_normal_quit(self):
+        import yuki
+        from unittest.mock import Mock
+        manager = Mock()
+        manager.create_selected_adapter.return_value = Mock()
+        with patch("yuki.ProviderManager", return_value=manager), \
+             patch("yuki.YukiAgent"), \
+             patch("yuki.load_memory", return_value=[]), \
+             patch("yuki.load_tasks", return_value=[]), \
+             patch("builtins.input", return_value="/quit"):
+            yuki.main()
+        manager.close.assert_called_once_with()
+
+    def test_main_closes_provider_manager_when_startup_fails(self):
+        import yuki
+        from unittest.mock import Mock
+        manager = Mock()
+        manager.create_selected_adapter.return_value = Mock()
+        with patch("yuki.ProviderManager", return_value=manager), \
+             patch("yuki.YukiAgent"), \
+             patch("yuki.load_memory", side_effect=RuntimeError("startup failed")), \
+             self.assertRaisesRegex(RuntimeError, "startup failed"):
+            yuki.main()
+        manager.close.assert_called_once_with()
+
+    def test_main_does_not_mask_exit_when_provider_close_fails(self):
+        import yuki
+        from unittest.mock import Mock, patch
+        from contextlib import redirect_stdout
+        from io import StringIO
+        manager = Mock()
+        manager.create_selected_adapter.return_value = Mock()
+        manager.close.side_effect = RuntimeError("private adapter details")
+        output = StringIO()
+        with patch("yuki.ProviderManager", return_value=manager), \
+             patch("yuki.YukiAgent"), \
+             patch("yuki.load_memory", return_value=[]), \
+             patch("yuki.load_tasks", return_value=[]), \
+             patch("builtins.input", return_value="/quit"), \
+             redirect_stdout(output):
+            yuki.main()
+        self.assertIn("provider shutdown was incomplete", output.getvalue())
+        self.assertNotIn("private adapter details", output.getvalue())
+        manager.close.assert_called_once_with()
 
 
 if __name__ == "__main__":

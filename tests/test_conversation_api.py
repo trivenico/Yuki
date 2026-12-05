@@ -1,11 +1,13 @@
 import asyncio
 import json
 import tempfile
+import time
 import threading
 import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
+from unittest.mock import patch
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
@@ -46,7 +48,7 @@ class ConversationAPITests(unittest.TestCase):
             async def receive():
                 nonlocal sent
                 if sent:
-                    return {"type": "http.disconnect"}
+                    await asyncio.Future()
                 sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
             async def send(message):
@@ -64,6 +66,64 @@ class ConversationAPITests(unittest.TestCase):
             response_headers = dict(messages[0]["headers"])
             return status, data, response_headers
         return asyncio.run(run())
+
+    def test_login_rejects_duplicate_json_keys(self):
+        async def run():
+            body = b'{"username":"attacker","username":"admin-user","password":"a-secure-test-password"}'
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                 "headers": [], "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 400)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        async def run(headers):
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "GET", "path": "/v1/auth/me",
+                 "headers": headers, "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        token = f"Bearer {self.issued.token}".encode()
+        for headers in (
+            [(b"authorization", token), (b"authorization", b"Bearer forged")],
+            [(b"Authorization", b"Bearer forged"), (b"authorization", token)],
+        ):
+            sent = asyncio.run(run(headers))
+            self.assertEqual(sent[0]["status"], 401)
+            self.assertEqual(json.loads(sent[1]["body"]), {"error": "authentication_required"})
 
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
@@ -223,6 +283,186 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_request_body_read_deadline_returns_408(self):
+        from unittest.mock import patch
+
+        async def run():
+            sent = []
+
+            async def receive():
+                await asyncio.sleep(0.05)
+                return {"type": "http.request", "body": b"", "more_body": True}
+
+            async def send(message):
+                sent.append(message)
+
+            with patch("api.conversations._BODY_READ_TIMEOUT_SECONDS", 0.01):
+                await self.app(
+                    {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                     "headers": [], "query_string": b""},
+                    receive, send,
+                )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 408)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "request_body_timeout"})
+
+    def test_deeply_nested_json_is_rejected_as_invalid_request(self):
+        async def run():
+            body = (
+                b'{"username":' + b"[" * 1100 + b'0' + b"]" * 1100
+                + b',"password":"not-a-password"}'
+            )
+            sent = []
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST", "path": "/v1/auth/login",
+                 "headers": [], "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 400)
+        self.assertEqual(json.loads(sent[1]["body"]), {"error": "invalid_request"})
+
+    def test_authenticated_request_fails_fast_when_sync_executor_admission_is_full(self):
+        acquired = 0
+        try:
+            while self.app._sync_work_slot.acquire(blocking=False):
+                acquired += 1
+            self.assertEqual(acquired, 8)
+            status, data, _ = self.request(
+                "GET", "/v1/auth/me", token=self.issued.token
+            )
+            self.assertEqual(status, 503)
+            self.assertEqual(data, {"error": "server_busy"})
+        finally:
+            for _ in range(acquired):
+                self.app._sync_work_slot.release()
+
+    def test_sync_executor_admission_slot_is_released_after_operation(self):
+        result = asyncio.run(self.app._run_sync(lambda value: value, "ok"))
+        self.assertEqual(result, "ok")
+        self.assertTrue(self.app._sync_work_slot.acquire(blocking=False))
+        self.app._sync_work_slot.release()
+
+    def test_cancelled_sync_offload_retains_slot_until_worker_finishes(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocked_operation():
+            started.set()
+            release.wait(timeout=2)
+
+        async def run():
+            task = asyncio.create_task(self.app._run_sync(blocked_operation))
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.001)
+            self.assertTrue(started.is_set())
+            task.cancel()
+            await asyncio.sleep(0.01)
+            self.assertFalse(task.done())
+            self.assertFalse(self.app._sync_work_slot.acquire(blocking=False))
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertTrue(self.app._sync_work_slot.acquire(blocking=False))
+            self.app._sync_work_slot.release()
+
+        asyncio.run(run())
+
+    def test_cancelled_generation_retains_admission_until_worker_finishes(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocked_reply(**kwargs):
+            started.set()
+            release.wait(timeout=2)
+            return {"status": "completed", "answer": "done"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Wait", "request_id": "cancelled-generation",
+                "expected_version": 0,
+            }).encode()
+            received = False
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                pass
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocked_reply):
+                task = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                for _ in range(100):
+                    if started.is_set():
+                        break
+                    await asyncio.sleep(0.001)
+                self.assertTrue(started.is_set())
+                task.cancel()
+                await asyncio.sleep(0.01)
+                self.assertFalse(task.done())
+                self.assertFalse(self.app._generation_slot.acquire(blocking=False))
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+                self.app._generation_slot.release()
+
+        asyncio.run(run())
+
+    def test_generation_admission_rejects_work_before_executor_submission(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        try:
+            payload = {
+                "content": "Please respond", "request_id": "capacity-test",
+                "expected_version": 0,
+            }
+            status, data, _ = self.request(
+                "POST", f"/v1/conversations/{cid}/messages", payload, self.issued.token
+            )
+            self.assertEqual(status, 429)
+            self.assertEqual(data, {"error": "generation_capacity_exhausted"})
+
+            status, data, _ = self.request(
+                "POST", f"/v1/conversations/{cid}/messages/stream",
+                payload, self.issued.token,
+            )
+            self.assertEqual(status, 429)
+            self.assertEqual(data, {"error": "generation_capacity_exhausted"})
+        finally:
+            self.app._generation_slot.release()
+
     def test_oversized_body_is_rejected(self):
         async def run():
             events = [
@@ -241,6 +481,42 @@ class ConversationAPITests(unittest.TestCase):
             return sent[0]["status"]
         self.assertEqual(asyncio.run(run()), 400)
 
+
+    def test_stream_response_start_failure_releases_active_reservation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect before stream", "request_id": "send-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    raise OSError("simulated client disconnect")
+
+            with self.assertRaises(OSError):
+                await self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                )
+
+        asyncio.run(run())
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
 
     def test_authenticated_stream_endpoint_emits_sse_and_persists_reply(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
@@ -280,6 +556,304 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
+
+    def test_stream_receive_failure_signals_generation_cancellation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Stream receive failure", "request_id": "stream-receive-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                raise OSError("simulated streaming receive failure")
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                await asyncio.wait_for(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ), timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        stream = b"".join(message.get("body", b"") for message in sent).decode()
+        self.assertIn("event: cancelled", stream)
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
+    def test_stream_send_failure_does_not_leak_blocked_sentinel_task(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        original_queue = asyncio.Queue
+
+        def produce_many_deltas(**kwargs):
+            for index in range(100):
+                kwargs["on_text_delta"](f"delta-{index}")
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect during stream", "request_id": "send-body-fails",
+                "expected_version": 0,
+            }).encode()
+            received = [{"type": "http.request", "body": body, "more_body": False}]
+
+            async def receive():
+                if received:
+                    return received.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                if message["type"] == "http.response.body" and message.get("more_body"):
+                    raise OSError("simulated disconnect during SSE")
+
+            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)):
+                with patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
+                    with self.assertRaises(OSError):
+                        await asyncio.wait_for(self.app(
+                            {"type": "http", "method": "POST",
+                             "path": f"/v1/conversations/{cid}/messages/stream",
+                             "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                             "query_string": b""},
+                            receive, send,
+                        ), timeout=2.0)
+
+        asyncio.run(run())
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
+    def test_stream_completion_is_not_lost_when_event_queue_is_full(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        original_queue = asyncio.Queue
+
+        def produce_many_deltas(**kwargs):
+            for index in range(100):
+                kwargs["on_text_delta"](f"delta-{index}")
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Queue saturation", "request_id": "stream-queue-full",
+                "expected_version": 0,
+            }).encode()
+            received = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+
+            async def receive():
+                if received:
+                    return received.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+                if message["type"] == "http.response.body":
+                    await asyncio.sleep(0.01)
+
+            with patch.object(asyncio, "Queue", side_effect=lambda maxsize=0: original_queue(maxsize=1)):
+                with patch.object(self.app.conversations, "reply", side_effect=produce_many_deltas):
+                    await asyncio.wait_for(self.app(
+                        {"type": "http", "method": "POST",
+                         "path": f"/v1/conversations/{cid}/messages/stream",
+                         "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                         "query_string": b""},
+                        receive, send,
+                    ), timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("stream_consumer_too_slow", stream)
+
+
+    def test_non_streaming_worker_task_creation_failure_releases_admission(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+
+        async def run():
+            body = json.dumps({
+                "content": "Task setup failure", "request_id": "task-setup-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            original_create_task = asyncio.create_task
+            failed = False
+
+            def fail_first_task(coro, *args, **kwargs):
+                nonlocal failed
+                if not failed:
+                    failed = True
+                    close = getattr(coro, "close", None)
+                    if callable(close):
+                        close()
+                    raise RuntimeError("simulated task scheduling failure")
+                return original_create_task(coro, *args, **kwargs)
+
+            request = original_create_task(self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            ))
+            with patch("api.conversations.asyncio.create_task", side_effect=fail_first_task):
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(sent)
+        self.assertEqual(sent[0]["status"], 500)
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
+    def test_non_streaming_disconnect_signals_generation_cancellation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+        disconnected = asyncio.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Cancel after disconnect", "request_id": "disconnect-nonstream",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await disconnected.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                request = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+                disconnected.set()
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        self.assertEqual(sent, [])
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
+
+    def test_non_streaming_receive_failure_still_cleans_generation_state(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        started = threading.Event()
+        cancellation_observed = threading.Event()
+
+        def blocking_reply(**kwargs):
+            started.set()
+            for _ in range(200):
+                if kwargs["cancellation_requested"]():
+                    cancellation_observed.set()
+                    return {"status": "cancelled"}
+                time.sleep(0.005)
+            return {"status": "completed"}
+
+        async def run():
+            body = json.dumps({
+                "content": "Receive failure", "request_id": "receive-fails",
+                "expected_version": 0,
+            }).encode()
+            received = False
+            sent = []
+
+            async def receive():
+                nonlocal received
+                if not received:
+                    received = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                raise OSError("simulated ASGI receive failure")
+
+            async def send(message):
+                sent.append(message)
+
+            with patch.object(self.app.conversations, "reply", side_effect=blocking_reply):
+                request = asyncio.create_task(self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                ))
+                self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+                await asyncio.wait_for(request, timeout=2.0)
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertTrue(cancellation_observed.is_set())
+        self.assertEqual(sent, [])
+        self.assertEqual(self.app._active_generations, {})
+        self.assertTrue(self.app._generation_slot.acquire(blocking=False))
+        self.app._generation_slot.release()
 
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)

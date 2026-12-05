@@ -37,7 +37,7 @@ _STATES = frozenset({
 _TERMINAL = frozenset({"succeeded", "cancelled", "interrupted"})
 _TRANSITIONS = {
     "queued": frozenset({"running", "cancelled"}),
-    "running": frozenset({"waiting_approval", "succeeded", "failed", "cancelled", "interrupted"}),
+    "running": frozenset({"waiting_approval", "succeeded", "failed", "interrupted"}),
     "waiting_approval": frozenset({"queued", "cancelled"}),
     "failed": frozenset({"queued", "cancelled"}),
     "succeeded": frozenset(),
@@ -49,6 +49,12 @@ _MAX_RESULT_BYTES = 16 * 1024
 _MAX_KEY_CHARS = 200
 _MAX_NAME_CHARS = 100
 _MAX_STEPS = 20
+_APPROVAL_TTL_SECONDS = 600
+
+
+@contextmanager
+def _null_lease():
+    yield
 
 
 def _now() -> str:
@@ -80,17 +86,29 @@ class WorkflowRun:
     attempts: int
     lease_owner: str | None
     lease_expires_at: str | None
+    lease_generation: int
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    approved_expires_at: str | None
+
+
+@dataclass(frozen=True)
+class WorkflowLeaseClaim:
+    """One-time plaintext lease credential returned only at successful claim."""
+    run: WorkflowRun
+    lease_token: str
 
 
 class WorkflowRunStore:
     """SQLite lifecycle journal with idempotent creation and compare-and-swap updates."""
 
-    def __init__(self, database_path: str):
+    def __init__(self, database_path: str, *, maintenance_fence=None):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path.")
+        if maintenance_fence is not None and not callable(getattr(maintenance_fence, "lease", None)):
+            raise TypeError("maintenance_fence must provide a lease() context manager.")
+        self.maintenance_fence = maintenance_fence
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -111,14 +129,21 @@ class WorkflowRunStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     lease_owner TEXT,
                     lease_expires_at TEXT,
+                    lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
+                    lease_token_hash TEXT,
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
-                    approved_session_hash TEXT
+                    approved_session_hash TEXT,
+                    approved_expires_at TEXT
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            if "lease_generation" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0")
+            if "lease_token_hash" not in columns:
+                db.execute("ALTER TABLE workflow_runs ADD COLUMN lease_token_hash TEXT")
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "approved_expires_at"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute(
@@ -129,6 +154,12 @@ class WorkflowRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_lease "
                 "ON workflow_runs(state, lease_expires_at)"
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS revoked_approval_sessions (
+                    session_hash TEXT PRIMARY KEY,
+                    revoked_at TEXT NOT NULL
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,19 +180,24 @@ class WorkflowRunStore:
 
     @contextmanager
     def _connect(self):
-        db = sqlite3.connect(self.database_path, timeout=5.0)
-        try:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA busy_timeout=5000")
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA synchronous=FULL")
-            yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+        # Acquire before opening SQLite and retain through commit/rollback and
+        # close. The same fence instance must be injected into every control-
+        # plane store by the trusted composition root.
+        lease = self.maintenance_fence.lease() if self.maintenance_fence is not None else _null_lease()
+        with lease:
+            db = sqlite3.connect(self.database_path, timeout=5.0)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA busy_timeout=5000")
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA synchronous=FULL")
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
 
     @staticmethod
     def _validate_name(name: str) -> str:
@@ -201,9 +237,11 @@ class WorkflowRunStore:
             attempts=row["attempts"],
             lease_owner=row["lease_owner"],
             lease_expires_at=row["lease_expires_at"],
+            lease_generation=row["lease_generation"],
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            approved_expires_at=row["approved_expires_at"],
         )
 
     def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
@@ -257,7 +295,9 @@ class WorkflowRunStore:
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        now = _now()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires_at = (now_dt + timedelta(seconds=_APPROVAL_TTL_SECONDS)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -267,17 +307,81 @@ class WorkflowRunStore:
                 raise WorkflowConflict("workflow run version changed; reload before approving.")
             if row["state"] != "queued":
                 raise WorkflowTransitionError("only queued workflows can be approved.")
+            if db.execute(
+                "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                (session_hash,),
+            ).fetchone():
+                raise WorkflowTransitionError("approval session has been revoked.")
             updated = db.execute("""
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
-                    approval_digest=request_digest, approved_session_hash=?,
+                    approval_digest=request_digest, approved_session_hash=?, approved_expires_at=?,
                     updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='queued'
-            """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
+            """, (actor_id.strip(), now, session_hash, expires_at, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
+
+    def revoke_approval_session(self, session_id: str) -> bool:
+        """Persist revocation before logout cleanup so later claims cannot consume approvals."""
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
+            raise ValueError("session_id must be non-empty bounded text.")
+        session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO revoked_approval_sessions(session_hash, revoked_at) VALUES (?, ?)",
+                (session_hash, _now()),
+            )
+            return cursor.rowcount == 1
+
+    def is_execution_authorized(
+        self, run_id: str, *, worker_id: str,
+        lease_generation: int, lease_token: str,
+    ) -> bool:
+        """Revalidate this exact credential-bearing claim immediately before dispatch.
+
+        Worker identity alone is not a claim credential: a delayed attempt from
+        the same worker process identity must not dispatch after a retry.
+        This read-only check narrows the revocation window but cannot make a
+        remote provider invocation atomic with concurrent logout/revocation.
+        """
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
+        now = _now()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if (
+                row is None or row["state"] != "running"
+                or row["lease_owner"] != worker_id.strip()
+                or row["lease_generation"] != lease_generation
+                or row["lease_token_hash"] is None
+                or not secrets.compare_digest(
+                    row["lease_token_hash"],
+                    hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
+                )
+            ):
+                return False
+            if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                return False
+            definition = json.loads(row["definition_json"])
+            if not self._requires_approval(definition):
+                return True
+            if not (
+                row["approved_by"] and row["approved_at"]
+                and row["approved_session_hash"] and row["approved_expires_at"]
+                and row["approved_expires_at"] >= now
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                return False
+            revoked = db.execute(
+                "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                (row["approved_session_hash"],),
+            ).fetchone()
+            return revoked is None
 
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
@@ -294,6 +398,8 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND NOT EXISTS (SELECT 1 FROM revoked_approval_sessions r "
+                "WHERE r.session_hash=workflow_runs.approved_session_hash) "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
             row = next((
@@ -301,7 +407,8 @@ class WorkflowRunStore:
                 if not self._requires_approval(json.loads(candidate["definition_json"]))
                 or (
                     candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
+                    and candidate["approved_session_hash"] and candidate["approved_expires_at"]
+                    and candidate["approved_expires_at"] >= now
                     and candidate["approval_digest"] == candidate["request_digest"]
                 )
             ), None)
@@ -310,7 +417,7 @@ class WorkflowRunStore:
             updated = db.execute("""
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
-                    lease_expires_at=?
+                    lease_expires_at=?, lease_generation=lease_generation+1
                 WHERE run_id=? AND version=? AND state='queued'
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
@@ -319,6 +426,121 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
             ).fetchone()
             return self._row(claimed)
+
+
+    def claim_next_with_credential(
+        self, *, worker_id: str, lease_seconds: int = 60,
+    ) -> WorkflowLeaseClaim | None:
+        """Atomically claim work and return a fresh one-time bearer credential."""
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        token = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND NOT EXISTS (SELECT 1 FROM revoked_approval_sessions r "
+                "WHERE r.session_hash=workflow_runs.approved_session_hash) "
+                "ORDER BY created_at, run_id LIMIT 100"
+            ).fetchall()
+            row = next((
+                candidate for candidate in rows
+                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                or (
+                    candidate["approved_by"] and candidate["approved_at"]
+                    and candidate["approved_session_hash"] and candidate["approved_expires_at"]
+                    and candidate["approved_expires_at"] >= now
+                    and candidate["approval_digest"] == candidate["request_digest"]
+                )
+            ), None)
+            if row is None:
+                return None
+            changed = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?, lease_generation=lease_generation+1,
+                    lease_token_hash=?
+                WHERE run_id=? AND version=? AND state='queued'
+            """, (now, worker_id.strip(), expires, digest, row["run_id"], row["version"]))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return WorkflowLeaseClaim(self._row(claimed), token)
+
+    @staticmethod
+    def _validate_lease_credential(worker_id: str, lease_generation: int, lease_token: str) -> None:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(lease_generation) is not int or lease_generation < 1:
+            raise ValueError("lease_generation must be a positive integer.")
+        if not isinstance(lease_token, str) or not 40 <= len(lease_token) <= 128 or not lease_token.isascii():
+            raise ValueError("lease_token must be bounded ASCII credential text.")
+
+    def verify_lease_credential(
+        self, run_id: str, *, worker_id: str, lease_generation: int, lease_token: str,
+    ) -> bool:
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
+        now = _now()
+        digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT state, lease_owner, lease_generation, lease_expires_at, lease_token_hash "
+                "FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            return bool(
+                row and row["state"] == "running" and row["lease_owner"] == worker_id
+                and row["lease_generation"] == lease_generation
+                and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                and row["lease_token_hash"]
+                and secrets.compare_digest(row["lease_token_hash"], digest)
+            )
+
+    def renew_lease_with_credential(
+        self, run_id: str, *, worker_id: str, lease_generation: int, lease_token: str,
+        expected_version: int, lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        self._validate_lease_credential(worker_id, lease_generation, lease_token)
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError("workflow run not found.")
+            if row["version"] != expected_version:
+                raise WorkflowConflict("workflow run version changed; reload before renewing.")
+            if not (
+                row["state"] == "running" and row["lease_owner"] == worker_id
+                and row["lease_generation"] == lease_generation
+                and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                and row["lease_token_hash"]
+                and secrets.compare_digest(row["lease_token_hash"], digest)
+            ):
+                raise WorkflowTransitionError("lease credential is stale, invalid, or no longer active.")
+            changed = db.execute("""
+                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                WHERE run_id=? AND version=? AND state='running' AND lease_owner=?
+                    AND lease_generation=? AND lease_token_hash=? AND lease_expires_at>=?
+            """, (expires, now, run_id, expected_version, worker_id, lease_generation, digest, now))
+            if changed.rowcount != 1:
+                raise WorkflowConflict("workflow lease changed concurrently or expired.")
+            return self._row(db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+            ).fetchone())
 
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
@@ -343,6 +565,8 @@ class WorkflowRunStore:
                 raise KeyError("workflow run not found.")
             if row["state"] != "running" or row["lease_owner"] != worker_id:
                 raise WorkflowTransitionError("only the current worker may renew a running lease.")
+            if row["lease_token_hash"] is not None:
+                raise WorkflowTransitionError("credential-backed lease requires its generation and token.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before renewing.")
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
@@ -450,30 +674,42 @@ class WorkflowRunStore:
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if to_state in {"succeeded", "failed", "cancelled", "interrupted"} and row["lease_token_hash"] is not None:
+                raise WorkflowTransitionError(
+                    "credential-backed lease transitions must use an authorized atomic lifecycle operation."
+                )
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
-                    and row["approved_session_hash"]
+                    and row["approved_session_hash"] and row["approved_expires_at"]
+                    and row["approved_expires_at"] >= now
                     and row["approval_digest"] == row["request_digest"]
                 ):
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
+                if db.execute(
+                    "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                    (row["approved_session_hash"],),
+                ).fetchone():
+                    raise WorkflowTransitionError("workflow approval session has been revoked.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
             attempts = current.attempts + (1 if to_state == "running" else 0)
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, attempts=?, lease_owner=?,
-                    lease_expires_at=?
+                    lease_expires_at=?,
+                    lease_generation=lease_generation + CASE WHEN ?='running' THEN 1 ELSE 0 END, lease_token_hash=NULL
                 WHERE run_id=? AND version=?
             """, (
                 to_state, result_json, error_code, now, attempts, lease_owner,
-                lease_expires, run_id, expected_version
+                lease_expires, to_state, run_id, expected_version
             ))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
@@ -500,7 +736,8 @@ class WorkflowRunStore:
             for row in rows:
                 updated = db.execute("""
                     UPDATE workflow_runs SET state='interrupted', error_code='lease_expired',
-                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL,
+                        lease_token_hash=NULL
                     WHERE run_id=? AND version=? AND state='running'
                 """, (cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
@@ -573,7 +810,9 @@ class WorkflowRunStore:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
-        now = _now()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires_at = (now_dt + timedelta(seconds=_APPROVAL_TTL_SECONDS)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -583,12 +822,17 @@ class WorkflowRunStore:
                 raise WorkflowConflict("workflow run version changed; reload before approving.")
             if row["state"] != "queued":
                 raise WorkflowTransitionError("only queued workflows can be approved.")
+            if db.execute(
+                "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                (session_hash,),
+            ).fetchone():
+                raise WorkflowTransitionError("approval session has been revoked.")
             updated = db.execute("""
                 UPDATE workflow_runs SET approved_by=?, approved_at=?,
-                    approval_digest=request_digest, approved_session_hash=?,
+                    approval_digest=request_digest, approved_session_hash=?, approved_expires_at=?,
                     updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='queued'
-            """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
+            """, (actor_id.strip(), now, session_hash, expires_at, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
@@ -622,7 +866,8 @@ class WorkflowRunStore:
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
-                    "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL "
+                    "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL, "
+                    "lease_token_hash=NULL "
                     "WHERE run_id=? AND version=? AND state='running'",
                     (now, row["run_id"], row["version"]),
                 )
@@ -645,8 +890,15 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        worker_id: str | None = None,
+        lease_generation: int | None = None,
+        lease_token: str | None = None,
     ) -> WorkflowRun:
-        """Commit a state transition and its audit event atomically."""
+        """Commit a state transition and its audit event atomically.
+
+        Successful/failed worker terminal transitions require the lease owner and
+        expiry to be revalidated inside this same write transaction.
+        """
         if to_state not in _STATES:
             raise ValueError("Unknown workflow state.")
         terminal_events = {
@@ -677,13 +929,39 @@ class WorkflowRunStore:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (row["approved_by"] and row["approved_at"] and row["approved_session_hash"]
+                        and row["approved_expires_at"] and row["approved_expires_at"] >= now
                         and row["approval_digest"] == row["request_digest"]):
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
+                if db.execute(
+                    "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                    (row["approved_session_hash"],),
+                ).fetchone():
+                    raise WorkflowTransitionError("workflow approval session has been revoked.")
+            if to_state in {"succeeded", "failed"}:
+                if not isinstance(worker_id, str) or not worker_id.strip():
+                    raise WorkflowTransitionError("worker identity is required for terminal worker transitions.")
+                if row["state"] != "running" or row["lease_owner"] != worker_id:
+                    raise WorkflowTransitionError("only the current lease owner may finish a running task.")
+                if not row["lease_expires_at"] or row["lease_expires_at"] < now:
+                    raise WorkflowConflict("expired workflow lease cannot finish task.")
+                if row["lease_token_hash"] is not None:
+                    if lease_generation is None or lease_token is None:
+                        raise WorkflowTransitionError("credential-backed lease requires its generation and token.")
+                    self._validate_lease_credential(worker_id, lease_generation, lease_token)
+                    supplied_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+                    if (row["lease_generation"] != lease_generation
+                            or not secrets.compare_digest(row["lease_token_hash"], supplied_hash)):
+                        raise WorkflowTransitionError("lease credential is stale or invalid.")
+                elif lease_generation is not None or lease_token is not None:
+                    raise WorkflowTransitionError("legacy lease cannot accept a credential.")
+            elif worker_id is not None:
+                raise ValueError("worker_id is only valid for succeeded/failed transitions.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
-                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL,
+                    lease_token_hash=NULL
                 WHERE run_id=? AND version=?
             """, (to_state, result_json, error_code, now, run_id, expected_version))
             if updated.rowcount != 1:
@@ -699,11 +977,21 @@ class WorkflowRunStore:
     def append_task_event(
         self, task_id: str, *, kind: str, actor_id: str,
         payload: dict[str, Any], expected_version: int,
+        worker_id: str | None = None, lease_generation: int | None = None,
+        lease_token: str | None = None,
     ):
-        """Atomically append a bounded task event and increment the task version."""
+        """Atomically append a bounded task event and increment the task version.
+
+        Progress/artifact writes on credential-backed leases must prove the
+        current lease epoch and bearer credential in this transaction.
+        """
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
         if kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
+        if kind in {"task.completed", "task.failed", "task.cancelled", "task.interrupted"}:
+            raise WorkflowTransitionError(
+                "terminal task events must be committed through transition_with_event."
+            )
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
         if not isinstance(payload, dict):
@@ -719,6 +1007,22 @@ class WorkflowRunStore:
                 raise KeyError("task not found.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("task version changed; reload before appending an event.")
+            if kind in {"task.progress", "task.artifact"} and row["lease_token_hash"] is not None:
+                if worker_id is None or lease_generation is None or lease_token is None:
+                    raise WorkflowTransitionError("credential-backed worker event requires lease credentials.")
+                self._validate_lease_credential(worker_id, lease_generation, lease_token)
+                digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+                if not (
+                    row["state"] == "running" and row["lease_owner"] == worker_id
+                    and row["lease_generation"] == lease_generation
+                    and row["lease_expires_at"] and row["lease_expires_at"] >= now
+                    and secrets.compare_digest(row["lease_token_hash"], digest)
+                ):
+                    raise WorkflowTransitionError("lease credential is stale, invalid, or no longer active.")
+            elif kind in {"task.progress", "task.artifact"} and any(
+                value is not None for value in (lease_generation, lease_token)
+            ):
+                raise WorkflowTransitionError("legacy lease cannot accept a credential.")
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",

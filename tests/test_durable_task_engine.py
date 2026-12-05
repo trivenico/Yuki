@@ -17,6 +17,34 @@ class DurableTaskEngineTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @staticmethod
+    def _generation(engine, task_id):
+        return engine.get_task(task_id)["attempts"]
+
+    def complete(self, engine, task_id, worker_id, result=None):
+        return engine.complete(
+            task_id, worker_id, result,
+            lease_generation=self._generation(engine, task_id),
+        )
+
+    def fail(self, engine, task_id, worker_id, error, **kwargs):
+        return engine.fail(
+            task_id, worker_id, error,
+            lease_generation=self._generation(engine, task_id), **kwargs,
+        )
+
+    def heartbeat(self, engine, task_id, worker_id, **kwargs):
+        return engine.heartbeat(
+            task_id, worker_id,
+            lease_generation=self._generation(engine, task_id), **kwargs,
+        )
+
+    def reject(self, engine, task_id, worker_id, reason):
+        return engine.reject(
+            task_id, worker_id, reason,
+            lease_generation=self._generation(engine, task_id),
+        )
+
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")
         goal = engine.create_goal()
@@ -40,7 +68,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         )
         claimed = engine.claim("memory-worker")
         self.assertEqual(claimed["id"], task["id"])
-        completed = engine.complete(task["id"], "memory-worker", {"done": True})
+        completed = self.complete(engine, task["id"], "memory-worker", {"done": True})
         self.assertEqual(completed["state"], "succeeded")
         self.assertEqual(engine.get_task(task["id"])["result"], {"done": True})
 
@@ -62,7 +90,7 @@ class DurableTaskEngineTests(unittest.TestCase):
             self.goal, "work", {"value": 1}, idempotency_key="terminal-replay"
         )
         self.engine.claim("terminal-replay-worker")
-        self.engine.complete(task["id"], "terminal-replay-worker", {"done": True})
+        self.complete(self.engine,task["id"], "terminal-replay-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "completed")
         replay = self.engine.submit(
             self.goal, "work", {"value": 1}, idempotency_key="terminal-replay"
@@ -103,7 +131,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         task = self.engine.submit(self.goal, "work", {}, idempotency_key="redact", max_attempts=1)
         self.engine.claim("worker")
         secret = "api_key=very-secret-value"
-        self.engine.fail(task["id"], "worker", secret)
+        self.fail(self.engine,task["id"], "worker", secret)
         self.assertNotIn("very-secret-value", self.engine.get_task(task["id"])["last_error"])
         events = self.engine.list_events(self.goal)
         self.assertNotIn("very-secret-value", str(events))
@@ -120,7 +148,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.claim("worker", lease_seconds=True)
         with self.assertRaises(ValueError):
-            self.engine.heartbeat("missing", "worker", lease_seconds=True)
+            self.heartbeat(self.engine,"missing", "worker", lease_seconds=True)
 
         task = self.engine.submit(
             self.goal, "work", {}, idempotency_key="invalid-retry-delay"
@@ -129,7 +157,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         for invalid_retry_delay in (float("inf"), float("nan"), 10 ** 1000, True):
             with self.subTest(retry_delay_type=type(invalid_retry_delay).__name__):
                 with self.assertRaises(ValueError):
-                    self.engine.fail(
+                    self.fail(self.engine, 
                         task["id"], "worker", "error",
                         retry_delay_seconds=invalid_retry_delay,
                     )
@@ -139,37 +167,104 @@ class DurableTaskEngineTests(unittest.TestCase):
         second = self.engine.submit(self.goal, "analyze", {}, idempotency_key="b", dependencies=[first["id"]])
         self.assertEqual(self.engine.claim("worker")["id"], first["id"])
         self.assertIsNone(self.engine.claim("worker"))
-        self.engine.complete(first["id"], "worker", {"ok": True})
+        self.complete(self.engine, first["id"], "worker", {"ok": True})
         self.assertEqual(self.engine.claim("worker")["id"], second["id"])
+
+    def test_stale_claim_generation_cannot_mutate_same_workers_retry(self):
+        task = self.engine.submit(
+            self.goal, "transient", {}, idempotency_key="stale-generation", max_attempts=2
+        )
+        first = self.engine.claim("same-worker")
+        self.assertEqual(first["id"], task["id"])
+        first_generation = first["attempts"]
+        self.assertEqual(first_generation, 1)
+        self.engine.fail(
+            task["id"], "same-worker", "temporary",
+            lease_generation=first_generation,
+        )
+
+        second = self.engine.claim("same-worker")
+        self.assertEqual(second["id"], task["id"])
+        second_generation = second["attempts"]
+        self.assertEqual(second_generation, first_generation + 1)
+
+        stale_operations = (
+            lambda: self.engine.heartbeat(
+                task["id"], "same-worker", lease_generation=first_generation
+            ),
+            lambda: self.engine.complete(
+                task["id"], "same-worker", {"stale": True},
+                lease_generation=first_generation,
+            ),
+            lambda: self.engine.fail(
+                task["id"], "same-worker", "stale failure",
+                lease_generation=first_generation,
+            ),
+            lambda: self.engine.reject(
+                task["id"], "same-worker", "invalid_payload",
+                lease_generation=first_generation,
+            ),
+        )
+        for operation in stale_operations:
+            with self.subTest(operation=operation):
+                with self.assertRaises(TaskConflict):
+                    operation()
+
+        still_owned = self.engine.get_task(task["id"])
+        self.assertEqual(still_owned["state"], "running")
+        self.assertEqual(still_owned["lease_owner"], "same-worker")
+        self.assertEqual(still_owned["attempts"], second_generation)
+        self.engine.heartbeat(
+            task["id"], "same-worker", lease_generation=second_generation
+        )
+        completed = self.engine.complete(
+            task["id"], "same-worker", {"fresh": True},
+            lease_generation=second_generation,
+        )
+        self.assertEqual(completed["state"], "succeeded")
+        self.assertEqual(completed["result"], {"fresh": True})
 
     def test_failure_retries_only_to_configured_attempt_limit(self):
         task = self.engine.submit(self.goal, "transient", {}, idempotency_key="retry", max_attempts=2)
         claimed = self.engine.claim("worker")
         self.assertEqual(claimed["id"], task["id"])
-        self.assertEqual(self.engine.fail(task["id"], "worker", "temporary")["state"], "queued")
+        self.assertEqual(self.fail(self.engine, task["id"], "worker", "temporary")["state"], "queued")
         claimed = self.engine.claim("worker")
         self.assertEqual(claimed["attempts"], 2)
-        self.assertEqual(self.engine.fail(task["id"], "worker", "permanent")["state"], "failed")
+        self.assertEqual(self.fail(self.engine, task["id"], "worker", "permanent")["state"], "failed")
 
     def test_failed_dependency_marks_descendant_failed_instead_of_stranding_it(self):
         parent = self.engine.submit(self.goal, "parent", {}, idempotency_key="parent", max_attempts=1)
         child = self.engine.submit(self.goal, "child", {}, idempotency_key="child", dependencies=[parent["id"]])
         self.engine.claim("worker")
-        self.engine.fail(parent["id"], "worker", "permanent failure")
+        self.fail(self.engine, parent["id"], "worker", "permanent failure")
         self.assertEqual(self.engine.get_task(child["id"])["state"], "failed")
         self.assertIsNone(self.engine.claim("worker"))
 
-    def test_expired_lease_recovery_and_stale_worker_rejected(self):
+    def test_expired_lease_is_outcome_unknown_and_never_automatically_replayed(self):
         now = [100.0]
         engine = DurableTaskEngine(self.db, clock=lambda: now[0])
         goal = engine.create_goal()
-        task = engine.submit(goal, "work", {}, idempotency_key="lease", max_attempts=2)
-        engine.claim("worker-a", lease_seconds=5)
+        task = engine.submit(goal, "work", {}, idempotency_key="lease", max_attempts=3)
+        expired_claim = engine.claim("worker-a", lease_seconds=5)
         now[0] += 6
+
         self.assertEqual(engine.recover_expired_leases(), 1)
+        recovered = engine.get_task(task["id"])
+        self.assertEqual(recovered["state"], "failed")
+        self.assertEqual(recovered["attempts"], 1)
+        self.assertIsNone(recovered["lease_owner"])
+        self.assertIsNone(recovered["lease_until"])
+        self.assertIn("outcome unknown", recovered["last_error"])
         with self.assertRaises(TaskConflict):
-            engine.complete(task["id"], "worker-a", {})
-        self.assertEqual(engine.claim("worker-b")["id"], task["id"])
+            self.complete(engine, task["id"], "worker-a", {})
+        self.assertIsNone(engine.claim("worker-b"))
+
+        events = engine.list_events(goal)
+        recovery = [event for event in events if event["event_type"] == "task.lease_expired_outcome_unknown"]
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0]["detail"], {"attempt": 1, "automatic_replay": False})
+        self.assertEqual(engine.get_goal(goal)["state"], "completed")
 
     def test_concurrent_workers_claim_distinct_tasks(self):
         first = self.engine.submit(self.goal, "work", {"n": 1}, idempotency_key="concurrent-1")
@@ -261,7 +356,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         )
         self.engine.claim("resume-worker")
         self.engine.set_goal_state(self.goal, "paused")
-        self.engine.complete(task["id"], "resume-worker", {"done": True})
+        self.complete(self.engine, task["id"], "resume-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "paused")
         resumed = self.engine.set_goal_state(self.goal, "active")
         self.assertEqual(resumed["state"], "completed")
@@ -273,7 +368,7 @@ class DurableTaskEngineTests(unittest.TestCase):
             self.goal, "work", {}, idempotency_key="completed-goal-terminal"
         )
         self.engine.claim("terminal-worker")
-        self.engine.complete(task["id"], "terminal-worker", {"done": True})
+        self.complete(self.engine, task["id"], "terminal-worker", {"done": True})
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "completed")
         with self.assertRaises(TaskConflict):
             self.engine.set_goal_state(self.goal, "cancelled")
@@ -311,7 +406,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         def complete():
             try:
                 barrier.wait(timeout=5)
-                self.engine.complete(task["id"], "race-worker", {"done": True})
+                self.complete(self.engine, task["id"], "race-worker", {"done": True})
             except TaskConflict:
                 # Expected if goal cancellation invalidates the lease first.
                 pass
@@ -384,7 +479,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(self.engine.get_goal(self.goal)["state"], "active")
         # The worker retains ownership and can report its real outcome.
         self.assertEqual(
-            self.engine.complete(task["id"], "active-worker", {"done": True})["state"],
+            self.complete(self.engine, task["id"], "active-worker", {"done": True})["state"],
             "succeeded",
         )
 

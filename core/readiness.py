@@ -12,6 +12,7 @@ import platform
 import shutil
 import sys
 import json
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -26,11 +27,167 @@ class Capability:
 
 
 @dataclass(frozen=True)
+class ResourceInventory:
+    """Best-effort host resource facts; values are observations, not capacity guarantees."""
+
+    logical_cpu_count: int | None
+    effective_cpu_count: int | None
+    cpu_cgroup_limit: float | None
+    cpu_cgroup_source: str
+    memory_total_bytes: int | None
+    memory_available_bytes: int | None
+    memory_source: str
+    memory_cgroup_limit_bytes: int | None
+    memory_cgroup_available_bytes: int | None
+    memory_cgroup_source: str
+    memory_effective_available_bytes: int | None
+
+    @classmethod
+    def detect(
+        cls,
+        *,
+        meminfo_reader: Callable[[], str] | None = None,
+        cpu_counter: Callable[[], int | None] = os.cpu_count,
+        operating_system: str | None = None,
+        cgroup_reader: Callable[[str], str | None] | None = None,
+    ) -> "ResourceInventory":
+        system = platform.system() if operating_system is None else operating_system
+        cpu_count = cpu_counter()
+        if isinstance(cpu_count, bool) or not isinstance(cpu_count, int) or cpu_count < 1:
+            cpu_count = None
+
+        cpu_quota = None
+        cpu_quota_source = "unavailable"
+        if system == "Linux":
+            def read_cpu_cgroup(path: str) -> str | None:
+                if cgroup_reader is not None:
+                    return cgroup_reader(path)
+                try:
+                    return Path(path).read_text(encoding="ascii").strip()
+                except (OSError, UnicodeError):
+                    return None
+
+            # cgroup v2 cpu.max is "quota period"; v1 exposes separate files.
+            v2_cpu = read_cpu_cgroup("/sys/fs/cgroup/cpu.max")
+            if v2_cpu is not None:
+                parts = v2_cpu.split()
+                if len(parts) == 2 and parts[0] != "max":
+                    try:
+                        quota, period = int(parts[0]), int(parts[1])
+                        if quota > 0 and period > 0:
+                            cpu_quota = quota / period
+                            cpu_quota_source = "cgroup_v2"
+                    except ValueError:
+                        pass
+            if cpu_quota is None:
+                v1_quota = read_cpu_cgroup("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+                v1_period = read_cpu_cgroup("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+                if v1_quota is not None and v1_period is not None:
+                    try:
+                        quota, period = int(v1_quota), int(v1_period)
+                        if quota > 0 and period > 0:
+                            cpu_quota = quota / period
+                            cpu_quota_source = "cgroup_v1"
+                    except ValueError:
+                        pass
+        # Round fractional quotas down to full CPU capacity; retain one foreground slot
+        # for sub-CPU allocations, while memory/CPU limits still throttle actual work.
+        quota_cpu_count = max(1, int(cpu_quota)) if cpu_quota is not None else None
+        effective_cpu_count = (
+            min(cpu_count, quota_cpu_count)
+            if cpu_count is not None and quota_cpu_count is not None
+            else cpu_count if cpu_count is not None else quota_cpu_count
+        )
+
+        total = available = None
+        source = "unavailable"
+        if system == "Linux":
+            try:
+                read_meminfo = meminfo_reader or (lambda: Path("/proc/meminfo").read_text(encoding="ascii"))
+                values: dict[str, int] = {}
+                for line in read_meminfo().splitlines():
+                    key, separator, raw_value = line.partition(":")
+                    if not separator:
+                        continue
+                    parts = raw_value.strip().split()
+                    if len(parts) >= 2 and parts[1] == "kB":
+                        try:
+                            values[key] = int(parts[0]) * 1024
+                        except ValueError:
+                            continue
+                total = values.get("MemTotal")
+                available = values.get("MemAvailable")
+                source = "linux_proc_meminfo" if total is not None or available is not None else "unavailable"
+            except (OSError, UnicodeError, ValueError):
+                pass
+
+        cgroup_limit = cgroup_available = None
+        cgroup_source = "unavailable"
+        if system == "Linux":
+            def read_cgroup(path: str) -> str | None:
+                if cgroup_reader is not None:
+                    return cgroup_reader(path)
+                try:
+                    return Path(path).read_text(encoding="ascii").strip()
+                except (OSError, UnicodeError):
+                    return None
+
+            # Prefer cgroup v2. Fall back to v1 when v2 files are absent or
+            # report "max". A v1 near-integer-limit value means unlimited.
+            v2_limit = read_cgroup("/sys/fs/cgroup/memory.max")
+            v2_current = read_cgroup("/sys/fs/cgroup/memory.current")
+            if v2_limit is not None and v2_current is not None and v2_limit.strip() != "max":
+                try:
+                    parsed_limit = int(v2_limit.strip())
+                    parsed_current = int(v2_current.strip())
+                    if parsed_limit > 0 and parsed_current >= 0:
+                        cgroup_limit = parsed_limit
+                        cgroup_available = max(0, parsed_limit - parsed_current)
+                        cgroup_source = "cgroup_v2"
+                except ValueError:
+                    pass
+
+            if cgroup_limit is None:
+                v1_limit = read_cgroup("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+                v1_usage = read_cgroup("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+                if v1_limit is not None and v1_usage is not None:
+                    try:
+                        parsed_limit = int(v1_limit.strip())
+                        parsed_usage = int(v1_usage.strip())
+                        # Linux cgroup v1 represents "unlimited" with a very
+                        # large sentinel rather than the literal word "max".
+                        if 0 < parsed_limit < (1 << 60) and parsed_usage >= 0:
+                            cgroup_limit = parsed_limit
+                            cgroup_available = max(0, parsed_limit - parsed_usage)
+                            cgroup_source = "cgroup_v1"
+                    except ValueError:
+                        pass
+
+        available_candidates = [value for value in (available, cgroup_available) if value is not None]
+        effective_available = min(available_candidates) if available_candidates else None
+
+        return cls(
+            logical_cpu_count=cpu_count,
+            effective_cpu_count=effective_cpu_count,
+            cpu_cgroup_limit=cpu_quota,
+            cpu_cgroup_source=cpu_quota_source,
+            memory_total_bytes=total,
+            memory_available_bytes=available,
+            memory_source=source,
+            memory_cgroup_limit_bytes=cgroup_limit,
+            memory_cgroup_available_bytes=cgroup_available,
+            memory_cgroup_source=cgroup_source,
+            memory_effective_available_bytes=effective_available,
+        )
+
+
+@dataclass(frozen=True)
 class ReadinessReport:
     python: str
     implementation: str
     operating_system: str
     architecture: str
+    resources: ResourceInventory
     capabilities: dict[str, Capability]
 
     def to_dict(self) -> dict:
@@ -121,5 +278,6 @@ def build_readiness_report(
         implementation=platform.python_implementation(),
         operating_system=platform.system(),
         architecture=platform.machine(),
+        resources=ResourceInventory.detect(),
         capabilities=capabilities,
     )

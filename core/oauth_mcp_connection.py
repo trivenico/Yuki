@@ -1,7 +1,9 @@
 """Owner-scoped OAuth-backed MCP client construction."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import re
+import time
 from typing import Callable
 
 from core.mcp_client import MCPHTTPClient
@@ -101,9 +103,35 @@ class OAuthMCPConnectionManager:
                         or credential.account_id != account_id or not scopes.issubset(set(credential.scopes))):
                     raise OAuthMCPConnectionError("credential_not_available")
                 token = credential.access_token
-                if not isinstance(token, str) or not token:
+                expires_at = credential.expires_at
+                if (not isinstance(token, str) or not token
+                        or type(expires_at) is not int):
                     raise OAuthMCPConnectionError("credential_not_available")
-                return token
+                remaining_lifetime = expires_at - time.time()
+                if remaining_lifetime <= 0:
+                    raise OAuthMCPConnectionError("credential_not_available")
+                # MCPHTTPClient consumes a monotonic deadline, not wall-clock time.
+                generation = credential.lifecycle_generation
+                principal_id = owner_id + ":" + self._provider_id + ":" + account_id
+
+                @contextmanager
+                def dispatch_lease():
+                    lease_id = self._vault.acquire_dispatch_lease(
+                        owner_id=owner_id, provider_id=self._provider_id,
+                        account_id=account_id, generation=generation,
+                    )
+                    try:
+                        yield
+                    finally:
+                        # A failed release intentionally leaves a durable lease
+                        # behind. Disconnect then times out safely rather than
+                        # assuming an in-flight request has drained.
+                        try:
+                            self._vault.release_dispatch_lease(lease_id)
+                        except Exception:
+                            pass
+
+                return (token, time.monotonic() + remaining_lifetime, principal_id, dispatch_lease)
             except OAuthMCPConnectionError:
                 raise
             except Exception:
@@ -112,7 +140,8 @@ class OAuthMCPConnectionManager:
         try:
             return self._client_factory(endpoint, allowed_hosts=allowed_hosts, allowed_tools=allowed_tools,
                 approver=approver, access_token_provider=access_token_provider,
-                execution_audit=execution_audit, timeout=timeout)
+                execution_audit=execution_audit, require_principal_binding=True,
+                timeout=timeout)
         except OAuthMCPConnectionError:
             raise
         except Exception:

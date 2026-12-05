@@ -203,6 +203,92 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def validate_coding_task_backup_state(profile_root: Path) -> None:
+    """Reject backups/restores containing unresolved or inconsistent coding runs.
+
+    The canonical coding-task composition uses these two database filenames.
+    Call this while holding the profile's MaintenanceFence for live backups;
+    restore calls it against the isolated staging tree before publication.
+    """
+    root = Path(profile_root)
+    tasks_path = root / "coding-tasks.sqlite3"
+    evidence_path = root / "coding-task-evidence.sqlite3"
+    present = (tasks_path.exists(), evidence_path.exists())
+    if present == (False, False):
+        return
+    if present != (True, True):
+        raise BackupError("Coding-task plan/evidence database pair is incomplete; refusing backup or restore.")
+
+    for path in (tasks_path, evidence_path):
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise BackupError("Coding-task database is unavailable; refusing backup or restore.") from exc
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise BackupError("Coding-task database is not a private regular file; refusing backup or restore.")
+
+    def read_only(path: Path):
+        try:
+            return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        except sqlite3.Error as exc:
+            raise BackupError("Coding-task database cannot be opened read-only.") from exc
+
+    tasks_db = read_only(tasks_path)
+    try:
+        evidence_db = read_only(evidence_path)
+        try:
+            task_tables = {
+                row[0] for row in tasks_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            evidence_tables = {
+                row[0] for row in evidence_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "coding_tasks" not in task_tables or "coding_task_execution_evidence" not in evidence_tables:
+                raise BackupError("Coding-task database schema is incomplete; refusing backup or restore.")
+            task_rows = tasks_db.execute(
+                "SELECT task_id, state, patch_sha256 FROM coding_tasks"
+            ).fetchall()
+            task_records = {task_id: (state, patch_sha256) for task_id, state, patch_sha256 in task_rows}
+            allowed_states = {"draft", "ready_for_review", "approved", "executing", "completed", "rejected", "cancelled"}
+            if any(state not in allowed_states for state, _digest in task_records.values()):
+                raise BackupError("Coding-task database contains an unknown task state; refusing backup or restore.")
+            if any(state == "executing" for state, _digest in task_records.values()):
+                raise BackupError("An execution outcome is unresolved; reconcile executing coding tasks before backup or restore.")
+            evidence_rows = evidence_db.execute(
+                "SELECT task_id, patch_sha256 FROM coding_task_execution_evidence"
+            ).fetchall()
+            evidence_by_task = {}
+            for task_id, patch_digest in evidence_rows:
+                if task_id in evidence_by_task:
+                    raise BackupError("Coding-task has multiple execution evidence records; refusing backup or restore.")
+                evidence_by_task[task_id] = patch_digest
+            completed_tasks = {
+                task_id for task_id, (state, _digest) in task_records.items()
+                if state == "completed"
+            }
+            if set(evidence_by_task) != completed_tasks:
+                raise BackupError("Coding-task evidence inventory does not match completed task records; refusing backup or restore.")
+            if any(
+                evidence_by_task[task_id] != task_records[task_id][1]
+                for task_id in completed_tasks
+            ):
+                raise BackupError("Coding-task evidence patch digest does not match the completed task; refusing backup or restore.")
+            for db, label in ((tasks_db, "task"), (evidence_db, "evidence")):
+                check = db.execute("PRAGMA integrity_check").fetchone()
+                if not check or check[0] != "ok":
+                    raise BackupError(f"Coding-task {label} database failed integrity validation.")
+        except sqlite3.Error as exc:
+            raise BackupError("Coding-task state could not be validated; refusing backup or restore.") from exc
+        finally:
+            evidence_db.close()
+    finally:
+        tasks_db.close()
+
+
 def create_encrypted_backup(
     source: Path, destination: Path, passphrase: str, *,
     additional_files: Mapping[str, Path] | None = None,
@@ -456,8 +542,8 @@ def restore_encrypted_backup(
         raise BackupError("Backup authentication failed; passphrase may be wrong or file altered.") from exc
 
     target = target_path.resolve()
-    if target.exists() and (not target.is_dir() or any(target.iterdir())):
-        raise BackupError("Restore destination must be empty; no existing data will be overwritten.")
+    if target.exists():
+        raise BackupError("Restore destination must not already exist; choose a new path to preserve existing filesystem state.")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".yuki-restore-", dir=str(target.parent)) as tmp:
         stage = Path(tmp) / "data"
@@ -630,53 +716,126 @@ def restore_encrypted_backup(
                             raise BackupError(f"Restored SQLite database is invalid: {rel}")
                     finally:
                         db.close()
+            validate_coding_task_backup_state(stage / ".yuki")
             _fsync_staged_tree(stage)
-            if target.exists():
-                if any(target.iterdir()):
-                    raise BackupError("Restore destination changed; refusing to overwrite data.")
-                target.rmdir()
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Never remove even an empty pre-existing destination directory.
+            # The receipt and publication protocol require a previously absent
+            # name; preserving caller-created directory entries avoids a
+            # destructive gap before PREPARED is durably recorded.
+
+            from ui.desktop.restore_receipts import (
+                create_restore_receipt,
+                update_restore_receipt,
+            )
+            receipt = create_restore_receipt(
+                target, file_count=len(actual) + (1 if memory_key_export is not None else 0),
+                size_bytes=total,
+            )
+            receipt_path = Path(receipt["receipt_path"])
+            operation_id = receipt["operation_id"]
             imported_key = False
             imported_account = None
-            if memory_key_export is not None:
-                try:
-                    identity_payload = json.loads(
-                        (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
-                    )
-                    if (
-                        not isinstance(identity_payload, dict)
-                        or identity_payload.get("schema_version") != 1
-                        or not isinstance(identity_payload.get("profile_id"), str)
-                    ):
-                        raise ValueError("invalid restored profile identity")
-                    profile_id = identity_payload["profile_id"]
-                    from core.profile_identity import profile_memory_keyring_account
-                    imported_account = profile_memory_keyring_account(profile_id)
-                    from companion.secure_memory import EncryptedMemoryStore
-                    imported_key = EncryptedMemoryStore.import_key_from_encrypted_backup(
-                        memory_key_export, profile_id, keyring_module=keyring_module,
-                        memory_path=stage / ".yuki" / "memory.enc.json",
-                    )
-                except Exception as exc:
-                    raise BackupError("Portable memory key could not be safely installed in the destination OS keyring (metadata may be invalid or the keyring unavailable).") from exc
             try:
-                stage.rename(target)
-            except Exception as exc:
-                if imported_key and imported_account is not None:
+                if memory_key_export is not None:
                     try:
-                        keyring_module.delete_password("yuki-companion-memory", imported_account)
-                    except Exception as rollback_error:
-                        raise BackupError("Restore publication failed and the newly imported key could not be removed from the OS keyring; preserve the keyring entry and retry recovery.") from rollback_error
+                        identity_payload = json.loads(
+                            (stage / ".yuki" / "profile_identity.json").read_text(encoding="utf-8")
+                        )
+                        if (
+                            not isinstance(identity_payload, dict)
+                            or identity_payload.get("schema_version") != 1
+                            or not isinstance(identity_payload.get("profile_id"), str)
+                        ):
+                            raise ValueError("invalid restored profile identity")
+                        profile_id = identity_payload["profile_id"]
+                        from core.profile_identity import profile_memory_keyring_account
+                        imported_account = profile_memory_keyring_account(profile_id)
+                        # Snapshot the exact pre-import value so an exception can
+                        # distinguish a clean rejection from a partial keyring write.
+                        previous_keyring_value = keyring_module.get_password(
+                            "yuki-companion-memory", imported_account,
+                        )
+                        from companion.secure_memory import EncryptedMemoryStore
+                        imported_key = EncryptedMemoryStore.import_key_from_encrypted_backup(
+                            memory_key_export, profile_id, keyring_module=keyring_module,
+                            memory_path=stage / ".yuki" / "memory.enc.json",
+                        )
+                    except Exception as exc:
+                        # The keyring helper attempts rollback after a partial
+                        # write. Verify the observed value before choosing a
+                        # terminal receipt state; inability to inspect is ambiguous.
+                        try:
+                            current_keyring_value = keyring_module.get_password(
+                                "yuki-companion-memory", imported_account,
+                            )
+                            recovery_state = (
+                                "NOT_PUBLISHED"
+                                if current_keyring_value == previous_keyring_value
+                                else "RECOVERY_REQUIRED"
+                            )
+                        except Exception:
+                            recovery_state = "RECOVERY_REQUIRED"
+                        try:
+                            update_restore_receipt(receipt_path, operation_id, recovery_state)
+                        except Exception:
+                            pass
+                        raise BackupError(
+                            "Portable memory key could not be safely installed; inspect the restore receipt and OS keyring before retrying."
+                        ) from exc
+                try:
+                    stage.rename(target)
+                except Exception as exc:
+                    if imported_key and imported_account is not None:
+                        # Do not delete a keyring value here: keyring has no compare-and-
+                        # delete primitive, so another same-profile operation could have
+                        # replaced the value after our import. Preserve it and require
+                        # explicit recovery rather than risk deleting another operation's key.
+                        try:
+                            update_restore_receipt(receipt_path, operation_id, "RECOVERY_REQUIRED")
+                        except Exception as receipt_error:
+                            raise BackupError(
+                                "Restore publication failed after importing a memory key; preserve the keyring entry and inspect the recovery receipt and destination."
+                            ) from receipt_error
+                        raise BackupError(
+                            "Restore publication failed after importing a memory key. The keyring entry was preserved to avoid deleting a concurrent replacement; inspect the recovery receipt before retrying."
+                        ) from exc
+                    try:
+                        update_restore_receipt(receipt_path, operation_id, "NOT_PUBLISHED")
+                    except Exception as receipt_error:
+                        raise BackupError(
+                            "Restore was not published, but its recovery receipt could not be finalized; inspect the receipt and destination before retrying."
+                        ) from receipt_error
+                    raise
+                try:
+                    _fsync_directory(target.parent)
+                except OSError as exc:
+                    raise BackupError(
+                        f"Restore was published but filesystem durability is unconfirmed. "
+                        f"Operation {operation_id}; receipt {receipt_path}. Preserve destination and keyring; do not retry."
+                    ) from exc
+                try:
+                    update_restore_receipt(receipt_path, operation_id, "COMMITTED")
+                except Exception as exc:
+                    raise BackupError(
+                        f"Restore publication was fsynced, but its completion receipt could not be finalized. "
+                        f"Operation {operation_id}; receipt {receipt_path}. Preserve destination; inspect before retrying."
+                    ) from exc
+            except BackupError:
                 raise
-            try:
-                _fsync_directory(target.parent)
-            except OSError as exc:
-                raise BackupError("Restore was published, but filesystem durability could not be confirmed; verify the destination before retrying.") from exc
+            except Exception as exc:
+                raise BackupError(
+                    f"Restore failed before confirmed publication. Operation {operation_id}; receipt {receipt_path}. "
+                    "Inspect recovery state before retrying."
+                ) from exc
             return {
                 "destination": str(target),
                 "file_count": len(actual) + (1 if memory_key_export is not None else 0),
                 "size_bytes": total,
-                "memory_key_imported": memory_key_export is not None,
+                "memory_key_imported": imported_key,
+                "restore_operation_id": operation_id,
+                "restore_receipt": str(receipt_path),
+                "restore_state": "COMMITTED",
             }
         except (tarfile.TarError, OSError, ValueError, KeyError, TypeError) as exc:
             if isinstance(exc, BackupError):

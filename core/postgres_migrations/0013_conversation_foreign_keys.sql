@@ -1,0 +1,1 @@
+ALTER TABLE public.conversation_messages ADD CONSTRAINT fk_messages_conversation FOREIGN KEY(conversation_id) REFERENCES public.conversations(conversation_id) ON DELETE CASCADE;

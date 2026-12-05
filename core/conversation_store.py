@@ -5,7 +5,7 @@ the application must pass the authenticated principal's stable owner_id.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -21,6 +21,10 @@ MAX_TITLE_CHARS = 160
 MAX_USER_CHARS = 20_000
 MAX_ASSISTANT_CHARS = 24_000
 MAX_MESSAGES_PER_CONVERSATION = 5_000
+INTERRUPTION_MESSAGE = (
+    "This response was interrupted before completion. Please submit a new request; "
+    "Yuki will not automatically repeat potentially side-effecting actions."
+)
 
 
 class ConversationError(RuntimeError):
@@ -38,9 +42,12 @@ class ConversationConflict(ConversationError):
 class ConversationStore:
     """SQLite conversation store with owner scoping and optimistic concurrency."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, maintenance_fence=None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path.")
+        if maintenance_fence is not None and not callable(getattr(maintenance_fence, "lease", None)):
+            raise TypeError("maintenance_fence must provide lease()")
+        self.maintenance_fence = maintenance_fence
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.executescript("""
@@ -129,14 +136,16 @@ class ConversationStore:
 
     @contextmanager
     def _connect(self):
-        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
-        try:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA busy_timeout=10000")
-            yield db
-        finally:
-            db.close()
+        lease = self.maintenance_fence.lease() if self.maintenance_fence is not None else nullcontext()
+        with lease:
+            db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA busy_timeout=10000")
+                yield db
+            finally:
+                db.close()
 
     def create_conversation(self, *, owner_id: str, title: str = "New conversation") -> dict[str, Any]:
         owner = self._owner(owner_id)
@@ -210,16 +219,6 @@ class ConversationStore:
                 ).fetchone()
                 if conversation is None:
                     raise ConversationNotFound("conversation not found.")
-                if conversation["archived"]:
-                    raise ConversationConflict("conversation is archived.")
-                if lease_token is not None:
-                    lease = db.execute(
-                        """SELECT 1 FROM conversation_generation_leases
-                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
-                        (conversation_id, owner, lease_token.strip(), time.time()),
-                    ).fetchone()
-                    if lease is None:
-                        raise ConversationConflict("generation lease is no longer owned; assistant message was not persisted.")
                 previous = db.execute(
                     """SELECT * FROM conversation_messages
                        WHERE conversation_id=? AND idempotency_key=?""",
@@ -234,24 +233,59 @@ class ConversationStore:
                         "version": conversation["version"],
                         "created": False,
                     }
+                # An exact replay is already committed. Resolve it before
+                # checking mutable conversation/lease state so a lost commit
+                # acknowledgement remains safely retryable after lease expiry.
+                if conversation["archived"]:
+                    raise ConversationConflict("conversation is archived.")
+                if lease_token is not None:
+                    lease = db.execute(
+                        """SELECT 1 FROM conversation_generation_leases
+                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                        (conversation_id, owner, lease_token.strip(), time.time()),
+                    ).fetchone()
+                    if lease is None:
+                        raise ConversationConflict("generation lease is no longer owned; assistant message was not persisted.")
                 if expected_version is not None and conversation["version"] != expected_version:
                     raise ConversationConflict("conversation version changed; reload before retrying.")
                 if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
                     raise ConversationConflict("conversation message limit reached.")
                 sequence = conversation["version"] + 1
+                title = conversation["title"]
+                if role == "user" and sequence == 1 and title == "New conversation":
+                    title = " ".join(content.strip().split())[:MAX_TITLE_CHARS]
+                # Claim the next version with a conditional row update before
+                # inserting the message. This serializes optimistic writers on
+                # PostgreSQL as well as SQLite; a uniqueness violation is not
+                # used as the concurrency-control mechanism.
+                claimed = db.execute(
+                    """UPDATE conversations SET title=?, updated_at=?, version=?
+                       WHERE conversation_id=? AND owner_id=? AND version=?""",
+                    (title, now, sequence, conversation_id, owner, conversation["version"]),
+                )
+                if claimed.rowcount != 1:
+                    # A concurrent retry using the same idempotency key may
+                    # have committed while this UPDATE waited on its row lock.
+                    previous = db.execute(
+                        """SELECT * FROM conversation_messages
+                           WHERE conversation_id=? AND idempotency_key=?""",
+                        (conversation_id, idempotency_key.strip()),
+                    ).fetchone()
+                    if previous is not None:
+                        if previous["role"] != role or previous["content"] != content:
+                            raise ConversationConflict("idempotency key was reused with different message content.")
+                        latest = db.execute(
+                            "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                            (conversation_id, owner),
+                        ).fetchone()
+                        db.commit()
+                        return {"message": self._message(previous), "version": latest["version"], "created": False}
+                    raise ConversationConflict("conversation version changed; reload before retrying.")
                 db.execute(
                     """INSERT INTO conversation_messages
                        (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (message_id, conversation_id, sequence, role, content, idempotency_key.strip(), now),
-                )
-                title = conversation["title"]
-                if role == "user" and sequence == 1 and title == "New conversation":
-                    title = " ".join(content.strip().split())[:MAX_TITLE_CHARS]
-                db.execute(
-                    """UPDATE conversations SET title=?, updated_at=?, version=?
-                       WHERE conversation_id=? AND owner_id=?""",
-                    (title, now, sequence, conversation_id, owner),
                 )
                 if generation_request_id is not None:
                     db.execute(
@@ -270,6 +304,29 @@ class ConversationStore:
             except Exception:
                 db.rollback()
                 raise
+
+    def get_message(
+        self, *, owner_id: str, conversation_id: str, message_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch one message by its stable ID without scanning a history page."""
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise ValueError("message_id must be non-empty text.")
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                (conversation_id, owner),
+            ).fetchone()
+            if exists is None:
+                raise ConversationNotFound("conversation not found.")
+            row = db.execute(
+                """SELECT * FROM conversation_messages
+                   WHERE conversation_id=? AND message_id=?""",
+                (conversation_id, message_id),
+            ).fetchone()
+        return self._message(row) if row is not None else None
 
     def list_messages(
         self, *, owner_id: str, conversation_id: str, limit: int = 100,
@@ -326,20 +383,21 @@ class ConversationStore:
                     raise ConversationNotFound("conversation not found.")
                 if conversation["archived"]:
                     raise ConversationConflict("conversation is archived.")
-                current = db.execute(
-                    "SELECT expires_at FROM conversation_generation_leases WHERE conversation_id=?",
-                    (conversation_id,),
-                ).fetchone()
-                if current is not None and current["expires_at"] > now:
-                    raise ConversationConflict("another generation is already active for this conversation.")
-                db.execute(
+                # The conflict predicate is evaluated atomically by the database.
+                # A preceding SELECT followed by an unconditional upsert is racy
+                # under PostgreSQL READ COMMITTED: two workers can both observe
+                # no/expired lease and then overwrite one another.
+                cursor = db.execute(
                     """INSERT INTO conversation_generation_leases
                        (conversation_id, owner_id, lease_token, expires_at) VALUES (?, ?, ?, ?)
                        ON CONFLICT(conversation_id) DO UPDATE SET
                          owner_id=excluded.owner_id, lease_token=excluded.lease_token,
-                         expires_at=excluded.expires_at""",
-                    (conversation_id, owner, lease_token.strip(), expires_at),
+                         expires_at=excluded.expires_at
+                       WHERE conversation_generation_leases.expires_at <= ?""",
+                    (conversation_id, owner, lease_token.strip(), expires_at, now),
                 )
+                if cursor.rowcount != 1:
+                    raise ConversationConflict("another generation is already active for this conversation.")
                 db.commit()
             except Exception:
                 db.rollback()
@@ -415,6 +473,185 @@ class ConversationStore:
                 (encoded, self._now(), owner, conversation_id, request_id.strip()),
             )
             return cursor.rowcount == 1
+
+    def append_interruption_and_finish_generation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Atomically persist the interruption notice and terminal run status."""
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
+            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        now = self._now()
+        key = "assistant:" + request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                conversation = db.execute(
+                    "SELECT * FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if conversation is None:
+                    raise ConversationNotFound("conversation not found.")
+                run = db.execute(
+                    """SELECT status FROM conversation_generation_runs
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id.strip()),
+                ).fetchone()
+                if run is None or run["status"] != "running":
+                    raise ConversationConflict("generation is no longer running; recovery must be retried.")
+                previous = db.execute(
+                    """SELECT * FROM conversation_messages
+                       WHERE conversation_id=? AND idempotency_key=?""",
+                    (conversation_id, key),
+                ).fetchone()
+                if previous is not None:
+                    if previous["role"] != "assistant" or previous["content"] != INTERRUPTION_MESSAGE:
+                        raise ConversationConflict("interruption idempotency key conflicts with an existing message.")
+                    message = self._message(previous)
+                else:
+                    if conversation["archived"]:
+                        raise ConversationConflict("conversation is archived.")
+                    if conversation["version"] != expected_version:
+                        raise ConversationConflict("conversation version changed; reload before recovery.")
+                    if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
+                        raise ConversationConflict("conversation message limit reached.")
+                    sequence = conversation["version"] + 1
+                    claimed = db.execute(
+                        """UPDATE conversations SET updated_at=?, version=?
+                           WHERE conversation_id=? AND owner_id=? AND version=?""",
+                        (now, sequence, conversation_id, owner, conversation["version"]),
+                    )
+                    if claimed.rowcount != 1:
+                        raise ConversationConflict("conversation version changed; retry recovery.")
+                    message_id = str(uuid.uuid4())
+                    db.execute(
+                        """INSERT INTO conversation_messages
+                           (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
+                           VALUES (?, ?, ?, 'assistant', ?, ?, ?)""",
+                        (message_id, conversation_id, sequence, INTERRUPTION_MESSAGE, key, now),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM conversation_messages WHERE message_id=?", (message_id,)
+                    ).fetchone()
+                    message = self._message(row)
+                finished = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status='interrupted', updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (now, now, owner, conversation_id, request_id.strip()),
+                )
+                if finished.rowcount != 1:
+                    raise ConversationConflict("generation status changed during recovery.")
+                latest = db.execute(
+                    "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                db.commit()
+                return {"message": message, "version": latest["version"], "created": previous is None}
+            except Exception:
+                db.rollback()
+                raise
+
+    def append_assistant_and_finish_generation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        content: str, expected_version: int, lease_token: str | None = None,
+        status: str = "completed",
+    ) -> dict[str, Any]:
+        """Atomically persist an assistant response and its terminal run status."""
+        owner = self._owner(owner_id)
+        if status not in {"completed", "failed", "cancelled"}:
+            raise ValueError("status must be completed, failed, or cancelled.")
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
+            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_ASSISTANT_CHARS:
+            raise ValueError(f"content must be non-empty text of at most {MAX_ASSISTANT_CHARS} characters.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if lease_token is not None and (not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200):
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
+        now = self._now()
+        key = "assistant:" + request_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                conversation = db.execute(
+                    "SELECT * FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                if conversation is None:
+                    raise ConversationNotFound("conversation not found.")
+                run = db.execute(
+                    """SELECT status FROM conversation_generation_runs
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id.strip()),
+                ).fetchone()
+                if run is None or run["status"] != "running":
+                    raise ConversationConflict("generation is no longer running; response cannot be committed.")
+                previous = db.execute(
+                    """SELECT * FROM conversation_messages
+                       WHERE conversation_id=? AND idempotency_key=?""",
+                    (conversation_id, key),
+                ).fetchone()
+                if previous is not None:
+                    if previous["role"] != "assistant" or previous["content"] != content:
+                        raise ConversationConflict("assistant idempotency key conflicts with existing content.")
+                    message = self._message(previous)
+                    created = False
+                else:
+                    if conversation["archived"]:
+                        raise ConversationConflict("conversation is archived.")
+                    if lease_token is not None:
+                        lease = db.execute(
+                            """SELECT 1 FROM conversation_generation_leases
+                               WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                            (conversation_id, owner, lease_token.strip(), time.time()),
+                        ).fetchone()
+                        if lease is None:
+                            raise ConversationConflict("generation lease is no longer owned; response was not persisted.")
+                    if conversation["version"] != expected_version:
+                        raise ConversationConflict("conversation version changed; reload before retrying.")
+                    if conversation["version"] >= MAX_MESSAGES_PER_CONVERSATION:
+                        raise ConversationConflict("conversation message limit reached.")
+                    sequence = conversation["version"] + 1
+                    claimed = db.execute(
+                        """UPDATE conversations SET updated_at=?, version=?
+                           WHERE conversation_id=? AND owner_id=? AND version=?""",
+                        (now, sequence, conversation_id, owner, conversation["version"]),
+                    )
+                    if claimed.rowcount != 1:
+                        raise ConversationConflict("conversation version changed; retry response commit.")
+                    message_id = str(uuid.uuid4())
+                    db.execute(
+                        """INSERT INTO conversation_messages
+                           (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
+                           VALUES (?, ?, ?, 'assistant', ?, ?, ?)""",
+                        (message_id, conversation_id, sequence, content, key, now),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM conversation_messages WHERE message_id=?", (message_id,)
+                    ).fetchone()
+                    message = self._message(row)
+                    created = True
+                finished = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status=?, updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (status, now, now, owner, conversation_id, request_id.strip()),
+                )
+                if finished.rowcount != 1:
+                    raise ConversationConflict("generation status changed before response commit.")
+                latest = db.execute(
+                    "SELECT version FROM conversations WHERE conversation_id=? AND owner_id=?",
+                    (conversation_id, owner),
+                ).fetchone()
+                db.commit()
+                return {"message": message, "version": latest["version"], "created": created, "status": status}
+            except Exception:
+                db.rollback()
+                raise
 
     def finish_generation(
         self, *, owner_id: str, conversation_id: str, request_id: str,
