@@ -630,6 +630,10 @@ class WorkflowRunStore:
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            has_receipts = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='delegation_execution_receipts'"
+            ).fetchone() is not None
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='running' "
                 "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
@@ -651,6 +655,13 @@ class WorkflowRunStore:
                              "automatic_replay": False, "state_version": row["version"] + 1},
                     expected_version=row["version"] + 1, now=now,
                 )
+                if has_receipts:
+                    db.execute(
+                        "UPDATE delegation_execution_receipts SET state='interrupted', "
+                        "finished_at=?, error_code='worker_lease_expired' "
+                        "WHERE task_id=? AND state='started'",
+                        (now, row["run_id"]),
+                    )
                 changed_row = db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
                 ).fetchone()
