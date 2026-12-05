@@ -165,6 +165,30 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                     WHERE successor_review_id=?
                 """, (proposal.successor_review_id,))
 
+    def test_legacy_proposal_without_persisted_manifest_fails_closed(self):
+        proposal = self._create()
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("DROP TRIGGER trg_review_successor_immutable_fields")
+            db.execute(
+                "UPDATE independent_review_successors SET evidence_manifest_json=NULL WHERE successor_review_id=?",
+                (proposal.successor_review_id,),
+            )
+        reopened = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: True,
+            manifest_resolver=lambda owner, predecessor, refs: tuple(
+                (f"criterion-{index + 1}", ref, "b" * 64, f"Acceptance statement for {ref}.")
+                for index, ref in enumerate(refs)
+            ),
+            audit=self.events.append,
+        )
+        with self.assertRaisesRegex(ReviewSuccessorConflict, "fail closed"):
+            reopened.get(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+            )
+
     def test_reviewer_eligibility_callback_errors_fail_closed(self):
         def broken(owner, reviewer, executor):
             raise RuntimeError("registry unavailable")
