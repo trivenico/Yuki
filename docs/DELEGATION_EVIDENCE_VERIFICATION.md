@@ -293,3 +293,22 @@ Approval-required definitions return to the approval-waiting state: the prior
 session approval is not copied. The retry endpoint never dispatches a worker.
 Successful and cancelled tasks are not retryable; stale versions return a
 conflict so the operator must reload the task before deciding again.
+
+
+## Read-only mission timeline
+
+The owner-authenticated
+`GET /v1/agent-plans/{plan_id}/timeline` endpoint and cockpit
+`/timeline PLAN_ID` command expose a bounded, redacted view of the task event
+journal across the mission's attached subtasks. The timeline includes event
+kind, timestamp, task/subtask identifiers and sequence; it follows the
+journal's validated `retry_of` relationship so earlier attempts remain
+visible after a retry replaces the current task attachment.
+
+The projection deliberately omits event payloads, actor identifiers, task
+definitions, prompts, progress messages, artifacts and task results. Each
+underlying task read still passes TaskRuntime's task-read authorization, in
+addition to plan ownership and agent-read authorization. The endpoint is
+read-only, returns at most 100 events, and never dispatches, retries or
+reconciles work. It is an operational history view, not a substitute for
+authoritative task state or acceptance-evidence verification.
