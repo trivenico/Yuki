@@ -272,8 +272,45 @@ class ApprovedTestRunner:
             raise ToolInputError("test target must resolve inside the workspace.") from exc
         if not source_file.is_file():
             raise ToolInputError("allow-listed test module is missing from the workspace.")
-        source_digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
-        run_digest = hashlib.sha256(f"{test_module}:{source_digest}:{sys.version_info.major}.{sys.version_info.minor}".encode()).hexdigest()
+
+        # unittest imports every parent package before the selected module. Bind
+        # each package initializer into approval too; otherwise changing
+        # pkg/__init__.py after approval could execute unapproved code.
+        approval_files = []
+        parts = test_module.split(".")
+        for depth in range(1, len(parts)):
+            initializer = self.root.joinpath(*parts[:depth], "__init__.py")
+            if not initializer.is_file():
+                raise ToolInputError("every test package must have an explicit __init__.py.")
+            approval_files.append(initializer)
+        approval_files.append(source_file)
+
+        def source_manifest():
+            manifest = []
+            for item in approval_files:
+                try:
+                    relative = item.relative_to(self.root).as_posix()
+                    resolved = item.resolve(strict=True)
+                    resolved.relative_to(self.root)
+                    cursor = self.root
+                    for part in Path(relative).parts:
+                        cursor = cursor / part
+                        if cursor.is_symlink():
+                            raise ToolInputError("symlink test targets are not allowed.")
+                    if not resolved.is_file():
+                        raise ToolInputError("test source must be a regular file.")
+                    payload = resolved.read_bytes()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise ToolInputError("test source changed or escaped the workspace.") from exc
+                manifest.append({"path": relative, "sha256": hashlib.sha256(payload).hexdigest()})
+            return manifest
+
+        source_manifest_before = source_manifest()
+        run_digest = hashlib.sha256(json.dumps({
+            "module": test_module,
+            "sources": source_manifest_before,
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         run_id = "test_" + run_digest[:24]
         try:
             approved = self.approve_run(principal.actor_id, run_id, run_digest) is True
@@ -282,6 +319,13 @@ class ApprovedTestRunner:
         if not approved:
             self._record(principal.actor_id, "tests.run", "denied", run_digest, test_module)
             raise ToolAuthorizationError("explicit approval for this test target and source digest is required.")
+        try:
+            if source_manifest() != source_manifest_before:
+                self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+                raise WorkspaceChangeError("test source changed after approval; request approval again.")
+        except ToolInputError:
+            self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+            raise
         self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(self.root),
                "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
