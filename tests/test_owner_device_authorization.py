@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -400,4 +401,33 @@ def test_owner_approval_and_denial_decisions_are_audited_without_code_material(t
                 "DELETE FROM owner_authorization_decisions WHERE event_id=?",
                 (approved_events[0].event_id,),
             )
+
+def test_concurrent_redemption_issues_exactly_one_owner_grant(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending, scopes=("devices:read",))
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id,
+        device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    signature = private.sign(proof)
+
+    def redeem_once():
+        try:
+            return store.redeem(
+                device_code=pending.device_code, signature=signature
+            )
+        except OwnerDeviceAuthorizationError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: redeem_once(), range(2)))
+
+    grants = [result for result in results if result is not None]
+    assert len(grants) == 1
+    assert len(store.list_grants(authenticated_owner_id="owner-1")) == 1
+    events = store.list_grant_events(
+        authenticated_owner_id="owner-1", grant_id=grants[0].grant_id
+    )
+    assert [event.event_type for event in events] == ["issued"]
 
