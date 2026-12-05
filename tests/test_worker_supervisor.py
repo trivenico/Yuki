@@ -22,7 +22,9 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.store,
             authorize=lambda actor, action, _task: (
                 actor == "alice" and action in grants
-            ) or (actor == "worker-service" and action in grants | {"task:recover"}),
+            ) or (actor == "worker-service" and action in grants) or (
+                actor == "supervisor-service" and action == "task:recover"
+            ),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
@@ -49,7 +51,10 @@ class WorkerSupervisorTests(unittest.TestCase):
     def test_cycle_processes_only_configured_batch(self):
         first = self.create_task("first")
         second = self.create_task("second")
-        supervisor = WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=1)
+        supervisor = WorkerSupervisor(
+            self.runtime, self.worker, max_tasks_per_cycle=1,
+            recovery_actor_id="supervisor-service",
+        )
         one = supervisor.run_cycle()
         self.assertEqual(one.processed_count, 1)
         self.assertEqual(one.succeeded_count, 1)
@@ -88,6 +93,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
+            recovery_actor_id="supervisor-service",
         ).run_cycle()
         self.assertEqual(report.processed_count, 2)
         self.assertEqual(report.succeeded_count, 2)
@@ -100,7 +106,9 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.store._connect() as db:
             db.execute("UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
                        (task_id,))
-        report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+        ).run_cycle()
         self.assertEqual(report.recovered_task_ids, (task_id,))
         self.assertEqual(report.processed_count, 0)
         self.assertEqual(self.store.get(task_id).state, "interrupted")
@@ -109,14 +117,17 @@ class WorkerSupervisorTests(unittest.TestCase):
 
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
-            WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0)
+            WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0,
+                             recovery_actor_id="supervisor-service")
         with self.assertRaises(ValueError):
-            WorkerSupervisor(self.runtime, self.worker, recovery_limit=101)
+            WorkerSupervisor(self.runtime, self.worker, recovery_limit=101,
+                             recovery_actor_id="supervisor-service")
         with self.assertRaises(ValueError):
-            WorkerSupervisor(self.runtime, self.worker, max_workers=17)
+            WorkerSupervisor(self.runtime, self.worker, max_workers=17,
+                             recovery_actor_id="supervisor-service")
         other = TaskRuntime(self.store, authorize=lambda *_: True)
         with self.assertRaises(ValueError):
-            WorkerSupervisor(other, self.worker)
+            WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service")
 
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
