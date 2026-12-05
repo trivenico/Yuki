@@ -192,6 +192,12 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_request_challenge_expiry
                     ON owner_request_challenges(expires_at, consumed_at);
+                CREATE TABLE IF NOT EXISTS owner_authorization_attempts (
+                    owner_hash TEXT NOT NULL,
+                    attempted_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_authorization_attempts_window
+                    ON owner_authorization_attempts(owner_hash, attempted_at);
                 CREATE TRIGGER IF NOT EXISTS trg_owner_auth_request_binding_immutable
                 BEFORE UPDATE OF transaction_id,device_code_hash,user_code_hash,server_origin,
                     client_name,public_key,public_key_fingerprint,requested_scopes_json,created_at,expires_at
@@ -275,6 +281,34 @@ class OwnerDeviceAuthorizationStore:
                   public_key, fingerprint, json.dumps(scopes), "pending", _stamp(now), _stamp(expires)))
         return PendingOwnerAuthorization(transaction_id, device_code, user_code,
                                          verification_uri, _stamp(expires), 5)
+
+    def allow_owner_code_attempt(self, *, authenticated_owner_id: str,
+                                 max_attempts: int = 10, window_seconds: int = 60) -> bool:
+        """Persistently throttle owner-code guesses across workers and restarts."""
+        owner_id = self._owner(authenticated_owner_id)
+        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+                or not 1 <= max_attempts <= 100
+                or isinstance(window_seconds, bool) or not isinstance(window_seconds, int)
+                or not 1 <= window_seconds <= 3600):
+            raise ValueError("owner_code_rate_limit_invalid")
+        now = self._now()
+        issued_at = int(now.timestamp())
+        owner_hash = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM owner_authorization_attempts WHERE attempted_at<?",
+                       (issued_at - window_seconds,))
+            attempts = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_attempts WHERE owner_hash=? AND attempted_at>?",
+                (owner_hash, issued_at - window_seconds),
+            ).fetchone()[0]
+            if attempts >= max_attempts:
+                return False
+            db.execute(
+                "INSERT INTO owner_authorization_attempts(owner_hash,attempted_at) VALUES(?,?)",
+                (owner_hash, issued_at),
+            )
+        return True
 
     def approve(self, *, user_code: str, authenticated_owner_id: str,
                 approved_scopes, confirm: bool = False) -> None:
