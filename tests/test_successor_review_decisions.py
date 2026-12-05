@@ -24,6 +24,9 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
             "executor_agent_id": "builder", "supersedes_review_id": "review-old",
             "supersedes_decision_digest": "a" * 64,
             "predecessor_decision_digest": "a" * 64,
+            "predecessor_outcome": "failed",
+            "predecessor_evidence_refs": ("old-evidence",),
+            "successor_evidence_refs": ("fresh-evidence",),
             "manifest_digest": "b" * 64,
             "evidence_manifest": ((
                 "criterion-1", "fresh-evidence", "c" * 64,
@@ -72,6 +75,22 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
 
     def test_rejects_changed_predecessor_digest(self):
         self.scope["predecessor_decision_digest"] = "d" * 64
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
+    def test_rejects_predecessor_that_is_no_longer_eligible(self):
+        self.scope["predecessor_outcome"] = "verified"
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
+    def test_rejects_reused_predecessor_evidence(self):
+        self.scope["predecessor_evidence_refs"] = ("fresh-evidence",)
         with self.assertRaises(SuccessorDecisionDenied):
             self.store.record(
                 reviewer_agent_id="reviewer", review_id="review-new",
