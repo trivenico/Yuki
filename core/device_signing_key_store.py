@@ -107,6 +107,11 @@ class WindowsDeviceSigningKeyStore:
 
     def create_pending_key(self) -> tuple[str, bytes]:
         """Generate and persist a key; return opaque pending handle and raw public key."""
+        current = self._get(self._PENDING_POINTER)
+        if current is not None:
+            if not isinstance(current, str) or not self._PENDING.fullmatch(current):
+                raise DeviceSigningKeyStoreError("pending_key_pointer_invalid")
+            raise DeviceSigningKeyStoreError("pending_enrollment_already_in_progress")
         pending_id = "pending_" + secrets.token_hex(16)
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key().public_bytes(
@@ -176,6 +181,21 @@ class WindowsDeviceSigningKeyStore:
             self._delete(pending_name)
         if self._get(self._PENDING_POINTER) == pending_id:
             self._delete(self._PENDING_POINTER)
+
+    def discard_pending_key(self, pending_id: str) -> None:
+        """Explicitly discard the current un-enrolled key after enrollment is abandoned."""
+        if not isinstance(pending_id, str) or not self._PENDING.fullmatch(pending_id):
+            raise ValueError("invalid_pending_key_reference")
+        if self._get(self._PENDING_POINTER) != pending_id:
+            raise DeviceSigningKeyStoreError("pending_key_reference_mismatch")
+        self._delete(self._PREFIX + pending_id)
+        self._delete(self._PENDING_POINTER)
+
+    def delete_device_key(self, device_id: str) -> None:
+        """Delete local signing material after the server-side device is revoked."""
+        if not isinstance(device_id, str) or not self._DEVICE.fullmatch(device_id):
+            raise ValueError("invalid_device_id")
+        self._delete(self._PREFIX + device_id)
 
     def signer_for_device(self, device_id: str) -> Callable[[bytes], bytes]:
         """Return a callback that loads the OS-protected key only when signing."""
