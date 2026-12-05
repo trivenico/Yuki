@@ -309,58 +309,31 @@ class WorkflowRunStore:
             ).fetchone())
 
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
-        """Atomically claim the oldest queued run; never steals or replays running work."""
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+        """Claim an ordinary queued workflow, never an executable coding task."""
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
-        if not callable(spec_validator):
-            raise ValueError("a trusted execution-spec validator is required.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
-            # Serialize selection and claim so concurrent workers cannot claim
-            # the same queued run.
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND (owner_id IS NULL OR agent_execution_spec_id IS NULL "
+                "OR agent_execution_spec_sha256 IS NULL) "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
-            row = None
-            for candidate in rows:
-                # Re-resolve the immutable spec against the trusted registry at
-                # claim time; persisted IDs/digests alone are not authority.
-                try:
-                    validation = spec_validator(
-                        candidate["agent_execution_spec_id"],
-                        candidate["agent_execution_spec_sha256"],
-                    )
-                    spec_is_current = (
-                        type(validation) is tuple and len(validation) == 2
-                        and validation[0] is True and type(validation[1]) is bool
-                    )
-                    spec_requires_approval = validation[1] if spec_is_current else True
-                except Exception:
-                    spec_is_current = False
-                    spec_requires_approval = True
-                if not spec_is_current:
-                    continue
-                approval_required = (
-                    spec_requires_approval
-                    or self._requires_approval(json.loads(candidate["definition_json"]))
+            row = next((
+                candidate for candidate in rows
+                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                or (
+                    candidate["approved_by"] and candidate["approved_at"]
+                    and candidate["approved_session_hash"]
+                    and candidate["approval_digest"] == candidate["request_digest"]
                 )
-                approval_is_valid = (
-                    not approval_required
-                    or (
-                        candidate["approved_by"] and candidate["approved_at"]
-                        and candidate["approved_session_hash"]
-                        and candidate["approval_digest"] == candidate["request_digest"]
-                    )
-                )
-                if approval_is_valid:
-                    row = candidate
-                    break
+            ), None)
             if row is None:
                 return None
             updated = db.execute("""
@@ -368,6 +341,8 @@ class WorkflowRunStore:
                     version=version+1, attempts=attempts+1, lease_owner=?,
                     lease_expires_at=?
                 WHERE run_id=? AND version=? AND state='queued'
+                  AND (owner_id IS NULL OR agent_execution_spec_id IS NULL
+                  OR agent_execution_spec_sha256 IS NULL)
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
