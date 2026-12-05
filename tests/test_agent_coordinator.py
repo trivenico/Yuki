@@ -282,6 +282,42 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         specialist = next(item for item in report["specialists"] if item["agent_id"] == "research")
         self.assertIsNone(specialist["performance"]["completion_success_rate"])
         self.assertIsNone(specialist["performance"]["evidence_verification_rate"])
+    def test_independent_reviewer_preview_excludes_executor_and_never_creates_work(self):
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path,
+            self.agents + [
+                SpecialistAgent("reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit"),
+                SpecialistAgent("research-review", "Research Reviewer", frozenset({"review", "research"}), "emit"),
+            ],
+            authorize=self.agent_auth,
+        )
+        plan = coordinator.submit(
+            actor_id="alice", idempotency_key="independent-review-preview",
+            subtasks=(SubtaskSpec("research", "Private output description", ("research",), requires_approval=False),),
+        )
+        with coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "research"),
+            )
+        before = self.store.list_tasks(actor_id="alice")
+        recommendations = coordinator.recommend_independent_reviewers(
+            actor_id="alice", plan_id=plan.plan_id,
+        )
+        self.assertEqual(len(recommendations), 1)
+        result = recommendations[0]
+        self.assertEqual(result["executor_agent_id"], "research")
+        self.assertEqual(result["recommended_reviewer_id"], "reviewer")
+        self.assertNotIn("research-review", [item["agent_id"] for item in result["candidates"]])
+        self.assertTrue(result["independent_reviewer_required"])
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["review_task_created"])
+        self.assertFalse(result["assignment_changed"])
+        self.assertFalse(result["dispatched"])
+        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        with self.assertRaises(PermissionError):
+            coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
+
     def test_adaptive_recommendation_uses_verified_history_and_never_assigns(self):
         for index, agent_id, task_status, verification in (
             (1, "research", "failed", "failed"),
