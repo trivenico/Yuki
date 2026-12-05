@@ -254,6 +254,20 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task.task_id)[-1].kind,
                          "task.completed")
 
+    def test_worker_lease_heartbeat_requires_dedicated_authorization(self):
+        task = self.create_task("heartbeat-runtime")
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
+        renewed = self.runtime.heartbeat_lease(
+            actor_id="worker", task_id=task.task_id, worker_id="worker-a",
+            expected_version=claimed.version, lease_seconds=90,
+        )
+        self.assertEqual(renewed.version, claimed.version)
+        with self.assertRaises(PermissionError):
+            self.runtime.heartbeat_lease(
+                actor_id="alice", task_id=task.task_id, worker_id="worker-a",
+                expected_version=claimed.version,
+            )
+
     def test_expired_lease_cannot_complete(self):
         task = self.create()
         claimed = self.claim(task)
