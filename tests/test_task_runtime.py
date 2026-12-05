@@ -43,9 +43,15 @@ class TaskRuntimeTests(unittest.TestCase):
             instructions="Run approved coding checks",
             capabilities=("sandbox.execute",),
         )
+        other_spec = AgentExecutionSpec(
+            spec_id="different-spec", role="coder",
+            instructions="Alternative registered coding spec",
+            capabilities=("sandbox.execute",),
+        )
+        registry = {spec.spec_id: spec, other_spec.spec_id: other_spec}
         trusted_runtime = TaskRuntime(
             self.store, authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
-            execution_spec_resolver=lambda spec_id: spec if spec_id == spec.spec_id else None,
+            execution_spec_resolver=registry.get,
         )
         task = trusted_runtime.enqueue(
             actor_id="alice", idempotency_key="identity-bound",
