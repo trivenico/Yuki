@@ -92,7 +92,7 @@ class IndependentReviewCoordinator:
         if subtask.agent_id != proposal.executor_agent_id:
             raise IndependentReviewConflict("source executor changed")
         current_manifest = tuple(sorted(
-            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
             for item in subtask.acceptance_criteria
         ))
         current_refs = tuple(sorted({item[1] for item in current_manifest}))
