@@ -192,7 +192,7 @@ class DevicePairingService:
             device_row = db.execute(
                 "SELECT * FROM paired_devices WHERE device_id=?", (device_id,)
             ).fetchone()
-        return DeviceCredential(token=token, device=self._device(device_row))
+        return DeviceCredential(token=token if public_key is None else "", device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
         """Resolve and touch a device using the caller's active SQLite transaction.
@@ -208,7 +208,7 @@ class DevicePairingService:
             return None
         row = db.execute("""
             SELECT * FROM paired_devices
-            WHERE token_hash=? AND revoked_at IS NULL
+            WHERE token_hash=? AND revoked_at IS NULL AND public_key IS NULL
         """, (_digest(token),)).fetchone()
         if row is None:
             return None
