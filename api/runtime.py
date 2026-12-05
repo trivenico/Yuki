@@ -12,7 +12,7 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -73,7 +73,7 @@ class ConversationRuntime:
 def build_conversation_runtime(
     config: dict[str, Any],
     *,
-    auth_service: BuiltInAuthService,
+    auth_service: SingleOwnerAuthService,
     agent_loop: AgentExecutionLoop,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
@@ -107,8 +107,8 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
-    if not isinstance(auth_service, BuiltInAuthService):
-        raise TypeError("auth_service must be a BuiltInAuthService.")
+    if not isinstance(auth_service, SingleOwnerAuthService):
+        raise TypeError("auth_service must be a SingleOwnerAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if (device_pairing is None) != (inference_jobs is None):
