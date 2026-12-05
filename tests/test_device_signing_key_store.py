@@ -45,7 +45,8 @@ class DeviceSigningKeyStoreTests(unittest.TestCase):
         pending_id, _ = self.store.create_pending_key()
         device_id = "dev_" + "b" * 32
         recovered_id, recovered_public = self.store.recover_pending_key()
-        self.assertEqual((recovered_id, recovered_public), (pending_id, self.store.public_key_for_pending(pending_id)) if hasattr(self.store, "public_key_for_pending") else (pending_id, recovered_public))
+        self.assertEqual(recovered_id, pending_id)
+        self.assertEqual(len(recovered_public), 32)
         self.store.bind_device(pending_id, device_id)
         self.store.bind_device(pending_id, device_id)
         self.assertIsNone(self.store.recover_pending_key())
