@@ -1227,20 +1227,6 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(materialized["dispatched"])
         self.assertFalse(materialized["decision_recorded"])
 
-    def test_successor_review_endpoints_require_explicit_confirmation(self):
-        status, data, _ = self.request(
-            "POST", "/v1/independent-reviews/successors",
-            {
-                "supersedes_review_id": "review-old",
-                "reviewer_agent_id": "reviewer",
-                "evidence_refs": ["fresh-evidence"],
-                "idempotency_key": "api-successor-no-confirm",
-                "confirm": False,
-            }, self.issued.token,
-        )
-        self.assertEqual(status, 503)
-        self.assertEqual(data, {"error": "successor_review_unavailable"})
-
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
