@@ -8,6 +8,8 @@ or privileged signed-request operations.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import ipaddress
 import json
 import re
@@ -25,6 +27,8 @@ _APPROVE_PATH = "/v1/owner-device/authorizations/approve"
 _DENY_PATH = "/v1/owner-device/authorizations/deny"
 _GRANTS_PATH = "/v1/owner-device/grants"
 _POLL_PATH = "/v1/owner-device/authorizations/poll"
+_BEGIN_PATH = "/v1/owner-device/authorizations/begin"
+_VERIFICATION_PATH = "/device/authorize"
 
 
 class AuthenticatedOwnerDeviceAuthorizationAPI:
@@ -67,11 +71,70 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         path = scope.get("path", "")
         grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
         if not (
-            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH})
+            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH})
             or (method == "GET" and path == _GRANTS_PATH)
             or (method == "DELETE" and grant_match is not None)
         ):
             await self.app(scope, receive, send)
+            return
+
+        # Enrollment is public but rate-limited before parsing or allocating.
+        if method == "POST" and path == _BEGIN_PATH:
+            if self.canonical_server_origin is None:
+                await self._respond(send, 503, {"error": "device_enrollment_unavailable"})
+                return
+            try:
+                peer_ip = self._poll_peer_ip(scope)
+                allowed = await asyncio.to_thread(
+                    self.store.allow_begin_source_attempt, peer_ip=peer_ip,
+                )
+            except Exception:
+                await self._respond(send, 503, {"error": "enrollment_source_unavailable"})
+                return
+            if not allowed:
+                await self._respond(send, 429, {"error": "enrollment_rate_limited"},
+                                    extra_headers=[(b"retry-after", b"60")])
+                return
+            content_types = [value for key, value in scope.get("headers", [])
+                             if isinstance(key, bytes) and key.lower() == b"content-type"]
+            if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
+                await self._respond(send, 415, {"error": "application_json_required"})
+                return
+            try:
+                payload = await self._body(receive)
+                if set(payload) != {"client_name", "public_key", "scopes"}:
+                    raise ValueError("invalid_request")
+                encoded_key = payload["public_key"]
+                if not isinstance(encoded_key, str) or not 40 <= len(encoded_key) <= 64:
+                    raise ValueError("public_key_invalid")
+                try:
+                    public_key = base64.b64decode(
+                        encoded_key + "=" * (-len(encoded_key) % 4),
+                        altchars=b"-_", validate=True,
+                    )
+                except (binascii.Error, ValueError):
+                    raise ValueError("public_key_invalid") from None
+                if len(public_key) != 32:
+                    raise ValueError("public_key_invalid")
+                result = await asyncio.to_thread(
+                    self.store.begin,
+                    server_origin=self.canonical_server_origin,
+                    client_name=payload["client_name"],
+                    public_key=public_key,
+                    requested_scopes=payload["scopes"],
+                    verification_uri=self.canonical_server_origin + _VERIFICATION_PATH,
+                )
+                await self._respond(send, 201, {
+                    "device_code": result.device_code,
+                    "user_code": result.user_code,
+                    "verification_uri": result.verification_uri,
+                    "expires_at": result.expires_at,
+                    "interval_seconds": result.interval_seconds,
+                })
+            except (ValueError, TypeError):
+                await self._respond(send, 400, {"error": "invalid_request"})
+            except Exception:
+                await self._respond(send, 503, {"error": "enrollment_unavailable"})
             return
 
         # Device polling is intentionally unauthenticated: the device code is
