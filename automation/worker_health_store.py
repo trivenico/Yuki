@@ -15,6 +15,8 @@ import re
 import sqlite3
 from typing import Any
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _EVENT_KINDS = frozenset({
@@ -64,7 +66,7 @@ class WorkerHealthEventStore:
     def __init__(self, database_path: str) -> None:
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be non-empty text")
-        self.database_path = database_path
+        self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS worker_lifecycle_events (
