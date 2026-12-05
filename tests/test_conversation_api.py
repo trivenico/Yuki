@@ -261,6 +261,7 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(data["stop_reason"], "awaiting_approval")
+        self.assertTrue(data["execution_requested"])
         self.assertFalse(data["completed"])
         self.assertFalse(worker.called)
         self.assertEqual(data["plan"]["subtasks"][0]["status"], "queued")
