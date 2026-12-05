@@ -269,6 +269,16 @@ class SingleOwnerAuthService(BuiltInAuthService):
         """Explicit first-run enrollment for the one human owner."""
         return super().bootstrap_admin(username, password)
 
+    def disable_user(self, user_id):
+        """The sole owner cannot be disabled through inherited account administration."""
+        with self._connect() as db:
+            owner = db.execute(
+                "SELECT user_id FROM auth_users LIMIT 1"
+            ).fetchone()
+        if owner is not None and hmac.compare_digest(str(owner["user_id"]), str(user_id)):
+            raise PermissionError("single_owner_cannot_disable_owner")
+        return False
+
 
 class _Connection:
     def __init__(self, connection):
