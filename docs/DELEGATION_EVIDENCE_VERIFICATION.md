@@ -168,3 +168,30 @@ must receive the persisted idempotency key, and retries must reuse it. This
 approval endpoint does not create a plan, workflow task or dispatch; each
 subtask remains approval-required for its own action boundary. A separate
 explicit execution action remains distinct from mission approval.
+
+
+## Approved mission plan materialization
+
+The trusted `MissionMaterializer` converts an approved proposal into a durable
+specialist plan, but does not advance that plan or dispatch work. Every call
+revalidates the authenticated owner through a dedicated `mission:materialize`
+policy, reloads the owner-scoped proposal and approval intent, compares the
+full approved digest, and refreshes the current specialist registry and
+capability/permission routing.
+
+The materializer uses only the idempotency key persisted in the approval
+record. The coordinator independently authorizes `agent:plan` and creates
+the plan transactionally. A second transaction records the resulting plan ID
+in the approval store. These databases do not share a distributed transaction:
+if the process stops after plan creation but before recording the plan ID, a
+retry revalidates the proposal and registry, then the coordinator's idempotent
+submit returns the already-created plan. The approval store then records its
+ID. A different plan ID for the same approval is rejected.
+
+All materialized subtasks are forced to `requires_approval=True`, even if a
+proposal attempted to lower that setting. This mission-level approval only
+authorizes durable plan creation; it does not authorize task actions, create
+workflow tasks, advance the plan, or run specialist workers. An independent
+task approval and a separate execution request are still required. The
+materializer is a library service at this stage; no public materialize or run
+endpoint and no background recovery scheduler are enabled.
