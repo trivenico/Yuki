@@ -60,7 +60,7 @@ class RemoteClientTests(unittest.TestCase):
         self.assertEqual(claim_opener.request.get_header("X-yuki-device-id"), device_id)
         self.assertEqual(claim_opener.request.get_header("X-yuki-challenge-id"), challenge_id)
         self.assertEqual(len(signed_messages), 1)
-        self.assertTrue(signed_messages[0].startswith(challenge_message + b"\\x00HTTP\\x00"))
+        self.assertTrue(signed_messages[0].startswith(challenge_message + b"\x00HTTP\x00"))
 
     def test_signed_client_rejects_bearer_fallback_configuration(self):
         with self.assertRaisesRegex(ValueError, "without_bearer_token"):
