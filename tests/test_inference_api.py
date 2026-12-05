@@ -235,6 +235,37 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         status, body = self.request("POST", "/v1/inference/claim", {}, paired["device_token"])
         self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
 
+    def test_signed_device_challenge_endpoint_returns_429_when_rate_limited(self):
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        status, owner_challenge = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual(status, 201)
+        status, paired = self.request("POST", "/v1/devices/pair", {
+            "code": owner_challenge["code"], "name": "rate-limited-worker",
+            "public_key": base64.b64encode(public_key).decode("ascii"),
+        })
+        self.assertEqual(status, 201)
+        device_id = paired["device"]["device_id"]
+        for _ in range(20):
+            status, _ = self.request(
+                "POST", f"/v1/devices/{device_id}/auth-challenges", {}
+            )
+            self.assertEqual(status, 201)
+        status, body = self.request(
+            "POST", f"/v1/devices/{device_id}/auth-challenges", {}
+        )
+        self.assertEqual((status, body["error"]), (429, "device_challenge_rate_limited"))
+
     def test_unrelated_routes_are_delegated(self):
         status, body = self.request("GET", "/healthz")
         self.assertEqual((status, body["delegated"]), (200, True))
