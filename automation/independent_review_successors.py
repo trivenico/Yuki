@@ -1,0 +1,350 @@
+"""Owner-authorized, predecessor-bound successor review proposals.
+
+This store opens and approves correction intent only. It does not create tasks,
+dispatch reviewers, read evidence bytes, or mutate the mission's active decision.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Callable, Iterable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
+_ALLOWED_PREDECESSOR_OUTCOMES = frozenset({"failed", "inconclusive", "evidence_insufficient"})
+_MAX_EVIDENCE_REFS = 20
+
+
+class ReviewSuccessorConflict(RuntimeError):
+    """The predecessor, mission, or proposal changed since it was inspected."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewSuccessorProposal:
+    successor_review_id: str
+    owner_id: str
+    plan_id: str
+    subtask_id: str
+    executor_agent_id: str
+    reviewer_agent_id: str
+    evidence_refs: tuple[str, ...]
+    manifest_digest: str
+    supersedes_review_id: str
+    supersedes_decision_digest: str
+    source_task_id: str
+    mission_version: int
+    idempotency_key: str
+    status: str
+    version: int
+    created_at: str
+    updated_at: str
+    approved_by: str | None = None
+    approved_at: str | None = None
+
+
+class ReviewSuccessorProposalStore:
+    """Persist explicit owner correction intent with one-successor CAS semantics.
+
+    predecessor_scope is a trusted server-side resolver. It must return the
+    immutable predecessor's owner/plan/subtask/review/digest/outcome/evidence,
+    plus the current source task ID, mission version and source task state.
+    Caller-supplied predecessor metadata is never trusted.
+    """
+
+    def __init__(
+        self, database_path: str, *,
+        authorize: Callable[[str, str, str], bool],
+        predecessor_scope: Callable[[str, str], dict],
+        audit: Callable[[dict], None],
+    ) -> None:
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("database_path must be non-empty text.")
+        for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope), ("audit", audit)):
+            if not callable(callback):
+                raise TypeError(f"{name} callback is required.")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self._authorize = authorize
+        self._predecessor_scope = predecessor_scope
+        self._audit = audit
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS independent_review_successors (
+                    successor_review_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    executor_agent_id TEXT NOT NULL,
+                    reviewer_agent_id TEXT NOT NULL,
+                    evidence_refs_json TEXT NOT NULL,
+                    manifest_digest TEXT NOT NULL,
+                    supersedes_review_id TEXT NOT NULL UNIQUE,
+                    supersedes_decision_digest TEXT NOT NULL,
+                    source_task_id TEXT NOT NULL,
+                    mission_version INTEGER NOT NULL CHECK(mission_version >= 1),
+                    idempotency_key TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN (
+                        'pending_approval','approved_pending_task','rejected'
+                    )),
+                    version INTEGER NOT NULL CHECK(version >= 1),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    approved_by TEXT,
+                    approved_at TEXT,
+                    UNIQUE(owner_id, idempotency_key),
+                    UNIQUE(owner_id, plan_id, subtask_id, manifest_digest)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
+                ON independent_review_successors(owner_id, created_at DESC)
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _identifier(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _ID.fullmatch(value):
+            raise ValueError(f"{field} must be a bounded identifier.")
+        return value
+
+    @staticmethod
+    def _digest(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _SHA256.fullmatch(value):
+            raise ValueError(f"{field} must be a lowercase SHA-256 digest.")
+        return value
+
+    @staticmethod
+    def _owner(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
+            raise ValueError("owner_id must be bounded non-empty text.")
+        return value.strip()
+
+    def _allowed(self, owner: str, action: str, resource: str) -> bool:
+        try:
+            return self._authorize(owner, action, resource) is True
+        except Exception:
+            return False
+
+    def _resolve_predecessor(self, owner: str, review_id: str) -> dict:
+        try:
+            scope = self._predecessor_scope(owner, review_id)
+        except Exception as exc:
+            raise ReviewSuccessorConflict("predecessor decision is unavailable.") from exc
+        if not isinstance(scope, dict):
+            raise ReviewSuccessorConflict("trusted predecessor scope is invalid.")
+        required = ("owner_id", "plan_id", "subtask_id", "review_id", "decision_digest",
+                    "outcome", "evidence_refs", "source_task_id", "mission_version", "source_task_state")
+        if any(key not in scope for key in required):
+            raise ReviewSuccessorConflict("trusted predecessor scope is incomplete.")
+        if (
+            scope["owner_id"] != owner or scope["review_id"] != review_id
+            or scope["outcome"] not in _ALLOWED_PREDECESSOR_OUTCOMES
+            or scope["source_task_state"] != "succeeded"
+            or type(scope["mission_version"]) is not int or scope["mission_version"] < 1
+        ):
+            raise ReviewSuccessorConflict("predecessor is not eligible for owner correction.")
+        self._identifier(scope["plan_id"], "plan_id")
+        self._identifier(scope["subtask_id"], "subtask_id")
+        self._identifier(scope["source_task_id"], "source_task_id")
+        self._digest(scope["decision_digest"], "supersedes_decision_digest")
+        refs = self._normalise_refs(scope["evidence_refs"])
+        scope = dict(scope)
+        scope["evidence_refs"] = refs
+        return scope
+
+    @classmethod
+    def _normalise_refs(cls, refs: Iterable[str]) -> tuple[str, ...]:
+        if isinstance(refs, (str, bytes)):
+            raise ValueError("evidence_refs must be a sequence of identifiers.")
+        try:
+            values = tuple(cls._identifier(item, "evidence_ref") for item in refs)
+        except TypeError as exc:
+            raise ValueError("evidence_refs must be iterable.") from exc
+        if not 1 <= len(values) <= _MAX_EVIDENCE_REFS or len(set(values)) != len(values):
+            raise ValueError("evidence_refs must contain 1-20 unique references.")
+        return tuple(sorted(values))
+
+    @staticmethod
+    def _read(row: sqlite3.Row) -> ReviewSuccessorProposal:
+        return ReviewSuccessorProposal(
+            successor_review_id=row["successor_review_id"], owner_id=row["owner_id"],
+            plan_id=row["plan_id"], subtask_id=row["subtask_id"],
+            executor_agent_id=row["executor_agent_id"], reviewer_agent_id=row["reviewer_agent_id"],
+            evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
+            supersedes_decision_digest=row["supersedes_decision_digest"],
+            source_task_id=row["source_task_id"], mission_version=row["mission_version"],
+            idempotency_key=row["idempotency_key"], status=row["status"], version=row["version"],
+            created_at=row["created_at"], updated_at=row["updated_at"],
+            approved_by=row["approved_by"], approved_at=row["approved_at"],
+        )
+
+    @staticmethod
+    def _manifest_digest(
+        *, plan_id: str, subtask_id: str, executor_agent_id: str, reviewer_agent_id: str,
+        refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
+        source_task_id: str, mission_version: int,
+    ) -> str:
+        canonical = json.dumps({
+            "plan_id": plan_id, "subtask_id": subtask_id,
+            "executor_agent_id": executor_agent_id, "reviewer_agent_id": reviewer_agent_id,
+            "evidence_refs": refs, "supersedes_review_id": predecessor_id,
+            "supersedes_decision_digest": predecessor_digest,
+            "source_task_id": source_task_id, "mission_version": mission_version,
+        }, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def create(
+        self, *, owner_id: str, supersedes_review_id: str,
+        executor_agent_id: str, reviewer_agent_id: str,
+        evidence_refs: Iterable[str], idempotency_key: str, confirm: bool,
+    ) -> ReviewSuccessorProposal:
+        owner = self._owner(owner_id)
+        predecessor_id = self._identifier(supersedes_review_id, "supersedes_review_id")
+        if confirm is not True:
+            raise ValueError("explicit owner confirmation is required.")
+        if not self._allowed(owner, "agent:review:reopen", predecessor_id):
+            raise PermissionError("opening a successor review is not authorized.")
+        executor = self._identifier(executor_agent_id, "executor_agent_id")
+        reviewer = self._identifier(reviewer_agent_id, "reviewer_agent_id")
+        if executor == reviewer:
+            raise ValueError("independent reviewer must differ from the executor.")
+        idem = self._identifier(idempotency_key, "idempotency_key")
+        refs = self._normalise_refs(evidence_refs)
+        predecessor = self._resolve_predecessor(owner, predecessor_id)
+        if set(refs) & set(predecessor["evidence_refs"]):
+            raise ValueError("successor review requires fresh evidence references.")
+        plan = predecessor["plan_id"]
+        subtask = predecessor["subtask_id"]
+        predecessor_digest = predecessor["decision_digest"]
+        manifest = self._manifest_digest(
+            plan_id=plan, subtask_id=subtask, executor_agent_id=executor,
+            reviewer_agent_id=reviewer, refs=refs, predecessor_id=predecessor_id,
+            predecessor_digest=predecessor_digest, source_task_id=predecessor["source_task_id"],
+            mission_version=predecessor["mission_version"],
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute(
+                    "SELECT * FROM independent_review_successors WHERE owner_id=? AND idempotency_key=?",
+                    (owner, idem),
+                ).fetchone()
+                if existing is not None:
+                    if (
+                        existing["supersedes_review_id"] == predecessor_id
+                        and existing["manifest_digest"] == manifest
+                    ):
+                        return self._read(existing)
+                    raise ReviewSuccessorConflict("idempotency key was used for a different successor proposal.")
+                successor_id = hashlib.sha256(f"{owner}:{idem}:{manifest}".encode("utf-8")).hexdigest()[:32]
+                db.execute("""
+                    INSERT INTO independent_review_successors(
+                        successor_review_id, owner_id, plan_id, subtask_id,
+                        executor_agent_id, reviewer_agent_id, evidence_refs_json, manifest_digest,
+                        supersedes_review_id, supersedes_decision_digest, source_task_id,
+                        mission_version, idempotency_key, status, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                """, (
+                    successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
+                    manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
+                    predecessor["mission_version"], idem, now, now,
+                ))
+                row = db.execute(
+                    "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
+                    (successor_id,),
+                ).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise ReviewSuccessorConflict("a successor already exists for this predecessor or manifest.") from exc
+        self._audit({"actor_id": owner, "action": "independent_review.successor_proposed",
+                     "resource": predecessor_id, "successor_review_id": successor_id})
+        return self._read(row)
+
+    def get(self, *, owner_id: str, successor_review_id: str) -> ReviewSuccessorProposal:
+        owner = self._owner(owner_id)
+        successor = self._identifier(successor_review_id, "successor_review_id")
+        if not self._allowed(owner, "agent:review:read", successor):
+            raise PermissionError("successor review read is not authorized.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM independent_review_successors WHERE owner_id=? AND successor_review_id=?",
+                (owner, successor),
+            ).fetchone()
+        if row is None:
+            raise KeyError("successor review proposal not found.")
+        return self._read(row)
+
+    def approve(
+        self, *, owner_id: str, successor_review_id: str,
+        expected_digest: str, expected_version: int, confirm: bool,
+    ) -> ReviewSuccessorProposal:
+        owner = self._owner(owner_id)
+        successor = self._identifier(successor_review_id, "successor_review_id")
+        digest = self._digest(expected_digest, "expected_digest")
+        if confirm is not True:
+            raise ValueError("explicit owner confirmation is required.")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer.")
+        if not self._allowed(owner, "agent:review:reopen", successor):
+            raise PermissionError("successor review approval is not authorized.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM independent_review_successors WHERE owner_id=? AND successor_review_id=?",
+                (owner, successor),
+            ).fetchone()
+            if row is None:
+                raise KeyError("successor review proposal not found.")
+            if row["manifest_digest"] != digest or row["version"] != expected_version:
+                raise ReviewSuccessorConflict("successor proposal digest or version changed.")
+            if row["status"] != "pending_approval":
+                raise ReviewSuccessorConflict("successor proposal is not awaiting approval.")
+            predecessor = self._resolve_predecessor(owner, row["supersedes_review_id"])
+            if (
+                predecessor["plan_id"] != row["plan_id"]
+                or predecessor["subtask_id"] != row["subtask_id"]
+                or predecessor["decision_digest"] != row["supersedes_decision_digest"]
+                or predecessor["source_task_id"] != row["source_task_id"]
+                or predecessor["mission_version"] != row["mission_version"]
+                or predecessor["mission_version"] != row["mission_version"]
+                or set(row["evidence_refs_json"] and json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
+            ):
+                raise ReviewSuccessorConflict("predecessor or fresh evidence scope changed.")
+            cursor = db.execute("""
+                UPDATE independent_review_successors
+                SET status='approved_pending_task', version=version+1,
+                    approved_by=?, approved_at=?, updated_at=?
+                WHERE owner_id=? AND successor_review_id=? AND version=? AND status='pending_approval'
+            """, (owner, now, now, owner, successor, expected_version))
+            if cursor.rowcount != 1:
+                raise ReviewSuccessorConflict("successor approval lost a concurrent update.")
+            updated = db.execute(
+                "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
+                (successor,),
+            ).fetchone()
+        self._audit({"actor_id": owner, "action": "independent_review.successor_approved",
+                     "resource": successor, "predecessor_review_id": updated["supersedes_review_id"]})
+        return self._read(updated)
