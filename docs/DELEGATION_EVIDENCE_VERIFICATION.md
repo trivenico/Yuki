@@ -192,6 +192,10 @@ All materialized subtasks are forced to `requires_approval=True`, even if a
 proposal attempted to lower that setting. This mission-level approval only
 authorizes durable plan creation; it does not authorize task actions, create
 workflow tasks, advance the plan, or run specialist workers. An independent
-task approval and a separate execution request are still required. The
-materializer is a library service at this stage; no public materialize or run
-endpoint and no background recovery scheduler are enabled.
+task approval and a separate execution request are still required. The authenticated
+`POST /v1/mission-proposals/{proposal_id}/materialize` endpoint now exposes
+this operation only when the host explicitly injects a configured
+`MissionMaterializer`. The request requires the full digest and an explicit
+confirmation flag; the API returns the durable plan and explicitly reports
+that nothing was dispatched. Runtime injection is optional and disabled by
+default. No run endpoint or background recovery scheduler is enabled.
