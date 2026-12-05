@@ -365,7 +365,11 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
-        if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
+        try:
+            lease_expiry = datetime.fromisoformat(run.lease_expires_at)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowConflict("missing or malformed lease cannot complete task.") from exc
+        if lease_expiry.tzinfo is None or lease_expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
             raise WorkflowConflict("expired lease cannot complete task.")
         completed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="succeeded",
