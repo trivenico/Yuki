@@ -436,7 +436,7 @@ class ConversationAPITests(unittest.TestCase):
         root = Path(self.tempdir.name)
         self.app.agent_coordinator = self._mission_test_coordinator()
         self.app.mission_draft_generator = lambda objective: MissionDraft(
-            objective=objective,
+            objective="Model substituted objective",
             summary="Research public sources and prepare a report",
             subtasks=(SubtaskSpec(
                 "research", "Collect public sources", ("research",),
