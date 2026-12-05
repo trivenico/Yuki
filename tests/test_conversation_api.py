@@ -1399,6 +1399,61 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn("result", data["tasks"][0])
         self.assertNotIn("error_code", data["tasks"][0])
 
+    def test_task_cancel_requires_confirmation_and_cancels_only_pending_work(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-cancel.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:cancel"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-cancel-api-1",
+            name="Pending task",
+            steps=[{"name": "research", "action": "emit", "argument": "safe"}],
+        )
+        self.app.task_runtime = runtime
+        path = f"/v1/tasks/{task.task_id}/cancel"
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, token=self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_and_version_required")
+
+        status, data, _ = self.request(
+            "POST", path,
+            {"confirm": True, "expected_version": task.version},
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["cancelled"])
+        self.assertFalse(data["execution_stopped"])
+        self.assertEqual(data["state"], "cancelled")
+
+    def test_task_cancel_requires_dedicated_permission(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-cancel-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-cancel-api-denied-1",
+            name="Pending task",
+            steps=[{"name": "research", "action": "emit", "argument": "safe"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "POST", f"/v1/tasks/{task.task_id}/cancel",
+            {"confirm": True, "expected_version": task.version},
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_cancel_forbidden"})
+
     def test_authenticated_task_detail_is_redacted_and_requires_task_read(self):
         root = Path(self.tempdir.name)
         runtime = TaskRuntime(
