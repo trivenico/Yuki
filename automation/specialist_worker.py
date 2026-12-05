@@ -251,7 +251,8 @@ class SpecialistTaskWorker:
             raise ValueError("signed_delegation_verifier_required")
         self.handlers = validated
         self.allowed_workflow_names = allowed_workflow_names
-        self.claim_allowed = claim_allowed or (lambda: True)
+        # Execution is opt-in at host composition time; never default a worker open.
+        self.claim_allowed = claim_allowed if claim_allowed is not None else (lambda: False)
         self.verify_delegation = verify_delegation
         if execution_receipts is not None and not isinstance(
             execution_receipts, DelegationExecutionReceiptStore
