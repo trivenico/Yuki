@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from core.mcp_runtime import MCPRuntimeService
 from core.mcp_tool_policy_store import MCPToolPolicyConflict
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.http_auth import bearer_token_from_scope
 
 _PREFIX = "/v1/integrations/mcp"
 _IDENTIFIER = r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}"
@@ -257,18 +258,7 @@ class AuthenticatedMCPManagementAPI:
 
     @staticmethod
     def _session_token(scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(values) != 1:
-            return None
-        raw = values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope)
 
     @staticmethod
     async def _respond(send, status, payload):

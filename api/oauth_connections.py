@@ -6,6 +6,7 @@ import json
 import re
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.http_auth import bearer_token_from_scope
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
 _ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
@@ -60,21 +61,57 @@ class AuthenticatedOAuthConnectionAPI:
             )
             if record is None:
                 return await self._respond(send, 404, {"error": "connection_not_found"})
+            if getattr(record, "credential_generation", None) is None:
+                return await self._respond(send, 409, {"error": "connection_requires_reauthorization"})
             try:
-                service = self._disconnect_for_provider(provider_id)
-                result = await asyncio.to_thread(
-                    service.disconnect, owner_id=user.user_id, account_id=account_id
+                claim = await asyncio.to_thread(
+                    self.registry.claim_disconnect,
+                    owner_id=user.user_id, provider_id=provider_id, account_id=account_id,
+                    expected_generation=getattr(record, "generation", 1),
+                    expected_credential_generation=record.credential_generation,
                 )
             except Exception:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
-            if not isinstance(result, dict) or result.get("disconnected") is not True:
+            if claim is None:
+                return await self._respond(send, 409, {"error": "connection_generation_changed"})
+            try:
+                service = self._disconnect_for_provider(provider_id)
+                result = await asyncio.to_thread(
+                    service.disconnect, owner_id=user.user_id, account_id=account_id,
+                    expected_credential_generation=record.credential_generation,
+                )
+                if not isinstance(result, dict) or result.get("disconnected") is not True:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                    return await self._respond(send, 502, {"error": "disconnect_failed"})
+                removed = await asyncio.to_thread(
+                    self.registry.complete_disconnect_claim,
+                    owner_id=user.user_id, provider_id=provider_id,
+                    account_id=account_id, claim=claim,
+                )
+                if not removed:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                    return await self._respond(send, 409, {"error": "connection_generation_changed"})
+            except Exception:
+                try:
+                    await asyncio.to_thread(
+                        self.registry.release_disconnect_claim,
+                        owner_id=user.user_id, provider_id=provider_id,
+                        account_id=account_id, claim=claim,
+                    )
+                except Exception:
+                    pass
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
-            await asyncio.to_thread(
-                self.registry.remove, owner_id=user.user_id,
-                provider_id=provider_id, account_id=account_id,
-            )
             return await self._respond(send, 200, {
                 "disconnected": True,
+                "local_credential_deleted": result.get("local_credential_deleted") is True,
                 "revocation_attempted": result.get("revocation_attempted") is True,
                 "remote_revoked": result.get("remote_revoked") is True,
             })
@@ -82,13 +119,8 @@ class AuthenticatedOAuthConnectionAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 

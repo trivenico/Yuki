@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from core.http_auth import bearer_token_from_scope
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -23,6 +24,15 @@ from core.conversation_store import (
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
 
 
 class YukiConversationAPI:
@@ -354,13 +364,8 @@ class YukiConversationAPI:
                 pass
 
     async def _principal(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = authorization.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None, None
         user = await asyncio.to_thread(self.auth.resolve_session, token)
         return user, token if user is not None else None
@@ -380,7 +385,7 @@ class YukiConversationAPI:
             if not event.get("more_body", False):
                 break
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
+            value = json.loads(chunks.decode("utf-8") or "{}", object_pairs_hook=_unique_json_object)
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):

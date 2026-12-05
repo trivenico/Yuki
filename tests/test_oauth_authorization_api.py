@@ -28,6 +28,7 @@ class FakeRegistry(SQLiteOAuthConnectionRegistry):
         return SimpleNamespace(
             provider_id=kwargs["provider_id"], account_id=kwargs["account_id"],
             scopes=tuple(kwargs["scopes"]), connected_at=123,
+            credential_generation=kwargs.get("credential_generation"),
         )
 
 
@@ -38,7 +39,7 @@ class FakeAuthorization:
         self.discard_calls = []
         self.result = {
             "provider_id": "provider", "account_id": "account",
-            "scopes": ("read",), "credential_version": 1,
+            "scopes": ("read",), "credential_version": 1, "credential_generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         }
     def begin(self, **kwargs):
         self.begin_calls.append(kwargs)
@@ -61,7 +62,7 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
             lambda provider: self.service if provider == "provider" else None,
         )
 
-    def request(self, method, path, token=None, payload=None):
+    def request(self, method, path, token=None, payload=None, headers_override=None):
         sent = []
         raw = json.dumps(payload or {}).encode()
         delivered = False
@@ -74,7 +75,9 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         async def send(message):
             sent.append(message)
         headers = [(b"content-type", b"application/json")]
-        if token:
+        if headers_override is not None:
+            headers.extend(headers_override)
+        elif token:
             headers.append((b"authorization", f"Bearer {token}".encode()))
         scope = {"type": "http", "method": method, "path": path, "headers": headers}
         asyncio.run(self.app(scope, receive, send))
@@ -132,6 +135,18 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(self.service.complete_calls[0]["owner_id"], "owner")
         self.assertEqual(self.service.complete_calls[0]["session_id"], "valid-session-token-1234567890")
         self.assertEqual(self.registry.records[0]["scopes"], ("read",))
+        self.assertEqual(self.registry.records[0]["credential_generation"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, _ = self.request(
+            "POST", "/v1/integrations/oauth/providers/provider/authorize",
+            headers_override=[
+                (b"authorization", b"Bearer valid-session-token-1234567890"),
+                (b"authorization", b"Bearer valid-session-token-1234567890"),
+            ],
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(self.service.begin_calls, [])
 
     def test_invalid_session_cannot_start_authorization(self):
         status, _ = self.request(
@@ -170,6 +185,7 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(body["error"], "connection_registration_failed")
         self.assertEqual(self.service.discard_calls, [{
             "owner_id": "owner", "account_id": "account", "credential_version": 1,
+            "credential_generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         }])
         self.assertEqual(self.registry.records, [])
 

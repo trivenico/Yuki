@@ -8,6 +8,7 @@ import re
 from urllib.parse import parse_qs
 
 from core.income_opportunities import SQLiteIncomeOpportunityStore
+from core.http_auth import bearer_token_from_scope
 
 
 _MAX_BODY = 12_000
@@ -18,6 +19,15 @@ _ALLOWED_CREATE = frozenset({
     "evidence_level", "currency", "estimated_net_minor", "startup_cost_minor",
     "estimated_hours", "fit_score", "demand_score", "competition_score",
 })
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
 
 
 class AuthenticatedIncomeOpportunityAPI:
@@ -127,13 +137,8 @@ class AuthenticatedIncomeOpportunityAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
@@ -151,7 +156,7 @@ class AuthenticatedIncomeOpportunityAPI:
                 raise ValueError("request_too_large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        value = json.loads(chunks.decode("utf-8") or "{}", object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request_must_be_object")
         return value

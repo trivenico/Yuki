@@ -19,6 +19,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
+_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 
 
 def _now():
@@ -124,7 +125,6 @@ class DevicePairingService:
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
             )
-            # Bound abandoned challenges per owner; expired rows are not credentials.
             db.execute("""
                 DELETE FROM device_pairing_challenges
                 WHERE owner_id=? AND (expires_at<=? OR code_hash IN (
@@ -136,7 +136,7 @@ class DevicePairingService:
 
     def pair_device(self, code: str, name: str) -> DeviceCredential:
         """Consume a challenge exactly once and return a bearer token only once."""
-        if not isinstance(code, str) or not 20 <= len(code) <= 128:
+        if not isinstance(code, str) or not _SECRET_RE.fullmatch(code):
             raise DevicePairingError("Invalid or expired pairing challenge.")
         name = self._name(name)
         now = _now()
@@ -167,12 +167,8 @@ class DevicePairingService:
         return DeviceCredential(token=token, device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
-        """Resolve and touch a device using the caller's active SQLite transaction.
-
-        Inference job claims/completions use this against the same database as
-        revocation so credential validation and the state transition serialize.
-        """
-        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+        """Resolve and touch a device using the caller's active SQLite transaction."""
+        if not isinstance(token, str) or not _SECRET_RE.fullmatch(token):
             return None
         row = db.execute("""
             SELECT * FROM paired_devices
@@ -228,11 +224,25 @@ class DevicePairingService:
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             return False
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = _stamp(_now())
             changed = db.execute("""
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
-            """, (_stamp(_now()), owner_id, device_id)).rowcount
-            return changed == 1
+            """, (now, owner_id, device_id)).rowcount
+            if changed != 1:
+                return False
+            has_jobs = db.execute("""
+                SELECT 1 FROM sqlite_master WHERE type='table' AND name='inference_jobs'
+            """).fetchone()
+            if has_jobs:
+                db.execute("""
+                    UPDATE inference_jobs
+                    SET status='cancelled', error_code='device_revoked',
+                        lease_expires_at=NULL, lease_token_hash=NULL, updated_at=?
+                    WHERE owner_id=? AND device_id=? AND status IN ('queued','running')
+                """, (now, owner_id, device_id))
+            return True
 
 
 class _Connection:

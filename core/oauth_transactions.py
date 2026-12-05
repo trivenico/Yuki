@@ -4,8 +4,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import hmac
-from pathlib import Path
 import sqlite3
+from core.sqlite_file_security import prepare_private_sqlite_path
 import time
 from typing import Callable
 
@@ -39,8 +39,7 @@ class SQLiteOAuthTransactionStore:
             raise ValueError("trusted encrypt and decrypt callbacks are required")
         if type(max_ttl_seconds) is not int or not 60 <= max_ttl_seconds <= 1800:
             raise ValueError("max_ttl_seconds must be between 60 and 1800")
-        self.database_path = str(Path(database_path).expanduser())
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.database_path = prepare_private_sqlite_path(database_path)
         self._hmac_key, self._encrypt, self._decrypt = bytes(hmac_key), encrypt, decrypt
         self._clock, self.max_ttl_seconds = clock, max_ttl_seconds
         with self._connect() as db:
@@ -58,6 +57,32 @@ class SQLiteOAuthTransactionStore:
 
     def _digest(self, label: str, value: str) -> str:
         return hmac.new(self._hmac_key, (label + chr(0) + value).encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _context_digest(self, *, purpose: str, state_digest: str,
+                        owner_digest: str, session_digest: str) -> bytes:
+        material = "\\0".join((purpose, state_digest, owner_digest, session_digest)).encode("ascii")
+        return hmac.new(self._hmac_key, b"oauth-transaction-context\\0" + material,
+                        hashlib.sha256).digest()
+
+    def _encrypt_bound(self, plaintext: bytes, *, purpose: str, state_digest: str,
+                       owner_digest: str, session_digest: str) -> bytes:
+        context = self._context_digest(
+            purpose=purpose, state_digest=state_digest,
+            owner_digest=owner_digest, session_digest=session_digest,
+        )
+        return self._encrypt(b"YUKI-OAUTH-TXN-1\\0" + context + plaintext)
+
+    def _decrypt_bound(self, ciphertext: bytes, *, purpose: str, state_digest: str,
+                       owner_digest: str, session_digest: str) -> bytes:
+        context = self._context_digest(
+            purpose=purpose, state_digest=state_digest,
+            owner_digest=owner_digest, session_digest=session_digest,
+        )
+        plaintext = self._decrypt(ciphertext)
+        prefix = b"YUKI-OAUTH-TXN-1\\0" + context
+        if not isinstance(plaintext, bytes) or not plaintext.startswith(prefix):
+            raise OAuthTransactionError("transaction_ciphertext_context_mismatch")
+        return plaintext[len(prefix):]
 
     @staticmethod
     def _bounded(value, *, label: str, maximum: int) -> str:
@@ -77,6 +102,10 @@ class SQLiteOAuthTransactionStore:
     def create(self, *, state: str, code_verifier: str, owner_id: str, session_id: str,
                redirect_uri: str, issuer: str, resource: str, ttl_seconds: int = 600,
                oidc_nonce: str | None = None) -> int:
+        # Opportunistic bounded retention cleanup: every new authorization
+        # removes transactions expired for at least the retention interval.
+        # This avoids relying on an optional external scheduler for hygiene.
+        self.purge_expired(retention_seconds=86400)
         state = self._bounded(state, label="state", maximum=256)
         verifier = self._bounded(code_verifier, label="code_verifier", maximum=128)
         owner = self._bounded(owner_id, label="owner", maximum=256)
@@ -84,13 +113,20 @@ class SQLiteOAuthTransactionStore:
         redirect = self._bounded(redirect_uri, label="redirect_uri", maximum=2048)
         issuer_value = self._bounded(issuer, label="issuer", maximum=2048)
         resource_value = self._bounded(resource, label="resource", maximum=2048)
+        state_digest = self._digest("state", state)
+        owner_digest = self._digest("owner", owner)
+        session_digest = self._digest("session", session)
         nonce_ciphertext = None
         if oidc_nonce is not None:
             nonce = self._bounded(oidc_nonce, label="oidc_nonce", maximum=512)
             if len(nonce) < 16:
                 raise OAuthTransactionError("invalid_oidc_nonce")
             try:
-                nonce_ciphertext = self._encrypt(nonce.encode("utf-8"))
+                nonce_ciphertext = self._encrypt_bound(
+                    nonce.encode("utf-8"), purpose="oidc_nonce",
+                    state_digest=state_digest, owner_digest=owner_digest,
+                    session_digest=session_digest,
+                )
             except Exception:
                 raise OAuthTransactionError("oidc_nonce_encryption_failed") from None
             if not isinstance(nonce_ciphertext, bytes) or not nonce_ciphertext or len(nonce_ciphertext) > 16384:
@@ -98,7 +134,11 @@ class SQLiteOAuthTransactionStore:
         if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= self.max_ttl_seconds:
             raise OAuthTransactionError("invalid_transaction_ttl")
         try:
-            encrypted = self._encrypt(verifier.encode("utf-8"))
+            encrypted = self._encrypt_bound(
+                verifier.encode("utf-8"), purpose="pkce_verifier",
+                state_digest=state_digest, owner_digest=owner_digest,
+                session_digest=session_digest,
+            )
         except Exception:
             raise OAuthTransactionError("verifier_encryption_failed") from None
         if not isinstance(encrypted, bytes) or not encrypted or len(encrypted) > 16384:
@@ -113,8 +153,8 @@ class SQLiteOAuthTransactionStore:
                          redirect_uri, issuer, resource, created_at, expires_at, consumed_at,
                          oidc_nonce_ciphertext)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
-                        (self._digest("state", state), self._digest("owner", owner),
-                         self._digest("session", session), sqlite3.Binary(encrypted),
+                        (state_digest, owner_digest,
+                         session_digest, sqlite3.Binary(encrypted),
                          redirect, issuer_value, resource_value, now, now + ttl_seconds,
                          sqlite3.Binary(nonce_ciphertext) if nonce_ciphertext is not None else None))
                     db.execute("COMMIT")
@@ -167,7 +207,11 @@ class SQLiteOAuthTransactionStore:
                     db.execute("ROLLBACK")
                 raise
         try:
-            verifier = self._decrypt(bytes(ciphertext)).decode("utf-8")
+            verifier = self._decrypt_bound(
+                bytes(ciphertext), purpose="pkce_verifier",
+                state_digest=state_digest, owner_digest=owner_digest,
+                session_digest=session_digest,
+            ).decode("utf-8")
         except Exception:
             raise OAuthTransactionError("verifier_decryption_failed") from None
         if not verifier or len(verifier) > 128:
@@ -175,7 +219,11 @@ class SQLiteOAuthTransactionStore:
         nonce_value = None
         if nonce_ciphertext is not None:
             try:
-                nonce_value = self._decrypt(bytes(nonce_ciphertext)).decode("utf-8")
+                nonce_value = self._decrypt_bound(
+                    bytes(nonce_ciphertext), purpose="oidc_nonce",
+                    state_digest=state_digest, owner_digest=owner_digest,
+                    session_digest=session_digest,
+                ).decode("utf-8")
             except Exception:
                 raise OAuthTransactionError("oidc_nonce_decryption_failed") from None
             if not 16 <= len(nonce_value) <= 512:

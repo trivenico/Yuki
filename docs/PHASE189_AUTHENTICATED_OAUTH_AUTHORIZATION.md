@@ -19,7 +19,7 @@ Provider catalog:
 GET /v1/integrations/oauth/providers
 Returns only bounded provider IDs, display names, descriptions and availability from a trusted host-injected catalog. The catalog never exposes endpoints, client secrets or tokens.
 
-The browser workspace includes an Integrations panel to list connected accounts, initiate configured connections, and request owner-confirmed disconnect. Configure each provider's exact registered redirect URI as the Yuki web origin with `yuki_oauth_provider={provider_id}` in the query string; the browser posts the returned callback URL to the authenticated callback endpoint using the initiating session.
+The browser workspace includes an Integrations panel to list connected accounts, initiate configured connections, and request owner-confirmed disconnect. Configure each provider's exact registered redirect URI as `https://<trusted-yuki-origin>/oauth/callback/<provider_id>` with no query string. The callback page captures the URL in memory and immediately replaces the browser history entry to remove the authorization code and state before any asynchronous work; if the initiating session is unavailable, the user must sign in and restart authorization.
 
 Start:
 POST /v1/integrations/oauth/providers/{provider_id}/authorize
@@ -37,5 +37,6 @@ The browser must complete the provider redirect and submit the resulting callbac
 
 - No provider metadata or endpoint is accepted from the model or request body.
 - No OAuth access or refresh token is returned to the browser or written to the connection registry.
+- The web launcher disables Uvicorn access logging because its default request-target log can contain callback query credentials. Any TLS reverse proxy, WAF, CDN or observability agent in front of Yuki must also redact callback query strings and must not capture callback request bodies.
 - This phase does not configure a live provider, create OAuth client registrations, or enable any MCP tools.
 - Host configuration must supply validated metadata, transport, token vault, identity verifier and optional OIDC verifier.

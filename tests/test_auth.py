@@ -76,6 +76,23 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(row["failed_logins"], 1)
         self.assertIsNone(row["locked_until"])
 
+    def test_disabled_and_locked_accounts_still_verify_dummy_password_hash(self):
+        user = self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET disabled=1 WHERE user_id=?", (user.user_id,))
+        with patch.object(self.auth, "_password_digest", wraps=self.auth._password_digest) as digest:
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+            self.assertEqual(digest.call_count, 1)
+
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET disabled=0,locked_until=? WHERE user_id=?",
+                       ((datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(), user.user_id))
+        with patch.object(self.auth, "_password_digest", wraps=self.auth._password_digest) as digest:
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+            self.assertEqual(digest.call_count, 1)
+
     def test_disabled_account_sessions_are_rejected(self):
         user = self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("alice.user", "A sufficiently long password 3!")

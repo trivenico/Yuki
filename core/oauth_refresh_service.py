@@ -71,8 +71,20 @@ class OAuthTokenRefreshService:
                 "credential_version": current.version,
                 "refreshed": False,
             }
+        if getattr(current, "refresh_state", "ready") != "ready":
+            raise OAuthRefreshError("refresh_requires_reauthorization")
         if not current.refresh_token:
             raise OAuthRefreshError("refresh_credential_unavailable")
+
+        try:
+            claimed = self._vault.begin_refresh(
+                owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                expected_version=current.version, expected_refresh_token=current.refresh_token,
+            )
+        except Exception:
+            raise OAuthRefreshError("refresh_coordination_failed") from None
+        if not claimed:
+            raise OAuthRefreshError("refresh_already_in_progress_or_uncertain")
 
         try:
             # Never retry: a network timeout can occur after the provider has
@@ -105,6 +117,14 @@ class OAuthTokenRefreshService:
                 scopes=grant.granted_scopes,
             )
         except Exception:
+            try:
+                self._vault.mark_refresh_uncertain(
+                    owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
+                    expected_version=current.version,
+                )
+            except Exception:
+                # The durable in_progress marker still blocks every later refresh.
+                pass
             raise OAuthRefreshError("credential_refresh_failed") from None
 
         return {

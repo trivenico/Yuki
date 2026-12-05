@@ -8,10 +8,20 @@ from typing import Any
 
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
+from core.http_auth import bearer_token_from_scope
 
 _MAX_BODY = 70_000
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
 
 
 class AuthenticatedInferenceAPI:
@@ -189,13 +199,7 @@ class AuthenticatedInferenceAPI:
 
     @staticmethod
     def _bearer(scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope)
 
     @staticmethod
     def _job_summary(job):
@@ -225,7 +229,7 @@ class AuthenticatedInferenceAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        value = json.loads(chunks.decode("utf-8") or "{}", object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
