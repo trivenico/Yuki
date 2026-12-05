@@ -353,11 +353,9 @@ class OwnerDeviceAuthorizationStore:
     def _request_path(path: str) -> str:
         if (not isinstance(path, str) or not path.startswith("/") or len(path) > 2048
                 or not path.isascii() or any(ord(c) < 33 or ord(c) > 126 for c in path)
-                or any(c in path for c in "?#\\\\") or "//" in path):
+                or any(c in path for c in "?#%\\\\") or "//" in path):
             raise ValueError("request_path_invalid")
         if any(segment in (".", "..") for segment in path.split("/")):
-            raise ValueError("request_path_invalid")
-        if re.search(r"%(?![0-9A-F]{2})", path) or re.search(r"%(?:2E|2F|5C)", path):
             raise ValueError("request_path_invalid")
         return path
 
