@@ -122,7 +122,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -140,7 +140,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -359,7 +359,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_independent_reviewer_preview_excludes_executor_and_never_creates_work(self):
         coordinator = SpecialistAgentCoordinator(
             self.runtime, self.db_path,
-            self.agents + [
+            [agent for agent in self.agents if agent.agent_id != "reviewer"] + [
                 SpecialistAgent("reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit"),
                 SpecialistAgent("research-review", "Research Reviewer", frozenset({"review", "research"}), "emit"),
             ],
@@ -374,7 +374,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         recommendations = coordinator.recommend_independent_reviewers(
             actor_id="alice", plan_id=plan.plan_id,
         )
@@ -388,7 +388,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(result["review_task_created"])
         self.assertFalse(result["assignment_changed"])
         self.assertFalse(result["dispatched"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
         with self.assertRaises(PermissionError):
             coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
 
@@ -426,7 +426,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(recommendation["assignment_changed"])
         self.assertFalse(recommendation["dispatched"])
         self.assertNotIn("Do not expose this description", repr(result))
-        self.assertEqual(self.store.list_runs(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_adaptive_recommendation_filters_live_permissions_and_has_minimum_sample(self):
         result = self.coordinator.recommend_specialists(
@@ -488,7 +488,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one", error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
@@ -1060,7 +1060,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 (plan.plan_id, "research", "review-456", "writer", "task-reviewer-456", "b" * 64,
                  "failed", "c" * 64, "{}", "2026-12-05T00:00:00+00:00"),
             )
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None)):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None, version=1, steps=(), approved_by=None)):
             result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         dependent = next(item for item in result.subtasks if item.subtask_id == "write")
         self.assertIsNone(dependent.task_id)
