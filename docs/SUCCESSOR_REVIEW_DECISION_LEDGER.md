@@ -72,3 +72,38 @@ successor. Reconciliation verifies the bounded immutable predecessor chain (maxi
 20 links) back to the still-active review before accepting the new attempt. This permits
 multiple sequential correction attempts without allowing competing successors
 for the same predecessor or replacing the last active decision prematurely.
+
+
+## Deterministic evidence verification
+
+The reconciliation boundary must be wired to
+`SuccessorReviewEvidenceVerifier`, not a permissive boolean callback. Construct
+it with the owner-scoped `ReviewEvidenceStore` and a trusted live mission
+resolver. The verifier checks the proposal/decision binding, recomputes the
+canonical manifest digest, compares current mission version and acceptance
+criteria, matches every assessment to its approved criterion, and resolves
+each evidence reference through `resolve_for_review()`. The evidence store
+enforces owner and approved-review membership, succeeded source-task state,
+and SHA-256 over the actual stored bytes.
+
+Example:
+
+```python
+from automation.successor_review_evidence_verifier import SuccessorReviewEvidenceVerifier
+
+evidence_verifier = SuccessorReviewEvidenceVerifier(
+    evidence_store,
+    live_scope=resolve_live_successor_scope,
+)
+reconciler = SuccessorReviewReconciler(
+    coordinator, proposal_store, decision_store,
+    evidence_verifier=evidence_verifier,
+)
+```
+
+The live-scope resolver is a trusted server adapter: it must resolve current
+owner, plan, subtask, executor, source task, mission version, and succeeded
+source-task state from authoritative stores. Never build it from worker or
+model-supplied task arguments. Fresh evidence may originate from a separate
+succeeded task; `ReviewEvidenceStore` verifies that provenance and content
+digest during each scoped read.
