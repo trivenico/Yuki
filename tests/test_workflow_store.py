@@ -139,6 +139,9 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
 
     def test_lease_heartbeat_extends_expiry_without_changing_state_version(self):
+        self.definition = [
+            {"name": "review", "action": "emit", "argument": "check this", "requires_approval": False}
+        ]
         self.create(key="heartbeat")
         claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
         heartbeat = self.store.heartbeat_lease(
