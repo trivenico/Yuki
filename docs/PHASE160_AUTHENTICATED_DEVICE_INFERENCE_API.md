@@ -19,15 +19,16 @@
 | Endpoint | Credential | Purpose |
 | --- | --- | --- |
 | `POST /v1/devices/pairing-challenges` | Browser session | Create owner-bound, expiring pairing code |
-| `POST /v1/devices/pair` | Single-use pairing code | Pair device and return device token once |
+| `POST /v1/devices/pair` | Single-use pairing code | Pair legacy bearer device or enroll Ed25519 public key |
 | `GET /v1/devices` | Browser session | List only the current owner's active devices |
 | `DELETE /v1/devices/{device_id}` | Browser session | Revoke only the current owner's device |
 | `POST /v1/inference/jobs` | Browser session | Queue work for an owned active device |
 | `GET /v1/inference/jobs` | Browser session | List the current owner's jobs |
 | `GET /v1/inference/jobs/{job_id}` | Browser session | Read one owned job |
 | `POST /v1/inference/jobs/{job_id}/cancel` | Browser session | Cancel an owned queued/running job |
-| `POST /v1/inference/claim` | Device bearer token | Claim the next job assigned to this device |
-| `POST /v1/inference/jobs/{job_id}/complete` | Device bearer token + lease | Complete/fail only the device's current leased job |
+| `POST /v1/devices/{device_id}/auth-challenges` | Device ID | Issue a short-lived Ed25519 request challenge |
+| `POST /v1/inference/claim` | Ed25519 signed request or legacy bearer token | Claim the next job assigned to this device |
+| `POST /v1/inference/jobs/{job_id}/complete` | Ed25519 signed request or legacy bearer token + lease | Complete/fail only the device's current leased job |
 
 Owner IDs are derived from the authenticated session. Device credentials cannot access owner routes, and browser sessions cannot claim worker jobs. Owner-facing job projections omit input text and lease tokens. Worker claim returns only the fields required by the existing remote worker client.
 
