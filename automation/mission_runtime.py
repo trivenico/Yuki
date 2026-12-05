@@ -21,6 +21,7 @@ from automation.specialist_worker import SpecialistTaskWorker
 from automation.specialist_worker_factory import build_registered_specialist_worker
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from automation.worker_supervisor import WorkerSupervisor
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class SingleOwnerMissionRuntime:
     materializer: MissionMaterializer
     worker: SpecialistTaskWorker | None
     delegation_loop: DelegationLoop | None
+    worker_supervisor: WorkerSupervisor | None
 
     def __post_init__(self) -> None:
         """Reject partially wired or cross-runtime service graphs."""
@@ -53,13 +55,17 @@ class SingleOwnerMissionRuntime:
         if self.materializer.proposals is not self.proposals or self.materializer.coordinator is not self.coordinator:
             raise ValueError("materializer must share the composed proposal store and coordinator")
         if self.worker is None:
-            if self.delegation_loop is not None:
-                raise ValueError("delegation_loop requires a configured worker")
+            if self.delegation_loop is not None or self.worker_supervisor is not None:
+                raise ValueError("delegation_loop and worker_supervisor require a configured worker")
         else:
             if not isinstance(self.worker, SpecialistTaskWorker):
                 raise TypeError("worker must be a SpecialistTaskWorker or None")
             if not isinstance(self.delegation_loop, DelegationLoop):
                 raise TypeError("a configured worker requires a DelegationLoop")
+            if not isinstance(self.worker_supervisor, WorkerSupervisor):
+                raise TypeError("a configured worker requires a WorkerSupervisor")
+            if self.worker_supervisor.runtime is not self.task_runtime or self.worker_supervisor.worker is not self.worker:
+                raise ValueError("worker_supervisor must share the composed worker and task runtime")
             if self.delegation_loop.coordinator is not self.coordinator or self.delegation_loop.worker is not self.worker:
                 raise ValueError("delegation_loop must share the composed coordinator and worker")
 
@@ -121,6 +127,7 @@ def build_single_owner_mission_runtime(
 
     worker = None
     delegation_loop = None
+    worker_supervisor = None
     if provider_manager is not None:
         worker = build_registered_specialist_worker(
             coordinator=coordinator,
@@ -135,6 +142,11 @@ def build_single_owner_mission_runtime(
             claim_allowed=execution_permit,
         )
         delegation_loop = DelegationLoop(coordinator, worker)
+        worker_supervisor = WorkerSupervisor(
+            task_runtime,
+            worker,
+            recovery_actor_id=authorizer.SUPERVISOR_PRINCIPAL_ID,
+        )
 
     return SingleOwnerMissionRuntime(
         authorizer=authorizer,
@@ -145,4 +157,5 @@ def build_single_owner_mission_runtime(
         materializer=materializer,
         worker=worker,
         delegation_loop=delegation_loop,
+        worker_supervisor=worker_supervisor,
     )
