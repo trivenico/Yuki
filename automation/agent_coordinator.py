@@ -439,6 +439,47 @@ class SpecialistAgentCoordinator:
                 for agent in sorted(self.agents.values(), key=lambda item: item.agent_id)
             )
 
+    def specialist_operations(self, *, actor_id: str, plan_limit: int = 50) -> dict[str, object]:
+        """Return a safe specialist roster with workload from this owner's plans only.
+
+        Workflow task rows do not carry independent owner identity. Workload is
+        therefore derived exclusively from owner-scoped durable mission plans;
+        this intentionally avoids global task enumeration and cross-owner leaks.
+        """
+        if type(plan_limit) is not int or not 1 <= plan_limit <= 50:
+            raise ValueError("plan_limit must be between 1 and 50.")
+        specialists = self.list_agents(actor_id=actor_id)
+        plans = self.list_plans(actor_id=actor_id, limit=plan_limit)
+        workload: dict[str, dict[str, int]] = {
+            item["agent_id"]: {
+                "total": 0, "pending": 0, "queued": 0, "running": 0,
+                "waiting_approval": 0, "succeeded": 0, "failed": 0,
+                "cancelled": 0, "blocked": 0,
+            }
+            for item in specialists
+        }
+        for plan in plans:
+            for subtask in plan.subtasks:
+                counts = workload.get(subtask.agent_id)
+                if counts is None:
+                    continue
+                counts["total"] += 1
+                if subtask.status in counts:
+                    counts[subtask.status] += 1
+        roster = tuple({
+            **item,
+            "workload": workload[item["agent_id"]],
+            "workload_scope": "owner_recent_missions",
+        } for item in specialists)
+        return {
+            "specialists": roster,
+            "specialist_count": len(roster),
+            "plan_count": len(plans),
+            "plan_limit": plan_limit,
+            "read_only": True,
+            "dispatched": False,
+        }
+
     def _route(self, subtask: SubtaskSpec) -> SpecialistAgent:
         needed = set(subtask.required_capabilities)
         needed_permissions = set(subtask.required_permissions)
