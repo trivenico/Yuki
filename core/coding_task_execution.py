@@ -99,6 +99,13 @@ def execute_approved_coding_task(
         raise CodingTaskExecutionError("command executable is not in the configured allowlist")
     if not callable(approve):
         raise CodingTaskExecutionError("trusted approval adapter is required")
+    # This legacy entry point must not be revived by a mocked or swapped
+    # runner. The gate-first worker composition is not yet wired to this
+    # CodingTaskStore, so executing here would bypass its durable task lease,
+    # registered execution spec, host preflight, and evidence lifecycle.
+    raise CodingTaskExecutionError(
+        "legacy coding-task execution is disabled; gate-first worker composition is not yet available"
+    )
     def bound_approval(request: SandboxExecutionRequest) -> bool:
         return approve(task_id, task.patch_sha256, request)
     try:
