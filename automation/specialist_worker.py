@@ -220,7 +220,7 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        claimed = self.runtime.claim_next(\n            actor_id=self.service_actor_id, worker_id=self.worker_id,\n        )
         if claimed is None:
             return None
 
