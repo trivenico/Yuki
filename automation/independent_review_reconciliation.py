@@ -35,9 +35,10 @@ class IndependentReviewReconciler:
     def reconcile(self, *, actor_id: str, review_id: str) -> dict[str, object]:
         """Load the approved proposal and immutable decision, then reconcile once."""
         proposal = self.proposal_store.get(owner_id=actor_id, review_id=review_id)
-        decision = self.decision_store.get(owner_id=actor_id, review_id=review_id)
-        if decision is None:
-            raise IndependentReviewDecisionDenied("a persisted reviewer decision is required")
+        try:
+            decision = self.decision_store.get(owner_id=actor_id, review_id=review_id)
+        except KeyError as exc:
+            raise IndependentReviewDecisionDenied("a persisted reviewer decision is required") from exc
         outcome = self.coordinator.record_independent_review(
             actor_id=actor_id, proposal=proposal, decision=decision,
         )
