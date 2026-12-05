@@ -85,6 +85,13 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
             proposal.evidence_refs,
             ("artifact-report", "artifact-test-results"),
         )
+        self.assertEqual(
+            proposal.evidence_manifest,
+            (
+                ("report", "artifact-report", "a" * 64),
+                ("tests", "artifact-test-results", "b" * 64),
+            ),
+        )
         self.assertEqual(proposal.status, "pending_approval")
 
     def test_proposal_rejects_nonterminal_authoritative_task(self):
@@ -112,6 +119,31 @@ class IndependentReviewCoordinatorTests(unittest.TestCase):
             )
         self.assertEqual(approved.status, "approved_pending_task")
         self.assertEqual(approved.version, 2)
+
+    def test_approval_fails_if_expected_artifact_digest_changes(self):
+        import json
+        plan = self.succeeded_plan()
+        with patch.object(
+            self.runtime, "get", return_value=SimpleNamespace(state="succeeded"),
+        ):
+            proposal = self.reviews.propose(
+                actor_id="alice", plan_id=plan.plan_id, subtask_id="research",
+            )
+            with sqlite3.connect(self.db_path) as db:
+                db.execute(
+                    "UPDATE agent_plan_subtasks SET acceptance_criteria_json=? "
+                    "WHERE plan_id=? AND subtask_id=?",
+                    (json.dumps([
+                        {"criterion_id": "report", "evidence_ref": "artifact-report", "expected_sha256": "c" * 64},
+                        {"criterion_id": "tests", "evidence_ref": "artifact-test-results", "expected_sha256": "b" * 64},
+                    ]), plan.plan_id, "research"),
+                )
+            with self.assertRaises(IndependentReviewConflict):
+                self.reviews.approve(
+                    actor_id="alice", review_id=proposal.review_id,
+                    expected_digest=proposal.evidence_manifest_digest,
+                    expected_version=proposal.version,
+                )
 
     def test_approval_fails_if_reviewer_is_disabled_after_proposal(self):
         plan = self.succeeded_plan()
