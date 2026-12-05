@@ -42,7 +42,11 @@ class IndependentReviewCoordinator:
         task = self.coordinator.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
         if task.state != "succeeded":
             raise IndependentReviewConflict("authoritative task is not in the succeeded state")
-        refs = tuple(sorted({item.evidence_ref for item in subtask.acceptance_criteria}))
+        manifest = tuple(sorted(
+            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            for item in subtask.acceptance_criteria
+        ))
+        refs = tuple(sorted({item[1] for item in manifest}))
         if not refs:
             raise ValueError("subtask has no declared evidence references for independent review")
         recommendations = self.coordinator.recommend_independent_reviewers(
@@ -60,7 +64,7 @@ class IndependentReviewCoordinator:
         return self.store.create(
             owner_id=actor_id, plan_id=plan_id, subtask_id=subtask_id,
             executor_agent_id=subtask.agent_id, reviewer_agent_id=chosen,
-            evidence_refs=refs,
+            evidence_refs=refs, evidence_manifest=manifest,
         )
 
     def approve(
@@ -85,9 +89,13 @@ class IndependentReviewCoordinator:
             raise IndependentReviewConflict("authoritative task is no longer succeeded")
         if subtask.agent_id != proposal.executor_agent_id:
             raise IndependentReviewConflict("source executor changed")
-        current_refs = tuple(sorted({item.evidence_ref for item in subtask.acceptance_criteria}))
-        if current_refs != proposal.evidence_refs:
-            raise IndependentReviewConflict("source evidence references changed")
+        current_manifest = tuple(sorted(
+            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            for item in subtask.acceptance_criteria
+        ))
+        current_refs = tuple(sorted({item[1] for item in current_manifest}))
+        if current_refs != proposal.evidence_refs or current_manifest != proposal.evidence_manifest:
+            raise IndependentReviewConflict("source evidence criteria or expected digests changed")
 
         agents = {
             item["agent_id"]: item for item in self.coordinator.list_agents(actor_id=actor_id)
