@@ -1,5 +1,6 @@
 """Integration tests for owner-authorized successor review reconciliation."""
 import sqlite3
+from dataclasses import replace
 import tempfile
 import unittest
 from pathlib import Path
@@ -175,6 +176,27 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
         plan = self.coordinator.get_plan(actor_id="alice", plan_id=self.plan_id)
         self.assertEqual(plan.subtasks[0].semantic_review_status, "verified")
         self.assertEqual(plan.mission_version, self.proposal.mission_version + 1)
+
+    def test_rejects_decision_manifest_mismatch_before_evidence_verification(self):
+        decision_store, decision = self._decision_store()
+        decision_store.get = lambda *, owner_id, review_id: replace(
+            decision, manifest_digest="e" * 64,
+        )
+        verifier_called = []
+        reconciler = SuccessorReviewReconciler(
+            self.coordinator, self.proposal_store, decision_store,
+            evidence_verifier=lambda owner, proposal, decision: verifier_called.append(True) or True,
+        )
+        with self.assertRaisesRegex(
+            SuccessorReviewReconciliationConflict, "does not match the owner-approved proposal",
+        ):
+            reconciler.reconcile(
+                actor_id="alice", successor_review_id=self.proposal.successor_review_id, confirm=True,
+            )
+        self.assertEqual([], verifier_called)
+        plan = self.coordinator.get_plan(actor_id="alice", plan_id=self.plan_id)
+        self.assertEqual(plan.subtasks[0].semantic_review_status, "failed")
+        self.assertEqual(plan.mission_version, self.proposal.mission_version)
 
     def test_unverified_deterministic_evidence_keeps_predecessor_active(self):
         decision_store, _ = self._decision_store()
