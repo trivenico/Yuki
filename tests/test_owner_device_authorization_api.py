@@ -661,3 +661,38 @@ def test_browser_session_device_inventory_is_forwarded_without_bearer_proof(tmp_
     assert status == 404
     assert body == {}
 
+@pytest.mark.parametrize("authorization_headers", [
+    [(b"authorization", b"Basic not-a-device-token")],
+    [(b"authorization", b"Bearer one"), (b"authorization", b"Bearer two")],
+])
+def test_invalid_or_ambiguous_bearer_never_falls_back_to_browser_session(
+    tmp_path, authorization_headers
+):
+    auth, _, store, _, _ = setup(tmp_path)
+
+    class SpyDownstream:
+        calls = 0
+
+        async def __call__(self, scope, receive, send):
+            self.calls += 1
+            await send({"type":"http.response.start","status":200,"headers":[]})
+            await send({"type":"http.response.body","body":b"{}"})
+
+    downstream = SpyDownstream()
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        downstream, auth, store, canonical_server_origin="https://yuki.example",
+        device_pairing=_Pairing(),
+    )
+    sent = []
+    async def receive():
+        return {"type":"http.request","body":b"","more_body":False}
+    async def send(message):
+        sent.append(message)
+    asyncio.run(api({
+        "type":"http","method":"GET","path":"/v1/devices",
+        "headers":authorization_headers,"query_string":b"",
+    }, receive, send))
+    start = next(item for item in sent if item["type"] == "http.response.start")
+    assert start["status"] == 401
+    assert downstream.calls == 0
+
