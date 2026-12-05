@@ -649,3 +649,15 @@ def test_challenge_endpoint_rejects_client_selected_route_scope(tmp_path):
     assert status == 400
     assert body == {"error":"invalid_request"}
 
+def test_browser_session_device_inventory_is_forwarded_without_bearer_proof(tmp_path):
+    auth, _, store, _, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, canonical_server_origin="https://yuki.example",
+        device_pairing=_Pairing(),
+    )
+    status, body = request(api, "/v1/devices", method="GET")
+    # The wrapped browser-session API owns this request when no remote bearer
+    # credential or device proof headers are present.
+    assert status == 404
+    assert body == {}
+
