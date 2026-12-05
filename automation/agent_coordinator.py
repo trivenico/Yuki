@@ -807,7 +807,11 @@ class SpecialistAgentCoordinator:
                         "kind": event.kind,
                         "created_at": event.created_at,
                     }
-                    retry_of = event.payload.get("retry_of") if isinstance(event.payload, dict) else None
+                    retry_of = (
+                    event.payload.get("retry_of")
+                    if event.kind == "task.created" and isinstance(event.payload, dict)
+                    else None
+                )
                     if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
                         item["retry_of"] = retry_of
                         if retry_of not in seen:
