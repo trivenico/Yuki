@@ -48,10 +48,15 @@ conversation runtime, the authenticated owner API exposes:
   selected reviewer ID, fresh evidence references, idempotency key and
   `confirm: true`. Executor, owner, predecessor digest and mission version are
   derived by trusted server-side resolvers, never accepted from the request.
+- `GET /v1/independent-reviews/successors/{successor_review_id}` to retrieve a
+  safe owner-scoped proposal projection without evidence references.
 - `POST /v1/independent-reviews/successors/{successor_review_id}/approve`
   with the expected proposal digest, version and `confirm: true`.
 - `POST /v1/independent-reviews/successors/{successor_review_id}/materialize`
   with `confirm: true`.
+- `POST /v1/independent-reviews/successors/{successor_review_id}/reconcile`
+  with `confirm: true`, after the reviewer task has succeeded and the trusted
+  deterministic evidence verifier passes.
 
 The API derives owner identity from the authenticated session. Proposal
 responses omit evidence references and raw decision data. Materialization
