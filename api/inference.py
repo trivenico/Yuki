@@ -8,7 +8,7 @@ import json
 import re
 from typing import Any
 
-from core.device_pairing import DevicePairingError, DevicePairingService
+from core.device_pairing import DevicePairingError, DevicePairingRateLimitError, DevicePairingService
 from core.inference_jobs import InferenceJobService
 
 _MAX_BODY = 70_000
@@ -90,6 +90,8 @@ class AuthenticatedInferenceAPI:
                     )
                 except RuntimeError:
                     return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
+                except DevicePairingRateLimitError:
+                    return await self._respond(send, 429, {"error": "device_challenge_rate_limited"})
                 except DevicePairingError:
                     return await self._respond(send, 404, {"error": "device_not_found"})
                 return await self._respond(send, 201, {
