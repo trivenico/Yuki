@@ -6,6 +6,7 @@ run shell commands, perform implicit network access, or modify the workspace.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Lock
 from typing import Callable, Mapping
@@ -259,6 +260,11 @@ class SpecialistTaskWorker:
             raise TypeError("execution_receipts must be a DelegationExecutionReceiptStore or None.")
         if require_signed_delegation and execution_receipts is None:
             raise ValueError("signed_delegation_execution_receipts_required")
+        if require_signed_delegation and (
+            Path(runtime.store.database_path).resolve()
+            != Path(execution_receipts.database_path).resolve()
+        ):
+            raise ValueError("workflow_and_delegation_journals_must_share_database")
         self.require_signed_delegation = require_signed_delegation
         self.execution_receipts = execution_receipts
 
