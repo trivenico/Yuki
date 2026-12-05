@@ -1,5 +1,7 @@
 import hashlib
 import os
+import sys
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -231,6 +233,34 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         result = self.runner(timeout=1).run(principal=self.principal, test_module="test_sample")
         self.assertTrue(result.timed_out)
         self.assertEqual(result.exit_code, 124)
+
+    def test_output_capture_is_bounded(self):
+        (self.root / "test_sample.py").write_text(
+            "import unittest\\nclass T(unittest.TestCase):\\n"
+            " def test_noisy(self): print('X' * 200000)\\n",
+            encoding="utf-8",
+        )
+        result = self.runner().run(principal=self.principal, test_module="test_sample")
+        self.assertLessEqual(len(result.stdout.encode("utf-8")), 64 * 1024)
+        self.assertLessEqual(len(result.stderr.encode("utf-8")), 64 * 1024)
+
+    @unittest.skipUnless(os.name == "posix", "process-group termination is POSIX-specific")
+    def test_timeout_terminates_spawned_test_processes(self):
+        marker = self.root / "child-survived.txt"
+        child = (
+            "import time; time.sleep(2); "
+            f"open({str(marker)!r}, 'w', encoding='utf-8').write('survived')"
+        )
+        (self.root / "test_sample.py").write_text(
+            "import subprocess, sys, time, unittest\\n"
+            "class T(unittest.TestCase):\\n"
+            f" def test_spawn(self): subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(10)\\n",
+            encoding="utf-8",
+        )
+        result = self.runner(timeout=1).run(principal=self.principal, test_module="test_sample")
+        self.assertTrue(result.timed_out)
+        time.sleep(2.2)
+        self.assertFalse(marker.exists())
 
     def test_invalid_allowlist_and_timeout_rejected(self):
         with self.assertRaises(ValueError):
