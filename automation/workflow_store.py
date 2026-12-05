@@ -376,6 +376,42 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(renewed)
 
+    def heartbeat_lease(
+        self, run_id: str, *, worker_id: str, expected_version: int,
+        lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        """Extend a live lease without changing the task's state version.
+
+        Heartbeats update lease metadata only. Keeping the state version stable
+        prevents a liveness signal from invalidating the worker's completion CAS.
+        The owner, version and unexpired-lease predicates are checked atomically.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute("""
+                UPDATE workflow_runs SET lease_expires_at=?
+                WHERE run_id=? AND state='running' AND lease_owner=?
+                    AND version=? AND lease_expires_at>=?
+            """, (lease_expires, run_id, worker_id.strip(), expected_version, now))
+            if updated.rowcount != 1:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+                if row is None:
+                    raise KeyError("workflow run not found.")
+                if row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+                    raise WorkflowTransitionError("only the current worker may heartbeat a running lease.")
+                raise WorkflowConflict("workflow lease changed or expired; heartbeat rejected.")
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            return self._row(row)
+
     def get(self, run_id: str) -> WorkflowRun | None:
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("run_id must be non-empty text.")
