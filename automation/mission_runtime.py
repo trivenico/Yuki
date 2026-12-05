@@ -22,6 +22,7 @@ from automation.specialist_worker_factory import build_registered_specialist_wor
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from automation.worker_supervisor import WorkerSupervisor
+from automation.worker_health_store import WorkerHealthEventStore
 
 
 @dataclass(frozen=True)
@@ -37,15 +38,33 @@ class SingleOwnerMissionRuntime:
     worker: SpecialistTaskWorker | None
     delegation_loop: DelegationLoop | None
     worker_supervisor: WorkerSupervisor | None
+    worker_event_store: WorkerHealthEventStore | None = None
 
     def shutdown(self, timeout: float = 10.0) -> bool:
         """Signal the worker to stop and wait boundedly for active handlers."""
         if self.worker is None:
             return True
-        return self.worker.shutdown(timeout)
+        store = self.worker_event_store
+        owner_id = self.authorizer.owner_id
+        worker_id = self.worker.worker_id
+        if store is not None:
+            store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopping",
+                         actor_id=owner_id)
+        stopped = self.worker.shutdown(timeout)
+        if store is not None:
+            if stopped:
+                store.append(owner_id=owner_id, worker_id=worker_id, kind="worker_stopped",
+                             actor_id=owner_id)
+            else:
+                store.append(owner_id=owner_id, worker_id=worker_id,
+                             kind="worker_shutdown_timeout", actor_id=owner_id,
+                             metadata={"active_handler_count": self.worker.health_snapshot().active_handler_count})
+        return stopped
 
     def __post_init__(self) -> None:
         """Reject partially wired or cross-runtime service graphs."""
+        if self.worker_event_store is not None and not isinstance(self.worker_event_store, WorkerHealthEventStore):
+            raise TypeError("worker_event_store must be a WorkerHealthEventStore or None")
         if not isinstance(self.authorizer, SingleOwnerMissionAuthorizer):
             raise TypeError("authorizer must be a SingleOwnerMissionAuthorizer")
         if not isinstance(self.workflow_store, WorkflowRunStore):
@@ -111,6 +130,7 @@ def build_single_owner_mission_runtime(
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     authorizer = SingleOwnerMissionAuthorizer(auth_service)
     workflow_store = WorkflowRunStore(path)
+    worker_event_store = WorkerHealthEventStore(path)
     task_runtime = TaskRuntime(
         workflow_store,
         authorize=authorizer.authorize_task_runtime,
@@ -148,6 +168,11 @@ def build_single_owner_mission_runtime(
             claim_allowed=execution_permit,
         )
         delegation_loop = DelegationLoop(coordinator, worker)
+        worker_event_store.append(
+            owner_id=authorizer.owner_id, worker_id=worker.worker_id,
+            kind="worker_configured", actor_id=authorizer.owner_id,
+            metadata={"status": "disabled" if execution_permit is None else "permit_configured"},
+        )
         worker_supervisor = WorkerSupervisor(
             task_runtime,
             worker,
@@ -165,4 +190,5 @@ def build_single_owner_mission_runtime(
         worker=worker,
         delegation_loop=delegation_loop,
         worker_supervisor=worker_supervisor,
+        worker_event_store=worker_event_store,
     )
