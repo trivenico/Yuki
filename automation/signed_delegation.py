@@ -1,0 +1,268 @@
+"""Signed, bounded delegation envelopes for specialist-agent task provenance.
+
+Ed25519 private keys are injected by a trusted host key provider and are never
+persisted here. A valid signature proves who signed the envelope; it does not
+grant permissions, approve a task, or replace TaskRuntime authorization.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import base64
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+from typing import Callable, Protocol
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_DOMAIN = b"YUKI-DELEGATION-ENVELOPE-ED25519\x00"
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$")
+_KEY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_HEX = re.compile(r"^[a-f0-9]{64}$")
+_MAX_TTL = timedelta(minutes=30)
+_MAX_CLOCK_SKEW = timedelta(seconds=30)
+
+
+class DelegationEnvelopeError(ValueError):
+    """A delegation envelope is malformed, unauthentic, expired, or replayed."""
+
+
+class PublicKeyResolver(Protocol):
+    def __call__(self, issuer_id: str, key_id: str): ...
+
+
+@dataclass(frozen=True)
+class DelegationEnvelope:
+    schema_version: int
+    issuer_id: str
+    recipient_id: str
+    owner_id: str
+    task_id: str
+    action_id: str
+    permission_scope: tuple[str, ...]
+    payload_sha256: str
+    idempotency_key: str
+    audience: str
+    issued_at: str
+    expires_at: str
+    nonce: str
+    key_id: str
+    signature: str
+
+    def unsigned_dict(self) -> dict:
+        return {
+            "schema_version": self.schema_version,
+            "issuer_id": self.issuer_id,
+            "recipient_id": self.recipient_id,
+            "owner_id": self.owner_id,
+            "task_id": self.task_id,
+            "action_id": self.action_id,
+            "permission_scope": list(self.permission_scope),
+            "payload_sha256": self.payload_sha256,
+            "idempotency_key": self.idempotency_key,
+            "audience": self.audience,
+            "issued_at": self.issued_at,
+            "expires_at": self.expires_at,
+            "nonce": self.nonce,
+            "key_id": self.key_id,
+        }
+
+    def to_dict(self) -> dict:
+        result = self.unsigned_dict()
+        result["signature"] = self.signature
+        return result
+
+
+def _canonical(value: dict) -> bytes:
+    try:
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise DelegationEnvelopeError("invalid_envelope_encoding") from None
+
+
+def _identifier(value: str, field: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise DelegationEnvelopeError("invalid_" + field)
+    return value
+
+
+def _aware(value: datetime, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise DelegationEnvelopeError(field + "_must_be_timezone_aware")
+    return value.astimezone(timezone.utc)
+
+
+def _timestamp(value: str, field: str) -> datetime:
+    if not isinstance(value, str) or len(value) > 64:
+        raise DelegationEnvelopeError("invalid_" + field)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise DelegationEnvelopeError("invalid_" + field) from None
+    return _aware(parsed, field)
+
+
+def _payload_digest(payload: bytes) -> str:
+    if not isinstance(payload, bytes) or len(payload) > 32 * 1024:
+        raise DelegationEnvelopeError("invalid_task_payload")
+    return hashlib.sha256(payload).hexdigest()
+
+
+class Ed25519DelegationSigner:
+    """Issue signed envelopes using an injected cryptography Ed25519 private key."""
+
+    def __init__(self, *, issuer_id: str, key_id: str, private_key):
+        self.issuer_id = _identifier(issuer_id, "issuer_id")
+        if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
+            raise DelegationEnvelopeError("invalid_key_id")
+        if not callable(getattr(private_key, "sign", None)):
+            raise TypeError("ed25519_private_key_required")
+        self.key_id, self._private_key = key_id, private_key
+
+    def issue(
+        self, *, recipient_id: str, owner_id: str, task_id: str,
+        action_id: str, permission_scope: tuple[str, ...], payload: bytes,
+        idempotency_key: str, audience: str,
+        ttl: timedelta = timedelta(minutes=5),
+        now: datetime | None = None,
+    ) -> DelegationEnvelope:
+        recipient_id = _identifier(recipient_id, "recipient_id")
+        owner_id = _identifier(owner_id, "owner_id")
+        task_id = _identifier(task_id, "task_id")
+        action_id = _identifier(action_id, "action_id")
+        audience = _identifier(audience, "audience")
+        idempotency_key = _identifier(idempotency_key, "idempotency_key")
+        if (not isinstance(permission_scope, tuple) or not permission_scope
+                or len(permission_scope) > 32
+                or any(not isinstance(item, str) or not _ID.fullmatch(item)
+                       for item in permission_scope)
+                or len(set(permission_scope)) != len(permission_scope)):
+            raise DelegationEnvelopeError("invalid_permission_scope")
+        if not isinstance(ttl, timedelta) or ttl <= timedelta(0) or ttl > _MAX_TTL:
+            raise DelegationEnvelopeError("invalid_envelope_ttl")
+        issued = _aware(now or datetime.now(timezone.utc), "issued_at")
+        expires = issued + ttl
+        unsigned = DelegationEnvelope(
+            schema_version=1, issuer_id=self.issuer_id, recipient_id=recipient_id,
+            owner_id=owner_id, task_id=task_id, action_id=action_id,
+            permission_scope=tuple(sorted(permission_scope)),
+            payload_sha256=_payload_digest(payload),
+            idempotency_key=idempotency_key, audience=audience,
+            issued_at=issued.isoformat(), expires_at=expires.isoformat(),
+            nonce=secrets.token_urlsafe(24), key_id=self.key_id, signature="",
+        )
+        signature = self._private_key.sign(_DOMAIN + _canonical(unsigned.unsigned_dict()))
+        return DelegationEnvelope(**{
+            **unsigned.__dict__,
+            "signature": base64.urlsafe_b64encode(signature).decode("ascii").rstrip("="),
+        })
+
+
+class DelegationReplayStore:
+    """Durable one-time nonce consumption; uniqueness is enforced by SQLite."""
+
+    def __init__(self, database_path: str):
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS delegation_nonces (
+                    issuer_id TEXT NOT NULL,
+                    audience TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    consumed_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    PRIMARY KEY (issuer_id, audience, nonce)
+                )
+            """)
+
+    def consume(self, envelope: DelegationEnvelope, *, now: datetime) -> None:
+        consumed = _aware(now, "consumed_at").isoformat()
+        try:
+            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+                db.execute("PRAGMA busy_timeout=5000")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "DELETE FROM delegation_nonces WHERE expires_at < ?",
+                    (consumed,),
+                )
+                db.execute(
+                    "INSERT INTO delegation_nonces "
+                    "(issuer_id,audience,nonce,task_id,consumed_at,expires_at) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (envelope.issuer_id, envelope.audience, envelope.nonce,
+                     envelope.task_id, consumed, envelope.expires_at),
+                )
+                db.commit()
+        except sqlite3.IntegrityError:
+            raise DelegationEnvelopeError("delegation_replay_detected") from None
+
+
+class Ed25519DelegationVerifier:
+    """Verify provenance, scope, recipient, time and payload before task execution."""
+
+    def __init__(
+        self, *, resolve_public_key: PublicKeyResolver,
+        replay_store: DelegationReplayStore,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ):
+        if not callable(resolve_public_key) or not isinstance(replay_store, DelegationReplayStore):
+            raise TypeError("trusted_key_resolver_and_replay_store_required")
+        if not callable(clock):
+            raise TypeError("clock_must_be_callable")
+        self._resolve, self._replays, self._clock = resolve_public_key, replay_store, clock
+
+    def verify_and_consume(
+        self, envelope: DelegationEnvelope, *, recipient_id: str,
+        owner_id: str, task_id: str, action_id: str,
+        required_permission: str, payload: bytes, consume: bool = True,
+    ) -> None:
+        if not isinstance(envelope, DelegationEnvelope) or envelope.schema_version != 1:
+            raise DelegationEnvelopeError("unsupported_delegation_envelope")
+        if envelope.recipient_id != _identifier(recipient_id, "recipient_id"):
+            raise DelegationEnvelopeError("delegation_recipient_mismatch")
+        if envelope.owner_id != _identifier(owner_id, "owner_id"):
+            raise DelegationEnvelopeError("delegation_owner_mismatch")
+        if envelope.task_id != _identifier(task_id, "task_id"):
+            raise DelegationEnvelopeError("delegation_task_mismatch")
+        if envelope.action_id != _identifier(action_id, "action_id"):
+            raise DelegationEnvelopeError("delegation_action_mismatch")
+        if required_permission not in envelope.permission_scope:
+            raise DelegationEnvelopeError("delegation_scope_mismatch")
+        if not _HEX.fullmatch(envelope.payload_sha256) or not secrets.compare_digest(
+            envelope.payload_sha256, _payload_digest(payload)
+        ):
+            raise DelegationEnvelopeError("delegation_payload_mismatch")
+        if not isinstance(envelope.nonce, str) or not 20 <= len(envelope.nonce) <= 128:
+            raise DelegationEnvelopeError("invalid_delegation_nonce")
+        if not isinstance(envelope.signature, str) or not 80 <= len(envelope.signature) <= 128:
+            raise DelegationEnvelopeError("invalid_delegation_signature")
+        issued = _timestamp(envelope.issued_at, "issued_at")
+        expires = _timestamp(envelope.expires_at, "expires_at")
+        now = _aware(self._clock(), "verification_clock")
+        if issued > now + _MAX_CLOCK_SKEW or expires <= now:
+            raise DelegationEnvelopeError("delegation_expired_or_not_yet_valid")
+        if expires <= issued or expires - issued > _MAX_TTL:
+            raise DelegationEnvelopeError("invalid_delegation_lifetime")
+        try:
+            public_key = self._resolve(envelope.issuer_id, envelope.key_id)
+            signature = base64.urlsafe_b64decode(
+                envelope.signature + "=" * (-len(envelope.signature) % 4)
+            )
+            public_key.verify(
+                signature, _DOMAIN + _canonical(envelope.unsigned_dict())
+            )
+        except Exception:
+            raise DelegationEnvelopeError("delegation_signature_invalid") from None
+        if consume:
+            self._replays.consume(envelope, now=now)
