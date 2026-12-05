@@ -1042,7 +1042,7 @@ class SpecialistAgentCoordinator:
                     dependency_waiting_state = dep_state
                     break
                 if dep.acceptance_criteria:
-                    if dep.verification_status == "failed" or dep.semantic_review_status == "failed":
+                    if dep.verification_status == "failed" or dep.semantic_review_status in {"failed", "evidence_insufficient"}:
                         dependency_problem = dep.subtask_id
                     elif dep.verification_status != "verified" or dep.semantic_review_status != "verified":
                         dependency_waiting = dep.subtask_id
@@ -1059,7 +1059,10 @@ class SpecialistAgentCoordinator:
             elif dependency_waiting:
                 waiting = by_id[dependency_waiting]
                 if dependency_waiting_state == "succeeded" and waiting.acceptance_criteria:
-                    status, reason, action = "waiting", "dependency_verification_pending", "verify_dependency_evidence"
+                    if waiting.verification_status != "verified":
+                        status, reason, action = "waiting", "dependency_verification_pending", "verify_dependency_evidence"
+                    else:
+                        status, reason, action = "waiting", "dependency_independent_review_pending", "complete_independent_review"
                 elif dependency_waiting_state == "waiting_approval":
                     status, reason, action = "waiting", "dependency_approval_required", "review_and_approve_dependency"
                 elif dependency_waiting_state == "running":
@@ -1086,7 +1089,7 @@ class SpecialistAgentCoordinator:
                 if item.acceptance_criteria and (
                     item.verification_status != "verified" or item.semantic_review_status != "verified"
                 ):
-                    if item.verification_status == "failed" or item.semantic_review_status == "failed":
+                    if item.verification_status == "failed" or item.semantic_review_status in {"failed", "evidence_insufficient"}:
                         status, reason, action = "failed", "acceptance_review_failed", "inspect_review_and_revise"
                     elif item.verification_status != "verified":
                         status, reason, action = "waiting", "acceptance_verification_pending", "verify_acceptance_evidence"
