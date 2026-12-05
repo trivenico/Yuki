@@ -268,7 +268,7 @@ class TaskRuntime:
     def claim_next(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
         """Authorize a specialist worker claim for ordinary, non-executable tasks."""
         actor = self._actor(actor_id)
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if not self._allowed(actor, "task:claim", ""):
             raise PermissionError("task claim is not authorized.")
