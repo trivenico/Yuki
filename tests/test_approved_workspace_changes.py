@@ -101,12 +101,12 @@ class ApprovedWorkspaceChangesTests(unittest.TestCase):
 
     def test_rollback_restores_original_file_mode(self):
         second = self.root / "second.py"
-        second.write_text("SECOND = 1\\n", encoding="utf-8")
+        second.write_text("SECOND = 1\n", encoding="utf-8")
         os.chmod(self.file, 0o640)
         os.chmod(second, 0o604)
         first_change = self.change()
         second_change = FileChange(
-            "second.py", hashlib.sha256(second.read_bytes()).hexdigest(), "SECOND = 2\\n"
+            "second.py", hashlib.sha256(second.read_bytes()).hexdigest(), "SECOND = 2\n"
         )
         service = self.service(allowed=("sample.py", "second.py"))
         real_replace = os.replace
@@ -123,8 +123,8 @@ class ApprovedWorkspaceChangesTests(unittest.TestCase):
             with self.assertRaises(WorkspaceChangeError):
                 service.apply(principal=self.principal, changes=[first_change, second_change])
 
-        self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\\n")
-        self.assertEqual(second.read_text(encoding="utf-8"), "SECOND = 1\\n")
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "SECOND = 1\n")
         self.assertEqual(self.file.stat().st_mode & 0o777, 0o640)
         self.assertEqual(second.stat().st_mode & 0o777, 0o604)
 
