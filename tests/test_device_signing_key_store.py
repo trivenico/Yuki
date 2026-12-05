@@ -135,7 +135,7 @@ if __name__ == "__main__":
         self.assertEqual(self.store.recover_pending_key(), (pending_id, public_key))
         key_credentials = [
             name for (service, name) in self.backend.values
-            if service == "Yuki.DeviceSigning" and name.startswith("device.ed25519.pending_")
+            if service == "Yuki.DeviceSigning" and name.startswith("device.ed25519.pending_") and name != "device.ed25519.pending.current"
         ]
         self.assertEqual(key_credentials, ["device.ed25519." + pending_id])
 
