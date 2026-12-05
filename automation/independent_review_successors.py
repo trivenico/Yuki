@@ -62,16 +62,19 @@ class ReviewSuccessorProposalStore:
         self, database_path: str, *,
         authorize: Callable[[str, str, str], bool],
         predecessor_scope: Callable[[str, str], dict],
+        reviewer_eligible: Callable[[str, str, str], bool],
         audit: Callable[[dict], None],
     ) -> None:
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be non-empty text.")
-        for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope), ("audit", audit)):
+        for name, callback in (("authorize", authorize), ("predecessor_scope", predecessor_scope),
+                               ("reviewer_eligible", reviewer_eligible), ("audit", audit)):
             if not callable(callback):
                 raise TypeError(f"{name} callback is required.")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._predecessor_scope = predecessor_scope
+        self._reviewer_eligible = reviewer_eligible
         self._audit = audit
         with self._connect() as db:
             db.execute("""
@@ -154,7 +157,8 @@ class ReviewSuccessorProposalStore:
         if not isinstance(scope, dict):
             raise ReviewSuccessorConflict("trusted predecessor scope is invalid.")
         required = ("owner_id", "plan_id", "subtask_id", "review_id", "decision_digest",
-                    "outcome", "evidence_refs", "source_task_id", "mission_version", "source_task_state")
+                    "outcome", "evidence_refs", "executor_agent_id", "source_task_id",
+                    "mission_version", "source_task_state")
         if any(key not in scope for key in required):
             raise ReviewSuccessorConflict("trusted predecessor scope is incomplete.")
         if (
@@ -166,6 +170,7 @@ class ReviewSuccessorProposalStore:
             raise ReviewSuccessorConflict("predecessor is not eligible for owner correction.")
         self._identifier(scope["plan_id"], "plan_id")
         self._identifier(scope["subtask_id"], "subtask_id")
+        self._identifier(scope["executor_agent_id"], "executor_agent_id")
         self._identifier(scope["source_task_id"], "source_task_id")
         self._digest(scope["decision_digest"], "supersedes_decision_digest")
         refs = self._normalise_refs(scope["evidence_refs"])
@@ -233,6 +238,10 @@ class ReviewSuccessorProposalStore:
         idem = self._identifier(idempotency_key, "idempotency_key")
         refs = self._normalise_refs(evidence_refs)
         predecessor = self._resolve_predecessor(owner, predecessor_id)
+        if executor != predecessor["executor_agent_id"]:
+            raise ReviewSuccessorConflict("successor executor does not match the authoritative mission executor.")
+        if not self._reviewer_eligible(owner, reviewer, executor):
+            raise ReviewSuccessorConflict("reviewer is not currently enabled and review-capable.")
         if set(refs) & set(predecessor["evidence_refs"]):
             raise ValueError("successor review requires fresh evidence references.")
         plan = predecessor["plan_id"]
@@ -328,7 +337,9 @@ class ReviewSuccessorProposalStore:
                 or predecessor["subtask_id"] != row["subtask_id"]
                 or predecessor["decision_digest"] != row["supersedes_decision_digest"]
                 or predecessor["source_task_id"] != row["source_task_id"]
+                or predecessor["executor_agent_id"] != row["executor_agent_id"]
                 or predecessor["mission_version"] != row["mission_version"]
+                or not self._reviewer_eligible(owner, row["reviewer_agent_id"], row["executor_agent_id"])
                 or set(json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
             ):
                 raise ReviewSuccessorConflict("predecessor or fresh evidence scope changed.")
