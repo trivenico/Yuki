@@ -90,6 +90,29 @@ class TaskLeaseGuardTests(unittest.TestCase):
         )
         self.assertTrue(denied())
 
+    def test_guard_stops_when_lease_renewal_is_not_authorized(self):
+        before = self.store.get(self.task.task_id)
+        read_only_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "worker-a" and action == "task:read"
+            ),
+        )
+        guard = TaskLeaseGuard(
+            read_only_runtime,
+            actor_id="worker-a",
+            task_id=self.task.task_id,
+            worker_id="worker-a",
+            expected_owner_id="alice",
+            lease_seconds=60,
+            renew_before_seconds=60 - 1,
+        )
+        # The read succeeds, but renewal is denied. Execution must stop.
+        self.assertTrue(guard())
+        after = self.store.get(self.task.task_id)
+        self.assertEqual(after.version, before.version)
+        self.assertEqual(after.lease_expires_at, before.lease_expires_at)
+
 
 if __name__ == "__main__":
     unittest.main()
