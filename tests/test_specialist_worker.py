@@ -197,6 +197,73 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(results[0].task_id, task_id)
 
+    def test_lease_heartbeat_loss_emits_content_free_worker_event(self):
+        import time
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        events = []
+        self.runtime.heartbeat_lease = lambda **kwargs: (_ for _ in ()).throw(
+            RuntimeError("private provider and task details")
+        )
+        worker = self.worker(
+            {"code-review": lambda _: (started.set(), release.wait(timeout=4), "late")[-1]},
+            lease_seconds=2, heartbeat_interval_seconds=1,
+            on_lease_heartbeat_lost=lambda worker_id: events.append({
+                "worker_id": worker_id, "kind": "lease_heartbeat_lost",
+                "metadata": {"error_code": "lease_lost"},
+            }),
+        )
+        results = []
+        thread = Thread(target=lambda: results.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        deadline = time.monotonic() + 3
+        while not events and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(events, [{
+            "worker_id": "worker-a", "kind": "lease_heartbeat_lost",
+            "metadata": {"error_code": "lease_lost"},
+        }])
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0].task_id, task_id)
+        self.assertEqual(results[0].state, "failed")
+        self.assertEqual(results[0].error_code, "worker_lease_lost")
+        self.assertNotIn(task_id, str(events))
+        self.assertNotIn("private provider", str(events))
+
+    def test_heartbeat_journal_failure_does_not_change_lease_loss_outcome(self):
+        import time
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        self.runtime.heartbeat_lease = lambda **kwargs: (_ for _ in ()).throw(
+            RuntimeError("private heartbeat failure")
+        )
+        def broken_journal(_worker_id):
+            raise OSError("private database failure")
+        worker = self.worker(
+            {"code-review": lambda _: (started.set(), release.wait(timeout=4), "late")[-1]},
+            lease_seconds=2, heartbeat_interval_seconds=1,
+            on_lease_heartbeat_lost=broken_journal,
+        )
+        results = []
+        thread = Thread(target=lambda: results.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        deadline = time.monotonic() + 3
+        while not worker._health_state.get("telemetry_degraded") and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(worker._health_state.get("telemetry_degraded"))
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0].task_id, task_id)
+        self.assertEqual(results[0].state, "failed")
+        self.assertEqual(results[0].error_code, "worker_lease_lost")
+
     def test_non_cancellable_handler_remains_backward_compatible(self):
         task_id = self.create_task()
         result = self.worker({"code-review": lambda _: "ordinary result"}).run_once()
