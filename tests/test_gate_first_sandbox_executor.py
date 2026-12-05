@@ -91,7 +91,7 @@ def test_gate_first_executor_rejects_mutated_spec_with_reused_id_before_docker(t
         capabilities=("sandbox.execute",),
     )
     task = SimpleNamespace(
-        run_id="task-1", owner_id="owner-1", state="running",
+        run_id="task-1", owner_id="owner-1", state="running", lease_expires_at="2999-01-01T00:00:00+00:00",
         lease_owner="worker-1", agent_execution_spec_id="spec-1",
         agent_execution_spec_sha256=_spec_digest(registered),
     )
