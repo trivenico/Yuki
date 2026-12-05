@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.auth import AuthenticationError, BuiltInAuthService
+from core.auth import AuthenticationError, SingleOwnerAuthService
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import DesktopStartupError
 
@@ -11,7 +11,7 @@ from ui.desktop.bootstrap import DesktopStartupError
 PASSWORD = "A sufficiently long desktop password 7!"
 
 
-class RecordingAuth(BuiltInAuthService):
+class RecordingAuth(SingleOwnerAuthService):
     def __init__(self, path):
         super().__init__(path, password_iterations=100_000)
         self.last_issued = None
@@ -50,7 +50,7 @@ class DesktopSessionManagerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.auth = RecordingAuth(str(Path(self.temp.name) / "auth.sqlite3"))
-        self.user = self.auth.create_account("desktop.owner", PASSWORD)
+        self.user = self.auth.bootstrap_owner("desktop.owner", PASSWORD)
         self.keyring = FakeKeyring()
         self.sessions = DesktopSessionManager(self.auth, self.keyring)
 
