@@ -359,6 +359,8 @@ class WorkflowRunStore:
         """
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
+        if not callable(spec_validator):
+            raise ValueError("a trusted execution-spec validator is required.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         now_dt = datetime.now(timezone.utc)
