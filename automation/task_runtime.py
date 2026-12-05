@@ -284,6 +284,10 @@ class TaskRuntime:
                     registered.to_dict(), ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False,
                 ).encode("utf-8")).hexdigest()
+                # Per-action approvals are not yet represented by this
+                # task-level approval record. Do not downgrade that policy.
+                if registered.approval_policy == "per_action":
+                    return False, True
                 return (
                     actual_digest == expected_digest,
                     registered.approval_policy == "required",
