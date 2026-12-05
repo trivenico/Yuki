@@ -18,6 +18,7 @@ from typing import Callable
 from automation.independent_review_coordinator import IndependentReviewCoordinator
 from automation.independent_review_store import IndependentReviewConflict
 from automation.task_runtime import TaskRuntime
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 
@@ -46,8 +47,7 @@ class IndependentReviewTaskMaterializer:
         self.review_coordinator = review_coordinator
         self.coordinator = review_coordinator.coordinator
         self.runtime: TaskRuntime = self.coordinator.runtime
-        self.database_path = str(Path(database_path).expanduser())
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._evidence_available = evidence_available
         with self._connect() as db:
