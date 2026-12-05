@@ -58,6 +58,15 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
         self.assertEqual(approved.version, 2)
         self.assertEqual(approved.approved_by, "owner-1")
 
+    def test_executor_is_derived_from_trusted_predecessor_scope(self):
+        proposal = self.store.create(
+            owner_id="owner-1", supersedes_review_id="review-old",
+            reviewer_agent_id="independent-reviewer",
+            evidence_refs=("fresh-derived-executor",),
+            idempotency_key="derived-executor", confirm=True,
+        )
+        self.assertEqual(proposal.executor_agent_id, "builder")
+
     def test_requires_explicit_confirmation_and_dedicated_owner_permission(self):
         with self.assertRaises(ValueError):
             self._create(confirm=False)
