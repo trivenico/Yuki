@@ -549,6 +549,49 @@ class YukiConversationAPI:
                     "completed": False,
                 })
 
+            agent_plan_retry_match = re.fullmatch(
+                r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/subtasks/([A-Za-z0-9_.-]{1,100})/retry",
+                path,
+            )
+            if agent_plan_retry_match and method == "POST":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm", "expected_version"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                expected_version = payload.get("expected_version")
+                if type(expected_version) is not int or expected_version < 0:
+                    return await self._respond(send, 400, {"error": "invalid_task_version"})
+                try:
+                    plan = await asyncio.to_thread(
+                        self.agent_coordinator.retry_subtask,
+                        actor_id=user.user_id,
+                        plan_id=agent_plan_retry_match.group(1),
+                        subtask_id=agent_plan_retry_match.group(2),
+                        expected_version=expected_version,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_retry_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_or_subtask_not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "task_version_conflict"})
+                except WorkflowTransitionError:
+                    return await self._respond(send, 409, {"error": "task_not_retryable"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_retry_request"})
+                retried_subtask = next(
+                    item for item in plan.subtasks
+                    if item.subtask_id == agent_plan_retry_match.group(2)
+                )
+                return await self._respond(send, 200, {
+                    "plan": asdict(plan),
+                    "task_id": retried_subtask.task_id,
+                    "state": retried_subtask.status,
+                    "retried": True,
+                    "dispatched": False,
+                })
+
             agent_plan_cancel_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/cancel", path)
             if agent_plan_cancel_match and method == "POST":
                 if self.agent_coordinator is None:
