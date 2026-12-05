@@ -135,8 +135,8 @@ def test_owner_code_verification_is_rate_limited_across_requests(tmp_path):
     assert status == 429 and body == {"error": "owner_code_rate_limited"}
 
 def test_device_polling_returns_only_status_and_requires_no_owner_session(tmp_path):
-    _, _, store, pending, _ = setup(tmp_path)
-    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), None, store)
+    auth, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
     status, body = request(
         api, "/v1/owner-device/authorizations/poll", method="POST",
         payload={"device_code": pending.device_code},
