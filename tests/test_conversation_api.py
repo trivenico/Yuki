@@ -18,6 +18,7 @@ from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.task_runtime import TaskRuntime
 from automation.mission_proposals import MissionProposalStore
+from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft
 from automation.workflow_store import WorkflowRunStore
 
@@ -563,6 +564,61 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(coordinator.list_plans(
             actor_id=self.user.user_id, limit=25,
         ), ())
+
+    def test_authenticated_materialize_endpoint_creates_plan_but_never_dispatches(self):
+        root = Path(self.tempdir.name)
+        grants = {"mission:propose", "mission:read", "mission:approve", "mission:materialize"}
+        store = MissionProposalStore(
+            str(root / "mission-materialize-api.sqlite"),
+            authorize=lambda actor, action, resource: actor == self.user.user_id and action in grants,
+        )
+        coordinator = self._mission_test_coordinator()
+        materializer = MissionMaterializer(
+            store, coordinator,
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "mission:materialize"
+            ),
+        )
+        proposal = store.create(
+            owner_id=self.user.user_id, idempotency_key="api-materialize",
+            objective="Prepare a sourced report", summary="Collect sources",
+            subtasks=(SubtaskSpec(
+                "research", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=False,
+            ),),
+        )
+        store.approve(
+            owner_id=self.user.user_id, proposal_id=proposal.proposal_id,
+            expected_digest=proposal.proposal_digest,
+        )
+        self.app.mission_materializer = materializer
+        path = f"/v1/mission-proposals/{proposal.proposal_id}/materialize"
+        status, data, _ = self.request(
+            "POST", path, {"proposal_digest": proposal.proposal_digest},
+            self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        status, data, _ = self.request(
+            "POST", path,
+            {"proposal_digest": proposal.proposal_digest, "confirm": True},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["proposal"]["status"], "plan_materialized")
+        self.assertTrue(data["plan"]["subtasks"][0]["requires_approval"])
+        self.assertIsNone(data["plan"]["subtasks"][0]["task_id"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(len(coordinator.list_plans(
+            actor_id=self.user.user_id, limit=25,
+        )), 1)
+
+    def test_materialize_endpoint_is_unavailable_without_explicit_injection(self):
+        status, data, _ = self.request(
+            "POST", "/v1/mission-proposals/" + "a" * 32 + "/materialize",
+            {"proposal_digest": "a" * 64, "confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data["error"], "mission_materializer_unavailable")
 
     def test_mission_approval_rejects_changed_digest_and_other_owner(self):
         root = Path(self.tempdir.name)

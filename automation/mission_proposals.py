@@ -41,6 +41,7 @@ class MissionProposal:
     created_at: str
     proposal_digest: str
     subtasks: tuple[SubtaskSpec, ...]
+    plan_id: str | None = None
 
 
 class MissionProposalStore:
@@ -90,9 +91,15 @@ class MissionProposalStore:
                     approver_id TEXT NOT NULL,
                     approved_at TEXT NOT NULL,
                     plan_idempotency_key TEXT NOT NULL UNIQUE,
+                    plan_id TEXT,
+                    materialized_at TEXT,
                     FOREIGN KEY(proposal_id) REFERENCES mission_proposals(proposal_id)
                 )
             """)
+            approval_columns = {row["name"] for row in db.execute("PRAGMA table_info(mission_approvals)")}
+            for column in ("plan_id", "materialized_at"):
+                if column not in approval_columns:
+                    db.execute("ALTER TABLE mission_approvals ADD COLUMN " + column + " TEXT")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -143,7 +150,7 @@ class MissionProposalStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p LEFT JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id
                    WHERE p.owner_id=? AND p.idempotency_key=?""",
@@ -163,7 +170,7 @@ class MissionProposalStore:
             """, (proposal_id, owner, key, digest, objective, summary,
                   json.dumps(payload, ensure_ascii=False, sort_keys=True), created_at))
             return self._read(db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p LEFT JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
                 (proposal_id,),
@@ -176,7 +183,7 @@ class MissionProposalStore:
             raise PermissionError("mission proposal listing is not authorized")
         with self._connect() as db:
             rows = db.execute("""
-                SELECT p.*, a.proposal_digest AS approval_digest
+                SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                 FROM mission_proposals p LEFT JOIN mission_approvals a
                 ON a.proposal_id=p.proposal_id WHERE p.owner_id=?
                 ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?
@@ -188,7 +195,7 @@ class MissionProposalStore:
             raise PermissionError("mission proposal read is not authorized")
         with self._connect() as db:
             row = db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p LEFT JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id
                    WHERE p.proposal_id=? AND p.owner_id=?""",
@@ -244,7 +251,7 @@ class MissionProposalStore:
                     (pid, owner, digest, owner, approved_at, plan_key),
                 )
             approved = db.execute(
-                """SELECT p.*, a.proposal_digest AS approval_digest
+                """SELECT p.*, a.proposal_digest AS approval_digest, a.plan_id AS materialized_plan_id
                    FROM mission_proposals p JOIN mission_approvals a
                    ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
                 (pid,),
@@ -275,6 +282,46 @@ class MissionProposalStore:
                 plan_idempotency_key=row["plan_idempotency_key"],
             )
 
+    def record_plan_materialized(
+        self, *, owner_id: str, proposal_id: str, proposal_digest: str, plan_id: str,
+    ) -> MissionProposal:
+        """Record coordinator success; safe to replay after a cross-store crash."""
+        if not self._allowed(owner_id, "mission:materialize"):
+            raise PermissionError("mission materialization is not authorized")
+        owner = self._text(owner_id, "owner_id", 200)
+        pid = self._text(proposal_id, "proposal_id", 64)
+        digest = self._text(proposal_digest, "proposal_digest", 64)
+        plan = self._text(plan_id, "plan_id", 100)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT p.request_digest, a.owner_id, a.proposal_digest, a.plan_id
+                   FROM mission_proposals p JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id
+                   WHERE p.proposal_id=? AND p.owner_id=? AND a.owner_id=?""",
+                (pid, owner, owner),
+            ).fetchone()
+            if row is None:
+                raise KeyError("approved mission proposal not found")
+            if row["request_digest"] != digest or row["proposal_digest"] != digest:
+                raise WorkflowConflict("materialized plan does not match approved proposal")
+            if row["plan_id"] is not None and row["plan_id"] != plan:
+                raise WorkflowConflict("proposal already references a different plan")
+            if row["plan_id"] is None:
+                db.execute(
+                    """UPDATE mission_approvals SET plan_id=?, materialized_at=?
+                       WHERE proposal_id=? AND owner_id=? AND plan_id IS NULL""",
+                    (plan, datetime.now(timezone.utc).isoformat(), pid, owner),
+                )
+            result = db.execute(
+                """SELECT p.*, a.proposal_digest AS approval_digest,
+                          a.plan_id AS materialized_plan_id
+                   FROM mission_proposals p JOIN mission_approvals a
+                   ON a.proposal_id=p.proposal_id WHERE p.proposal_id=?""",
+                (pid,),
+            ).fetchone()
+            return self._read(result)
+
     @staticmethod
     def _read(row: sqlite3.Row) -> MissionProposal:
         subtasks = tuple(
@@ -294,7 +341,12 @@ class MissionProposalStore:
             summary=row["summary"],
             created_at=row["created_at"], proposal_digest=row["request_digest"],
             subtasks=subtasks,
-            status=("approved_pending_plan" if row["approval_digest"] is not None else row["status"]),
+            status=(
+                "plan_materialized" if row["materialized_plan_id"] is not None
+                else "approved_pending_plan" if row["approval_digest"] is not None
+                else row["status"]
+            ),
+            plan_id=row["materialized_plan_id"],
         )
 
 
