@@ -10,7 +10,7 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from core.config import load_config
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
@@ -35,16 +35,16 @@ def create_app():
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
 
-    auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
-    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
-    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
+    auth = SingleOwnerAuthService(str(workspace / "auth.sqlite3"))
+    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_OWNER_USERNAME", "").strip()
+    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_OWNER_PASSWORD", "")
     if bootstrap_username or bootstrap_password:
         if not bootstrap_username or not bootstrap_password:
             raise RuntimeError("Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD.")
         try:
-            auth.bootstrap_admin(bootstrap_username, bootstrap_password)
+            auth.bootstrap_owner(bootstrap_username, bootstrap_password)
         except PermissionError as exc:
-            if str(exc) != "Initial administrator already exists.":
+            if str(exc) != "Initial owner already exists.":
                 raise
 
     provider = create_provider(config)
