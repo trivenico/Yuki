@@ -40,6 +40,7 @@ class MissionIntelligenceTests(unittest.TestCase):
         import json
 
         payload = self._payload()
+        payload["objective"] = "Model attempted to replace the user goal"
         payload["subtasks"][0]["required_permissions"] = ["admin:root"]
         payload["subtasks"][1]["required_permissions"] = ["filesystem:write"]
         class FakeProvider:
@@ -55,6 +56,7 @@ class MissionIntelligenceTests(unittest.TestCase):
             objective="Prepare a sourced market report",
             permission_policy=lambda capabilities: ("web:read",) if "research" in capabilities else (),
         )
+        self.assertEqual(draft.objective, "Prepare a sourced market report")
         self.assertEqual(draft.subtasks[0].required_permissions, ("web:read",))
         self.assertEqual(draft.subtasks[1].required_permissions, ())
         self.assertTrue(all(task.requires_approval for task in draft.subtasks))
