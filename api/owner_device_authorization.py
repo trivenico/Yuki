@@ -56,6 +56,11 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
             await self._respond(send, 401, {"error": "authentication_required"})
             return
         try:
+            if method in {"POST", "DELETE"}:
+                content_types = [value for key, value in scope.get("headers", []) if isinstance(key, bytes) and key.lower() == b"content-type"]
+                if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
+                    await self._respond(send, 415, {"error": "application_json_required"})
+                    return
             if method == "GET":
                 grants = await asyncio.to_thread(
                     self.store.list_grants, authenticated_owner_id=user.user_id,
@@ -115,11 +120,14 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
             await self._respond(send, 404, {"error": "authorization_not_available"})
 
     async def _principal(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
+        authorization_values = [
+            value for key, value in scope.get("headers", [])
             if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
+            and key.lower() == b"authorization"
+        ]
+        if len(authorization_values) != 1:
+            return None
+        authorization = authorization_values[0].decode("latin-1")
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
