@@ -379,3 +379,56 @@ class SignedDelegationStore:
             return envelope
         except Exception:
             raise DelegationEnvelopeError("stored_delegation_invalid") from None
+
+
+def build_worker_delegation_verifier(
+    *, envelope_store: SignedDelegationStore,
+    identity_registry,
+    replay_store: DelegationReplayStore,
+    owner_for_task: Callable[[str], str],
+    required_permission_for_task: Callable[[str], str],
+    audience: str = "yuki-specialist-worker",
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> Callable[[object, str], None]:
+    """Build the trusted SpecialistTaskWorker callback from authoritative resolvers.
+
+    The owner and required permission must come from coordinator/task policy
+    state, never from the envelope, task description, or model output.
+    """
+    if not isinstance(envelope_store, SignedDelegationStore):
+        raise TypeError("signed_delegation_store_required")
+    if not callable(getattr(identity_registry, "resolve_public_key", None)):
+        raise TypeError("trusted_agent_identity_registry_required")
+    if not isinstance(replay_store, DelegationReplayStore):
+        raise TypeError("delegation_replay_store_required")
+    if not callable(owner_for_task) or not callable(required_permission_for_task):
+        raise TypeError("trusted_task_policy_resolvers_required")
+    audience = _identifier(audience, "audience")
+    verifier = Ed25519DelegationVerifier(
+        resolve_public_key=identity_registry.resolve_public_key,
+        replay_store=replay_store, clock=clock,
+    )
+
+    def verify(task, agent_id: str) -> None:
+        task_id = _identifier(getattr(task, "task_id", None), "task_id")
+        owner_id = _identifier(owner_for_task(task_id), "owner_id")
+        permission = _identifier(
+            required_permission_for_task(task_id), "required_permission",
+        )
+        steps = getattr(task, "steps", None)
+        if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
+            raise DelegationEnvelopeError("invalid_authoritative_task_definition")
+        action_id = _identifier(steps[0].get("action"), "action_id")
+        recipient_id = _identifier(agent_id, "recipient_id")
+        payload = json.dumps(
+            steps, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        envelope = envelope_store.get(owner_id=owner_id, task_id=task_id)
+        verifier.verify_and_consume(
+            envelope, recipient_id=recipient_id, owner_id=owner_id,
+            task_id=task_id, action_id=action_id, audience=audience,
+            required_permission=permission, payload=payload,
+        )
+
+    return verify
