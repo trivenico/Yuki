@@ -764,6 +764,9 @@ class SpecialistAgentCoordinator:
         fixed reason/action codes and identifiers, and never returns task text,
         event payloads, definitions, results, or error details.
         """
+        # Registry changes made by another process must be visible to this
+        # diagnosis; never recommend a disabled/stale specialist for dispatch.
+        self._refresh_agent_registry()
         plan = self.get_plan(actor_id=actor_id, plan_id=plan_id)
         by_id = {item.subtask_id: item for item in plan.subtasks}
         diagnoses: list[dict[str, object]] = []
@@ -789,6 +792,7 @@ class SpecialistAgentCoordinator:
                         dependency_problem = dep.subtask_id
                     else:
                         dependency_waiting = dep.subtask_id
+                        dependency_waiting_state = dep_state
                     break
 
             task = self.runtime.get(actor_id=actor_id, task_id=item.task_id) if item.task_id else None
@@ -799,7 +803,7 @@ class SpecialistAgentCoordinator:
                 status, reason, action = "blocked", "dependency_failed", "inspect_or_retry_dependency"
             elif dependency_waiting:
                 waiting = by_id[dependency_waiting]
-                if waiting.status == "succeeded" and waiting.acceptance_criteria:
+                if dependency_waiting_state == "succeeded" and waiting.acceptance_criteria:
                     status, reason, action = "waiting", "dependency_verification_pending", "verify_dependency_evidence"
                 elif dependency_waiting_state == "waiting_approval":
                     status, reason, action = "waiting", "dependency_approval_required", "review_and_approve_dependency"
