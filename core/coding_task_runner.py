@@ -91,6 +91,13 @@ def run_sandboxed_task(
     """
     if not callable(approve):
         raise SandboxExecutionError("a trusted per-run approval callback is required")
+    # This legacy Docker runner does not invoke the gate-first host preflight
+    # or a trusted runtime attestation. Restrictive CLI flags are not proof of
+    # isolation, so direct execution is disabled until callers migrate to the
+    # verified gate-first execution boundary.
+    raise SandboxExecutionError(
+        "legacy Docker execution is disabled; use the gate-first executor after host preflight"
+    )
     if (
         not isinstance(command, (list, tuple))
         or not command
