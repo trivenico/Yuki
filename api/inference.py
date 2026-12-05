@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import re
 from typing import Any
 
-from core.device_pairing import DevicePairingError, DevicePairingService
+from core.device_pairing import DevicePairingError, DevicePairingRateLimitError, DevicePairingService
 from core.inference_jobs import InferenceJobService
 
 _MAX_BODY = 70_000
@@ -47,14 +49,25 @@ class AuthenticatedInferenceAPI:
         try:
             if path == "/v1/devices/pair" and method == "POST":
                 payload = await self._body(receive)
-                if set(payload) != {"code", "name"} or not all(
+                if set(payload) not in ({"code", "name"}, {"code", "name", "public_key"}) or not all(
                     isinstance(payload.get(k), str) for k in ("code", "name")
-                ):
+                ) or ("public_key" in payload and not isinstance(payload["public_key"], str)):
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                public_key = None
+                if "public_key" in payload:
+                    try:
+                        public_key = base64.b64decode(payload["public_key"], validate=True)
+                    except (ValueError, TypeError):
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    if len(public_key) != 32:
+                        return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
                     credential = await asyncio.to_thread(
-                        self.pairing.pair_device, payload["code"], payload["name"]
+                        self.pairing.pair_device, payload["code"], payload["name"],
+                        public_key=public_key,
                     )
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
                 except (DevicePairingError, ValueError):
                     return await self._respond(send, 401, {"error": "invalid_pairing_challenge"})
                 return await self._respond(send, 201, {
@@ -66,16 +79,46 @@ class AuthenticatedInferenceAPI:
             worker_completion = re.fullmatch(
                 r"/v1/inference/(?:worker/jobs/|jobs/)?([0-9a-f]{32})/complete", path
             )
+            challenge_route = re.fullmatch(r"/v1/devices/([^/]+)/auth-challenges", path)
+            if challenge_route and method == "POST":
+                payload = await self._body(receive)
+                if payload or not _DEVICE_ID.fullmatch(challenge_route.group(1)):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    challenge = await asyncio.to_thread(
+                        self.pairing.create_device_auth_challenge, challenge_route.group(1)
+                    )
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
+                except DevicePairingRateLimitError:
+                    return await self._respond(send, 429, {"error": "device_challenge_rate_limited"})
+                except DevicePairingError:
+                    return await self._respond(send, 404, {"error": "device_not_found"})
+                return await self._respond(send, 201, {
+                    "challenge_id": challenge.challenge_id,
+                    "message": base64.b64encode(challenge.message).decode("ascii"),
+                    "expires_at": challenge.expires_at,
+                })
+
             if path.startswith("/v1/inference/worker/") or worker_claim or worker_completion:
-                token = self._bearer(scope)
-                if token is None:
+                payload = await self._body(receive) if method == "POST" else {}
+                try:
+                    signed_device = await asyncio.to_thread(
+                        self._verify_signed_request, scope, method, path, payload
+                    )
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "device_crypto_unavailable"})
+                except (DevicePairingError, ValueError):
+                    return await self._respond(send, 401, {"error": "invalid_device_proof"})
+                token = None if signed_device is not None else self._bearer(scope)
+                if signed_device is None and token is None:
                     return await self._respond(send, 401, {"error": "device_authentication_required"})
+                device_id = signed_device.device_id if signed_device is not None else None
                 if worker_claim and method == "POST":
-                    payload = await self._body(receive)
                     if payload:
                         return await self._respond(send, 400, {"error": "invalid_request"})
                     try:
-                        job = await asyncio.to_thread(self.jobs.claim_next, token)
+                        job = await asyncio.to_thread(self.jobs.claim_next, token, device_id=device_id)
                     except PermissionError:
                         return await self._respond(send, 401, {"error": "invalid_device_credential"})
                     if job is None:
@@ -88,7 +131,6 @@ class AuthenticatedInferenceAPI:
                     }})
                 match = worker_completion
                 if match and method == "POST":
-                    payload = await self._body(receive)
                     if set(payload) not in ({"lease_token", "result_text"}, {"lease_token", "error_code"}):
                         return await self._respond(send, 400, {"error": "invalid_request"})
                     if ("result_text" in payload and
@@ -100,7 +142,7 @@ class AuthenticatedInferenceAPI:
                             self.jobs.complete_job, token, match.group(1),
                             lease_token=payload["lease_token"],
                             result_text=payload.get("result_text"),
-                            error_code=payload.get("error_code"),
+                            error_code=payload.get("error_code"), device_id=device_id,
                         )
                     except PermissionError:
                         return await self._respond(send, 401, {"error": "invalid_device_credential"})
@@ -119,9 +161,12 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                challenge = await asyncio.to_thread(
-                    self.pairing.create_pairing_challenge, user.user_id
-                )
+                try:
+                    challenge = await asyncio.to_thread(
+                        self.pairing.create_pairing_challenge, user.user_id
+                    )
+                except DevicePairingRateLimitError:
+                    return await self._respond(send, 429, {"error": "pairing_challenge_rate_limited"})
                 return await self._respond(send, 201, {
                     "code": challenge.code, "expires_at": challenge.expires_at,
                 })
@@ -180,6 +225,29 @@ class AuthenticatedInferenceAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
+
+    def _verify_signed_request(self, scope, method, path, payload):
+        headers = {k.lower(): v for k, v in scope.get("headers", [])
+                   if isinstance(k, bytes) and isinstance(v, bytes)}
+        device_id = headers.get(b"x-yuki-device-id")
+        challenge_id = headers.get(b"x-yuki-challenge-id")
+        signature = headers.get(b"x-yuki-device-signature")
+        supplied = (device_id, challenge_id, signature)
+        if not any(supplied):
+            return None
+        if not all(supplied):
+            raise DevicePairingError("Invalid device proof.")
+        try:
+            device_id = device_id.decode("ascii")
+            challenge_id = challenge_id.decode("ascii")
+            signature_bytes = base64.b64decode(signature, validate=True)
+        except (UnicodeDecodeError, ValueError, TypeError) as exc:
+            raise DevicePairingError("Invalid device proof.") from exc
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        context = (method.upper() + "\n" + path + "\n" + hashlib.sha256(canonical).hexdigest()).encode("ascii")
+        return self.pairing.authenticate_device_signature(
+            device_id, challenge_id, signature_bytes, context=context,
+        )
 
     async def _user(self, scope):
         token = self._bearer(scope)

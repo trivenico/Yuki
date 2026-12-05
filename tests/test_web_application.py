@@ -9,7 +9,7 @@ class _FakeAPI:
 
     async def __call__(self, scope, receive, send):
         self.calls += 1
-        await send({"type": "http.response.start", "status": 404, "headers": []})
+        await send({"type": "http.response.start", "status": 404, "headers": [(b"x-frame-options", b"SAMEORIGIN")]})
         await send({"type": "http.response.body", "body": b"not found"})
 
 
@@ -34,6 +34,26 @@ class YukiWebApplicationTests(unittest.TestCase):
         self.assertIn(b"script-src 'self'", headers[b"content-security-policy"])
         self.assertIn(b"Yuki", sent[1]["body"])
         self.assertEqual(api.calls, 0)
+
+    def test_security_headers_isolate_same_origin_web_shell(self):
+        sent = self.request(YukiWebApplication(_FakeAPI()), "/")
+        headers = dict(sent[0]["headers"])
+        self.assertEqual(headers[b"cross-origin-opener-policy"], b"same-origin")
+        self.assertEqual(headers[b"cross-origin-resource-policy"], b"same-origin")
+        self.assertEqual(headers[b"permissions-policy"], b"camera=(), microphone=(), geolocation=()")
+        self.assertEqual(headers[b"x-permitted-cross-domain-policies"], b"none")
+        policy = headers[b"content-security-policy"]
+        self.assertIn(b"object-src 'none'", policy)
+        self.assertIn(b"worker-src 'none'", policy)
+        self.assertNotIn(b"unsafe-inline", policy)
+        self.assertNotIn(b"unsafe-eval", policy)
+
+    def test_chat_script_avoids_html_string_injection_sinks(self):
+        sent = self.request(YukiWebApplication(_FakeAPI()), "/assets/chat.js")
+        script = sent[1]["body"]
+        for sink in (b"innerHTML", b"outerHTML", b"insertAdjacentHTML", b"document.write", b"eval(", b"new Function"):
+            self.assertNotIn(sink, script)
+        self.assertIn(b"textContent", script)
 
     def test_web_shell_contains_provider_status_indicator(self):
         sent = self.request(YukiWebApplication(_FakeAPI()), "/")
@@ -86,6 +106,10 @@ class YukiWebApplicationTests(unittest.TestCase):
         self.assertEqual(self.request(app, "/v1/conversations")[0]["status"], 404)
         self.assertEqual(api.calls, 1)
         self.assertEqual(self.request(app, "/", "POST")[0]["status"], 405)
+        delegated = self.request(app, "/v1/unknown")
+        delegated_headers = dict(delegated[0]["headers"])
+        self.assertEqual(delegated_headers[b"x-frame-options"], b"DENY")
+        self.assertEqual(delegated_headers[b"cross-origin-opener-policy"], b"same-origin")
 
 
 if __name__ == "__main__":

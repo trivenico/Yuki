@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.portable_paths import desktop_data_root
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
 from providers.factory import create_provider
@@ -34,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
-    auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
+    auth_commands.add_parser("bootstrap-admin", help="Create the single Yuki owner account")
     return parser
 
 
@@ -164,7 +164,7 @@ def run_cli(
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:
             root = prepare_private_desktop_root(desktop_data_root())
-            auth_service = BuiltInAuthService(str(root / "auth.sqlite3"))
+            auth_service = SingleOwnerAuthService(str(root / "auth.sqlite3"))
             username = input_fn("Choose Yuki owner username: ").strip()
             read_password = password_input or getpass
             password = read_password("Choose a strong Yuki owner password: ")
@@ -172,7 +172,7 @@ def run_cli(
             if password != confirmation:
                 output_fn("Yuki owner setup cancelled: passwords did not match.")
                 return 2
-            auth_service.bootstrap_admin(username, password)
+            auth_service.bootstrap_owner(username, password)
             output_fn("Yuki owner account created. Launch Yuki Desktop to sign in.")
             return 0
         except Exception as exc:

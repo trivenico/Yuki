@@ -233,7 +233,7 @@ class WorkflowRunStore:
                 if existing["request_digest"] != digest:
                     raise WorkflowConflict("idempotency key was already used for a different workflow.")
                 return self._row(existing)
-            run_id = secrets.token_urlsafe(18)
+            run_id = "run-" + secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
@@ -375,6 +375,42 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone()
             return self._row(renewed)
+
+    def heartbeat_lease(
+        self, run_id: str, *, worker_id: str, expected_version: int,
+        lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        """Extend a live lease without changing the task's state version.
+
+        Heartbeats update lease metadata only. Keeping the state version stable
+        prevents a liveness signal from invalidating the worker's completion CAS.
+        The owner, version and unexpired-lease predicates are checked atomically.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute("""
+                UPDATE workflow_runs SET lease_expires_at=?
+                WHERE run_id=? AND state='running' AND lease_owner=?
+                    AND version=? AND lease_expires_at>=?
+            """, (lease_expires, run_id, worker_id.strip(), expected_version, now))
+            if updated.rowcount != 1:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+                if row is None:
+                    raise KeyError("workflow run not found.")
+                if row["state"] != "running" or row["lease_owner"] != worker_id.strip():
+                    raise WorkflowTransitionError("only the current worker may heartbeat a running lease.")
+                raise WorkflowConflict("workflow lease changed or expired; heartbeat rejected.")
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            return self._row(row)
 
     def get(self, run_id: str) -> WorkflowRun | None:
         if not isinstance(run_id, str) or not run_id:
@@ -630,6 +666,10 @@ class WorkflowRunStore:
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            has_receipts = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='delegation_execution_receipts'"
+            ).fetchone() is not None
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='running' "
                 "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
@@ -651,6 +691,13 @@ class WorkflowRunStore:
                              "automatic_replay": False, "state_version": row["version"] + 1},
                     expected_version=row["version"] + 1, now=now,
                 )
+                if has_receipts:
+                    db.execute(
+                        "UPDATE delegation_execution_receipts SET state='interrupted', "
+                        "finished_at=?, error_code='worker_lease_expired' "
+                        "WHERE task_id=? AND state='started'",
+                        (now, row["run_id"]),
+                    )
                 changed_row = db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
                 ).fetchone()
@@ -662,6 +709,7 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        execution_receipt: dict[str, str] | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -683,6 +731,17 @@ class WorkflowRunStore:
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
+        if execution_receipt is not None:
+            if (not isinstance(execution_receipt, dict)
+                    or set(execution_receipt) != {"owner_id", "envelope_sha256"}
+                    or not isinstance(execution_receipt["owner_id"], str)
+                    or not execution_receipt["owner_id"]
+                    or not isinstance(execution_receipt["envelope_sha256"], str)
+                    or len(execution_receipt["envelope_sha256"]) != 64
+                    or any(ch not in "0123456789abcdef" for ch in execution_receipt["envelope_sha256"])):
+                raise ValueError("invalid_execution_receipt_context")
+            if to_state not in {"succeeded", "failed"}:
+                raise ValueError("execution_receipt_requires_success_or_failure")
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -709,6 +768,37 @@ class WorkflowRunStore:
                 db, run_id, kind=event_kind, actor_id=actor_id,
                 payload=event_payload, expected_version=expected_version + 1, now=now,
             )
+            if to_state == "cancelled":
+                # Cancellation and receipt interruption are one journal commit;
+                # older deployments without the optional receipt table remain
+                # fully compatible with ordinary task cancellation.
+                has_receipts = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='delegation_execution_receipts'"
+                ).fetchone()
+                if has_receipts:
+                    db.execute(
+                        "UPDATE delegation_execution_receipts SET state='interrupted',"
+                        "finished_at=?,error_code='task_cancelled_during_execution' "
+                        "WHERE task_id=? AND state='started'",
+                        (now, run_id),
+                    )
+            if execution_receipt is not None:
+                receipt_state = "completed" if to_state == "succeeded" else "failed"
+                result_digest = (
+                    hashlib.sha256(result_json.encode("utf-8")).hexdigest()
+                    if to_state == "succeeded" and result_json is not None else None
+                )
+                receipt_update = db.execute(
+                    "UPDATE delegation_execution_receipts SET state=?,finished_at=?,"
+                    "result_sha256=?,error_code=? WHERE owner_id=? AND task_id=? "
+                    "AND envelope_sha256=? AND state='started'",
+                    (receipt_state, now, result_digest, error_code,
+                     execution_receipt["owner_id"], run_id,
+                     execution_receipt["envelope_sha256"]),
+                )
+                if receipt_update.rowcount != 1:
+                    raise WorkflowConflict("delegation execution receipt is missing or not started.")
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())

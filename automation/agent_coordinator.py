@@ -22,6 +22,9 @@ from automation.delegation_verifier import (
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.workflow_engine import WorkflowEngine
 from automation.workflow_store import WorkflowConflict
+from automation.signed_delegation import (
+    DelegationEnvelopeError, Ed25519DelegationSigner, SignedDelegationStore,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _PERMISSION = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,99}$")
@@ -78,6 +81,7 @@ class AgentPlan:
     idempotency_key: str
     created_at: str
     subtasks: tuple[PlannedSubtask, ...]
+    mission_version: int = 1
 
 
 class SpecialistAgentCoordinator:
@@ -92,6 +96,9 @@ class SpecialistAgentCoordinator:
         authorize: Callable[[str, str, str], bool],
         max_subtasks: int = _MAX_SUBTASKS,
         evidence_resolver: Callable[[str], bytes] | None = None,
+        delegation_signer_for_owner: Callable[[str], Ed25519DelegationSigner] | None = None,
+        delegation_store: SignedDelegationStore | None = None,
+        require_signed_delegation: bool = False,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -108,6 +115,19 @@ class SpecialistAgentCoordinator:
         if evidence_resolver is not None and not callable(evidence_resolver):
             raise TypeError("evidence_resolver must be callable or None.")
         self.evidence_resolver = evidence_resolver
+        if delegation_signer_for_owner is not None and not callable(delegation_signer_for_owner):
+            raise TypeError("delegation_signer_for_owner must be callable or None.")
+        if delegation_store is not None and not isinstance(delegation_store, SignedDelegationStore):
+            raise TypeError("delegation_store must be a SignedDelegationStore or None.")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool.")
+        if require_signed_delegation and (
+            delegation_signer_for_owner is None or delegation_store is None
+        ):
+            raise ValueError("signed_delegation_issuer_and_store_required")
+        self.delegation_signer_for_owner = delegation_signer_for_owner
+        self.delegation_store = delegation_store
+        self.require_signed_delegation = require_signed_delegation
         self.max_subtasks = max_subtasks
         self._agent_lock = RLock()
         agent_map: dict[str, SpecialistAgent] = {}
@@ -124,9 +144,13 @@ class SpecialistAgentCoordinator:
                     idempotency_key TEXT NOT NULL UNIQUE,
                     owner_id TEXT NOT NULL DEFAULT '',
                     request_digest TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    mission_version INTEGER NOT NULL DEFAULT 1 CHECK(mission_version >= 1)
                 )
             """)
+            plan_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "mission_version" not in plan_columns:
+                db.execute("ALTER TABLE agent_plans ADD COLUMN mission_version INTEGER NOT NULL DEFAULT 1")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_plan_subtasks (
                     plan_id TEXT NOT NULL,
@@ -286,6 +310,39 @@ class SpecialistAgentCoordinator:
                     UNIQUE(plan_id, subtask_id, report_digest),
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 )
+            """)
+            db.executescript("""
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_subtask_update
+                AFTER UPDATE ON agent_plan_subtasks
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_verification_insert
+                AFTER INSERT ON agent_subtask_verifications
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_verification_update
+                AFTER UPDATE ON agent_subtask_verifications
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_active_review_insert
+                AFTER INSERT ON agent_subtask_active_semantic_reviews
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_agent_plan_version_active_review_update
+                AFTER UPDATE ON agent_subtask_active_semantic_reviews
+                WHEN NEW.active_review_id IS NOT OLD.active_review_id
+                BEGIN
+                    UPDATE agent_plans SET mission_version=mission_version+1
+                    WHERE plan_id=NEW.plan_id;
+                END;
             """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -580,8 +637,23 @@ class SpecialistAgentCoordinator:
                 if counts is None:
                     continue
                 counts["total"] += 1
-                if subtask.status in counts:
-                    counts[subtask.status] += 1
+                workload_state = subtask.status
+                if subtask.task_id:
+                    try:
+                        task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+                    except KeyError:
+                        # Legacy/manual mission rows can outlive their task journal entry.
+                        # Keep the roster available, but never invent workload state.
+                        task = None
+                    if task is not None:
+                        if task.state == "queued" and task.approved_by is None and any(
+                            step.get("requires_approval", True) is True for step in task.steps
+                        ):
+                            workload_state = "waiting_approval"
+                        else:
+                            workload_state = task.state
+                if workload_state in counts:
+                    counts[workload_state] += 1
         performance: dict[str, dict[str, object]] = {}
         for item in specialists:
             agent_id = item["agent_id"]
@@ -1025,6 +1097,39 @@ class SpecialistAgentCoordinator:
                     "requires_approval": bool(row["requires_approval"]),
                 }],
             )
+            if self.delegation_signer_for_owner is not None and self.delegation_store is not None:
+                try:
+                    self.delegation_store.get(
+                        owner_id=actor_id.strip(), task_id=task.task_id,
+                    )
+                except DelegationEnvelopeError as missing:
+                    if str(missing) != "signed_delegation_not_found":
+                        raise
+                    signer = self.delegation_signer_for_owner(actor_id.strip())
+                    if not isinstance(signer, Ed25519DelegationSigner):
+                        raise AgentPlanError("trusted_delegation_signer_unavailable")
+                    permission_scope = tuple(json.loads(row["permissions_json"]))
+                    if not permission_scope:
+                        raise AgentPlanError("signed_delegation_permission_scope_required")
+                    payload = json.dumps(
+                        task.steps, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False, allow_nan=False,
+                    ).encode("utf-8")
+                    envelope = signer.issue(
+                        recipient_id=agent.agent_id,
+                        owner_id=actor_id.strip(),
+                        task_id=task.task_id,
+                        action_id=agent.action,
+                        permission_scope=permission_scope,
+                        payload=payload,
+                        idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
+                        audience="yuki-specialist-worker",
+                    )
+                    self.delegation_store.put(
+                        envelope, created_at=datetime.now(timezone.utc),
+                    )
+            elif self.require_signed_delegation:
+                raise AgentPlanError("signed_delegation_issuer_unavailable")
             if not self._attach_task_if_active(
                 actor_id=actor_id, plan_id=plan_id,
                 subtask_id=row["subtask_id"], task=task,
@@ -1174,7 +1279,17 @@ class SpecialistAgentCoordinator:
             elif task.state == "waiting_approval":
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
-                status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
+                approval_required = any(
+                    step.get("requires_approval", True) is True
+                    for step in task.steps
+                )
+                if approval_required and task.approved_by is None:
+                    status, reason, action = (
+                        "waiting", "approval_required",
+                        "review_and_approve_exact_task_version",
+                    )
+                else:
+                    status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
             elif task.state == "running":
                 status, reason, action = "running", "specialist_work_in_progress", "monitor_task"
             elif task.state == "succeeded":
@@ -1316,11 +1431,19 @@ class SpecialistAgentCoordinator:
                         "created_at": event.created_at,
                     }
                     retry_of = (
-                    event.payload.get("retry_of")
-                    if event.kind == "task.created" and isinstance(event.payload, dict)
-                    else None
-                )
-                    if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
+                        event.payload.get("retry_of")
+                        if event.kind == "task.created" and isinstance(event.payload, dict)
+                        else None
+                    )
+                    # Task IDs are opaque runtime identifiers, not agent-plan
+                    # identifiers. Validate their bounded shape without imposing
+                    # the coordinator's stricter public subtask-ID grammar.
+                    if (
+                        isinstance(retry_of, str)
+                        and retry_of
+                        and len(retry_of) <= 200
+                        and "\x00" not in retry_of
+                    ):
                         item["retry_of"] = retry_of
                         if retry_of not in seen:
                             pending.append((retry_of, depth + 1))
@@ -1585,6 +1708,208 @@ class SpecialistAgentCoordinator:
             ))
         return decision.outcome
 
+    def record_successor_independent_review(
+        self, *, actor_id: str, proposal, decision,
+    ) -> dict[str, object]:
+        """Append a successor decision; advance the active pointer only if verified.
+
+        Failed successor attempts remain in immutable history without replacing
+        the last active decision. A later attempt may supersede that failed
+        attempt, forming a bounded predecessor chain back to the active review.
+        Deterministic evidence verification is completed by the trusted
+        successor reconciler before this method is called.
+        """
+        actor = actor_id.strip() if isinstance(actor_id, str) else ""
+        plan_id = getattr(proposal, "plan_id", None)
+        successor_id = getattr(proposal, "successor_review_id", None)
+        if (
+            not actor or not isinstance(plan_id, str)
+            or not self._allowed(actor, "agent:review:reconcile", plan_id)
+        ):
+            raise PermissionError("successor review reconciliation is not authorized.")
+        if (
+            getattr(proposal, "owner_id", None) != actor
+            or getattr(proposal, "status", None) != "approved_pending_task"
+            or getattr(decision, "owner_id", None) != actor
+            or getattr(decision, "review_id", None) != successor_id
+            or getattr(decision, "reviewer_agent_id", None) != getattr(proposal, "reviewer_agent_id", None)
+            or getattr(decision, "plan_id", None) != plan_id
+            or getattr(decision, "subtask_id", None) != getattr(proposal, "subtask_id", None)
+            or getattr(decision, "executor_agent_id", None) != getattr(proposal, "executor_agent_id", None)
+            or getattr(decision, "manifest_digest", None) != getattr(proposal, "manifest_digest", None)
+            or getattr(decision, "supersedes_review_id", None) != getattr(proposal, "supersedes_review_id", None)
+            or getattr(decision, "supersedes_decision_digest", None) != getattr(proposal, "supersedes_decision_digest", None)
+            or getattr(decision, "outcome", None) not in {
+                "verified", "failed", "inconclusive", "evidence_insufficient",
+            }
+            or not re.fullmatch(r"[a-f0-9]{64}", str(getattr(decision, "decision_digest", "")))
+        ):
+            raise AgentPlanError("successor decision does not match the approved proposal scope.")
+        plan = self.get_plan(actor_id=actor, plan_id=plan_id)
+        if plan.mission_version != proposal.mission_version:
+            raise AgentPlanError("mission version changed after successor approval.")
+        subtask = next((item for item in plan.subtasks if item.subtask_id == proposal.subtask_id), None)
+        if (
+            subtask is None or subtask.status != "succeeded"
+            or subtask.task_id != proposal.source_task_id
+            or subtask.agent_id != proposal.executor_agent_id
+        ):
+            raise AgentPlanError("source mission task is no longer eligible for successor reconciliation.")
+        source_task = self.runtime.get(actor_id=actor, task_id=proposal.source_task_id)
+        reviewer_task = self.runtime.get(actor_id=actor, task_id=decision.reviewer_task_id)
+        if source_task.state != "succeeded" or reviewer_task.state != "succeeded":
+            raise AgentPlanError("source and independent reviewer tasks must both be authoritatively succeeded.")
+        self._refresh_agent_registry()
+        reviewer = self.agents.get(proposal.reviewer_agent_id)
+        if (
+            reviewer is None or not reviewer.enabled
+            or not ({"review", "verification"} & reviewer.capabilities)
+            or reviewer.agent_id == proposal.executor_agent_id
+        ):
+            raise AgentPlanError("successor reviewer is no longer enabled or independent.")
+        criteria = {item.criterion_id: item.acceptance_statement for item in subtask.acceptance_criteria}
+        assessments = tuple(getattr(decision, "assessments", ()))
+        if not criteria or len(assessments) != len(criteria):
+            raise AgentPlanError("successor decision must assess every current acceptance criterion.")
+        observed, evidence_refs = set(), set()
+        for item in assessments:
+            criterion_id = getattr(item, "criterion_id", None)
+            if (
+                criterion_id not in criteria or criterion_id in observed
+                or getattr(item, "acceptance_statement", None) != criteria[criterion_id]
+                or getattr(item, "status", None) not in {
+                    "verified", "failed", "inconclusive", "evidence_insufficient",
+                }
+            ):
+                raise AgentPlanError("successor assessment is not bound to the current acceptance contract.")
+            refs = getattr(item, "evidence_refs", ())
+            if not isinstance(refs, tuple) or len(refs) != 1:
+                raise AgentPlanError("successor assessment must cite exactly one approved evidence reference.")
+            observed.add(criterion_id)
+            evidence_refs.update(refs)
+        if observed != set(criteria) or evidence_refs != set(proposal.evidence_refs):
+            raise AgentPlanError("successor assessments do not cover the approved fresh evidence set.")
+        statuses = {item.status for item in assessments}
+        derived = (
+            "failed" if "failed" in statuses else
+            "evidence_insufficient" if "evidence_insufficient" in statuses else
+            "inconclusive" if "inconclusive" in statuses else "verified"
+        )
+        if derived != decision.outcome:
+            raise AgentPlanError("successor outcome does not match criterion assessments.")
+        canonical = json.dumps({
+            "review_id": decision.review_id,
+            "reviewer_agent_id": decision.reviewer_agent_id,
+            "reviewer_task_id": decision.reviewer_task_id,
+            "manifest_digest": decision.manifest_digest,
+            "outcome": decision.outcome,
+            "decision_digest": decision.decision_digest,
+            "supersedes_review_id": decision.supersedes_review_id,
+            "supersedes_decision_digest": decision.supersedes_decision_digest,
+            "assessments": [asdict(item) for item in assessments],
+        }, sort_keys=True, separators=(",", ":"))
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            active = db.execute("""
+                SELECT h.review_id, h.decision_digest, h.outcome
+                FROM agent_subtask_active_semantic_reviews a
+                JOIN agent_subtask_semantic_review_history h
+                  ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                 AND h.review_id=a.active_review_id
+                WHERE a.plan_id=? AND a.subtask_id=?
+            """, (plan_id, proposal.subtask_id)).fetchone()
+            if active is None or active["outcome"] not in {
+                "failed", "inconclusive", "evidence_insufficient",
+            }:
+                raise AgentPlanError("there is no eligible active predecessor review.")
+            existing_successor = db.execute("""
+                SELECT review_id, decision_digest, outcome
+                FROM agent_subtask_semantic_review_history
+                WHERE plan_id=? AND subtask_id=? AND review_id=?
+            """, (plan_id, proposal.subtask_id, successor_id)).fetchone()
+            if existing_successor is not None:
+                if existing_successor["decision_digest"] != decision.decision_digest:
+                    raise AgentPlanError("successor review history conflicts with an existing immutable decision.")
+                return {
+                    "outcome": existing_successor["outcome"],
+                    "active_review_id": active["review_id"],
+                    "active_pointer_advanced": active["review_id"] == successor_id,
+                }
+
+            # A later attempt may supersede an earlier failed attempt. Walk the
+            # immutable predecessor chain back to the current active pointer.
+            current_id = proposal.supersedes_review_id
+            current_digest = proposal.supersedes_decision_digest
+            chain_valid = False
+            visited = set()
+            for _ in range(20):
+                if current_id in visited:
+                    break
+                visited.add(current_id)
+                predecessor = db.execute("""
+                    SELECT review_id, decision_digest, outcome, decision_json
+                    FROM agent_subtask_semantic_review_history
+                    WHERE plan_id=? AND subtask_id=? AND review_id=?
+                """, (plan_id, proposal.subtask_id, current_id)).fetchone()
+                if (
+                    predecessor is None
+                    or predecessor["decision_digest"] != current_digest
+                    or predecessor["outcome"] not in {
+                        "failed", "inconclusive", "evidence_insufficient",
+                    }
+                ):
+                    break
+                if predecessor["review_id"] == active["review_id"]:
+                    chain_valid = predecessor["decision_digest"] == active["decision_digest"]
+                    break
+                try:
+                    predecessor_payload = json.loads(predecessor["decision_json"])
+                except (TypeError, ValueError):
+                    break
+                parent_id = predecessor_payload.get("supersedes_review_id")
+                parent_digest = predecessor_payload.get("supersedes_decision_digest")
+                if (
+                    not isinstance(parent_id, str) or not parent_id
+                    or not isinstance(parent_digest, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", parent_digest)
+                ):
+                    break
+                current_id, current_digest = parent_id, parent_digest
+            if not chain_valid:
+                raise AgentPlanError("successor predecessor is not on the current active review chain.")
+
+            db.execute("""
+                INSERT INTO agent_subtask_semantic_review_history(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                plan_id, proposal.subtask_id, successor_id, decision.reviewer_agent_id,
+                decision.reviewer_task_id, decision.manifest_digest, decision.outcome,
+                decision.decision_digest, canonical, created_at,
+            ))
+            active_review_id = active["review_id"]
+            advanced = False
+            if decision.outcome == "verified":
+                updated = db.execute("""
+                    UPDATE agent_subtask_active_semantic_reviews
+                    SET active_review_id=?, updated_at=?
+                    WHERE plan_id=? AND subtask_id=? AND active_review_id=?
+                """, (
+                    successor_id, created_at, plan_id, proposal.subtask_id,
+                    active["review_id"],
+                ))
+                if updated.rowcount != 1:
+                    raise AgentPlanError("active review pointer changed during successor reconciliation.")
+                active_review_id = successor_id
+                advanced = True
+        return {
+            "outcome": decision.outcome,
+            "active_review_id": active_review_id,
+            "active_pointer_advanced": advanced,
+        }
+
     def _verification_status(self, plan_id: str, subtask_id: str) -> str | None:
         with self._connect() as db:
             row = db.execute(
@@ -1741,6 +2066,7 @@ class SpecialistAgentCoordinator:
         subtasks = db.execute("SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)).fetchall()
         return AgentPlan(
             plan_id=row["plan_id"], idempotency_key=row["idempotency_key"], created_at=row["created_at"],
+            mission_version=row["mission_version"],
             subtasks=tuple(PlannedSubtask(
                 subtask_id=s["subtask_id"], agent_id=s["agent_id"], description=s["description"],
                 required_capabilities=tuple(json.loads(s["capabilities_json"])),

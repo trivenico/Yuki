@@ -14,6 +14,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+quantum = [
+  "pyqpanda3>=0.5.1,<0.6",
+]
 production-storage = [
   "psycopg[binary]>=3.2.3,<4",
   "psycopg-pool>=3.2.4,<4",
@@ -52,7 +55,7 @@ include-package-data = true
 where = ["."]
 include = [
   "automation*", "companion*", "core*", "defense*", "evaluation*",
-  "hackback*", "knowledge*", "providers*", "skills*", "ui*", "voice*",
+  "hackback*", "knowledge*", "providers*", "quantum*", "skills*", "training*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]
 

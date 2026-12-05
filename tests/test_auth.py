@@ -6,7 +6,7 @@ from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
 from automation.workflow_store import WorkflowRunStore
-from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver
+from core.auth import AuthenticationError, BuiltInAuthService, SingleOwnerAuthService, workflow_principal_resolver
 
 
 class BuiltInAuthServiceTests(unittest.TestCase):
@@ -20,6 +20,24 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             max_failed_logins=3,
             lockout_seconds=30,
         )
+
+    def test_login_rate_limit_is_persistent_case_insensitive_and_resets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            for _ in range(3):
+                self.assertTrue(auth.allow_login_attempt("Owner", max_attempts=3, window_seconds=60, now_epoch=1000))
+            self.assertFalse(auth.allow_login_attempt("owner", max_attempts=3, window_seconds=60, now_epoch=1001))
+            reopened = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            self.assertFalse(reopened.allow_login_attempt("OWNER", max_attempts=3, window_seconds=60, now_epoch=1002))
+            self.assertTrue(reopened.allow_login_attempt("owner", max_attempts=3, window_seconds=60, now_epoch=1060))
+
+    def test_login_rate_limit_rejects_invalid_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaises(ValueError):
+                auth.allow_login_attempt("owner", max_attempts=0)
+            with self.assertRaises(ValueError):
+                auth.allow_login_attempt("owner", window_seconds=0)
 
     def test_first_admin_bootstrap_is_one_time_and_signup_is_least_privilege(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
@@ -102,6 +120,45 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(approved.approved_by, admin.user_id)
         with self.assertRaises(AuthenticationError):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
+
+
+class SingleOwnerAuthServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.database = str(Path(self.tmp.name) / "owner.sqlite3")
+
+    def test_bootstrap_creates_one_owner_and_disables_public_signup(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        owner = auth.bootstrap_owner("primary.owner", "A sufficiently long owner password 9!")
+        self.assertEqual(owner.role, "admin")
+        session = auth.authenticate("primary.owner", "A sufficiently long owner password 9!")
+        self.assertEqual(auth.resolve_session(session.token).user_id, owner.user_id)
+        with self.assertRaisesRegex(PermissionError, "public_account_creation_disabled_single_owner"):
+            auth.create_account("second.user", "Another sufficiently long password 8!")
+        with self.assertRaises(PermissionError):
+            auth.bootstrap_owner("second.owner", "Another sufficiently long password 8!")
+        self.assertEqual([user.user_id for user in auth.list_users()], [owner.user_id])
+
+    def test_existing_multi_user_database_requires_explicit_migration(self):
+        legacy = BuiltInAuthService(self.database, password_iterations=100_000)
+        legacy.bootstrap_admin("first.owner", "A sufficiently long owner password 9!")
+        legacy.create_account("legacy.user", "Another sufficiently long password 8!")
+        with self.assertRaisesRegex(RuntimeError, "single_owner_auth_requires_explicit_multi_user_migration"):
+            SingleOwnerAuthService(self.database, password_iterations=100_000)
+
+    def test_owner_cannot_be_disabled_and_owner_session_remains_valid(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        owner = auth.bootstrap_owner("primary.owner", "A sufficiently long owner password 9!")
+        session = auth.authenticate("primary.owner", "A sufficiently long owner password 9!")
+        with self.assertRaisesRegex(PermissionError, "single_owner_cannot_disable_owner"):
+            auth.disable_user(owner.user_id)
+        self.assertEqual(auth.resolve_session(session.token).user_id, owner.user_id)
+
+    def test_single_owner_service_cannot_disable_unknown_accounts(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        self.assertFalse(auth.disable_user("not-the-owner"))
+
 
 
 if __name__ == "__main__":

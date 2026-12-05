@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.auth import AuthenticationError, BuiltInAuthService
+from core.auth import AuthenticationError, SingleOwnerAuthService
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity, DesktopStartupError
 
 _KEYRING_MODULE_PREFIXES = (
@@ -39,18 +39,18 @@ def load_os_keyring() -> Any:
 
 
 class DesktopSessionManager:
-    """Authenticate against Yuki's existing account database and protect tokens in OS keyring."""
+    """Authenticate against Yuki's single-owner account database and protect tokens in OS keyring."""
 
     def __init__(
         self,
-        auth_service: BuiltInAuthService,
+        auth_service: SingleOwnerAuthService,
         keyring_backend: Any,
         *,
         service_name: str = "yuki.desktop",
         account_name: str = "active-session",
     ) -> None:
-        if not isinstance(auth_service, BuiltInAuthService):
-            raise TypeError("auth_service must be a BuiltInAuthService.")
+        if not isinstance(auth_service, SingleOwnerAuthService):
+            raise TypeError("auth_service must be a SingleOwnerAuthService.")
         if not callable(getattr(keyring_backend, "get_password", None)) or not callable(
             getattr(keyring_backend, "set_password", None)
         ) or not callable(getattr(keyring_backend, "delete_password", None)):

@@ -13,9 +13,13 @@ _ASSETS = {
 _WEB_ROOT = Path(__file__).resolve().parent.parent / "ui" / "web"
 _SECURITY_HEADERS = [
     (b"x-content-type-options", b"nosniff"),
+    (b"x-permitted-cross-domain-policies", b"none"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-frame-options", b"DENY"),
-    (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+    (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; manifest-src 'self'; worker-src 'none'"),
 ]
 
 
@@ -65,7 +69,20 @@ class YukiWebApplication:
             cache = b"no-store" if filename == "index.html" else b"public, max-age=300"
             await self._respond(send, 200, body, content_type, method, cache=cache)
             return
-        await self.api(scope, receive, send)
+        security_header_names = {name for name, _ in _SECURITY_HEADERS}
+
+        async def secure_send(message):
+            if message.get("type") == "http.response.start":
+                headers = [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() not in security_header_names
+                ]
+                headers.extend(_SECURITY_HEADERS)
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.api(scope, receive, secure_send)
 
     @staticmethod
     async def _respond(send, status, body, content_type, method, *, cache=b"no-store", extra=None):

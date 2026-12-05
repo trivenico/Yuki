@@ -10,7 +10,7 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from core.agent_execution_loop import AgentExecutionLoop
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from core.config import load_config
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.device_pairing import DevicePairingService
@@ -20,6 +20,8 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
+from automation.initial_specialists import build_initial_specialist_cohort
+from automation.mission_runtime import build_single_owner_mission_runtime
 
 
 class DenyAllTools:
@@ -35,14 +37,14 @@ def create_app():
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
 
-    auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
-    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
-    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
+    auth = SingleOwnerAuthService(str(workspace / "auth.sqlite3"))
+    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_OWNER_USERNAME", "").strip()
+    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_OWNER_PASSWORD", "")
     if bootstrap_username or bootstrap_password:
         if not bootstrap_username or not bootstrap_password:
-            raise RuntimeError("Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD.")
+            raise RuntimeError("Set both YUKI_BOOTSTRAP_OWNER_USERNAME and YUKI_BOOTSTRAP_OWNER_PASSWORD.")
         try:
-            auth.bootstrap_admin(bootstrap_username, bootstrap_password)
+            auth.bootstrap_owner(bootstrap_username, bootstrap_password)
         except PermissionError as exc:
             if str(exc) != "Initial administrator already exists.":
                 raise
@@ -67,8 +69,26 @@ def create_app():
     income_opportunities = SQLiteIncomeOpportunityStore(
         str(workspace / "income-opportunities.sqlite3")
     )
+
+    mission_runtime = None
+    if os.environ.get("YUKI_MISSION_RUNTIME_ENABLED", "").strip().lower() == "true":
+        # Mount the reviewed registry and durable proposal/task stores, but do
+        # not configure a provider-backed worker or enable task execution here.
+        users = auth.list_users()
+        if len(users) != 1:
+            raise RuntimeError(
+                "YUKI_MISSION_RUNTIME_ENABLED requires exactly one bootstrapped owner."
+            )
+        specialists, _provider_roles = build_initial_specialist_cohort()
+        mission_runtime = build_single_owner_mission_runtime(
+            auth_service=auth,
+            database_path=str(workspace / "missions.sqlite3"),
+            agents=specialists,
+        )
+
     return build_conversation_runtime(
         config, auth_service=auth, agent_loop=agent_loop,
+        mission_runtime=mission_runtime,
         provider_catalog=provider_manager.catalog,
         provider_selector=provider_manager.select,
         device_pairing=device_pairing, inference_jobs=inference_jobs,

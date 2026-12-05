@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from automation.independent_review_decisions import ReviewCriterionAssessment
 from automation.agent_coordinator import (
     AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
+from automation.signed_delegation import Ed25519DelegationSigner, SignedDelegationStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore
 
@@ -45,6 +47,72 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, db, self.agents, authorize=self.agent_auth,
         )
 
+    def test_advance_issues_owner_scoped_signed_envelope_for_materialized_task(self):
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = Ed25519PrivateKey.generate()
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-v1", private_key=private_key,
+        )
+        signed_store = SignedDelegationStore(
+            str(Path(self.tmp.name) / "signed-delegations.sqlite3")
+        )
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            delegation_signer_for_owner=lambda owner: signer if owner == "alice" else None,
+            delegation_store=signed_store,
+            require_signed_delegation=True,
+        )
+        plan = coordinator.submit(
+            actor_id="alice", idempotency_key="signed-agent-plan",
+            subtasks=(SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                required_permissions=("web:read",), requires_approval=False,
+            ),),
+        )
+        advanced = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = advanced.subtasks[0].task_id
+        self.assertIsNotNone(task_id)
+        envelope = signed_store.get(owner_id="alice", task_id=task_id)
+        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        import hashlib
+        import json
+        payload = json.dumps(
+            task.steps, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        self.assertEqual(envelope.owner_id, "alice")
+        self.assertEqual(envelope.issuer_id, "jarvis")
+        self.assertEqual(envelope.recipient_id, "research")
+        self.assertEqual(envelope.task_id, task_id)
+        self.assertEqual(envelope.action_id, "emit")
+        self.assertEqual(envelope.permission_scope, ("web:read",))
+        self.assertEqual(envelope.payload_sha256, hashlib.sha256(payload).hexdigest())
+        # Reconciliation/restart must reuse the one immutable envelope.
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents, authorize=self.agent_auth,
+            delegation_signer_for_owner=lambda owner: signer,
+            delegation_store=signed_store, require_signed_delegation=True,
+        )
+        restarted.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(signed_store.get(owner_id="alice", task_id=task_id), envelope)
+
+    def test_mission_version_increments_on_subtask_mutation(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="mission-version-test",
+            subtasks=(SubtaskSpec("build", "Build the artifact", ("write",)),),
+        )
+        self.assertEqual(plan.mission_version, 1)
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET description=? WHERE plan_id=? AND subtask_id=?",
+                ("Build the revised artifact", plan.plan_id, "build"),
+            )
+        refreshed = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(refreshed.mission_version, 2)
+
     def test_preview_assignments_checks_live_capabilities_permissions_and_never_dispatches(self):
         before = self.store.list_runs()
         preview = self.coordinator.preview_assignments(
@@ -55,7 +123,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -73,7 +141,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -186,7 +254,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         approval_plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="diagnose-approval-plan",
-            subtasks=[SubtaskSpec("approval", "Another private task", ("research",))],
+            subtasks=[SubtaskSpec("approval", "Another private task", ("research",), requires_approval=True)],
         )
         queued = self.coordinator.advance(actor_id="alice", plan_id=approval_plan.plan_id)
         task_id = queued.subtasks[0].task_id
@@ -205,7 +273,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_executive_overview_is_bounded_redacted_owner_scoped_and_read_only(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="overview-first",
-            subtasks=[SubtaskSpec("review", "Secret objective", ("research",))],
+            subtasks=[SubtaskSpec("review", "Secret objective", ("research",), requires_approval=True)],
         )
         self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         report = self.coordinator.executive_overview(actor_id="alice")
@@ -222,7 +290,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_specialist_operations_uses_only_owner_missions_and_is_read_only(self):
         own = self.coordinator.submit(
             actor_id="alice", idempotency_key="specialist-ops-own",
-            subtasks=[SubtaskSpec("mine", "Private owner task", ("research",))],
+            subtasks=[SubtaskSpec("mine", "Private owner task", ("research",), requires_approval=True)],
         )
         self.coordinator.advance(actor_id="alice", plan_id=own.plan_id)
         original_authorizer = self.coordinator.authorize
@@ -292,7 +360,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
     def test_independent_reviewer_preview_excludes_executor_and_never_creates_work(self):
         coordinator = SpecialistAgentCoordinator(
             self.runtime, self.db_path,
-            self.agents + [
+            [agent for agent in self.agents if agent.agent_id != "reviewer"] + [
                 SpecialistAgent("reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit"),
                 SpecialistAgent("research-review", "Research Reviewer", frozenset({"review", "research"}), "emit"),
             ],
@@ -307,7 +375,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         recommendations = coordinator.recommend_independent_reviewers(
             actor_id="alice", plan_id=plan.plan_id,
         )
@@ -321,7 +389,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(result["review_task_created"])
         self.assertFalse(result["assignment_changed"])
         self.assertFalse(result["dispatched"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
         with self.assertRaises(PermissionError):
             coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
 
@@ -359,7 +427,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(recommendation["assignment_changed"])
         self.assertFalse(recommendation["dispatched"])
         self.assertNotIn("Do not expose this description", repr(result))
-        self.assertEqual(self.store.list_runs(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_adaptive_recommendation_filters_live_permissions_and_has_minimum_sample(self):
         result = self.coordinator.recommend_specialists(
@@ -421,7 +489,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one", error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
@@ -434,9 +502,10 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         retried_id = retried_plan.subtasks[0].task_id
         self.assertNotEqual(retried_id, original_id)
-        self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
+        self.assertEqual(retried_plan.subtasks[0].status, "queued")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        self.assertEqual(fresh.state, "queued")
+        self.assertIsNone(self.store.claim_next(worker_id="worker-before-approval"))
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
@@ -444,23 +513,33 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertTrue(any(item.get("retry_of") == original_id for item in timeline))
 
     def test_retry_subtask_rejects_stale_version_and_successful_task(self):
-        self.grants.add("task:retry")
+        self.grants.update({"task:retry", "task:complete"})
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-retry-stale",
-            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",), requires_approval=False)],
         )
         queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         task_id = queued.subtasks[0].task_id
-        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        claimed = self.store.claim_next(worker_id="worker-one")
+        self.assertIsNotNone(claimed)
+        succeeded = self.runtime.complete(
+            actor_id="alice", task_id=task_id, expected_version=claimed.version,
+            worker_id="worker-one", result={"status": "done"},
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET status='failed' WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "collect"),
+            )
         with self.assertRaises(WorkflowConflict):
             self.coordinator.retry_subtask(
                 actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
-                expected_version=task.version + 1,
+                expected_version=succeeded.version + 1,
             )
         with self.assertRaises(ValueError):
             self.coordinator.retry_subtask(
                 actor_id="alice", plan_id=plan.plan_id, subtask_id="collect",
-                expected_version=task.version,
+                expected_version=succeeded.version,
             )
 
     def test_reconcile_plan_is_owner_scoped_and_does_not_dispatch(self):
@@ -811,16 +890,20 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         digest = "a" * 64
         invalid = (
-            EvidenceCriterion("bad id!", "evidence", digest),
-            EvidenceCriterion("duplicate", "evidence-a", digest),
-            EvidenceCriterion("duplicate", "evidence-b", digest),
+            (EvidenceCriterion("bad id!", "evidence", digest),),
+            (EvidenceCriterion("missing-ref", "not a valid ref", digest),),
+            (EvidenceCriterion("missing-digest", "evidence", "not-a-digest"),),
+            (
+                EvidenceCriterion("duplicate", "evidence-a", digest),
+                EvidenceCriterion("duplicate", "evidence-b", digest),
+            ),
         )
-        for index, criterion in enumerate(invalid):
+        for index, criteria in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(AgentPlanError):
                     self.coordinator.submit(
                         actor_id="alice", idempotency_key=f"bad-criteria-{index}",
-                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=criteria)],
                     )
 
     def test_idempotency_and_payload_conflict(self):
@@ -919,7 +1002,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 acceptance_criteria=(criterion,),
             )],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
                 ("task_source-123", plan.plan_id, "research"),
@@ -931,7 +1014,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         pending = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(pending.subtasks[0].verification_status, "verified")
         self.assertEqual(pending.subtasks[0].semantic_review_status, "pending")
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", version=1, steps=(), approved_by=None)):
             diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(diagnosis["diagnoses"][0]["reason_code"], "independent_review_pending")
 
@@ -943,7 +1026,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ), evidence_manifest_digest="b" * 64,
         )
         decision = SimpleNamespace(
-            owner_id="alice", review_id="review-123", reviewer_agent_id="writer",
+            owner_id="alice", review_id="review-123", reviewer_agent_id="reviewer",
             reviewer_task_id="task_reviewer-123", manifest_digest="b" * 64,
             outcome="verified", decision_digest="c" * 64,
             assessments=(ReviewCriterionAssessment(
@@ -953,19 +1036,24 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 rationale="Evidence satisfies the approved requirement.",
             ),),
         )
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded")):
+        with patch.object(
+            self.coordinator.runtime, "get",
+            return_value=SimpleNamespace(state="succeeded"),
+        ):
             outcome = self.coordinator.record_independent_review(
                 actor_id="alice", proposal=proposal, decision=decision,
             )
-        self.assertEqual(outcome, "verified")
-        final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
-        self.assertEqual(final.subtasks[0].semantic_review_status, "verified")
-        self.assertEqual(
-            self.coordinator.record_independent_review(
-                actor_id="alice", proposal=proposal, decision=decision,
-            ),
-            "verified",
-        )
+            self.assertEqual(outcome, "verified")
+            final = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+            self.assertEqual(final.subtasks[0].semantic_review_status, "verified")
+            # Idempotent replay must be checked while the authoritative task
+            # lookup remains available to the reconciliation path.
+            self.assertEqual(
+                self.coordinator.record_independent_review(
+                    actor_id="alice", proposal=proposal, decision=decision,
+                ),
+                "verified",
+            )
 
     def test_failed_semantic_review_does_not_unblock_dependent_subtasks(self):
         criterion = EvidenceCriterion(
@@ -979,7 +1067,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("write", "Use approved report", ("write",), depends_on=("research",)),
             ],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 "UPDATE agent_plan_subtasks SET task_id=?, status='succeeded' WHERE plan_id=? AND subtask_id=?",
                 ("task_source-456", plan.plan_id, "research"),
@@ -993,7 +1081,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 (plan.plan_id, "research", "review-456", "writer", "task-reviewer-456", "b" * 64,
                  "failed", "c" * 64, "{}", "2026-12-05T00:00:00+00:00"),
             )
-        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None)):
+        with patch.object(self.runtime, "get", return_value=SimpleNamespace(state="succeeded", result=None, version=1, steps=(), approved_by=None)):
             result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         dependent = next(item for item in result.subtasks if item.subtask_id == "write")
         self.assertIsNone(dependent.task_id)
@@ -1010,8 +1098,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, self.db_path, (), authorize=lambda actor, action, resource:
             actor == "bob" and action == "agent:read",
         )
-        with self.assertRaises(PermissionError):
-            other.list_plans(actor_id="bob")
+        # Listing is owner-scoped: an authenticated owner with no plans
+        # receives an empty collection rather than another owner's records.
+        self.assertEqual(other.list_plans(actor_id="bob"), ())
         plans = self.coordinator.list_plans(actor_id="alice", limit=1)
         self.assertEqual(len(plans), 1)
         self.assertEqual(plans[0].plan_id, second.plan_id)
@@ -1031,7 +1120,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             "task-reviewer-legacy", "a" * 64, "failed", "b" * 64,
             '{"review_id":"review-legacy-123","outcome":"failed"}', created,
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute(
                 """
                 INSERT INTO agent_subtask_semantic_reviews(
@@ -1048,7 +1137,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         migrated = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(migrated.subtasks[0].semantic_review_status, "failed")
 
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             history = db.execute(
                 """
                 SELECT review_id, outcome, decision_digest, decision_json, created_at
@@ -1083,7 +1172,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         # The database enforces append-only semantics, not just application
         # convention. Existing decision content cannot be rewritten or deleted.
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute(
                     "UPDATE agent_subtask_semantic_review_history SET outcome='verified' WHERE review_id=?",
@@ -1100,7 +1189,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         SpecialistAgentCoordinator(
             self.runtime, self.db_path, (), authorize=self.agent_auth,
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             count = db.execute(
                 "SELECT COUNT(*) FROM agent_subtask_semantic_review_history WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
@@ -1113,7 +1202,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="alice", idempotency_key="semantic-review-pointer-conflict",
             subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
         )
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("""
                 INSERT INTO agent_subtask_semantic_review_history(
                     plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,

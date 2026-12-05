@@ -55,6 +55,7 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    approved_by: str | None = None
 
 
 class TaskRuntime:
@@ -130,7 +131,7 @@ class TaskRuntime:
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-                          run.lease_owner, run.lease_expires_at)
+                          run.lease_owner, run.lease_expires_at, run.approved_by)
 
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
@@ -208,6 +209,35 @@ class TaskRuntime:
         )
         return self._record(approved)
 
+    def cancel_pending(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
+        """Cancel only work that has not been claimed by a worker.
+
+        Running tasks are deliberately excluded: changing their state would not
+        stop an in-flight handler or revoke side effects already in progress.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:cancel", task_id):
+            raise PermissionError("task cancellation is not authorized.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.version != expected_version:
+            raise WorkflowConflict("task version changed; reload before cancelling.")
+        if run.state not in {"queued", "waiting_approval"}:
+            raise WorkflowTransitionError("only unclaimed pending tasks can be cancelled.")
+        cancelled = self.store.transition_with_event(
+            task_id,
+            expected_version=expected_version,
+            to_state="cancelled",
+            error_code="owner_cancelled",
+            event_kind="task.cancelled",
+            actor_id=actor,
+            event_payload={"state_version": expected_version + 1, "reason": "owner_cancelled"},
+        )
+        return self._record(cancelled)
+
     def revoke_session_approvals(self, session_id: str) -> list[TaskRecord]:
         """Cancel queued tasks whose approval was granted by the exact revoked session."""
         import hashlib
@@ -251,6 +281,8 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:read", task_id):
             raise PermissionError("task event read is not authorized.")
+        if self.store.get(task_id) is None:
+            raise KeyError("task not found.")
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
         )
@@ -292,6 +324,20 @@ class TaskRuntime:
         )
         return self._record(renewed)
 
+    def heartbeat_lease(
+        self, *, actor_id: str, task_id: str, worker_id: str,
+        expected_version: int, lease_seconds: int = 60,
+    ) -> TaskRecord:
+        """Heartbeat a worker lease without mutating the task state version."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:lease:renew", task_id):
+            raise PermissionError("task lease heartbeat is not authorized.")
+        renewed = self.store.heartbeat_lease(
+            task_id, worker_id=worker_id, expected_version=expected_version,
+            lease_seconds=lease_seconds,
+        )
+        return self._record(renewed)
+
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
                         artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
@@ -317,7 +363,8 @@ class TaskRuntime:
         return self._record(self.store.get(task_id))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
-                 worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
+                 worker_id: str, result: dict[str, Any] | list[Any],
+                 execution_receipt: dict[str, str] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
@@ -332,12 +379,14 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
+            execution_receipt=execution_receipt,
         )
         self._record_experience(actor, run, "success")
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
-             worker_id: str, error_code: str) -> TaskRecord:
+             worker_id: str, error_code: str,
+             execution_receipt: dict[str, str] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
@@ -346,12 +395,15 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
+        if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
+            raise WorkflowConflict("expired lease cannot fail task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
         failed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            execution_receipt=execution_receipt,
         )
         self._record_experience(actor, run, "failure")
         return self._record(failed)
@@ -408,7 +460,79 @@ class TaskRuntime:
         interrupted = self.store.recover_expired_with_events(actor_id=actor, limit=limit)
         return [self._record(run) for run in interrupted]
 
+    def inspect_delegation_execution(
+        self, *, actor_id: str, task_id: str, receipt_store,
+    ) -> dict[str, Any]:
+        """Return a redacted, owner-authorized view of a signed execution receipt.
+
+        This is inspection only: it never changes task/receipt state and never
+        reclaims a lease or replays a handler. The receipt and workflow journal
+        must share one SQLite database so the two views describe one authority.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "agent:delegation:reconcile", task_id):
+            raise PermissionError("delegation reconciliation inspection is not authorized.")
+        if not callable(getattr(receipt_store, "get", None)):
+            raise TypeError("receipt_store must provide get().")
+        from pathlib import Path
+        workflow_path = Path(self.store.database_path).resolve()
+        receipt_path = Path(receipt_store.database_path).resolve()
+        if workflow_path != receipt_path:
+            raise WorkflowConflict("workflow_and_delegation_journals_must_share_database")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        receipt = receipt_store.get(owner_id=actor, task_id=task_id)
+        if receipt is None:
+            raise KeyError("delegation execution receipt not found.")
+        if receipt.get("task_id") != task_id or receipt.get("owner_id") != actor:
+            raise WorkflowConflict("delegation_receipt_scope_mismatch")
+        if receipt.get("worker_id") != run.lease_owner and run.state == "running":
+            worker_matches = False
+        else:
+            worker_matches = receipt.get("worker_id") == run.lease_owner
+        lease_active = False
+        if run.state == "running" and run.lease_expires_at:
+            try:
+                lease_active = datetime.fromisoformat(run.lease_expires_at) > datetime.now(timezone.utc)
+            except (TypeError, ValueError):
+                raise WorkflowConflict("task_lease_timestamp_invalid") from None
+        events = self.store.list_task_events(task_id, limit=20)
+        return {
+            "task_id": task_id,
+            "task_state": run.state,
+            "task_version": run.version,
+            "lease_owner": run.lease_owner,
+            "lease_expires_at": run.lease_expires_at,
+            "lease_active": lease_active,
+            "receipt": {
+                "owner_id": receipt["owner_id"],
+                "task_id": receipt["task_id"],
+                "issuer_id": receipt["issuer_id"],
+                "audience": receipt["audience"],
+                "worker_id": receipt["worker_id"],
+                "worker_matches_task_lease": worker_matches,
+                "envelope_sha256": receipt["envelope_sha256"],
+                "state": receipt["state"],
+                "started_at": receipt["started_at"],
+                "finished_at": receipt["finished_at"],
+                "result_sha256": receipt["result_sha256"],
+                "error_code": receipt["error_code"],
+            },
+            "recent_events": [
+                {"sequence": event.sequence, "kind": event.kind, "created_at": event.created_at}
+                for event in events
+            ],
+            "resolution_required": receipt["state"] == "started",
+            "automatic_replay": False,
+        }
+
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
+        """Request cancellation of a task, including cooperative running-task cancellation.
+
+        Running handlers may not be interruptible. Workers must check the durable
+        task state before recording completion and must never overwrite cancellation.
+        """
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:cancel", task_id):
             raise PermissionError("task cancellation is not authorized.")

@@ -105,6 +105,20 @@ class BuiltInAuthService:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_login_attempts (
+                    username_digest TEXT NOT NULL,
+                    attempted_at REAL NOT NULL
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_window "
+                "ON auth_login_attempts(username_digest,attempted_at)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_timestamp "
+                "ON auth_login_attempts(attempted_at)"
+            )
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -159,6 +173,47 @@ class BuiltInAuthService:
             )
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"])
 
+    def allow_login_attempt(self, username, *, max_attempts=10, window_seconds=60, now_epoch=None):
+        """Apply a persistent rolling-window gate before expensive password hashing.
+
+        The username is stored only as a digest. This targeted-account control
+        complements (but does not replace) source-network limits at the edge.
+        """
+        if not isinstance(username, str) or len(username) > 128:
+            username = ""
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 100:
+            raise ValueError("max_attempts must be between 1 and 100")
+        if isinstance(window_seconds, bool) or not isinstance(window_seconds, int) or not 1 <= window_seconds <= 3600:
+            raise ValueError("window_seconds must be between 1 and 3600")
+        now = float(now_epoch if now_epoch is not None else _utcnow().timestamp())
+        digest = hashlib.sha256(username.casefold().encode("utf-8")).hexdigest()
+        cutoff = now - window_seconds
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM auth_login_attempts WHERE attempted_at <= ?", (cutoff,))
+            row = db.execute(
+                "SELECT COUNT(*) AS attempts FROM auth_login_attempts WHERE username_digest=? AND attempted_at>?",
+                (digest, cutoff),
+            ).fetchone()
+            if row["attempts"] >= max_attempts:
+                allowed = False
+            else:
+                db.execute(
+                    "INSERT INTO auth_login_attempts(username_digest,attempted_at) VALUES(?,?)",
+                    (digest, now),
+                )
+                allowed = True
+            db.execute("DELETE FROM auth_login_attempts WHERE attempted_at < ?", (now - 86400,))
+            db.execute("""
+                DELETE FROM auth_login_attempts
+                WHERE rowid IN (
+                    SELECT rowid FROM auth_login_attempts
+                    ORDER BY attempted_at DESC
+                    LIMIT -1 OFFSET 100000
+                )
+            """)
+            return allowed
+
     def authenticate(self, username, password):
         if not isinstance(username, str) or len(username) > 128 or not isinstance(password, str) or len(password) > _MAX_PASSWORD_LENGTH:
             raise AuthenticationError("Invalid username or password.")
@@ -166,6 +221,7 @@ class BuiltInAuthService:
         invalid = False
         issued = None
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
             if row is None:
                 hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
@@ -239,6 +295,45 @@ class BuiltInAuthService:
             return [self._user(row) for row in db.execute(
                 "SELECT user_id,username,role FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
+
+
+class SingleOwnerAuthService(BuiltInAuthService):
+    """Single-human-owner authentication policy for the personal Yuki product.
+
+    Reuses the hardened session/password implementation while removing public
+    account creation. The first owner is bootstrapped exactly once; an existing
+    multi-account database is rejected rather than silently selecting an owner.
+    """
+
+    def __init__(self, database_path, **kwargs):
+        super().__init__(database_path, **kwargs)
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) FROM auth_users").fetchone()[0]
+        if count > 1:
+            raise RuntimeError(
+                "single_owner_auth_requires_explicit_multi_user_migration"
+            )
+
+    def create_account(self, username, password):
+        raise PermissionError("public_account_creation_disabled_single_owner")
+
+    def bootstrap_admin(self, username, password):
+        """Compatibility entry point; creates the sole owner, never another admin."""
+        return super().bootstrap_admin(username, password)
+
+    def bootstrap_owner(self, username, password):
+        """Explicit first-run enrollment for the one human owner."""
+        return super().bootstrap_admin(username, password)
+
+    def disable_user(self, user_id):
+        """The sole owner cannot be disabled through inherited account administration."""
+        with self._connect() as db:
+            owner = db.execute(
+                "SELECT user_id FROM auth_users LIMIT 1"
+            ).fetchone()
+        if owner is not None and hmac.compare_digest(str(owner["user_id"]), str(user_id)):
+            raise PermissionError("single_owner_cannot_disable_owner")
+        return False
 
 
 class _Connection:

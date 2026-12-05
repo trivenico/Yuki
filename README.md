@@ -12,7 +12,7 @@ Yuki owns its identity, memory, planning, permissions, task execution, and local
 
 ## Release readiness and progress
 
-See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
+See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. For the existing Windows CLI preview, follow the [first personal Yuki session guide](docs/FIRST_PERSONAL_YUKI_SESSION.md); it clearly documents the current no-tools boundary and provider setup. The percentage is an engineering estimate, not a test-derived score.
 
 ## Minimal project structure and navigation
 

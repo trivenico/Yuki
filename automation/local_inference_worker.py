@@ -26,7 +26,7 @@ class LocalInferenceWorker:
     def __init__(
         self,
         jobs: InferenceJobService,
-        device_token: str,
+        device_token: str | None,
         providers: Mapping[str, OllamaProvider],
         *,
         max_output_bytes: int = 200_000,
@@ -37,7 +37,11 @@ class LocalInferenceWorker:
             raise TypeError("jobs_must_provide_claim_and_completion")
         if type(getattr(jobs, "lease_seconds", None)) is not int:
             raise TypeError("jobs_must_expose_integer_lease_seconds")
-        if not isinstance(device_token, str) or not 20 <= len(device_token) <= 256:
+        signed_transport = getattr(jobs, "signed_authentication", False) is True
+        if device_token is None:
+            if not signed_transport:
+                raise ValueError("invalid_device_credential")
+        elif not isinstance(device_token, str) or not 20 <= len(device_token) <= 256:
             raise ValueError("invalid_device_credential")
         if not isinstance(providers, Mapping) or not 1 <= len(providers) <= 32:
             raise ValueError("configure_between_1_and_32_model_providers")

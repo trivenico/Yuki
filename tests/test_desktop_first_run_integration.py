@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from core.conversation_store import ConversationStore
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.shared_conversation_session import build_authenticated_desktop_conversation
@@ -54,7 +54,7 @@ class DesktopFirstRunIntegrationTests(unittest.TestCase):
             self.assertIn("Launch Yuki Desktop", output[-1])
             self.assertNotIn("auth login", output[-1])
 
-            auth = BuiltInAuthService(str(profile / "auth.sqlite3"))
+            auth = SingleOwnerAuthService(str(profile / "auth.sqlite3"))
             keyring = FakeKeyring()
             sessions = DesktopSessionManager(auth, keyring)
             identity = sessions.login("owner", "A strong first-run password 7!")

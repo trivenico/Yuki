@@ -11,6 +11,7 @@ import json
 import re
 import queue
 import threading
+from urllib.parse import parse_qs
 from typing import Any, Callable
 
 from core.auth import AuthenticationError, BuiltInAuthService
@@ -30,7 +31,18 @@ from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
 from automation.delegation_loop import DelegationLoop
 from automation.independent_review_reconciliation import IndependentReviewReconciler
+from automation.independent_review_successors import (
+    ReviewSuccessorConflict, ReviewSuccessorProposalStore,
+)
+from automation.successor_review_materializer import (
+    SuccessorReviewMaterializationDenied, SuccessorReviewMaterializer,
+)
+from automation.successor_review_reconciliation import (
+    SuccessorReviewReconciliationConflict, SuccessorReviewReconciler,
+)
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
+from automation.task_runtime import TaskRuntime
+from automation.worker_health_store import WorkerHealthEventStore
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -55,7 +67,13 @@ class YukiConversationAPI:
         mission_draft_generator: Callable[[str], MissionDraft] | None = None,
         mission_materializer: MissionMaterializer | None = None,
         delegation_loop: DelegationLoop | None = None,
+        task_runtime: TaskRuntime | None = None,
+        worker_event_store: WorkerHealthEventStore | None = None,
+        worker_event_owner_id: str | None = None,
         independent_review_reconciler: IndependentReviewReconciler | None = None,
+        review_successor_store: ReviewSuccessorProposalStore | None = None,
+        successor_review_materializer: SuccessorReviewMaterializer | None = None,
+        successor_review_reconciler: SuccessorReviewReconciler | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -97,9 +115,35 @@ class YukiConversationAPI:
         if delegation_loop is not None and not isinstance(delegation_loop, DelegationLoop):
             raise TypeError("delegation_loop must be a DelegationLoop")
         self.delegation_loop = delegation_loop
+        if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
+            raise TypeError("task_runtime must be a TaskRuntime")
+        self.task_runtime = task_runtime
+        if worker_event_store is not None and not isinstance(worker_event_store, WorkerHealthEventStore):
+            raise TypeError("worker_event_store must be a WorkerHealthEventStore")
+        if worker_event_store is not None and (not isinstance(worker_event_owner_id, str) or not worker_event_owner_id.strip()):
+            raise ValueError("worker_event_owner_id is required with worker_event_store")
+        self.worker_event_store = worker_event_store
+        self.worker_event_owner_id = worker_event_owner_id.strip() if isinstance(worker_event_owner_id, str) else None
         if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
             raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
         self.independent_review_reconciler = independent_review_reconciler
+        if review_successor_store is not None and not isinstance(review_successor_store, ReviewSuccessorProposalStore):
+            raise TypeError("review_successor_store must be a ReviewSuccessorProposalStore")
+        if successor_review_materializer is not None and not isinstance(successor_review_materializer, SuccessorReviewMaterializer):
+            raise TypeError("successor_review_materializer must be a SuccessorReviewMaterializer")
+        if (review_successor_store is None) != (successor_review_materializer is None):
+            raise ValueError("successor proposal store and task materializer must be configured together")
+        if successor_review_materializer is not None and successor_review_materializer.store is not review_successor_store:
+            raise ValueError("successor task materializer must use the configured proposal store")
+        self.review_successor_store = review_successor_store
+        self.successor_review_materializer = successor_review_materializer
+        if successor_review_reconciler is not None and not isinstance(successor_review_reconciler, SuccessorReviewReconciler):
+            raise TypeError("successor_review_reconciler must be a SuccessorReviewReconciler")
+        if successor_review_reconciler is not None and (
+            successor_review_reconciler.proposal_store is not review_successor_store
+        ):
+            raise ValueError("successor reconciler must use the configured proposal store")
+        self.successor_review_reconciler = successor_review_reconciler
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -117,6 +161,14 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                allowed = await asyncio.to_thread(
+                    self.auth.allow_login_attempt, payload["username"],
+                )
+                if not allowed:
+                    return await self._respond(
+                        send, 429, {"error": "login_rate_limited"},
+                        extra_headers=[(b"retry-after", b"60")],
+                    )
                 try:
                     issued = await asyncio.to_thread(
                         self.auth.authenticate, payload["username"], payload["password"]
@@ -221,6 +273,172 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            if method == "GET" and path == "/v1/workers/events":
+                if self.worker_event_store is None:
+                    return await self._respond(send, 503, {"error": "worker_events_unavailable"})
+                if user.role != "admin" or user.user_id != self.worker_event_owner_id:
+                    return await self._respond(send, 403, {"error": "worker_events_forbidden"})
+                try:
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                    if set(query) - {"after_sequence", "limit"} or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("invalid worker event query")
+                    after_sequence = int(query.get("after_sequence", ["0"])[0])
+                    limit = int(query.get("limit", ["50"])[0])
+                    if after_sequence < 0 or not 1 <= limit <= 100:
+                        raise ValueError("worker event query out of range")
+                except (UnicodeDecodeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_worker_event_query"})
+                try:
+                    events = await asyncio.to_thread(
+                        self.worker_event_store.list_for_owner,
+                        owner_id=self.worker_event_owner_id,
+                        after_sequence=after_sequence,
+                        limit=limit,
+                    )
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "worker_events_unavailable"})
+                return await self._respond(send, 200, {
+                    "events": [{
+                        "sequence": event.sequence,
+                        "worker_id": event.worker_id,
+                        "kind": event.kind,
+                        "actor_id": event.actor_id,
+                        "occurred_at": event.occurred_at,
+                        "metadata": event.metadata,
+                    } for event in events],
+                    "count": len(events),
+                    "after_sequence": after_sequence,
+                    "limit": limit,
+                })
+
+            task_cancel_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/cancel", path)
+            if method == "POST" and task_cancel_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm", "expected_version"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_and_version_required"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.task_runtime.cancel_pending,
+                        actor_id=user.user_id,
+                        task_id=task_cancel_match.group(1),
+                        expected_version=payload["expected_version"],
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_cancel_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "task_version_conflict"})
+                except WorkflowTransitionError:
+                    return await self._respond(send, 409, {"error": "task_not_cancellable"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_task_cancellation"})
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "task_cancellation_unavailable"})
+                return await self._respond(send, 200, {
+                    "task_id": task.task_id,
+                    "state": task.state,
+                    "version": task.version,
+                    "cancelled": task.state == "cancelled",
+                    "execution_stopped": False,
+                })
+
+            task_events_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})/events", path)
+            if method == "GET" and task_events_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                    if set(query) - {"after_sequence", "limit"} or any(len(values) != 1 for values in query.values()):
+                        raise ValueError("invalid event query")
+                    after_sequence = int(query.get("after_sequence", ["0"])[0])
+                    limit = int(query.get("limit", ["100"])[0])
+                    if after_sequence < 0 or not 1 <= limit <= 100:
+                        raise ValueError("event query out of range")
+                except (UnicodeDecodeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_event_query"})
+                try:
+                    events = await asyncio.to_thread(
+                        self.task_runtime.events,
+                        actor_id=user.user_id,
+                        task_id=task_events_match.group(1),
+                        after_sequence=after_sequence,
+                        limit=limit,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_read_forbidden"})
+                except (KeyError, ValueError):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except RuntimeError:
+                    return await self._respond(send, 503, {"error": "task_events_unavailable"})
+                return await self._respond(send, 200, {
+                    "events": [{
+                        "event_id": event.event_id,
+                        "task_id": event.task_id,
+                        "sequence": event.sequence,
+                        "kind": event.kind,
+                        "actor_id": event.actor_id,
+                        "created_at": event.created_at,
+                    } for event in events],
+                    "count": len(events),
+                    "after_sequence": after_sequence,
+                    "limit": limit,
+                    "payloads_included": False,
+                })
+
+            task_detail_match = re.fullmatch(r"/v1/tasks/([A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127})", path)
+            if method == "GET" and task_detail_match:
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.task_runtime.get,
+                        actor_id=user.user_id,
+                        task_id=task_detail_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_read_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "task_read_unavailable"})
+                return await self._respond(send, 200, {
+                    "task": {
+                        "task_id": task.task_id,
+                        "name": task.name,
+                        "state": task.state,
+                        "version": task.version,
+                        "attempts": task.attempts,
+                        "created_at": task.created_at,
+                        "updated_at": task.updated_at,
+                        "lease_owner": task.lease_owner,
+                        "lease_expires_at": task.lease_expires_at,
+                    },
+                    "details_included": False,
+                })
+
+            if method == "GET" and path == "/v1/tasks":
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    summaries = await asyncio.to_thread(
+                        self.task_runtime.list_task_summaries,
+                        actor_id=user.user_id,
+                        limit=50,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_listing_forbidden"})
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "task_listing_unavailable"})
+                return await self._respond(send, 200, {
+                    "tasks": [asdict(item) for item in summaries],
+                    "count": len(summaries),
+                    "limit": 50,
+                    "details_included": False,
+                })
 
             if method == "POST" and path == "/v1/specialists/recommendations":
                 if self.agent_coordinator is None:
@@ -502,6 +720,157 @@ class YukiConversationAPI:
                     "dispatched": False,
                     "retried": False,
                 })
+
+            successor_create_path = "/v1/independent-reviews/successors"
+            if method == "POST" and path == successor_create_path:
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"supersedes_review_id", "reviewer_agent_id", "evidence_refs", "idempotency_key", "confirm"}:
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_request"})
+                if payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.create,
+                        owner_id=user.user_id,
+                        supersedes_review_id=payload["supersedes_review_id"],
+                        reviewer_agent_id=payload["reviewer_agent_id"],
+                        evidence_refs=payload["evidence_refs"],
+                        idempotency_key=payload["idempotency_key"],
+                        confirm=True,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_predecessor_not_found"})
+                except ReviewSuccessorConflict:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_request"})
+                return await self._respond(send, 201, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                    "task_created": False,
+                    "dispatched": False,
+                })
+
+            successor_get_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})", path,
+            )
+            if successor_get_match and method == "GET":
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.get,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_get_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_id"})
+                return await self._respond(send, 200, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                })
+
+            successor_approve_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/approve", path,
+            )
+            if successor_approve_match and method == "POST":
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"expected_digest", "expected_version", "confirm"}:
+                    return await self._respond(send, 400, {"error": "invalid_successor_approval_request"})
+                if payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.approve,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_approve_match.group(1),
+                        expected_digest=payload["expected_digest"],
+                        expected_version=payload["expected_version"],
+                        confirm=True,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except ReviewSuccessorConflict:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_approval_request"})
+                return await self._respond(send, 200, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                    "task_created": False,
+                    "dispatched": False,
+                })
+
+            successor_materialize_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/materialize", path,
+            )
+            if successor_materialize_match and method == "POST":
+                if self.successor_review_materializer is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.successor_review_materializer.materialize,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_materialize_match.group(1),
+                    )
+                except SuccessorReviewMaterializationDenied:
+                    return await self._respond(send, 409, {"error": "successor_review_not_materializable"})
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_materialization_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_materialization_request"})
+                return await self._respond(send, 201, {
+                    "task": {
+                        "task_id": task.task_id,
+                        "state": task.state,
+                        "version": task.version,
+                        "requires_approval": True,
+                    },
+                    "dispatched": False,
+                    "decision_recorded": False,
+                })
+
+            successor_reconcile_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/reconcile", path,
+            )
+            if successor_reconcile_match and method == "POST":
+                if self.successor_review_reconciler is None:
+                    return await self._respond(send, 503, {"error": "successor_review_reconciliation_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.successor_review_reconciler.reconcile,
+                        actor_id=user.user_id,
+                        successor_review_id=successor_reconcile_match.group(1),
+                        confirm=True,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_reconciliation_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except SuccessorReviewReconciliationConflict:
+                    return await self._respond(send, 409, {"error": "successor_evidence_not_verified"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_reconciliation"})
+                return await self._respond(send, 200, {"reconciliation": result})
 
             agent_plan_reconcile_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/reconcile", path,
@@ -1063,6 +1432,21 @@ class YukiConversationAPI:
             except asyncio.CancelledError:
                 pass
 
+    @staticmethod
+    def _successor_proposal_projection(proposal) -> dict[str, Any]:
+        """Return owner-actionable metadata without exposing evidence references."""
+        return {
+            "successor_review_id": proposal.successor_review_id,
+            "plan_id": proposal.plan_id,
+            "subtask_id": proposal.subtask_id,
+            "reviewer_agent_id": proposal.reviewer_agent_id,
+            "manifest_digest": proposal.manifest_digest,
+            "supersedes_review_id": proposal.supersedes_review_id,
+            "status": proposal.status,
+            "version": proposal.version,
+            "approved_at": proposal.approved_at,
+        }
+
     async def _principal(self, scope):
         headers = {
             key.lower(): value for key, value in scope.get("headers", [])
@@ -1105,16 +1489,19 @@ class YukiConversationAPI:
         return {key: values[-1] for key, values in parsed.items() if values}
 
     @staticmethod
-    async def _respond(send, status, payload):
+    async def _respond(send, status, payload, *, extra_headers=None):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]
+        if extra_headers:
+            headers.extend(extra_headers)
         await send({
             "type": "http.response.start",
             "status": status,
-            "headers": [
-                (b"content-type", b"application/json; charset=utf-8"),
-                (b"content-length", str(len(body)).encode("ascii")),
-                (b"cache-control", b"no-store"),
-                (b"x-content-type-options", b"nosniff"),
-            ],
+            "headers": headers,
         })
         await send({"type": "http.response.body", "body": body})

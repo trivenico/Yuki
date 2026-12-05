@@ -13,7 +13,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -27,6 +27,47 @@ class TaskRuntimeTests(unittest.TestCase):
 
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
+
+    def test_delegation_execution_inspection_is_owner_scoped_and_redacted(self):
+        task = self.create("delegation-inspection")
+        class ReceiptView:
+            database_path = self.store.database_path
+            def get(inner, *, owner_id, task_id):
+                if owner_id != "alice" or task_id != task.task_id:
+                    return None
+                return {
+                    "owner_id": "alice", "task_id": task.task_id,
+                    "issuer_id": "coordinator", "audience": "worker",
+                    "worker_id": "worker-a", "envelope_sha256": "a" * 64,
+                    "state": "started", "started_at": "2026-01-01T00:00:00+00:00",
+                    "finished_at": None, "result_sha256": None,
+                    "error_code": None,
+                }
+        self.grants.add("agent:delegation:reconcile")
+        report = self.runtime.inspect_delegation_execution(
+            actor_id="alice", task_id=task.task_id, receipt_store=ReceiptView(),
+        )
+        self.assertTrue(report["resolution_required"])
+        self.assertFalse(report["automatic_replay"])
+        self.assertFalse(report["lease_active"])
+        self.assertNotIn("nonce", report["receipt"])
+        self.assertNotIn("steps", report)
+        with self.assertRaises(PermissionError):
+            self.runtime.inspect_delegation_execution(
+                actor_id="supervisor", task_id=task.task_id, receipt_store=ReceiptView(),
+            )
+
+    def test_delegation_execution_inspection_rejects_split_journals(self):
+        task = self.create("delegation-split-journal")
+        class ReceiptView:
+            database_path = str(Path(self.tmp.name) / "other.sqlite3")
+            def get(inner, *, owner_id, task_id):
+                return None
+        self.grants.add("agent:delegation:reconcile")
+        with self.assertRaisesRegex(WorkflowConflict, "share_database"):
+            self.runtime.inspect_delegation_execution(
+                actor_id="alice", task_id=task.task_id, receipt_store=ReceiptView(),
+            )
 
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
@@ -213,6 +254,20 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task.task_id)[-1].kind,
                          "task.completed")
 
+    def test_worker_lease_heartbeat_requires_dedicated_authorization(self):
+        task = self.create("heartbeat-runtime")
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
+        renewed = self.runtime.heartbeat_lease(
+            actor_id="alice", task_id=task.task_id, worker_id="worker-a",
+            expected_version=claimed.version, lease_seconds=90,
+        )
+        self.assertEqual(renewed.version, claimed.version)
+        with self.assertRaises(PermissionError):
+            self.runtime.heartbeat_lease(
+                actor_id="supervisor", task_id=task.task_id, worker_id="worker-a",
+                expected_version=claimed.version,
+            )
+
     def test_expired_lease_cannot_complete(self):
         task = self.create()
         claimed = self.claim(task)
@@ -222,6 +277,21 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(WorkflowConflict):
             self.runtime.complete(actor_id="alice", task_id=task.task_id,
                 expected_version=claimed.version, worker_id="worker-a", result={})
+
+    def test_expired_lease_cannot_fail(self):
+        task = self.create("expired-fail")
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.task_id,),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                error_code="specialist_handler_failed",
+            )
 
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()

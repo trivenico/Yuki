@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 import sys
 import threading
@@ -40,6 +41,9 @@ class OSKeyringOAuthKeyProvider:
     _USERNAME_INDEX = "aes.index"
     _USERNAME_MARKER = "provider.state"
     _USERNAME_HMAC = "hmac.refresh"
+    _USERNAME_HMAC_ACTIVE = "hmac.active"
+    _USERNAME_HMAC_INDEX = "hmac.index"
+    _HMAC_PREFIX = "hmac.key."
     _KEY_PREFIX = "aes.key."
     _LOCK = threading.RLock()
 
@@ -105,6 +109,15 @@ class OSKeyringOAuthKeyProvider:
                 self._require_ready()
                 if self._get(self._USERNAME_ACTIVE) is None:
                     raise OAuthOSKeyStoreError("os_key_provider_integrity_failure")
+                # Migrate pre-versioned HMAC stores only during explicit initialize.
+                # Existing key material is retained as hmac-v1; no key is regenerated.
+                hmac_index = self._get(self._USERNAME_HMAC_INDEX)
+                hmac_active = self._get(self._USERNAME_HMAC_ACTIVE)
+                if hmac_index is None and hmac_active is None:
+                    self._set(self._USERNAME_HMAC_INDEX, json.dumps(["hmac-v1"], separators=(",", ":")))
+                    self._set(self._USERNAME_HMAC_ACTIVE, "hmac-v1")
+                elif hmac_index is None or hmac_active is None:
+                    raise OAuthOSKeyStoreError("os_key_provider_integrity_failure")
                 return
             if any(self._get(name) is not None for name in (
                 self._USERNAME_ACTIVE, self._USERNAME_INDEX, self._USERNAME_HMAC
@@ -118,6 +131,8 @@ class OSKeyringOAuthKeyProvider:
             self._set(self._KEY_PREFIX + key_id, base64.b64encode(key).decode("ascii"))
             self._set(self._USERNAME_INDEX, json.dumps([key_id], separators=(",", ":")))
             self._set(self._USERNAME_HMAC, base64.b64encode(secrets.token_bytes(32)).decode("ascii"))
+            self._set(self._USERNAME_HMAC_INDEX, json.dumps(["hmac-v1"], separators=(",", ":")))
+            self._set(self._USERNAME_HMAC_ACTIVE, "hmac-v1")
             self._set(self._USERNAME_ACTIVE, key_id)
             self._set(self._USERNAME_MARKER, "ready")
 
@@ -168,6 +183,61 @@ class OSKeyringOAuthKeyProvider:
                 return key
             except Exception:
                 raise OAuthOSKeyStoreError("os_key_provider_integrity_failure") from None
+
+    def _integrity_key_index(self) -> tuple[str, ...]:
+        self._require_ready()
+        raw = self._get(self._USERNAME_HMAC_INDEX)
+        try:
+            values = json.loads(raw) if isinstance(raw, str) else None
+            if (not isinstance(values, list) or not values or len(values) > 128
+                    or any(not isinstance(v, str) or not re.fullmatch(r"hmac-[a-f0-9]{32}|hmac-v1", v)
+                           for v in values)
+                    or len(set(values)) != len(values)):
+                raise ValueError
+            return tuple(values)
+        except Exception:
+            raise OAuthOSKeyStoreError("os_key_provider_integrity_failure") from None
+
+    def current_integrity_key(self) -> tuple[str, bytes]:
+        """Expose the active independent OS-held HMAC key to keyed audit consumers."""
+        with self._LOCK:
+            self._require_ready()
+            key_id = self._get(self._USERNAME_HMAC_ACTIVE)
+            if not isinstance(key_id, str) or key_id not in self._integrity_key_index():
+                raise OAuthOSKeyStoreError("os_key_provider_integrity_failure")
+            return key_id, self.get_integrity_key(key_id)
+
+    def get_integrity_key(self, key_id: str) -> bytes:
+        """Resolve active or retained historical integrity key by explicit version ID."""
+        with self._LOCK:
+            if not isinstance(key_id, str) or key_id not in self._integrity_key_index():
+                raise OAuthOSKeyStoreError("historical_integrity_key_unavailable")
+            raw = (
+                self._get(self._USERNAME_HMAC)
+                if key_id == "hmac-v1"
+                else self._get(self._HMAC_PREFIX + key_id)
+            )
+            try:
+                key = base64.b64decode(raw, validate=True)
+                if len(key) != 32:
+                    raise ValueError
+                return key
+            except Exception:
+                raise OAuthOSKeyStoreError("historical_integrity_key_unavailable") from None
+
+    def rotate_integrity_key(self) -> str:
+        """Rotate the active audit HMAC key while retaining old keys for verification."""
+        with self._LOCK:
+            index = list(self._integrity_key_index())
+            if len(index) >= 128:
+                raise OAuthOSKeyStoreError("historical_integrity_key_capacity_reached")
+            key_id = "hmac-" + secrets.token_hex(16)
+            key = secrets.token_bytes(32)
+            # Publish key and index before active pointer; failures keep the old key active.
+            self._set(self._HMAC_PREFIX + key_id, base64.b64encode(key).decode("ascii"))
+            self._set(self._USERNAME_HMAC_INDEX, json.dumps(index + [key_id], separators=(",", ":")))
+            self._set(self._USERNAME_HMAC_ACTIVE, key_id)
+            return key_id
 
     def rotate(self) -> str:
         """Create a new active AES key while retaining all historical decrypt keys."""

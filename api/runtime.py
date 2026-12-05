@@ -11,13 +11,15 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
+from api.owner_device_authorization import AuthenticatedOwnerDeviceAuthorizationAPI
 from core.agent_execution_loop import AgentExecutionLoop
-from core.auth import BuiltInAuthService
+from core.auth import SingleOwnerAuthService
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
 )
 from core.device_pairing import DevicePairingService
+from core.owner_device_authorization import OwnerDeviceAuthorizationStore
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -30,19 +32,28 @@ from learning.proposal_review import ProposalReviewEngine
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
+from automation.mission_runtime import SingleOwnerMissionRuntime
 from automation.delegation_loop import DelegationLoop
 from automation.independent_review_reconciliation import IndependentReviewReconciler
+from automation.independent_review_successors import ReviewSuccessorProposalStore
+from automation.successor_review_materializer import SuccessorReviewMaterializer
+from automation.successor_review_reconciliation import SuccessorReviewReconciler
 
 
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(
+        self, app: Any, application: ConversationApplicationRuntime,
+        mission_runtime: SingleOwnerMissionRuntime | None = None,
+    ):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
+        self.mission_runtime = mission_runtime
         self.store = application.store
         self._closed = False
+        self._shutdown_complete: bool | None = None
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -55,28 +66,52 @@ class ConversationRuntime:
             if message["type"] == "lifespan.startup":
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
-                self.close()
-                await send({"type": "lifespan.shutdown.complete"})
+                if self.close():
+                    await send({"type": "lifespan.shutdown.complete"})
+                else:
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": "specialist workers did not stop within the configured shutdown timeout",
+                    })
                 return
 
-    def close(self) -> None:
-        """Close backend resources once during graceful application shutdown."""
+    def close(self) -> bool:
+        """Signal specialist shutdown, then close backend resources once.
+
+        Returns False when a handler did not stop within the bounded wait. The
+        handler remains signalled and its lease is left for normal expiry recovery.
+        """
         if self._closed:
-            return
-        self.application.close()
-        self._closed = True
+            return self._shutdown_complete is not False
+        shutdown_complete = True
+        try:
+            if self.mission_runtime is not None:
+                shutdown_complete = self.mission_runtime.shutdown()
+        except Exception:
+            shutdown_complete = False
+            raise
+        finally:
+            # Conversation/provider resources must close even if worker shutdown
+            # itself raises unexpectedly. ASGI will surface the shutdown failure.
+            self.application.close()
+            self._closed = True
+            self._shutdown_complete = shutdown_complete
+        return shutdown_complete
 
 
 def build_conversation_runtime(
     config: dict[str, Any],
     *,
-    auth_service: BuiltInAuthService,
+    auth_service: SingleOwnerAuthService,
     agent_loop: AgentExecutionLoop,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
+    owner_device_authorization: OwnerDeviceAuthorizationStore | None = None,
+    owner_device_poll_peer_resolver: Callable[[dict[str, Any]], str] | None = None,
+    owner_device_server_origin: str | None = None,
     inference_jobs: InferenceJobService | None = None,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
@@ -89,22 +124,53 @@ def build_conversation_runtime(
     learning_control: LearningControlPlane | None = None,
     improvement_proposals: ImprovementProposalStore | None = None,
     proposal_reviews: ProposalReviewEngine | None = None,
+    mission_runtime: SingleOwnerMissionRuntime | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     mission_proposals: MissionProposalStore | None = None,
     mission_draft_generator: Callable[[str], Any] | None = None,
     mission_materializer: MissionMaterializer | None = None,
     delegation_loop: DelegationLoop | None = None,
     independent_review_reconciler: IndependentReviewReconciler | None = None,
+    review_successor_store: ReviewSuccessorProposalStore | None = None,
+    successor_review_materializer: SuccessorReviewMaterializer | None = None,
+    successor_review_reconciler: SuccessorReviewReconciler | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
-    if not isinstance(auth_service, BuiltInAuthService):
-        raise TypeError("auth_service must be a BuiltInAuthService.")
+    task_runtime = None
+    if not isinstance(auth_service, SingleOwnerAuthService):
+        raise TypeError("auth_service must be a SingleOwnerAuthService.")
+    if mission_runtime is not None:
+        if not isinstance(mission_runtime, SingleOwnerMissionRuntime):
+            raise TypeError("mission_runtime must be a SingleOwnerMissionRuntime")
+        if any(item is not None for item in (
+            agent_coordinator, mission_proposals, mission_materializer, delegation_loop,
+        )):
+            raise ValueError("mission_runtime cannot be combined with individual mission services")
+        users = auth_service.list_users()
+        if len(users) != 1 or users[0].user_id != mission_runtime.authorizer.owner_id:
+            raise ValueError("mission_runtime must use the API's authenticated single owner")
+        agent_coordinator = mission_runtime.coordinator
+        mission_proposals = mission_runtime.proposals
+        mission_materializer = mission_runtime.materializer
+        delegation_loop = mission_runtime.delegation_loop
+        task_runtime = mission_runtime.task_runtime
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if owner_device_authorization is not None and not isinstance(owner_device_authorization, OwnerDeviceAuthorizationStore):
+        raise TypeError("owner_device_authorization must be an OwnerDeviceAuthorizationStore")
+    if owner_device_poll_peer_resolver is not None and not callable(owner_device_poll_peer_resolver):
+        raise TypeError("owner_device_poll_peer_resolver must be callable")
+    if owner_device_poll_peer_resolver is not None and owner_device_authorization is None:
+        raise ValueError("owner_device_poll_peer_resolver requires owner_device_authorization")
+    if owner_device_server_origin is not None and owner_device_authorization is None:
+        raise ValueError("owner_device_server_origin requires owner_device_authorization")
+    if owner_device_server_origin is not None:
+        from core.owner_device_authorization import normalize_owner_device_server_origin
+        owner_device_server_origin = normalize_owner_device_server_origin(owner_device_server_origin)
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -140,6 +206,18 @@ def build_conversation_runtime(
         raise TypeError("delegation_loop must be a DelegationLoop")
     if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
         raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
+    if review_successor_store is not None and not isinstance(review_successor_store, ReviewSuccessorProposalStore):
+        raise TypeError("review_successor_store must be a ReviewSuccessorProposalStore")
+    if successor_review_materializer is not None and not isinstance(successor_review_materializer, SuccessorReviewMaterializer):
+        raise TypeError("successor_review_materializer must be a SuccessorReviewMaterializer")
+    if (review_successor_store is None) != (successor_review_materializer is None):
+        raise ValueError("successor proposal store and task materializer must be configured together")
+    if successor_review_materializer is not None and successor_review_materializer.store is not review_successor_store:
+        raise ValueError("successor task materializer must use the configured proposal store")
+    if successor_review_reconciler is not None and not isinstance(successor_review_reconciler, SuccessorReviewReconciler):
+        raise TypeError("successor_review_reconciler must be a SuccessorReviewReconciler")
+    if successor_review_reconciler is not None and successor_review_reconciler.proposal_store is not review_successor_store:
+        raise ValueError("successor reconciler must use the configured proposal store")
     learning_dependencies = (learning_control, improvement_proposals, proposal_reviews)
     if any(item is not None for item in learning_dependencies) and not all(
         item is not None for item in learning_dependencies
@@ -179,7 +257,13 @@ def build_conversation_runtime(
             mission_draft_generator=mission_draft_generator,
             mission_materializer=mission_materializer,
             delegation_loop=delegation_loop,
+            task_runtime=task_runtime,
+            worker_event_store=(mission_runtime.worker_event_store if mission_runtime is not None else None),
+            worker_event_owner_id=(mission_runtime.authorizer.owner_id if mission_runtime is not None else None),
             independent_review_reconciler=independent_review_reconciler,
+            review_successor_store=review_successor_store,
+            successor_review_materializer=successor_review_materializer,
+            successor_review_reconciler=successor_review_reconciler,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
@@ -202,7 +286,14 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        return ConversationRuntime(app, application)
+        if owner_device_authorization is not None:
+            app = AuthenticatedOwnerDeviceAuthorizationAPI(
+                app, auth_service, owner_device_authorization,
+                poll_peer_resolver=owner_device_poll_peer_resolver,
+                canonical_server_origin=owner_device_server_origin,
+                device_pairing=device_pairing,
+            )
+        return ConversationRuntime(app, application, mission_runtime=mission_runtime)
     except Exception:
         application.close()
         raise

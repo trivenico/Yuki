@@ -22,7 +22,10 @@ from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft
 from automation.independent_review_reconciliation import IndependentReviewReconciler
+from automation.independent_review_successors import ReviewSuccessorProposalStore
+from automation.successor_review_materializer import SuccessorReviewMaterializer
 from automation.workflow_store import WorkflowRunStore
+from automation.worker_health_store import WorkerHealthEventStore
 
 
 class _NoApprovals:
@@ -1139,6 +1142,134 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(data, {"error": "invalid_mission_proposal"})
 
+    def test_owner_successor_review_lifecycle_is_explicit_and_redacted(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "successor-workflow.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read", "task:list"}
+            ),
+        )
+        scope = {
+            "owner_id": self.user.user_id, "plan_id": "plan-1", "subtask_id": "build",
+            "review_id": "review-old", "decision_digest": "a" * 64,
+            "outcome": "failed", "evidence_refs": ("old-evidence",),
+            "executor_agent_id": "builder", "source_task_id": "source-task",
+            "mission_version": 4, "source_task_state": "succeeded",
+        }
+        store = ReviewSuccessorProposalStore(
+            str(root / "successor-store.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "agent:review:reopen"
+            ) or (actor == self.user.user_id and action == "agent:review:read"),
+            predecessor_scope=lambda owner, review: dict(scope),
+            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
+            audit=lambda event: None,
+        )
+        manifest = ((
+            "criterion-1", "fresh-evidence", "b" * 64,
+            "The completed artifact satisfies the approved criterion.",
+        ),)
+        materializer = SuccessorReviewMaterializer(
+            store, runtime, database_path=str(root / "successor-materializations.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:review:materialize", "agent:review:execute"}
+            ),
+            live_scope=lambda owner, proposal: {
+                "owner_id": owner, "plan_id": proposal.plan_id,
+                "subtask_id": proposal.subtask_id,
+                "executor_agent_id": proposal.executor_agent_id,
+                "source_task_id": proposal.source_task_id,
+                "mission_version": proposal.mission_version,
+                "source_task_state": "succeeded",
+            },
+            reviewer_info=lambda owner, reviewer: {
+                "agent_id": reviewer, "enabled": True,
+                "capabilities": ["review"], "action": "emit",
+            },
+            manifest_resolver=lambda owner, proposal: manifest,
+            evidence_available=lambda owner, review, ref, digest: (
+                owner == self.user.user_id and ref == "fresh-evidence" and digest == "b" * 64
+            ),
+        )
+        self.app = YukiConversationAPI(
+            self.auth, self.app.conversations,
+            review_successor_store=store,
+            successor_review_materializer=materializer,
+        )
+        create_payload = {
+            "supersedes_review_id": "review-old",
+            "reviewer_agent_id": "reviewer",
+            "evidence_refs": ["fresh-evidence"],
+            "idempotency_key": "api-successor-1",
+            "confirm": False,
+        }
+        status, rejected, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            create_payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(rejected, {"error": "explicit_confirmation_required"})
+        self.auth.create_account("other-user", "a-secure-other-password")
+        other = self.auth.authenticate("other-user", "a-secure-other-password")
+        status, forbidden, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            {**create_payload, "confirm": True}, other.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(forbidden, {"error": "successor_review_forbidden"})
+        status, created, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            {**create_payload, "confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        proposal = created["proposal"]
+        status, status_data, _ = self.request(
+            "GET", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(status_data["proposal"]["status"], "pending_approval")
+        self.assertNotIn("evidence_refs", status_data["proposal"])
+        self.assertNotIn("evidence_refs", proposal)
+        self.assertFalse(created["task_created"])
+        status, approved, _ = self.request(
+            "POST", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}/approve",
+            {"expected_digest": proposal["manifest_digest"], "expected_version": 1, "confirm": True},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(approved["proposal"]["status"], "approved_pending_task")
+        status, materialized, _ = self.request(
+            "POST", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}/materialize",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(materialized["task"]["state"], "queued")
+        self.assertTrue(materialized["task"]["requires_approval"])
+        self.assertFalse(materialized["dispatched"])
+        self.assertFalse(materialized["decision_recorded"])
+
+    def test_successor_reconciliation_endpoint_requires_runtime_configuration(self):
+        status, data, _ = self.request(
+            "POST", "/v1/independent-reviews/successors/" + ("a" * 32) + "/reconcile",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "successor_review_reconciliation_unavailable"})
+
+    def test_login_endpoint_throttles_after_ten_attempts_and_returns_retry_after(self):
+        payload = {"username": "admin-user", "password": "incorrect-password"}
+        for _ in range(10):
+            status, data, _ = self.request("POST", "/v1/auth/login", payload)
+            self.assertEqual(status, 401)
+            self.assertEqual(data, {"error": "invalid_credentials"})
+        status, data, headers = self.request("POST", "/v1/auth/login", payload)
+        self.assertEqual(status, 429)
+        self.assertEqual(data, {"error": "login_rate_limited"})
+        self.assertEqual(headers[b"retry-after"], b"60")
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
@@ -1239,6 +1370,243 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+    def test_worker_lifecycle_feed_is_owner_only_and_redacted(self):
+        root = Path(self.tempdir.name)
+        store = WorkerHealthEventStore(str(root / "worker-events.sqlite"))
+        store.append(
+            owner_id=self.user.user_id, worker_id="worker-1",
+            kind="supervisor_cycle_completed", actor_id=self.user.user_id,
+            metadata={"status": "completed", "processed_count": 2,
+                      "succeeded_count": 2, "failed_count": 0, "recovered_count": 0},
+        )
+        store.append(
+            owner_id="another-owner", worker_id="worker-1",
+            kind="worker_stopped", actor_id="another-owner",
+        )
+        self.app.worker_event_store = store
+        self.app.worker_event_owner_id = self.user.user_id
+
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+            query=b"after_sequence=0&limit=10",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["events"][0]["kind"], "supervisor_cycle_completed")
+        self.assertEqual(data["events"][0]["metadata"]["processed_count"], 2)
+        self.assertNotIn("task_id", data["events"][0])
+        self.assertNotIn("payload", data["events"][0])
+
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+            query=b"limit=101",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_worker_event_query"})
+
+    def test_worker_lifecycle_feed_rejects_non_owner_admin_identity(self):
+        store = WorkerHealthEventStore(str(Path(self.tempdir.name) / "worker-events-denied.sqlite"))
+        self.app.worker_event_store = store
+        self.app.worker_event_owner_id = "different-owner"
+        status, data, _ = self.request(
+            "GET", "/v1/workers/events", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "worker_events_forbidden"})
+
+    def test_authenticated_task_dashboard_returns_redacted_summaries(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "dashboard-workflows.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:list"}
+            ),
+        )
+        runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="dashboard-task-1",
+            name="Prepare research brief",
+            steps=[{"name": "research", "action": "emit", "argument": "summarize"}],
+        )
+        self.app.task_runtime = runtime
+
+        status, data, _ = self.request(
+            "GET", "/v1/tasks", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["limit"], 50)
+        self.assertFalse(data["details_included"])
+        self.assertEqual(data["tasks"][0]["name"], "Prepare research brief")
+        self.assertEqual(data["tasks"][0]["state"], "queued")
+        self.assertNotIn("steps", data["tasks"][0])
+        self.assertNotIn("result", data["tasks"][0])
+        self.assertNotIn("error_code", data["tasks"][0])
+
+    def test_task_cancel_requires_confirmation_and_cancels_only_pending_work(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-cancel.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:cancel"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-cancel-api-1",
+            name="Pending task",
+            steps=[{"name": "research", "action": "emit", "argument": "safe"}],
+        )
+        self.app.task_runtime = runtime
+        path = f"/v1/tasks/{task.task_id}/cancel"
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, token=self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_and_version_required")
+
+        status, data, _ = self.request(
+            "POST", path,
+            {"confirm": True, "expected_version": task.version},
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["cancelled"])
+        self.assertFalse(data["execution_stopped"])
+        self.assertEqual(data["state"], "cancelled")
+
+    def test_task_cancel_requires_dedicated_permission(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-cancel-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-cancel-api-denied-1",
+            name="Pending task",
+            steps=[{"name": "research", "action": "emit", "argument": "safe"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "POST", f"/v1/tasks/{task.task_id}/cancel",
+            {"confirm": True, "expected_version": task.version},
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_cancel_forbidden"})
+
+    def test_authenticated_task_detail_is_redacted_and_requires_task_read(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-detail-workflows.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-detail-1",
+            name="Private task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["task"]["task_id"], task.task_id)
+        self.assertEqual(data["task"]["name"], "Private task")
+        self.assertFalse(data["details_included"])
+        self.assertNotIn("steps", data["task"])
+        self.assertNotIn("result", data["task"])
+        self.assertNotIn("error_code", data["task"])
+
+    def test_task_activity_feed_is_paginated_and_omits_event_payloads(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-events.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-events-1",
+            name="Activity task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+            query=b"after_sequence=0&limit=10",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["events"][0]["kind"], "task.created")
+        self.assertFalse(data["payloads_included"])
+        self.assertNotIn("payload", data["events"][0])
+        self.assertNotIn("private prompt", repr(data))
+
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+            query=b"limit=101",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_event_query"})
+
+    def test_task_activity_feed_requires_task_read_authorization(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-events-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-events-denied-1",
+            name="Activity task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_read_forbidden"})
+
+    def test_task_detail_does_not_bypass_task_read_authorization(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-detail-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-detail-denied-1",
+            name="Private task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_read_forbidden"})
+
+    def test_task_dashboard_is_unavailable_when_runtime_is_not_mounted(self):
+        status, data, _ = self.request(
+            "GET", "/v1/tasks", token=self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "task_runtime_unavailable"})
 
 if __name__ == "__main__":
     unittest.main()

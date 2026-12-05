@@ -60,6 +60,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             service_actor_id="worker-service",
             provider_manager=FakeProviderManager(),
             agent_roles=roles,
+            claim_allowed=lambda: True,  # explicit host permit in test harness
         )
 
     def test_builds_worker_for_enabled_catalog_backed_agent(self):
@@ -101,6 +102,31 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
         self.assertEqual(completed.result["provenance"]["evidence_basis"], "supplied_material_only")
         self.assertFalse(completed.result["provenance"]["verified_externally"])
         self.assertEqual(completed.result["output"], "bounded specialist result")
+
+    def test_factory_worker_fails_closed_without_host_execution_permit(self):
+        plan = self.coordinator.submit(
+            actor_id="owner",
+            idempotency_key="factory-no-permit",
+            subtasks=(
+                SubtaskSpec(
+                    "review", "Review the supplied patch",
+                    ("code-reviewer",), requires_approval=False,
+                ),
+            ),
+        )
+        queued = self.coordinator.advance(actor_id="owner", plan_id=plan.plan_id)
+        self.assertEqual(queued.subtasks[0].status, "queued")
+        worker = build_registered_specialist_worker(
+            coordinator=self.coordinator,
+            runtime=self.runtime,
+            actor_id="owner",
+            worker_id="worker-1",
+            service_actor_id="worker-service",
+            provider_manager=FakeProviderManager(),
+            agent_roles={"reviewer": "coding"},
+        )
+        self.assertIsNone(worker.run_once())
+        self.assertEqual(self.runtime.get(actor_id="owner", task_id=queued.subtasks[0].task_id).state, "queued")
 
     def test_rejects_non_emit_agent_actions_at_registry_boundary(self):
         with self.assertRaises(ValueError):

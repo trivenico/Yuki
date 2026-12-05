@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import json
 import tempfile
 import unittest
@@ -34,7 +36,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None):
+    def request(self, method, path, payload=None, token=None, extra_headers=None):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -50,6 +52,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             headers = []
             if token:
                 headers.append((b"authorization", f"Bearer {token}".encode()))
+            headers.extend(extra_headers or [])
             await self.app({
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"",
@@ -134,6 +137,151 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         paired = self._pair_device()
         status, body = self.request("GET", "/v1/devices", token=paired["device_token"])
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+    def test_ed25519_device_proof_authorizes_bound_worker_requests(self):
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        status, challenge = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual(status, 201)
+        status, paired = self.request("POST", "/v1/devices/pair", {
+            "code": challenge["code"], "name": "signed-worker",
+            "public_key": base64.b64encode(public_key).decode("ascii"),
+        })
+        self.assertEqual(status, 201)
+        device_id = paired["device"]["device_id"]
+        self.assertEqual(paired["device_token"], "")
+
+        status, created = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model", "device_id": device_id, "input_text": "signed task",
+        }, self.owner_one.token)
+        self.assertEqual(status, 201)
+
+        status, issued = self.request("POST", f"/v1/devices/{device_id}/auth-challenges", {})
+        self.assertEqual(status, 201)
+        challenge_message = base64.b64decode(issued["message"])
+        payload = {}
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        context = ("POST\n/v1/inference/claim\n" + hashlib.sha256(canonical).hexdigest()).encode("ascii")
+        signature = private_key.sign(challenge_message + b"\x00HTTP\x00" + context)
+        headers = [
+            (b"x-yuki-device-id", device_id.encode("ascii")),
+            (b"x-yuki-challenge-id", issued["challenge_id"].encode("ascii")),
+            (b"x-yuki-device-signature", base64.b64encode(signature)),
+        ]
+        mismatch_status, mismatch_body = self.request(
+            "POST", "/v1/inference/worker/jobs/claim", payload, extra_headers=headers
+        )
+        self.assertEqual((mismatch_status, mismatch_body["error"]), (401, "invalid_device_proof"))
+        status, claimed = self.request(
+            "POST", "/v1/inference/claim", payload, extra_headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(claimed["job"]["input_text"], "signed task")
+
+        status, issued = self.request("POST", f"/v1/devices/{device_id}/auth-challenges", {})
+        challenge_message = base64.b64decode(issued["message"])
+        completion = {"lease_token": claimed["job"]["lease_token"], "result_text": "complete"}
+        canonical = json.dumps(completion, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        context = ("POST\n/v1/inference/jobs/" + created["job"]["job_id"] +
+                   "/complete\n" + hashlib.sha256(canonical).hexdigest()).encode("ascii")
+        signature = private_key.sign(challenge_message + b"\x00HTTP\x00" + context)
+        headers = [
+            (b"x-yuki-device-id", device_id.encode("ascii")),
+            (b"x-yuki-challenge-id", issued["challenge_id"].encode("ascii")),
+            (b"x-yuki-device-signature", base64.b64encode(signature)),
+        ]
+        status, completed = self.request(
+            "POST", f"/v1/inference/jobs/{created['job']['job_id']}/complete",
+            completion, extra_headers=headers,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(completed["job"]["status"], "succeeded")
+        replay_status, replay_body = self.request(
+            "POST", f"/v1/inference/jobs/{created['job']['job_id']}/complete",
+            completion, extra_headers=headers,
+        )
+        self.assertEqual((replay_status, replay_body["error"]), (401, "invalid_device_proof"))
+
+    def test_ed25519_enrolled_device_cannot_use_bearer_fallback(self):
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        status, challenge = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual(status, 201)
+        status, paired = self.request("POST", "/v1/devices/pair", {
+            "code": challenge["code"], "name": "signed-only",
+            "public_key": base64.b64encode(public_key).decode("ascii"),
+        })
+        self.assertEqual(status, 201)
+        status, body = self.request("POST", "/v1/inference/claim", {}, paired["device_token"])
+        self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
+
+    def test_owner_pairing_challenge_endpoint_returns_429_when_rate_limited(self):
+        for _ in range(10):
+            status, _ = self.request(
+                "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+            )
+            self.assertEqual(status, 201)
+        status, body = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual((status, body["error"]), (429, "pairing_challenge_rate_limited"))
+
+        # A separate owner has an independent issuance budget.
+        status, _ = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_two.token
+        )
+        self.assertEqual(status, 201)
+
+    def test_signed_device_challenge_endpoint_returns_429_when_rate_limited(self):
+        try:
+            serialization = __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"])
+            ed25519 = __import__("cryptography.hazmat.primitives.asymmetric.ed25519", fromlist=["Ed25519PrivateKey"])
+        except ImportError:
+            self.skipTest("cryptography extra is not installed")
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        status, owner_challenge = self.request(
+            "POST", "/v1/devices/pairing-challenges", {}, self.owner_one.token
+        )
+        self.assertEqual(status, 201)
+        status, paired = self.request("POST", "/v1/devices/pair", {
+            "code": owner_challenge["code"], "name": "rate-limited-worker",
+            "public_key": base64.b64encode(public_key).decode("ascii"),
+        })
+        self.assertEqual(status, 201)
+        device_id = paired["device"]["device_id"]
+        for _ in range(20):
+            status, _ = self.request(
+                "POST", f"/v1/devices/{device_id}/auth-challenges", {}
+            )
+            self.assertEqual(status, 201)
+        status, body = self.request(
+            "POST", f"/v1/devices/{device_id}/auth-challenges", {}
+        )
+        self.assertEqual((status, body["error"]), (429, "device_challenge_rate_limited"))
 
     def test_unrelated_routes_are_delegated(self):
         status, body = self.request("GET", "/healthz")

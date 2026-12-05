@@ -1,8 +1,9 @@
-"""One-time, owner-bound pairing for trusted Yuki compute devices.
+"""Owner-bound pairing and proof-of-possession for trusted Yuki devices.
 
-This service stores only hashes of pairing codes and device bearer tokens.
-It does not expose a network listener; the embedding API must authenticate the
-user, display the code securely, and deliver device tokens over TLS.
+Pairing codes and legacy bearer credentials are stored as hashes. Cryptographic
+devices store only an Ed25519 public key and short-lived challenge metadata;
+their private keys remain on the device. The embedding API must authenticate
+the owner, deliver pairing codes securely, and require HTTPS off loopback.
 """
 from __future__ import annotations
 
@@ -16,6 +17,13 @@ import uuid
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+except ImportError:
+    InvalidSignature = Exception
+    Ed25519PublicKey = None
 
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
@@ -49,6 +57,13 @@ class PairedDevice:
 
 
 @dataclass(frozen=True)
+class DeviceAuthChallenge:
+    challenge_id: str
+    message: bytes
+    expires_at: str
+
+
+@dataclass(frozen=True)
 class DeviceCredential:
     token: str
     device: PairedDevice
@@ -58,8 +73,12 @@ class DevicePairingError(PermissionError):
     """Generic invalid/expired/reused pairing or device credential."""
 
 
+class DevicePairingRateLimitError(DevicePairingError):
+    """An owner or device exceeded a bounded challenge-issuance rate."""
+
+
 class DevicePairingService:
-    """Issue short-lived, single-use pairing codes and revocable device tokens."""
+    """Issue one-time pairing codes and authenticate legacy or signed devices."""
 
     def __init__(self, database_path: str | Path, *, pairing_ttl_seconds: int = 180):
         if isinstance(pairing_ttl_seconds, bool) or not isinstance(pairing_ttl_seconds, int) or not 30 <= pairing_ttl_seconds <= 600:
@@ -90,6 +109,11 @@ class DevicePairingService:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_paired_devices_owner ON paired_devices(owner_id, created_at)")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(paired_devices)")}
+            if "public_key" not in columns:
+                db.execute("ALTER TABLE paired_devices ADD COLUMN public_key BLOB")
+            db.execute("CREATE TABLE IF NOT EXISTS device_auth_challenges (challenge_id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES paired_devices(device_id), challenge BLOB NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_device_auth_challenges_expiry ON device_auth_challenges(expires_at)")
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -120,6 +144,15 @@ class DevicePairingService:
         now = _now()
         expires = now + timedelta(seconds=self.pairing_ttl_seconds)
         with self._connect() as db:
+            # Serialize issuance so concurrent owner requests cannot race the limit.
+            db.execute("BEGIN IMMEDIATE")
+            cutoff = _stamp(now - timedelta(seconds=60))
+            recent = db.execute(
+                "SELECT COUNT(*) FROM device_pairing_challenges WHERE owner_id=? AND created_at>?",
+                (owner_id, cutoff),
+            ).fetchone()[0]
+            if recent >= 10:
+                raise DevicePairingRateLimitError("Owner pairing challenge rate limit exceeded.")
             db.execute(
                 "INSERT INTO device_pairing_challenges(code_hash,owner_id,created_at,expires_at) VALUES(?,?,?,?)",
                 (_digest(code), owner_id, _stamp(now), _stamp(expires)),
@@ -134,11 +167,20 @@ class DevicePairingService:
             """, (owner_id, _stamp(now), owner_id))
         return PairingChallenge(code=code, expires_at=_stamp(expires))
 
-    def pair_device(self, code: str, name: str) -> DeviceCredential:
+    def pair_device(self, code: str, name: str, *, public_key: bytes | None = None) -> DeviceCredential:
         """Consume a challenge exactly once and return a bearer token only once."""
         if not isinstance(code, str) or not 20 <= len(code) <= 128:
             raise DevicePairingError("Invalid or expired pairing challenge.")
+        try:
+            code.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise DevicePairingError("Invalid or expired pairing challenge.") from exc
         name = self._name(name)
+        if public_key is not None:
+            if not isinstance(public_key, bytes) or len(public_key) != 32:
+                raise ValueError("Ed25519 device public key must be exactly 32 raw bytes")
+            if Ed25519PublicKey is None:
+                raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
         now = _now()
         code_hash = _digest(code)
         token = secrets.token_urlsafe(32)
@@ -158,13 +200,13 @@ class DevicePairingService:
             if changed != 1:
                 raise DevicePairingError("Invalid or expired pairing challenge.")
             db.execute("""
-                INSERT INTO paired_devices(device_id,owner_id,name,token_hash,created_at)
-                VALUES(?,?,?,?,?)
-            """, (device_id, row["owner_id"], name, _digest(token), _stamp(now)))
+                INSERT INTO paired_devices(device_id,owner_id,name,token_hash,created_at,public_key)
+                VALUES(?,?,?,?,?,?)
+            """, (device_id, row["owner_id"], name, _digest(token), _stamp(now), public_key))
             device_row = db.execute(
                 "SELECT * FROM paired_devices WHERE device_id=?", (device_id,)
             ).fetchone()
-        return DeviceCredential(token=token, device=self._device(device_row))
+        return DeviceCredential(token=token if public_key is None else "", device=self._device(device_row))
 
     def authenticate_device_in_transaction(self, db, token: str) -> PairedDevice | None:
         """Resolve and touch a device using the caller's active SQLite transaction.
@@ -174,9 +216,13 @@ class DevicePairingService:
         """
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return None
+        try:
+            token.encode("ascii")
+        except UnicodeEncodeError:
+            return None
         row = db.execute("""
             SELECT * FROM paired_devices
-            WHERE token_hash=? AND revoked_at IS NULL
+            WHERE token_hash=? AND revoked_at IS NULL AND public_key IS NULL
         """, (_digest(token),)).fetchone()
         if row is None:
             return None
@@ -191,6 +237,81 @@ class DevicePairingService:
         """Resolve a device token without returning its stored hash or owner secrets."""
         with self._connect() as db:
             return self.authenticate_device_in_transaction(db, token)
+
+    def create_device_auth_challenge(self, device_id: str, *, ttl_seconds: int = 60) -> DeviceAuthChallenge:
+        """Issue a fresh challenge for a device enrolled with an Ed25519 public key."""
+        if Ed25519PublicKey is None:
+            raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            raise DevicePairingError("Invalid device identity.")
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 15 <= ttl_seconds <= 180:
+            raise ValueError("ttl_seconds must be between 15 and 180")
+        now = _now()
+        challenge_id = "dch_" + uuid.uuid4().hex
+        nonce = secrets.token_bytes(32)
+        expires = now + timedelta(seconds=ttl_seconds)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL", (device_id,)).fetchone()
+            if row is None:
+                raise DevicePairingError("Invalid device identity.")
+            cutoff = _stamp(now - timedelta(seconds=60))
+            recent = db.execute("SELECT COUNT(*) FROM device_auth_challenges WHERE device_id=? AND created_at>?", (device_id, cutoff)).fetchone()[0]
+            if recent >= 20:
+                raise DevicePairingRateLimitError("Device challenge rate limit exceeded.")
+            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND expires_at<=?", (device_id, _stamp(now)))
+            db.execute("DELETE FROM device_auth_challenges WHERE device_id=? AND challenge_id IN (SELECT challenge_id FROM device_auth_challenges WHERE device_id=? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT -1 OFFSET 9)", (device_id, device_id))
+            db.execute("INSERT INTO device_auth_challenges(challenge_id,device_id,challenge,created_at,expires_at) VALUES(?,?,?,?,?)", (challenge_id, device_id, nonce, _stamp(now), _stamp(expires)))
+        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + nonce
+        return DeviceAuthChallenge(challenge_id, message, _stamp(expires))
+
+    def authenticate_device_signature(self, device_id: str, challenge_id: str, signature: bytes, *, context: bytes = b"") -> PairedDevice:
+        """Verify a device proof and atomically consume its challenge exactly once."""
+        if Ed25519PublicKey is None:
+            raise RuntimeError("cryptography_extra_required_for_signed_device_identity")
+        if (
+            not isinstance(device_id, str) or not re.fullmatch(r"dev_[0-9a-f]{32}", device_id)
+            or not isinstance(challenge_id, str) or not re.fullmatch(r"dch_[0-9a-f]{32}", challenge_id)
+            or not isinstance(signature, bytes) or len(signature) != 64
+            or not isinstance(context, bytes) or len(context) > 4096
+        ):
+            raise DevicePairingError("Invalid device proof.")
+        now = _now()
+        with self._connect() as db:
+            row = db.execute("SELECT c.challenge,c.expires_at,c.consumed_at,d.owner_id,d.name,d.created_at,d.public_key,d.revoked_at FROM device_auth_challenges c JOIN paired_devices d ON d.device_id=c.device_id WHERE c.challenge_id=? AND c.device_id=?", (challenge_id, device_id)).fetchone()
+        if row is None or row["consumed_at"] is not None or row["revoked_at"] is not None or row["public_key"] is None or row["expires_at"] <= _stamp(now):
+            raise DevicePairingError("Invalid device proof.")
+        message = b"YUKI-DEVICE-AUTH-ED25519\x00" + challenge_id.encode("ascii") + b"\x00" + device_id.encode("ascii") + b"\x00" + bytes(row["challenge"]) + b"\x00HTTP\x00" + context
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes(row["public_key"])).verify(signature, message)
+        except (InvalidSignature, ValueError, TypeError, UnicodeEncodeError) as exc:
+            raise DevicePairingError("Invalid device proof.") from exc
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT consumed_at,expires_at FROM device_auth_challenges WHERE challenge_id=? AND device_id=?", (challenge_id, device_id)).fetchone()
+            active = db.execute("SELECT 1 FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key=?", (device_id, row["public_key"])).fetchone()
+            if current is None or current["consumed_at"] is not None or current["expires_at"] <= _stamp(_now()) or active is None:
+                raise DevicePairingError("Invalid device proof.")
+            changed = db.execute("UPDATE device_auth_challenges SET consumed_at=? WHERE challenge_id=? AND consumed_at IS NULL AND expires_at>?", (_stamp(_now()), challenge_id, _stamp(_now()))).rowcount
+            if changed != 1:
+                raise DevicePairingError("Invalid device proof.")
+            last_seen = _stamp(_now())
+            db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL", (last_seen, device_id))
+        return PairedDevice(device_id, row["owner_id"], row["name"], row["created_at"], last_seen)
+    def authenticate_signed_device_in_transaction(self, db, device_id: str) -> PairedDevice | None:
+        """Recheck a cryptographic device's active status inside a caller transaction."""
+        if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
+            return None
+        row = db.execute(
+            "SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL AND public_key IS NOT NULL",
+            (device_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        now = _stamp(_now())
+        db.execute("UPDATE paired_devices SET last_seen_at=? WHERE device_id=? AND revoked_at IS NULL", (now, device_id))
+        updated = db.execute("SELECT * FROM paired_devices WHERE device_id=? AND revoked_at IS NULL", (device_id,)).fetchone()
+        return self._device(updated) if updated is not None else None
 
     def owns_active_device_in_transaction(self, db, owner_id: str, device_id: str) -> bool:
         owner_id = self._owner(owner_id)
@@ -232,6 +353,10 @@ class DevicePairingService:
                 UPDATE paired_devices SET revoked_at=?
                 WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
             """, (_stamp(_now()), owner_id, device_id)).rowcount
+            if changed == 1 and "device_auth_challenges" in {
+                row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }:
+                db.execute("DELETE FROM device_auth_challenges WHERE device_id=?", (device_id,))
             return changed == 1
 
 
