@@ -6,7 +6,7 @@ from api.runtime import build_conversation_runtime
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
-from core.auth import BuiltInAuthService
+from core.auth import BuiltInAuthService, SingleOwnerAuthService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -32,7 +32,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth,
@@ -47,7 +47,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
-            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
             factory = lambda owner_id: _loop()
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
@@ -58,7 +58,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
     def test_runtime_rejects_invalid_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
-            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
             with self.assertRaisesRegex(TypeError, "agent_loop_for_owner"):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
@@ -67,7 +67,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
     def test_runtime_injects_provider_catalog_callback(self):
         with tempfile.TemporaryDirectory() as directory:
-            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
             catalog = lambda: [{"name": "ollama", "ready": True}]
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
@@ -79,7 +79,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
     def test_runtime_injects_provider_selection_callback(self):
         with tempfile.TemporaryDirectory() as directory:
-            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
             selector = lambda name: {"name": name}
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
@@ -91,7 +91,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_mounts_oauth_apis_with_trusted_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
             authorization_resolver = lambda provider: None
             disconnect_resolver = lambda provider: None
@@ -112,7 +112,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_wires_prepared_registry_resolver_and_safe_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
             service = SimpleNamespace(begin=lambda **kwargs: {}, complete=lambda **kwargs: {})
             prepared = PreparedOAuthProvider(
@@ -144,7 +144,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_rejects_registry_combined_with_explicit_oauth_resolver(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             connection_registry = SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite"))
             service = SimpleNamespace(begin=lambda **kwargs: {}, complete=lambda **kwargs: {})
             prepared = PreparedOAuthProvider(
@@ -169,7 +169,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
     def test_runtime_rejects_oauth_catalog_without_authorization_resolver(self):
         with tempfile.TemporaryDirectory() as directory:
-            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
             with self.assertRaisesRegex(ValueError, "requires authorization service"):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
@@ -180,7 +180,7 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_asgi_lifespan_closes_storage_on_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
