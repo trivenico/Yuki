@@ -12,7 +12,7 @@ except ImportError:
 from automation.signed_delegation import (
     DelegationEnvelopeError, DelegationReplayStore,
     Ed25519DelegationSigner, Ed25519DelegationVerifier,
-    SignedDelegationStore,
+    SignedDelegationStore, DelegationExecutionReceiptStore,
 )
 
 
@@ -180,6 +180,55 @@ class SignedDelegationTests(unittest.TestCase):
                     "DELETE FROM signed_delegations WHERE owner_id=? AND task_id=?",
                     ("owner-1", "task-123"),
                 )
+
+    def test_execution_receipt_is_at_most_once_and_terminal(self):
+        store = DelegationExecutionReceiptStore(
+            str(Path(self.tmp.name) / "execution-receipts.sqlite3")
+        )
+        digest = store.begin(
+            self.envelope, worker_id="worker-1", started_at=self.now,
+        )
+        receipt = store.get(owner_id="owner-1", task_id="task-123")
+        self.assertEqual(receipt["state"], "started")
+        self.assertEqual(receipt["worker_id"], "worker-1")
+        self.assertEqual(receipt["envelope_sha256"], digest)
+        with self.assertRaisesRegex(DelegationEnvelopeError, "already_started"):
+            store.begin(self.envelope, worker_id="worker-2", started_at=self.now)
+        result_digest = hashlib.sha256(b"bounded result").hexdigest()
+        store.finish(
+            owner_id="owner-1", task_id="task-123",
+            envelope_sha256=digest, state="completed",
+            finished_at=self.now, result_sha256=result_digest,
+        )
+        self.assertEqual(
+            store.get(owner_id="owner-1", task_id="task-123")["state"],
+            "completed",
+        )
+        with self.assertRaisesRegex(DelegationEnvelopeError, "already_started"):
+            store.begin(self.envelope, worker_id="worker-3", started_at=self.now)
+        with self.assertRaisesRegex(DelegationEnvelopeError, "not_started"):
+            store.finish(
+                owner_id="owner-1", task_id="task-123",
+                envelope_sha256=digest, state="failed", finished_at=self.now,
+            )
+
+    def test_execution_receipt_rejects_wrong_digest_and_invalid_transition(self):
+        store = DelegationExecutionReceiptStore(
+            str(Path(self.tmp.name) / "execution-receipts.sqlite3")
+        )
+        digest = store.begin(self.envelope, worker_id="worker-1", started_at=self.now)
+        with self.assertRaisesRegex(DelegationEnvelopeError, "not_started"):
+            store.finish(
+                owner_id="owner-1", task_id="task-123",
+                envelope_sha256="0" * 64, state="failed", finished_at=self.now,
+            )
+        store.finish(
+            owner_id="owner-1", task_id="task-123",
+            envelope_sha256=digest, state="interrupted", finished_at=self.now,
+            error_code="worker_crashed",
+        )
+        with self.assertRaisesRegex(DelegationEnvelopeError, "already_started"):
+            store.begin(self.envelope, worker_id="worker-retry", started_at=self.now)
 
     def test_preview_verification_does_not_consume_nonce(self):
         self.verify(consume=False)
