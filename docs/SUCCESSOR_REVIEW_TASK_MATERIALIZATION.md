@@ -12,9 +12,21 @@ approves a predecessor-bound successor proposal.
   source task, mission version and authoritative source-task success.
 - A trusted reviewer resolver confirms the selected reviewer remains enabled,
   review-capable, distinct from the executor, and supplies the registered action.
-- A trusted manifest resolver returns the exact current criteria, fresh evidence
-  references, SHA-256 digests and owner-approved acceptance statements.
-- Each evidence item is confirmed available through the evidence store.
+- At proposal creation, a trusted server-side manifest resolver supplies the
+  complete criterion ID, evidence reference, expected SHA-256 and acceptance
+  statement tuple for every criterion. The store validates and persists this
+  immutable manifest alongside the proposal.
+- The proposal digest is a versioned canonical SHA-256 over both proposal
+  routing/predecessor metadata and every normalized manifest field. Ordering
+  is canonical; changing a criterion ID, evidence digest or acceptance
+  statement changes the digest.
+- Owner approval re-resolves the trusted manifest and rejects any mismatch
+  with the persisted manifest or its digest. Legacy proposals without a
+  persisted manifest fail closed and cannot be approved or materialized.
+- Materialization re-resolves the manifest again, compares it byte-for-byte
+  after canonical normalization with the owner-approved manifest, recomputes
+  the proposal digest, and confirms each evidence item is available through
+  the evidence store.
 
 ## Task boundary
 
