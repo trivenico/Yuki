@@ -395,8 +395,9 @@ def build_worker_delegation_verifier(
     owner_for_task: Callable[[str], str],
     permission_scope_for_task: Callable[[str], tuple[str, ...]],
     audience: str = "yuki-specialist-worker",
+    execution_receipts: "DelegationExecutionReceiptStore | None" = None,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-) -> Callable[[object, str], None]:
+) -> Callable[[object, str], tuple[str, str]]:
     """Build the trusted SpecialistTaskWorker callback from authoritative resolvers.
 
     The owner and required permission must come from coordinator/task policy
@@ -408,6 +409,8 @@ def build_worker_delegation_verifier(
         raise TypeError("trusted_agent_identity_registry_required")
     if not isinstance(replay_store, DelegationReplayStore):
         raise TypeError("delegation_replay_store_required")
+    if not isinstance(execution_receipts, DelegationExecutionReceiptStore):
+        raise TypeError("delegation_execution_receipt_store_required")
     if not callable(owner_for_task) or not callable(permission_scope_for_task):
         raise TypeError("trusted_task_policy_resolvers_required")
     audience = _identifier(audience, "audience")
@@ -416,8 +419,11 @@ def build_worker_delegation_verifier(
         replay_store=replay_store, clock=clock,
     )
 
-    def verify(task, agent_id: str) -> None:
-        task_id = _identifier(getattr(task, "task_id", None), "task_id")
+    def verify(task, agent_id: str) -> tuple[str, str]:
+        task_id = _identifier(
+            getattr(task, "task_id", None) or getattr(task, "run_id", None),
+            "task_id",
+        )
         owner_id = _identifier(owner_for_task(task_id), "owner_id")
         permission_scope = permission_scope_for_task(task_id)
         if (not isinstance(permission_scope, tuple) or not permission_scope
@@ -428,6 +434,8 @@ def build_worker_delegation_verifier(
             raise DelegationEnvelopeError("invalid_authoritative_permission_scope")
         permission = permission_scope[0]
         steps = getattr(task, "steps", None)
+        if steps is None:
+            steps = getattr(task, "definition", None)
         if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
             raise DelegationEnvelopeError("invalid_authoritative_task_definition")
         action_id = _identifier(steps[0].get("action"), "action_id")
@@ -437,12 +445,30 @@ def build_worker_delegation_verifier(
             ensure_ascii=False, allow_nan=False,
         ).encode("utf-8")
         envelope = envelope_store.get(owner_id=owner_id, task_id=task_id)
-        verifier.verify_and_consume(
-            envelope, recipient_id=recipient_id, owner_id=owner_id,
-            task_id=task_id, action_id=action_id, audience=audience,
-            required_permission=permission, payload=payload,
-            expected_permission_scope=permission_scope,
+        # Reserve the task execution before consuming its signed nonce. If the
+        # process crashes at any point afterward, the durable receipt prevents
+        # an automatic second handler invocation.
+        receipt_digest = execution_receipts.begin(
+            envelope, worker_id=_identifier(
+                getattr(task, "lease_owner", None) or "worker",
+                "worker_id",
+            ), started_at=clock(),
         )
+        try:
+            verifier.verify_and_consume(
+                envelope, recipient_id=recipient_id, owner_id=owner_id,
+                task_id=task_id, action_id=action_id, audience=audience,
+                required_permission=permission, payload=payload,
+                expected_permission_scope=permission_scope,
+            )
+        except Exception:
+            execution_receipts.finish(
+                owner_id=owner_id, task_id=task_id,
+                envelope_sha256=receipt_digest, state="failed",
+                finished_at=clock(), error_code="delegation_verification_failed",
+            )
+            raise
+        return owner_id, receipt_digest
 
     return verify
 
