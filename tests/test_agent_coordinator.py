@@ -55,7 +55,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             ),
         )
         self.assertEqual([item["agent_id"] for item in preview], ["research", "writer"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
         with self.assertRaises(AgentPlanError):
             self.coordinator.preview_assignments(
@@ -73,7 +73,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 actor_id="mallory",
                 subtasks=(SubtaskSpec("research", "Collect public sources", ("research",)),),
             )
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_plan_owner_is_enforced_even_when_both_actors_have_plan_permissions(self):
         permissive = lambda actor, action, resource: action in {
@@ -293,7 +293,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         coordinator = SpecialistAgentCoordinator(
             self.runtime, self.db_path,
             self.agents + [
-                SpecialistAgent("reviewer", "Independent Reviewer", frozenset({"review", "verification"}), "emit"),
                 SpecialistAgent("research-review", "Research Reviewer", frozenset({"review", "research"}), "emit"),
             ],
             authorize=self.agent_auth,
@@ -307,7 +306,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 "UPDATE agent_plan_subtasks SET agent_id='research-review', status='succeeded', task_id='completed-task' WHERE plan_id=? AND subtask_id=?",
                 (plan.plan_id, "research"),
             )
-        before = self.store.list_tasks(actor_id="alice")
+        before = self.store.list_runs()
         recommendations = coordinator.recommend_independent_reviewers(
             actor_id="alice", plan_id=plan.plan_id,
         )
@@ -321,7 +320,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(result["review_task_created"])
         self.assertFalse(result["assignment_changed"])
         self.assertFalse(result["dispatched"])
-        self.assertEqual(self.store.list_tasks(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
         with self.assertRaises(PermissionError):
             coordinator.recommend_independent_reviewers(actor_id="mallory", plan_id=plan.plan_id)
 
@@ -359,7 +358,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertFalse(recommendation["assignment_changed"])
         self.assertFalse(recommendation["dispatched"])
         self.assertNotIn("Do not expose this description", repr(result))
-        self.assertEqual(self.store.list_runs(actor_id="alice"), before)
+        self.assertEqual(self.store.list_runs(), before)
 
     def test_adaptive_recommendation_filters_live_permissions_and_has_minimum_sample(self):
         result = self.coordinator.recommend_specialists(
@@ -421,7 +420,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one",
+            error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
@@ -436,7 +436,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(retried_id, original_id)
         self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        # The workflow store retains its queued state; approval_pending is
+        # the authoritative gate and the mission projection reports
+        # waiting_approval until the owner approves this fresh retry.
+        self.assertEqual(fresh.state, "queued")
+        self.assertTrue(fresh.approval_pending)
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
@@ -811,16 +815,19 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
         digest = "a" * 64
         invalid = (
-            EvidenceCriterion("bad id!", "evidence", digest),
-            EvidenceCriterion("duplicate", "evidence-a", digest),
-            EvidenceCriterion("duplicate", "evidence-b", digest),
+            (EvidenceCriterion("bad id!", "evidence", digest),),
+            (EvidenceCriterion("bad-ref", "not a valid ref", digest),),
+            (
+                EvidenceCriterion("duplicate", "evidence-a", digest),
+                EvidenceCriterion("duplicate", "evidence-b", digest),
+            ),
         )
-        for index, criterion in enumerate(invalid):
+        for index, criteria in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(AgentPlanError):
                     self.coordinator.submit(
                         actor_id="alice", idempotency_key=f"bad-criteria-{index}",
-                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=(criterion,))],
+                        subtasks=[SubtaskSpec("write", "Write", ("write",), acceptance_criteria=criteria)],
                     )
 
     def test_idempotency_and_payload_conflict(self):
@@ -1018,6 +1025,134 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(plans[0].plan_id, first.plan_id)
         with self.assertRaises(ValueError):
             self.coordinator.list_plans(actor_id="alice", limit=51)
+
+
+    def test_legacy_semantic_review_is_migrated_to_append_only_history_and_active_pointer(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-schema-migration",
+            subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
+        )
+        created = "2026-12-05T00:00:00+00:00"
+        legacy = (
+            plan.plan_id, "research", "review-legacy-123", "reviewer",
+            "task-reviewer-legacy", "a" * 64, "failed", "b" * 64,
+            '{"review_id":"review-legacy-123","outcome":"failed"}', created,
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                """
+                INSERT INTO agent_subtask_semantic_reviews(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                legacy,
+            )
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        migrated = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(migrated.subtasks[0].semantic_review_status, "failed")
+
+        with sqlite3.connect(self.db_path) as db:
+            history = db.execute(
+                """
+                SELECT review_id, outcome, decision_digest, decision_json, created_at
+                FROM agent_subtask_semantic_review_history
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+            active = db.execute(
+                """
+                SELECT active_review_id
+                FROM agent_subtask_active_semantic_reviews
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+            still_legacy = db.execute(
+                """
+                SELECT review_id, outcome, decision_digest, decision_json, created_at
+                FROM agent_subtask_semantic_reviews
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+
+        self.assertEqual(history, (
+            "review-legacy-123", "failed", "b" * 64,
+            '{"review_id":"review-legacy-123","outcome":"failed"}', created,
+        ))
+        self.assertEqual(active, ("review-legacy-123",))
+        self.assertEqual(still_legacy, history)
+
+        # The database enforces append-only semantics, not just application
+        # convention. Existing decision content cannot be rewritten or deleted.
+        with sqlite3.connect(self.db_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE agent_subtask_semantic_review_history SET outcome='verified' WHERE review_id=?",
+                    ("review-legacy-123",),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "DELETE FROM agent_subtask_semantic_review_history WHERE review_id=?",
+                    ("review-legacy-123",),
+                )
+
+        # Reopening the runtime is an idempotent migration and cannot duplicate
+        # or rewrite the historical decision.
+        SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM agent_subtask_semantic_review_history WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "research"),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+
+    def test_legacy_semantic_review_migration_rejects_conflicting_active_pointer(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-pointer-conflict",
+            subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""
+                INSERT INTO agent_subtask_semantic_review_history(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                plan.plan_id, "research", "review-preexisting", "reviewer",
+                "task-reviewer-preexisting", "a" * 64, "failed", "b" * 64,
+                '{"review_id":"review-preexisting","outcome":"failed"}',
+                "2026-12-05T00:00:00+00:00",
+            ))
+            db.execute("""
+                INSERT INTO agent_subtask_active_semantic_reviews(
+                    plan_id, subtask_id, active_review_id, updated_at
+                ) VALUES (?, ?, ?, ?)
+            """, (plan.plan_id, "research", "review-preexisting", "2026-12-05T00:00:00+00:00"))
+            db.execute("""
+                INSERT INTO agent_subtask_semantic_reviews(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                plan.plan_id, "research", "review-legacy-conflict", "reviewer",
+                "task-reviewer-legacy-conflict", "c" * 64, "verified", "d" * 64,
+                '{"review_id":"review-legacy-conflict","outcome":"verified"}',
+                "2026-12-05T00:01:00+00:00",
+            ))
+
+        with self.assertRaisesRegex(RuntimeError, "conflicting active-review pointers"):
+            SpecialistAgentCoordinator(
+                self.runtime, self.db_path, (), authorize=self.agent_auth,
+            )
 
 
 if __name__ == "__main__":

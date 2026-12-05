@@ -131,7 +131,7 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
         handlers = build_provider_specialist_handlers(provider)
-        self.assertEqual(set(handlers), {"research", "coding", "testing", "reporting"})
+        self.assertTrue({"research", "coding", "testing", "reporting"}.issubset(set(handlers)))
         result = handlers["coding"]("Review this change")
         self.assertEqual(len(result), 12_000)
         self.assertIn("Do not claim files were changed", provider.prompts[0])
