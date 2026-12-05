@@ -46,6 +46,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
                 "mission_version": 4, "source_task_state": "succeeded",
             },
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
+            manifest_resolver=lambda owner, predecessor, refs: self.manifest,
             audit=lambda event: None,
         )
         pending = self.store.create(
