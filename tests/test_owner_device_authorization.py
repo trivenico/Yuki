@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+crypto_serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+
+from core.owner_device_authorization import (
+    OwnerDeviceAuthorizationError,
+    OwnerDeviceAuthorizationStore,
+    owner_authorization_proof_bytes,
+)
+
+
+class Clock:
+    def __init__(self):
+        self.value = datetime(2026, 12, 5, tzinfo=timezone.utc)
+
+    def __call__(self):
+        return self.value
+
+    def advance(self, seconds):
+        self.value += timedelta(seconds=seconds)
+
+
+def setup_request(tmp_path, clock=None):
+    clock = clock or Clock()
+    store = OwnerDeviceAuthorizationStore(tmp_path / "owner-grants.sqlite3", clock=clock)
+    private = ed25519.Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        encoding=crypto_serialization.Encoding.Raw,
+        format=crypto_serialization.PublicFormat.Raw,
+    )
+    pending = store.begin(
+        server_origin="https://yuki.example",
+        client_name="Windows PC",
+        public_key=public,
+        requested_scopes=("devices:read", "devices:pair", "devices:revoke"),
+        verification_uri="https://yuki.example/owner/authorize",
+    )
+    return store, private, pending, clock
+
+
+def approve(store, pending, owner="owner-1", scopes=("devices:read", "devices:pair")):
+    store.approve(user_code=pending.user_code, authenticated_owner_id=owner,
+                  approved_scopes=scopes, confirm=True)
+
+
+def test_owner_authorization_requires_explicit_confirmation(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="explicit_owner_confirmation_required"):
+        store.approve(user_code=pending.user_code, authenticated_owner_id="owner-1",
+                      approved_scopes=("devices:read",), confirm=False)
+
+
+def test_owner_authorization_rejects_scope_escalation(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="approved_scope_exceeds_request"):
+        store.approve(user_code=pending.user_code, authenticated_owner_id="owner-1",
+                      approved_scopes=("workflow:approve",), confirm=True)
+
+
+def test_owner_authorization_approves_and_redeems_once_with_bound_key(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending)
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+    assert grant.owner_id == "owner-1"
+    assert grant.server_origin == "https://yuki.example"
+    assert grant.scopes == ("devices:pair", "devices:read")
+    assert grant.access_token
+    assert len(grant.public_key_fingerprint) == 64
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+
+
+def test_owner_authorization_rejects_wrong_key_and_wrong_origin(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    approve(store, pending)
+    wrong = ed25519.Ed25519PrivateKey.generate()
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.redeem(device_code=pending.device_code, signature=wrong.sign(proof))
+
+
+def test_owner_authorization_denial_cannot_be_redeemed(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    store.deny(user_code=pending.user_code, authenticated_owner_id="owner-1", confirm=True)
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+
+
+def test_owner_authorization_expiry_prevents_approval(tmp_path):
+    store, _, pending, clock = setup_request(tmp_path)
+    clock.advance(601)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        approve(store, pending)
+
+
+def test_owner_grants_are_owner_scoped_and_revocable(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending)
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+    assert store.list_grants(authenticated_owner_id="owner-1")[0].grant_id == grant.grant_id
+    assert store.list_grants(authenticated_owner_id="owner-2") == ()
+    assert store.revoke(authenticated_owner_id="owner-2", grant_id=grant.grant_id, confirm=True) is False
+    assert store.revoke(authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True) is True
+    assert store.list_grants(authenticated_owner_id="owner-1")[0].revoked_at is not None
+
+
+def test_owner_authorization_rejects_non_https_or_cross_origin_urls(tmp_path):
+    store = OwnerDeviceAuthorizationStore(tmp_path / "owner-grants.sqlite3")
+    private = ed25519.Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        encoding=crypto_serialization.Encoding.Raw,
+        format=crypto_serialization.PublicFormat.Raw,
+    )
+    with pytest.raises(ValueError, match="server_origin_must_be_https_origin"):
+        store.begin(server_origin="http://yuki.example", client_name="PC", public_key=public,
+                    requested_scopes=("devices:read",), verification_uri="http://yuki.example/verify")
+    with pytest.raises(ValueError, match="verification_uri_must_be_same_origin_https"):
+        store.begin(server_origin="https://yuki.example", client_name="PC", public_key=public,
+                    requested_scopes=("devices:read",), verification_uri="https://evil.example/verify")
+
+
+def test_owner_authorization_proof_is_origin_bound(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending)
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id, device_code=pending.device_code,
+        server_origin="https://other.example",
+    )
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.redeem(device_code=pending.device_code, signature=private.sign(proof))
