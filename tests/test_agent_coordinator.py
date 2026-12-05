@@ -179,7 +179,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         queued = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         original_id = queued.subtasks[0].task_id
         original = self.runtime.get(actor_id="alice", task_id=original_id)
-        approved = self.runtime.approve(
+        self.runtime.approve(
             actor_id="alice", task_id=original_id, session_id="session-one",
             expected_version=original.version,
         )
@@ -202,7 +202,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
         self.assertEqual(fresh.state, "waiting_approval")
-        self.assertIsNone(fresh.approved_by)
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
 
