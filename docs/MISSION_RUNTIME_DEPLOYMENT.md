@@ -20,12 +20,21 @@ When enabled, the launcher:
 - registers the four reviewed text-only specialists from
   `automation.initial_specialists`;
 - mounts the authenticated mission proposal, approval and materialization APIs;
+- exposes `GET /v1/tasks` as a bounded, owner-authenticated, redacted task summary;
 - keeps the normal deny-all tool policy unchanged;
 - does not create a provider-backed specialist worker;
 - does not start background execution or automatically dispatch tasks.
 
 When the setting is absent or not exactly `true`, mission services are not
 mounted. Enabling this flag with zero or multiple owner records fails startup.
+
+## Read-only mission control
+
+`GET /v1/tasks` returns at most 50 recent task summaries, including lifecycle
+state, version, attempts, timestamps and lease metadata. It intentionally omits
+workflow definitions, step arguments, results, and error payloads. The endpoint
+requires the authenticated owner and the dedicated `task:list` authorization.
+It does not execute, approve, cancel, or mutate tasks.
 
 ## Execution is a separate future gate
 
