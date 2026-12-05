@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -232,3 +233,46 @@ def test_device_polling_fails_closed_without_transport_peer(tmp_path):
     }, receive, send))
     start = next(item for item in sent if item["type"] == "http.response.start")
     assert start["status"] == 503
+
+
+
+def test_device_polling_uses_explicit_trusted_peer_resolver(tmp_path):
+    auth, _, store, pending, _ = setup(tmp_path)
+    observed = []
+
+    def trusted_resolver(scope):
+        observed.append(scope.get("client"))
+        # In production this resolver must verify the immediate peer against
+        # configured proxy CIDRs before consulting forwarded client metadata.
+        return "198.51.100.24"
+
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, poll_peer_resolver=trusted_resolver,
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 200 and body["status"] == "authorization_pending"
+    assert observed == [("192.0.2.10", 43210)]
+    with store._connect() as db:
+        row = db.execute(
+            "SELECT source_hash FROM owner_authorization_poll_sources"
+        ).fetchone()
+    assert row["source_hash"] == hashlib.sha256(b"198.51.100.24").hexdigest()
+
+
+def test_device_polling_rejects_untrusted_peer_resolver_failure(tmp_path):
+    auth, _, store, pending, _ = setup(tmp_path)
+
+    def untrusted_resolver(scope):
+        raise RuntimeError("proxy trust configuration unavailable")
+
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(
+        Downstream(), auth, store, poll_peer_resolver=untrusted_resolver,
+    )
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 503 and body == {"error": "poll_source_unavailable"}
