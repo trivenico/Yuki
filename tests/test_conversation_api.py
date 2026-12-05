@@ -276,6 +276,74 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertEqual(data["error"], "delegation_execution_unavailable")
 
+    def test_task_approval_is_version_bound_session_scoped_and_does_not_dispatch(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-task-approve.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-task-approve.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {
+                    "agent:plan", "agent:read", "agent:dispatch",
+                }
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-task-approve",
+            subtasks=[SubtaskSpec(
+                "collect", "Collect public sources", ("research",),
+                requires_approval=True,
+            )],
+        )
+        class Worker:
+            called = False
+            def run_concurrently(self, **kwargs):
+                self.called = True
+                return []
+        worker = Worker()
+        self.app.agent_coordinator = coordinator
+        self.app.delegation_loop = DelegationLoop(coordinator, worker)
+        execute_path = f"/v1/agent-plans/{plan.plan_id}/execute"
+        status, data, _ = self.request(
+            "POST", execute_path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["stop_reason"], "awaiting_approval")
+        pending = coordinator.get_plan(
+            actor_id=self.user.user_id, plan_id=plan.plan_id,
+        ).subtasks[0]
+        task = runtime.get(actor_id=self.user.user_id, task_id=pending.task_id)
+        approve_path = f"/v1/agent-plans/{plan.plan_id}/subtasks/collect/approve"
+        status, data, _ = self.request(
+            "POST", approve_path,
+            {"confirm": True, "expected_version": task.version - 1},
+            self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        status, data, _ = self.request(
+            "POST", approve_path,
+            {"confirm": True, "expected_version": task.version},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["approved"])
+        self.assertTrue(data["session_bound"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(data["task"]["state"], "queued")
+        self.assertFalse(worker.called)
+
+    def test_task_approval_requires_exact_confirmation_and_expected_version(self):
+        status, data, _ = self.request(
+            "POST",
+            "/v1/agent-plans/12345678-1234-1234-1234-123456789012/subtasks/collect/approve",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+
     def test_agent_plan_endpoint_reports_unconfigured_host(self):
         status, data, _ = self.request(
             "GET", "/v1/agent-plans/12345678-1234-1234-1234-123456789012",
