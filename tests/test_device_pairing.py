@@ -88,3 +88,23 @@ def test_ed25519_device_auth_rejects_wrong_key_and_bad_signature(tmp_path):
     assert service.authenticate_device_signature(
         device.device_id, challenge.challenge_id, private_key.sign(challenge.message)
     ).device_id == device.device_id
+
+
+def test_ed25519_challenge_issuance_is_rate_limited_per_device(tmp_path):
+    from core.device_pairing import DevicePairingRateLimitError
+
+    serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+    ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    service = DevicePairingService(tmp_path / "devices.sqlite3")
+    private_key = ed25519.Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pairing = service.create_pairing_challenge("owner-one")
+    device = service.pair_device(pairing.code, "Windows PC", public_key=public_key).device
+
+    for _ in range(20):
+        service.create_device_auth_challenge(device.device_id)
+    with pytest.raises(DevicePairingRateLimitError):
+        service.create_device_auth_challenge(device.device_id)
