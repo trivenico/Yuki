@@ -53,7 +53,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         second = self.create_task("second")
         supervisor = WorkerSupervisor(
             self.runtime, self.worker, max_tasks_per_cycle=1,
-            recovery_actor_id="supervisor-service",
+            recovery_actor_id="supervisor-service", execution_permit=lambda: True,
         )
         one = supervisor.run_cycle()
         self.assertEqual(one.processed_count, 1)
@@ -93,7 +93,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
-            recovery_actor_id="supervisor-service",
+            recovery_actor_id="supervisor-service", execution_permit=lambda: True, execution_permit=lambda: True,
         ).run_cycle()
         self.assertEqual(report.processed_count, 2)
         self.assertEqual(report.succeeded_count, 2)
@@ -118,20 +118,20 @@ class WorkerSupervisorTests(unittest.TestCase):
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0,
-                             recovery_actor_id="supervisor-service")
+                             recovery_actor_id="supervisor-service", execution_permit=lambda: True)
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, recovery_limit=101,
-                             recovery_actor_id="supervisor-service")
+                             recovery_actor_id="supervisor-service", execution_permit=lambda: True)
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_workers=17,
-                             recovery_actor_id="supervisor-service")
+                             recovery_actor_id="supervisor-service", execution_permit=lambda: True)
         with self.assertRaises(ValueError):
             WorkerSupervisor(
-                self.runtime, self.worker, recovery_actor_id="",
+                self.runtime, self.worker, recovery_actor_id="", execution_permit=lambda: True,
             )
         other = TaskRuntime(self.store, authorize=lambda *_: True)
         with self.assertRaises(ValueError):
-            WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service")
+            WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service", execution_permit=lambda: True)
 
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(
