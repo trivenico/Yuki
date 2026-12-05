@@ -93,7 +93,7 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     client = _docker_client(tmp_path)
     container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
     client.create = lambda **kwargs: container
-    client.start = lambda created: None
+    client.start = lambda **kwargs: None
     client.remove = lambda **kwargs: True
 
     class FakeSession:
