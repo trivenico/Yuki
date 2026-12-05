@@ -185,6 +185,26 @@ Challenge consumption and the privileged mutation must be serialized so a challe
 - A grant's approved scopes may be equal to or narrower than the requested scopes, never broader. Reject unknown scopes instead of silently accepting them.
 
 
+
+
+### Poll source-rate-limit privacy and reverse-proxy constraints
+
+The current poll limiter canonicalizes the ASGI transport peer IP and stores its
+unsalted SHA-256 digest for a rolling 60-second window. This is **pseudonymization,
+not anonymization**: IP addresses have a small enough search space that an
+unsalted digest can be enumerated, especially for IPv4. The short retention
+window limits exposure but does not make the digest irreversible. Treat this
+SQLite table as security-sensitive operational data, restrict database access,
+and do not describe these digests as anonymous or unrecoverable.
+
+The limiter deliberately does not trust `X-Forwarded-For`, `Forwarded`, or
+other client-supplied forwarding headers. When deployed behind a reverse proxy,
+the ASGI transport peer may therefore be the proxy address; all clients behind
+that proxy can share one source quota. Until a trusted-proxy boundary is
+implemented and configured, enforce per-client abuse limits at the trusted
+edge and size the application source quota for the proxy topology. Never solve
+this by accepting arbitrary forwarding headers in the application.
+
 ## Implementation status (2026-12-05)
 
 The hosted ASGI composition now requires `SingleOwnerAuthService` rather than the general multi-account `BuiltInAuthService`. This makes the one-human-owner policy an enforced runtime boundary, not just a product convention. The composition tests now use the single-owner service and include a regression test proving a general multi-account auth service is rejected. The web launcher bootstraps the first owner through `YUKI_BOOTSTRAP_OWNER_USERNAME` and `YUKI_BOOTSTRAP_OWNER_PASSWORD`; the Windows desktop launcher/session manager and CLI first-run path also use `SingleOwnerAuthService`. Existing databases containing multiple accounts fail closed and require an explicit migration; no account is silently selected or removed. Regression tests cover runtime rejection of the general multi-account auth service and repeated launcher bootstrap. This enforces the single-owner account policy across the current launch paths, but does not complete remote-owner grant integration, browser session hardening, or Windows-to-OCI end-to-end authorization.\n\nThe first persistence/state-machine slice now exists in `core/owner_device_authorization.py`, with focused tests in `tests/test_owner_device_authorization.py`:
