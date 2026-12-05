@@ -119,6 +119,12 @@ class IndependentReviewDecisionStore:
             db.close()
 
     @staticmethod
+    def _owner(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+            raise ValueError("owner_id must be bounded non-empty text.")
+        return value.strip()
+
+    @staticmethod
     def _identifier(value: str, field: str) -> str:
         if not isinstance(value, str) or not _ID.fullmatch(value):
             raise ValueError(f"{field} must be a bounded identifier.")
@@ -220,7 +226,7 @@ class IndependentReviewDecisionStore:
             raise IndependentReviewDecisionDenied("approved review scope is unavailable.") from exc
         if not isinstance(scope, dict):
             raise IndependentReviewDecisionDenied("trusted review scope is invalid.")
-        owner = self._identifier(scope.get("owner_id"), "owner_id")
+        owner = self._owner(scope.get("owner_id"))
         scoped_reviewer = self._identifier(scope.get("reviewer_agent_id"), "reviewer_agent_id")
         task_id = scope.get("reviewer_task_id")
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
@@ -296,7 +302,7 @@ class IndependentReviewDecisionStore:
         return decision
 
     def get(self, *, owner_id: str, review_id: str) -> IndependentReviewDecision:
-        owner = self._identifier(owner_id, "owner_id")
+        owner = self._owner(owner_id)
         review = self._identifier(review_id, "review_id")
         try:
             allowed = self._authorize(owner, "agent:review:read", review) is True
