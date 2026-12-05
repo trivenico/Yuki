@@ -1020,5 +1020,79 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.coordinator.list_plans(actor_id="alice", limit=51)
 
 
+    def test_legacy_semantic_review_is_migrated_to_append_only_history_and_active_pointer(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-schema-migration",
+            subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
+        )
+        created = "2026-12-05T00:00:00+00:00"
+        legacy = (
+            plan.plan_id, "research", "review-legacy-123", "reviewer",
+            "task-reviewer-legacy", "a" * 64, "failed", "b" * 64,
+            '{"review_id":"review-legacy-123","outcome":"failed"}', created,
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute(
+                """
+                INSERT INTO agent_subtask_semantic_reviews(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                legacy,
+            )
+
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        migrated = restarted.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(migrated.subtasks[0].semantic_review_status, "failed")
+
+        with sqlite3.connect(self.db_path) as db:
+            history = db.execute(
+                """
+                SELECT review_id, outcome, decision_digest, decision_json, created_at
+                FROM agent_subtask_semantic_review_history
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+            active = db.execute(
+                """
+                SELECT active_review_id
+                FROM agent_subtask_active_semantic_reviews
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+            still_legacy = db.execute(
+                """
+                SELECT review_id, outcome, decision_digest, decision_json, created_at
+                FROM agent_subtask_semantic_reviews
+                WHERE plan_id=? AND subtask_id=?
+                """,
+                (plan.plan_id, "research"),
+            ).fetchone()
+
+        self.assertEqual(history, (
+            "review-legacy-123", "failed", "b" * 64,
+            '{"review_id":"review-legacy-123","outcome":"failed"}', created,
+        ))
+        self.assertEqual(active, ("review-legacy-123",))
+        self.assertEqual(still_legacy, history)
+
+        # Reopening the runtime is an idempotent migration and cannot duplicate
+        # or rewrite the historical decision.
+        SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        with sqlite3.connect(self.db_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM agent_subtask_semantic_review_history WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "research"),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
