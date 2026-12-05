@@ -312,3 +312,24 @@ addition to plan ownership and agent-read authorization. The endpoint is
 read-only, returns at most 100 events, and never dispatches, retries or
 reconciles work. It is an operational history view, not a substitute for
 authoritative task state or acceptance-evidence verification.
+
+
+## Read-only mission diagnosis
+
+The owner-authenticated `GET /v1/agent-plans/{plan_id}/diagnostics`
+endpoint and cockpit `/diagnose PLAN_ID` command provide a current,
+read-only operational explanation for each subtask. Reason codes distinguish
+approval-required work, queued and running tasks, incomplete or failed
+dependencies, unavailable specialists, interrupted/failed tasks, and
+acceptance-evidence verification.
+
+The diagnosis reads current TaskRuntime records for attached tasks and applies
+the plan's dependency and evidence contracts. It returns fixed reason codes,
+recommended-action identifiers, subtask/task identifiers, task version, and
+status counts. It does not expose task descriptions, prompts, workflow
+definitions, event payloads, results, or error details.
+
+Recommendations are advisory only. The endpoint and cockpit command never
+approve, dispatch, retry, reconcile, cancel, or otherwise mutate a task. Any
+suggested approval or retry must still use the existing explicit, version-bound
+user action.
