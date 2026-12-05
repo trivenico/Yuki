@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_coordinator import (
-    SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
+    AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
 )
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_proposals import MissionProposalStore
@@ -34,7 +34,7 @@ class MissionMaterializerTests(unittest.TestCase):
                 "emit", permissions=frozenset({"web:read"}),
             )],
             authorize=lambda actor, action, resource: actor == "alice" and action in {
-                "agent:plan", "agent:read", "agent:dispatch",
+                "agent:plan", "agent:read", "agent:dispatch", "agent:manage",
             },
         )
         self.materializer = MissionMaterializer(
@@ -124,7 +124,7 @@ class MissionMaterializerTests(unittest.TestCase):
         self.coordinator.set_agent_enabled(
             actor_id="alice", agent_id="researcher", enabled=False,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(AgentPlanError):
             self.materializer.materialize(
                 actor_id="alice", proposal_id=self.proposal.proposal_id,
                 expected_digest=self.proposal.proposal_digest,
