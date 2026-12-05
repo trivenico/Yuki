@@ -13,6 +13,7 @@ from automation.agent_identity_registry import AgentIdentityError, AgentIdentity
 from automation.signed_delegation import (
     DelegationEnvelopeError, DelegationReplayStore,
     Ed25519DelegationSigner, Ed25519DelegationVerifier,
+    SignedDelegationStore, build_worker_delegation_verifier,
 )
 
 
@@ -164,6 +165,81 @@ class AgentIdentityRegistryTests(unittest.TestCase):
                     "WHERE owner_id=? AND agent_id=? AND key_id=?",
                     ("owner-1", "jarvis", "key-v1"),
                 )
+
+    def test_worker_verifier_uses_authoritative_owner_and_task_policy(self):
+        self.register("jarvis-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="jarvis-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        steps = [{
+            "name": "review", "action": "emit",
+            "argument": "Review the bounded task", "requires_approval": False,
+        }]
+        import json
+        payload = json.dumps(
+            steps, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-v1", private_key=self.key1,
+        )
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        envelope = signer.issue(
+            recipient_id="research", owner_id="owner-1", task_id="task-123",
+            action_id="emit", permission_scope=("web:read",),
+            payload=payload, idempotency_key="plan:collect",
+            audience="yuki-specialist-worker", now=now,
+        )
+        envelopes = SignedDelegationStore(
+            str(Path(self.tmp.name) / "envelopes.sqlite3")
+        )
+        envelopes.put(envelope, created_at=now)
+        replay = DelegationReplayStore(
+            str(Path(self.tmp.name) / "replay.sqlite3")
+        )
+        callback = build_worker_delegation_verifier(
+            envelope_store=envelopes, identity_registry=self.registry,
+            replay_store=replay, owner_for_task=lambda task_id: "owner-1",
+            required_permission_for_task=lambda task_id: "web:read",
+            clock=lambda: now,
+        )
+        task = type("Task", (), {"task_id": "task-123", "steps": steps})()
+        callback(task, "research")
+        with self.assertRaisesRegex(DelegationEnvelopeError, "replay"):
+            callback(task, "research")
+
+    def test_worker_verifier_rejects_owner_from_untrusted_task_context(self):
+        self.register("jarvis-v1", self.key1)
+        self.registry.activate(
+            owner_id="owner-1", agent_id="jarvis", key_id="jarvis-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        signer = Ed25519DelegationSigner(
+            issuer_id="jarvis", key_id="jarvis-v1", private_key=self.key1,
+        )
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        steps = [{"name": "review", "action": "emit", "argument": "review"}]
+        import json
+        payload = json.dumps(steps, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False, allow_nan=False).encode("utf-8")
+        envelope = signer.issue(
+            recipient_id="research", owner_id="owner-1", task_id="task-123",
+            action_id="emit", permission_scope=("web:read",), payload=payload,
+            idempotency_key="plan:collect", audience="yuki-specialist-worker", now=now,
+        )
+        envelopes = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
+        envelopes.put(envelope, created_at=now)
+        callback = build_worker_delegation_verifier(
+            envelope_store=envelopes, identity_registry=self.registry,
+            replay_store=DelegationReplayStore(str(Path(self.tmp.name) / "replay.sqlite3")),
+            owner_for_task=lambda task_id: "owner-2",
+            required_permission_for_task=lambda task_id: "web:read",
+            clock=lambda: now,
+        )
+        task = type("Task", (), {"task_id": "task-123", "steps": steps})()
+        with self.assertRaisesRegex(DelegationEnvelopeError, "not_found"):
+            callback(task, "research")
 
     def test_key_material_and_identity_are_immutable(self):
         self.register("key-v1", self.key1)
