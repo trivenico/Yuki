@@ -202,6 +202,20 @@ class SpecialistAgentCoordinator:
                 )
             """)
             db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_semantic_review_history_no_update
+                BEFORE UPDATE ON agent_subtask_semantic_review_history
+                BEGIN
+                    SELECT RAISE(ABORT, 'semantic review history is immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_semantic_review_history_no_delete
+                BEFORE DELETE ON agent_subtask_semantic_review_history
+                BEGIN
+                    SELECT RAISE(ABORT, 'semantic review history is immutable');
+                END
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_subtask_active_semantic_reviews (
                     plan_id TEXT NOT NULL,
                     subtask_id TEXT NOT NULL,
@@ -229,6 +243,23 @@ class SpecialistAgentCoordinator:
                 SELECT plan_id, subtask_id, review_id, created_at
                 FROM agent_subtask_semantic_reviews
             """)
+            legacy_conflicts = db.execute("""
+                SELECT COUNT(*)
+                FROM agent_subtask_semantic_reviews l
+                LEFT JOIN agent_subtask_semantic_review_history h
+                  ON h.plan_id=l.plan_id AND h.subtask_id=l.subtask_id
+                 AND h.review_id=l.review_id
+                 AND h.reviewer_agent_id=l.reviewer_agent_id
+                 AND h.reviewer_task_id=l.reviewer_task_id
+                 AND h.manifest_digest=l.manifest_digest
+                 AND h.outcome=l.outcome
+                 AND h.decision_digest=l.decision_digest
+                 AND h.decision_json=l.decision_json
+                 AND h.created_at=l.created_at
+                WHERE h.review_id IS NULL
+            """).fetchone()[0]
+            if legacy_conflicts:
+                raise RuntimeError("legacy semantic review migration found conflicting history rows")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_semantic_review_history_subtask
                 ON agent_subtask_semantic_review_history(plan_id, subtask_id, created_at)
