@@ -16,7 +16,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
             "review_id": "review-old", "decision_digest": "a" * 64,
             "outcome": "failed", "evidence_refs": ("evidence-old",),
-            "source_task_id": "task-source", "mission_version": 7,
+            "executor_agent_id": "builder", "source_task_id": "task-source", "mission_version": 7,
             "source_task_state": "succeeded",
         }
         self.events = []
@@ -28,6 +28,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 }
             ),
             predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer" and reviewer != executor,
             audit=self.events.append,
         )
 
@@ -63,6 +64,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
             self.store.database_path,
             authorize=lambda actor, action, resource: False,
             predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: True,
             audit=self.events.append,
         )
         with self.assertRaises(PermissionError):
