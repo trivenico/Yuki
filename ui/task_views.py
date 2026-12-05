@@ -101,9 +101,16 @@ def render_mission_timeline(coordinator, actor_id: str, plan_id: str, *, limit: 
     lines = [f"Mission timeline {plan_id} (newest {len(events)} events):"]
     for item in events:
         retry = f" | retry_of={item['retry_of']}" if item.get("retry_of") else ""
+        performance = item["performance"]
+        success_rate = performance["completion_success_rate"]
+        verification_rate = performance["evidence_verification_rate"]
+        success_label = "n/a" if success_rate is None else "{:.0%}".format(success_rate)
+        verification_label = "n/a" if verification_rate is None else "{:.0%}".format(verification_rate)
         lines.append(
-            f"{item['created_at']} | {item['subtask_id']} | {item['kind']} | "
-            f"task={item['task_id']} | seq={item['sequence']}{retry}"
+            "{} | {} | {} | capabilities={} | {} | success={} (n={}) | verified={}".format(
+                item["agent_id"], item["name"], state, capabilities, workload,
+                success_label, performance["terminal_sample_size"], verification_label,
+            )
         )
     return "\n".join(lines)
 
