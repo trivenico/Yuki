@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
+from datetime import datetime, timezone
 from typing import Callable
 
 from automation.review_evidence_store import (
@@ -111,7 +112,10 @@ class IndependentReviewContextResolver:
         if not isinstance(expected_manifest_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_manifest_digest):
             raise ValueError("expected_manifest_digest must be a lowercase SHA-256 digest.")
         try:
-            authorized = self._authorize(actor, "agent:review:execute", review_id) is True
+            authorized = (
+                self._authorize(actor, "agent:review:execute", review_id) is True
+                and self._authorize(actor, "agent:review:read", review_id) is True
+            )
         except Exception:
             authorized = False
         if not authorized:
@@ -143,6 +147,13 @@ class IndependentReviewContextResolver:
         if task.state != "running" or not isinstance(task.lease_owner, str) or not task.lease_owner:
             self._audit_event(actor, review_id, reviewer_task_id, "task_not_leased")
             raise IndependentReviewContextDenied("reviewer task must be actively leased by a worker.")
+        try:
+            lease_expiry = datetime.fromisoformat(task.lease_expires_at)
+            if lease_expiry.tzinfo is None or lease_expiry <= datetime.now(timezone.utc):
+                raise ValueError("worker lease is expired or timezone-naive")
+        except (TypeError, ValueError):
+            self._audit_event(actor, review_id, reviewer_task_id, "task_lease_expired")
+            raise IndependentReviewContextDenied("reviewer task lease is expired or invalid.")
 
         try:
             worker_agent = self._reviewer_for_worker(actor, task.lease_owner)
