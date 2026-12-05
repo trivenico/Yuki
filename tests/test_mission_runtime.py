@@ -45,6 +45,13 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
             self.assertIsNotNone(runtime.worker)
             self.assertIsNotNone(runtime.delegation_loop)
             self.assertIsNotNone(runtime.worker_supervisor)
+            runtime.worker.on_lease_heartbeat_lost(runtime.worker.worker_id)
+            heartbeat_events = runtime.worker_event_store.list_for_owner(
+                owner_id=runtime.authorizer.owner_id,
+            )
+            self.assertEqual(heartbeat_events[-1].kind, "lease_heartbeat_lost")
+            self.assertEqual(heartbeat_events[-1].worker_id, runtime.worker.worker_id)
+            self.assertEqual(heartbeat_events[-1].metadata, {"error_code": "lease_lost"})
             self.assertEqual(
                 runtime.worker_supervisor.recovery_actor_id,
                 runtime.authorizer.SUPERVISOR_PRINCIPAL_ID,
