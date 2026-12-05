@@ -8,6 +8,7 @@ or privileged signed-request operations.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
 
@@ -29,14 +30,30 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
     """Add owner-session controls and a credential-free device status poll."""
 
     def __init__(self, app, auth_service: BuiltInAuthService,
-                 store: OwnerDeviceAuthorizationStore):
+                 store: OwnerDeviceAuthorizationStore, *,
+                 poll_peer_resolver=None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(store, OwnerDeviceAuthorizationStore):
             raise TypeError("store must be an OwnerDeviceAuthorizationStore")
         self.app = app
         self.auth = auth_service
+        if poll_peer_resolver is not None and not callable(poll_peer_resolver):
+            raise TypeError("poll_peer_resolver must be callable")
         self.store = store
+        self.poll_peer_resolver = poll_peer_resolver
+
+    def _poll_peer_ip(self, scope):
+        """Resolve the poll source from the transport peer or trusted deployment hook."""
+        if self.poll_peer_resolver is not None:
+            peer_ip = self.poll_peer_resolver(scope)
+        else:
+            client = scope.get("client")
+            peer_ip = client[0] if isinstance(client, (tuple, list)) and client else None
+        if not isinstance(peer_ip, str):
+            raise ValueError("poll_source_unavailable")
+        # Canonicalize before the store hashes it. The store repeats validation.
+        return ipaddress.ip_address(peer_ip).compressed
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -59,15 +76,12 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
             # Trust only the ASGI transport peer. Forwarding headers are
             # attacker-controlled unless a separately trusted proxy layer
             # has already normalized them.
-            client = scope.get("client")
-            peer_ip = client[0] if isinstance(client, (tuple, list)) and client else None
             try:
-                if not isinstance(peer_ip, str):
-                    raise ValueError("poll_source_unavailable")
+                peer_ip = self._poll_peer_ip(scope)
                 allowed = await asyncio.to_thread(
                     self.store.allow_poll_source_attempt, peer_ip=peer_ip,
                 )
-            except ValueError:
+            except Exception:
                 await self._respond(send, 503, {"error": "poll_source_unavailable"})
                 return
             if not allowed:
