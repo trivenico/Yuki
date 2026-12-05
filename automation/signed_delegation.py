@@ -272,7 +272,9 @@ class Ed25519DelegationVerifier:
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
             if not _ID.fullmatch(envelope.issuer_id) or not _KEY_ID.fullmatch(envelope.key_id):
                 raise ValueError("invalid_signing_identity")
-            public_key = self._resolve(envelope.issuer_id, envelope.key_id)
+            public_key = self._resolve(
+                envelope.owner_id, envelope.issuer_id, envelope.key_id,
+            )
             if not isinstance(public_key, Ed25519PublicKey):
                 raise ValueError("ed25519_public_key_required")
             signature = base64.urlsafe_b64decode(
