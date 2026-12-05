@@ -466,9 +466,42 @@ class SpecialistAgentCoordinator:
                 counts["total"] += 1
                 if subtask.status in counts:
                     counts[subtask.status] += 1
+        performance: dict[str, dict[str, int | float | None]] = {}
+        for item in specialists:
+            agent_id = item["agent_id"]
+            counts = workload[agent_id]
+            verified = verification_failed = verification_inconclusive = 0
+            for plan in plans:
+                for subtask in plan.subtasks:
+                    if subtask.agent_id != agent_id:
+                        continue
+                    if subtask.verification_status == "verified":
+                        verified += 1
+                    elif subtask.verification_status == "failed":
+                        verification_failed += 1
+                    elif subtask.verification_status == "inconclusive":
+                        verification_inconclusive += 1
+            terminal_sample = counts["succeeded"] + counts["failed"]
+            verification_sample = verified + verification_failed + verification_inconclusive
+            performance[agent_id] = {
+                "terminal_sample_size": terminal_sample,
+                "succeeded": counts["succeeded"],
+                "failed": counts["failed"],
+                "verified": verified,
+                "verification_failed": verification_failed,
+                "verification_inconclusive": verification_inconclusive,
+                "completion_success_rate": (
+                    round(counts["succeeded"] / terminal_sample, 4) if terminal_sample else None
+                ),
+                "evidence_verification_rate": (
+                    round(verified / verification_sample, 4) if verification_sample else None
+                ),
+                "sample_scope": "owner_recent_missions",
+            }
         roster = tuple({
             **item,
             "workload": workload[item["agent_id"]],
+            "performance": performance[item["agent_id"]],
             "workload_scope": "owner_recent_missions",
         } for item in specialists)
         return {
