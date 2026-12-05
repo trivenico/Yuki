@@ -138,6 +138,23 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_lease_heartbeat_extends_expiry_without_changing_state_version(self):
+        self.create(key="heartbeat")
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
+        heartbeat = self.store.heartbeat_lease(
+            claimed.run_id, worker_id="worker-a", expected_version=claimed.version,
+            lease_seconds=90,
+        )
+        self.assertEqual(heartbeat.version, claimed.version)
+        self.assertGreater(
+            datetime.fromisoformat(heartbeat.lease_expires_at),
+            datetime.fromisoformat(claimed.lease_expires_at),
+        )
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.heartbeat_lease(
+                claimed.run_id, worker_id="other-worker", expected_version=claimed.version,
+            )
+
     def test_expired_lease_cannot_be_renewed(self):
         queued = self.create(key="expired-renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
