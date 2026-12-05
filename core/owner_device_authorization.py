@@ -133,6 +133,11 @@ def _origin(value):
     return f"https://{authority_host}" + (f":{port}" if port and port != 443 else "")
 
 
+def normalize_owner_device_server_origin(value: str) -> str:
+    """Validate and canonicalize the deployment-configured public HTTPS origin."""
+    return _origin(value)
+
+
 def owner_authorization_proof_bytes(*, transaction_id: str, device_code: str,
                                     server_origin: str) -> bytes:
     """Canonical, domain-separated bytes signed by the desktop's Ed25519 key."""
