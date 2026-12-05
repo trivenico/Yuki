@@ -59,10 +59,11 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             actor_id="owner-1", confirm=True,
         )
         self.register("key-v2", self.key2)
-        self.registry.activate(
-            owner_id="owner-1", agent_id="jarvis", key_id="key-v2",
-            actor_id="owner-1", confirm=True,
-        )
+        with self.assertRaisesRegex(AgentIdentityError, "key_rotation_proof_required"):
+            self.registry.activate(
+                owner_id="owner-1", agent_id="jarvis", key_id="key-v2",
+                actor_id="owner-1", confirm=True,
+            )
         from cryptography.hazmat.primitives import serialization
         def raw(public_key):
             return public_key.public_bytes(
@@ -81,7 +82,7 @@ class AgentIdentityRegistryTests(unittest.TestCase):
             [item["state"] for item in self.registry.inventory(
                 owner_id="owner-1", agent_id="jarvis"
             )],
-            ["retired", "active"],
+            ["active", "retired"],
         )
 
     def test_revoked_key_is_never_resolved(self):
