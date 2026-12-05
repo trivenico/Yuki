@@ -98,6 +98,37 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(result.version, 2)
 
+    def test_cooperative_shutdown_stops_cancellable_handler_and_fails_task(self):
+        from threading import Event, Thread
+        task_id = self.create_task()
+        started = Event()
+        result = []
+        def handler(_request, token):
+            started.set()
+            token.wait(timeout=5)
+            self.assertTrue(token.is_cancelled)
+            return "must not be accepted"
+        worker = self.worker(
+            {"code-review": handler}, cancellable_handlers=("code-review",),
+        )
+        thread = Thread(target=lambda: result.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        worker.request_shutdown()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].task_id, task_id)
+        self.assertEqual(result[0].state, "failed")
+        self.assertEqual(result[0].error_code, "worker_shutdown")
+        self.assertIsNone(worker.run_once())
+
+    def test_non_cancellable_handler_remains_backward_compatible(self):
+        task_id = self.create_task()
+        result = self.worker({"code-review": lambda _: "ordinary result"}).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
