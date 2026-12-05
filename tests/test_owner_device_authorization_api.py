@@ -35,7 +35,7 @@ def request(app, path, *, method="GET", token=None, payload=None):
 
     asyncio.run(app({
         "type": "http", "method": method, "path": path,
-        "headers": headers, "query_string": b"",
+        "headers": headers, "query_string": b"", "client": ("192.0.2.10", 43210),
     }, receive, send))
     start = next(item for item in sent if item["type"] == "http.response.start")
     response_body = next(item for item in sent if item["type"] == "http.response.body")["body"]
@@ -193,3 +193,41 @@ def test_device_poll_rejects_missing_content_type_and_duplicate_json_keys(
     }, receive, send))
     start = next(item for item in sent if item["type"] == "http.response.start")
     assert start["status"] == expected_status
+
+def test_device_polling_is_rate_limited_by_transport_peer(tmp_path):
+    auth, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    for _ in range(120):
+        status, body = request(
+            api, "/v1/owner-device/authorizations/poll", method="POST",
+            payload={"device_code": pending.device_code},
+        )
+        assert status == 200 and body["status"] == "authorization_pending"
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 429 and body == {"error": "poll_rate_limited"}
+
+
+def test_device_polling_fails_closed_without_transport_peer(tmp_path):
+    auth, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), auth, store)
+    body = json.dumps({"device_code": pending.device_code}).encode()
+    events = [{"type": "http.request", "body": body, "more_body": False}]
+    sent = []
+
+    async def receive():
+        return events.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(api({
+        "type": "http", "method": "POST",
+        "path": "/v1/owner-device/authorizations/poll",
+        "headers": [(b"content-type", b"application/json")],
+        "query_string": b"",
+    }, receive, send))
+    start = next(item for item in sent if item["type"] == "http.response.start")
+    assert start["status"] == 503
