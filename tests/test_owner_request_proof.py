@@ -78,7 +78,7 @@ def test_signed_owner_request_is_accepted_and_challenge_is_single_use(tmp_path):
         )
 
 
-@pytest.mark.parametrize("change", ["method", "path", "body", "scope", "nonce", "issued_at"])
+@pytest.mark.parametrize("change", ["method", "path", "body", "body_whitespace", "scope", "nonce", "issued_at"])
 def test_signed_owner_request_rejects_tampering(tmp_path, change):
     store, private, grant, _ = create_grant(tmp_path)
     challenge, body, signature = challenge_and_signature(store, private, grant)
@@ -190,6 +190,17 @@ def test_signed_request_rate_limit_includes_exact_sixty_second_boundary(tmp_path
     with pytest.raises(OwnerDeviceAuthorizationError, match="request_challenge_rate_limited"):
         store.issue_request_challenge(
             access_token=grant.access_token, server_origin=grant.server_origin,
+            method="GET", path="/api/devices", body=b"",
+            required_scope="devices:read",
+        )
+
+
+def test_signed_request_challenge_rejects_noncanonical_origin(tmp_path):
+    store, _, grant, _ = create_grant(tmp_path)
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.issue_request_challenge(
+            access_token=grant.access_token,
+            server_origin="https://attacker.example",
             method="GET", path="/api/devices", body=b"",
             required_scope="devices:read",
         )
