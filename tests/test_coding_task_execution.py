@@ -44,7 +44,10 @@ class CodingTaskExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(CodingTaskExecutionError, "pinned by an immutable sha256 digest"):
             self.call(image="python:3.12")
         run.assert_not_called()
-        self.assertEqual(self.evidence.list_for_task(self.task.task_id), [])
+        with patch.object(self.evidence, "record") as record:
+            with self.assertRaises(CodingTaskExecutionError):
+                self.call(image="python@sha256:" + "a" * 64)
+            record.assert_not_called()
     @patch("core.coding_task_execution.run_sandboxed_task")
     def test_unapproved_task_denied(self, run):
         self.tasks.transition(self.task.task_id,expected_version=self.task.version,new_state="cancelled")
