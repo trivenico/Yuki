@@ -167,6 +167,35 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             "failed",
         )
 
+    def test_diagnose_plan_distinguishes_approval_and_ready_without_side_effects(self):
+        ready_plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="diagnose-ready-plan",
+            subtasks=[SubtaskSpec("ready", "Private task text", ("research",), requires_approval=False)],
+        )
+        before = self.store.list_runs()
+        ready = self.coordinator.diagnose_plan(actor_id="alice", plan_id=ready_plan.plan_id)
+        self.assertEqual(ready["diagnoses"][0]["reason_code"], "ready_to_dispatch")
+        self.assertEqual(ready["diagnoses"][0]["recommended_action"], "dispatch_after_explicit_execution")
+        self.assertEqual(self.store.list_runs(), before)
+
+        approval_plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="diagnose-approval-plan",
+            subtasks=[SubtaskSpec("approval", "Another private task", ("research",))],
+        )
+        queued = self.coordinator.advance(actor_id="alice", plan_id=approval_plan.plan_id)
+        task_id = queued.subtasks[0].task_id
+        diagnosis = self.coordinator.diagnose_plan(actor_id="alice", plan_id=approval_plan.plan_id)
+        item = diagnosis["diagnoses"][0]
+        self.assertEqual(item["reason_code"], "approval_required")
+        self.assertEqual(item["recommended_action"], "review_and_approve_exact_task_version")
+        self.assertEqual(item["task_id"], task_id)
+        self.assertTrue(diagnosis["read_only"])
+        self.assertFalse(diagnosis["dispatched"])
+        self.assertNotIn("Private task text", repr(diagnosis))
+
+        with self.assertRaises(PermissionError):
+            self.coordinator.diagnose_plan(actor_id="bob", plan_id=approval_plan.plan_id)
+
     def test_mission_timeline_is_owner_scoped_bounded_and_redacted(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="mission-safe-timeline",

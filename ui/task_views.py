@@ -106,3 +106,22 @@ def render_mission_timeline(coordinator, actor_id: str, plan_id: str, *, limit: 
             f"task={item['task_id']} | seq={item['sequence']}{retry}"
         )
     return "\n".join(lines)
+
+
+def render_mission_diagnostics(coordinator, actor_id: str, plan_id: str) -> str:
+    """Render fixed, redacted reason codes and recommendations for a mission."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    report = coordinator.diagnose_plan(actor_id=actor_id, plan_id=plan_id)
+    lines = [f"Mission diagnosis {report['plan_id']} (read-only):"]
+    for item in report["diagnoses"]:
+        blocker = f" | blocked_by={item['blocking_subtask_id']}" if item.get("blocking_subtask_id") else ""
+        task = f" | task={item['task_id']}@v{item['task_version']}" if item.get("task_id") else ""
+        lines.append(
+            f"{item['subtask_id']} | {item['status']} | {item['reason_code']}"
+            f" | next={item['recommended_action']}{blocker}{task}"
+        )
+    summary = ", ".join(f"{key}={value}" for key, value in sorted(report["summary"].items()))
+    lines.append(f"Summary: {summary or 'no subtasks'}")
+    lines.append("No actions were taken.")
+    return "\n".join(lines)

@@ -616,6 +616,27 @@ class YukiConversationAPI:
                     "dispatched": False,
                 })
 
+            agent_plan_diagnostics_match = re.fullmatch(
+                r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/diagnostics", path,
+            )
+            if agent_plan_diagnostics_match and method == "GET":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                try:
+                    diagnosis = await asyncio.to_thread(
+                        self.agent_coordinator.diagnose_plan,
+                        actor_id=user.user_id,
+                        plan_id=agent_plan_diagnostics_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_diagnostics_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_diagnostics_request"})
+                diagnosis["diagnoses"] = list(diagnosis["diagnoses"])
+                return await self._respond(send, 200, diagnosis)
+
             agent_plan_timeline_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/timeline", path,
             )

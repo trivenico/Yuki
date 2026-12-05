@@ -198,7 +198,7 @@ class ConversationAPITests(unittest.TestCase):
             runtime, str(root / "agent-plans-cancel-owner.sqlite"),
             [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
             authorize=lambda actor, action, resource: (
-                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+                actor == self.user.user_id and action in {"agent:plan", "agent:read", "agent:dispatch"}
             ),
         )
         plan = coordinator.submit(
@@ -625,6 +625,23 @@ class ConversationAPITests(unittest.TestCase):
         self.assertFalse(data["dispatched"])
         self.assertFalse(data["retried"])
         self.assertEqual(data["plan"]["subtasks"][0]["status"], "pending")
+
+    def test_agent_plan_diagnostics_endpoint_is_authenticated_and_read_only(self):
+        coordinator = self._mission_test_coordinator()
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-mission-diagnostics",
+            subtasks=[SubtaskSpec("collect", "Private objective text", ("research",))],
+        )
+        coordinator.advance(actor_id=self.user.user_id, plan_id=plan.plan_id)
+        self.app.agent_coordinator = coordinator
+        status, data, _ = self.request(
+            "GET", f"/v1/agent-plans/{plan.plan_id}/diagnostics", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["read_only"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(data["diagnoses"][0]["reason_code"], "approval_required")
+        self.assertNotIn("Private objective text", repr(data))
 
     def test_agent_plan_timeline_is_authenticated_read_only_and_redacted(self):
         coordinator = self._mission_test_coordinator()

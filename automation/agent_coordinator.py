@@ -757,6 +757,117 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def diagnose_plan(self, *, actor_id: str, plan_id: str) -> dict[str, object]:
+        """Explain each subtask's current operational state without side effects.
+
+        The projection uses the durable task state as authority, exposes only
+        fixed reason/action codes and identifiers, and never returns task text,
+        event payloads, definitions, results, or error details.
+        """
+        # Registry changes made by another process must be visible to this
+        # diagnosis; never recommend a disabled/stale specialist for dispatch.
+        self._refresh_agent_registry()
+        plan = self.get_plan(actor_id=actor_id, plan_id=plan_id)
+        by_id = {item.subtask_id: item for item in plan.subtasks}
+        diagnoses: list[dict[str, object]] = []
+        for item in plan.subtasks:
+            dependencies = [by_id[dep_id] for dep_id in item.depends_on]
+            dependency_problem = None
+            dependency_waiting = None
+            dependency_waiting_state = None
+            for dep in dependencies:
+                dep_state = dep.status
+                if dep.task_id:
+                    dep_task = self.runtime.get(actor_id=actor_id, task_id=dep.task_id)
+                    dep_state = dep_task.state
+                if dep_state in {"failed", "cancelled", "interrupted", "blocked"}:
+                    dependency_problem = dep.subtask_id
+                    break
+                if dep_state != "succeeded":
+                    dependency_waiting = dep.subtask_id
+                    dependency_waiting_state = dep_state
+                    break
+                if dep.acceptance_criteria and dep.verification_status != "verified":
+                    if dep.verification_status == "failed":
+                        dependency_problem = dep.subtask_id
+                    else:
+                        dependency_waiting = dep.subtask_id
+                        dependency_waiting_state = dep_state
+                    break
+
+            task = self.runtime.get(actor_id=actor_id, task_id=item.task_id) if item.task_id else None
+            reason = "ready_to_dispatch"
+            action = "dispatch_after_explicit_execution"
+            status = "ready"
+            if dependency_problem:
+                status, reason, action = "blocked", "dependency_failed", "inspect_or_retry_dependency"
+            elif dependency_waiting:
+                waiting = by_id[dependency_waiting]
+                if dependency_waiting_state == "succeeded" and waiting.acceptance_criteria:
+                    status, reason, action = "waiting", "dependency_verification_pending", "verify_dependency_evidence"
+                elif dependency_waiting_state == "waiting_approval":
+                    status, reason, action = "waiting", "dependency_approval_required", "review_and_approve_dependency"
+                elif dependency_waiting_state == "running":
+                    status, reason, action = "waiting", "dependency_running", "monitor_dependency"
+                elif dependency_waiting_state == "queued":
+                    status, reason, action = "waiting", "dependency_queued", "monitor_dependency_queue"
+                else:
+                    status, reason, action = "waiting", "dependency_incomplete", "wait_for_dependency"
+            elif task is None:
+                agent = self.agents.get(item.agent_id)
+                if item.status in {"failed", "cancelled", "blocked"}:
+                    status, reason, action = item.status, item.status, "inspect_plan_and_dependencies"
+                elif agent is None or not agent.enabled:
+                    status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
+                else:
+                    status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
+            elif task.state == "waiting_approval":
+                status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
+            elif task.state == "queued":
+                status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
+            elif task.state == "running":
+                status, reason, action = "running", "specialist_work_in_progress", "monitor_task"
+            elif task.state == "succeeded":
+                if item.acceptance_criteria and item.verification_status != "verified":
+                    if item.verification_status == "failed":
+                        status, reason, action = "failed", "acceptance_verification_failed", "review_evidence_and_revise"
+                    else:
+                        status, reason, action = "waiting", "acceptance_verification_pending", "verify_acceptance_evidence"
+                elif item.acceptance_criteria:
+                    status, reason, action = "succeeded", "verified_complete", "no_action"
+                else:
+                    status, reason, action = "succeeded", "task_succeeded_unverified", "review_result_before_completion"
+            elif task.state == "interrupted":
+                status, reason, action = "failed", "worker_interrupted", "inspect_then_explicitly_retry"
+            elif task.state == "failed":
+                status, reason, action = "failed", "specialist_task_failed", "inspect_then_explicitly_retry"
+            elif task.state == "cancelled":
+                status, reason, action = "cancelled", "task_cancelled", "review_before_replanning"
+            else:
+                status, reason, action = "unknown", "unrecognized_task_state", "inspect_task_runtime"
+
+            diagnoses.append({
+                "subtask_id": item.subtask_id,
+                "specialist_id": item.agent_id,
+                "task_id": item.task_id,
+                "status": status,
+                "reason_code": reason,
+                "recommended_action": action,
+                "blocking_subtask_id": dependency_problem or dependency_waiting,
+                "task_version": task.version if task else None,
+            })
+
+        counts: dict[str, int] = {}
+        for item in diagnoses:
+            counts[str(item["status"])] = counts.get(str(item["status"]), 0) + 1
+        return {
+            "plan_id": plan.plan_id,
+            "diagnoses": tuple(diagnoses),
+            "summary": counts,
+            "read_only": True,
+            "dispatched": False,
+        }
+
     def mission_timeline(
         self, *, actor_id: str, plan_id: str, limit: int = 100,
     ) -> tuple[dict[str, object], ...]:
