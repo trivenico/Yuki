@@ -19,6 +19,7 @@ from core.owner_device_authorization import (
     OwnerDeviceAuthorizationError,
     OwnerDeviceAuthorizationStore,
     normalize_owner_device_server_origin,
+    owner_authorization_proof_bytes,
 )
 
 _MAX_BODY = 4096
@@ -28,6 +29,7 @@ _DENY_PATH = "/v1/owner-device/authorizations/deny"
 _GRANTS_PATH = "/v1/owner-device/grants"
 _POLL_PATH = "/v1/owner-device/authorizations/poll"
 _BEGIN_PATH = "/v1/owner-device/authorizations/begin"
+_REDEEM_PATH = "/v1/owner-device/authorizations/redeem"
 _VERIFICATION_PATH = "/device/authorize"
 
 
@@ -71,7 +73,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         path = scope.get("path", "")
         grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
         if not (
-            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH})
+            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH, _REDEEM_PATH})
             or (method == "GET" and path == _GRANTS_PATH)
             or (method == "DELETE" and grant_match is not None)
         ):
@@ -125,6 +127,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                     verification_uri=self.canonical_server_origin + _VERIFICATION_PATH,
                 )
                 await self._respond(send, 201, {
+                    "transaction_id": result.transaction_id,
                     "device_code": result.device_code,
                     "user_code": result.user_code,
                     "verification_uri": result.verification_uri,
@@ -135,6 +138,64 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 await self._respond(send, 400, {"error": "invalid_request"})
             except Exception:
                 await self._respond(send, 503, {"error": "enrollment_unavailable"})
+            return
+
+        # Redemption is public, proof-of-possession protected, and one-time.
+        if method == "POST" and path == _REDEEM_PATH:
+            if self.canonical_server_origin is None:
+                await self._respond(send, 503, {"error": "device_redemption_unavailable"})
+                return
+            try:
+                peer_ip = self._poll_peer_ip(scope)
+                allowed = await asyncio.to_thread(
+                    self.store.allow_begin_source_attempt, peer_ip=peer_ip,
+                )
+            except Exception:
+                await self._respond(send, 503, {"error": "redemption_source_unavailable"})
+                return
+            if not allowed:
+                await self._respond(send, 429, {"error": "redemption_rate_limited"},
+                                    extra_headers=[(b"retry-after", b"60")])
+                return
+            content_types = [value for key, value in scope.get("headers", [])
+                             if isinstance(key, bytes) and key.lower() == b"content-type"]
+            if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
+                await self._respond(send, 415, {"error": "application_json_required"})
+                return
+            try:
+                payload = await self._body(receive)
+                if set(payload) != {"device_code", "signature"}:
+                    raise ValueError("invalid_request")
+                device_code = payload["device_code"]
+                encoded_signature = payload["signature"]
+                if not isinstance(device_code, str) or not device_code.isascii() or not 32 <= len(device_code) <= 256:
+                    raise ValueError("device_code_invalid")
+                if not isinstance(encoded_signature, str) or not re.fullmatch(r"[A-Za-z0-9_-]{86}", encoded_signature):
+                    raise ValueError("signature_invalid")
+                try:
+                    signature = base64.b64decode(
+                        encoded_signature + "==", altchars=b"-_", validate=True,
+                    )
+                except (binascii.Error, ValueError):
+                    raise ValueError("signature_invalid") from None
+                if len(signature) != 64:
+                    raise ValueError("signature_invalid")
+                grant = await asyncio.to_thread(
+                    self.store.redeem, device_code=device_code, signature=signature,
+                )
+                await self._respond(send, 200, {
+                    "grant_id": grant.grant_id,
+                    "access_token": grant.access_token,
+                    "server_origin": grant.server_origin,
+                    "scopes": list(grant.scopes),
+                    "expires_at": grant.expires_at,
+                })
+            except OwnerDeviceAuthorizationError:
+                await self._respond(send, 404, {"error": "authorization_not_available"})
+            except (ValueError, TypeError):
+                await self._respond(send, 400, {"error": "invalid_request"})
+            except Exception:
+                await self._respond(send, 503, {"error": "redemption_unavailable"})
             return
 
         # Device polling is intentionally unauthenticated: the device code is
