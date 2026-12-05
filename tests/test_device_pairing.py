@@ -32,3 +32,57 @@ def test_pairing_challenge_is_single_use(tmp_path):
     assert first.device.owner_id == "owner-one"
     with pytest.raises(DevicePairingError):
         service.pair_device(challenge.code, "OCI")
+
+
+def test_ed25519_device_authentication_is_single_use_and_revocable(tmp_path):
+    serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+    ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    service = DevicePairingService(tmp_path / "devices.sqlite3")
+    private_key = ed25519.Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pairing = service.create_pairing_challenge("owner-one")
+    credential = service.pair_device(pairing.code, "Windows PC", public_key=public_key)
+
+    challenge = service.create_device_auth_challenge(credential.device.device_id)
+    signature = private_key.sign(challenge.message)
+    authenticated = service.authenticate_device_signature(
+        credential.device.device_id, challenge.challenge_id, signature
+    )
+    assert authenticated.owner_id == "owner-one"
+    with pytest.raises(DevicePairingError):
+        service.authenticate_device_signature(
+            credential.device.device_id, challenge.challenge_id, signature
+        )
+
+    second = service.create_device_auth_challenge(credential.device.device_id)
+    assert service.revoke_device("owner-one", credential.device.device_id) is True
+    with pytest.raises(DevicePairingError):
+        service.authenticate_device_signature(
+            credential.device.device_id, second.challenge_id, private_key.sign(second.message)
+        )
+
+
+def test_ed25519_device_auth_rejects_wrong_key_and_bad_signature(tmp_path):
+    serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+    ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    service = DevicePairingService(tmp_path / "devices.sqlite3")
+    private_key = ed25519.Ed25519PrivateKey.generate()
+    wrong_key = ed25519.Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pairing = service.create_pairing_challenge("owner-one")
+    device = service.pair_device(pairing.code, "OCI", public_key=public_key).device
+    challenge = service.create_device_auth_challenge(device.device_id)
+    with pytest.raises(DevicePairingError):
+        service.authenticate_device_signature(
+            device.device_id, challenge.challenge_id, wrong_key.sign(challenge.message)
+        )
+    # Invalid proofs do not consume a valid challenge, allowing the device to retry.
+    assert service.authenticate_device_signature(
+        device.device_id, challenge.challenge_id, private_key.sign(challenge.message)
+    ).device_id == device.device_id
