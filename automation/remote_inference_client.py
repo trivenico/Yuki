@@ -69,6 +69,17 @@ class RemoteInferenceJobClient:
         self.timeout = timeout
         self.max_response_bytes = max_response_bytes
 
+    @classmethod
+    def from_device_key_store(
+        cls, base_url: str, device_id: str, key_store, **kwargs,
+    ) -> "RemoteInferenceJobClient":
+        """Compose signed transport with an OS-backed device key store."""
+        signer_factory = getattr(key_store, "signer_for_device", None)
+        if not callable(signer_factory):
+            raise TypeError("device_key_store_must_provide_signer_for_device")
+        signer = signer_factory(device_id)
+        return cls(base_url, device_id=device_id, signer=signer, **kwargs)
+
     @staticmethod
     def _opener():
         class NoRedirect(urllib.request.HTTPRedirectHandler):
