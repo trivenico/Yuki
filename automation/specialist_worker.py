@@ -35,6 +35,7 @@ class SpecialistWorkerHealth:
     execution_permit_configured: bool
     last_heartbeat_at: str | None
     last_error: str | None
+    telemetry_degraded: bool = False
 
 
 class SpecialistExecutionCancelled(RuntimeError):
@@ -362,6 +363,7 @@ class SpecialistTaskWorker:
             stopping = self._shutdown_event.is_set()
             last_heartbeat = self._health_state.get("last_heartbeat_at")
             last_error = self._health_state.get("last_error")
+            telemetry_degraded = self._health_state.get("telemetry_degraded", False) is True
         status = (
             "stopping" if stopping else
             "unhealthy" if last_error else
@@ -378,6 +380,7 @@ class SpecialistTaskWorker:
             execution_permit_configured=self._execution_permit_configured,
             last_heartbeat_at=last_heartbeat,
             last_error=last_error,
+            telemetry_degraded=telemetry_degraded,
         )
 
     @property
