@@ -30,6 +30,15 @@ from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft, parse_untrusted_mission_draft
 from automation.delegation_loop import DelegationLoop
 from automation.independent_review_reconciliation import IndependentReviewReconciler
+from automation.independent_review_successors import (
+    ReviewSuccessorConflict, ReviewSuccessorProposalStore,
+)
+from automation.successor_review_materializer import (
+    SuccessorReviewMaterializationDenied, SuccessorReviewMaterializer,
+)
+from automation.successor_review_reconciliation import (
+    SuccessorReviewReconciliationConflict, SuccessorReviewReconciler,
+)
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 
 _MAX_BODY_BYTES = 24_000
@@ -56,6 +65,9 @@ class YukiConversationAPI:
         mission_materializer: MissionMaterializer | None = None,
         delegation_loop: DelegationLoop | None = None,
         independent_review_reconciler: IndependentReviewReconciler | None = None,
+        review_successor_store: ReviewSuccessorProposalStore | None = None,
+        successor_review_materializer: SuccessorReviewMaterializer | None = None,
+        successor_review_reconciler: SuccessorReviewReconciler | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -100,6 +112,23 @@ class YukiConversationAPI:
         if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
             raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
         self.independent_review_reconciler = independent_review_reconciler
+        if review_successor_store is not None and not isinstance(review_successor_store, ReviewSuccessorProposalStore):
+            raise TypeError("review_successor_store must be a ReviewSuccessorProposalStore")
+        if successor_review_materializer is not None and not isinstance(successor_review_materializer, SuccessorReviewMaterializer):
+            raise TypeError("successor_review_materializer must be a SuccessorReviewMaterializer")
+        if (review_successor_store is None) != (successor_review_materializer is None):
+            raise ValueError("successor proposal store and task materializer must be configured together")
+        if successor_review_materializer is not None and successor_review_materializer.store is not review_successor_store:
+            raise ValueError("successor task materializer must use the configured proposal store")
+        self.review_successor_store = review_successor_store
+        self.successor_review_materializer = successor_review_materializer
+        if successor_review_reconciler is not None and not isinstance(successor_review_reconciler, SuccessorReviewReconciler):
+            raise TypeError("successor_review_reconciler must be a SuccessorReviewReconciler")
+        if successor_review_reconciler is not None and (
+            successor_review_reconciler.proposal_store is not review_successor_store
+        ):
+            raise ValueError("successor reconciler must use the configured proposal store")
+        self.successor_review_reconciler = successor_review_reconciler
         if mission_draft_generator is not None and not callable(mission_draft_generator):
             raise TypeError("mission_draft_generator must be callable")
         self.mission_draft_generator = mission_draft_generator
@@ -502,6 +531,134 @@ class YukiConversationAPI:
                     "dispatched": False,
                     "retried": False,
                 })
+
+            successor_create_path = "/v1/independent-reviews/successors"
+            if method == "POST" and path == successor_create_path:
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"supersedes_review_id", "reviewer_agent_id", "evidence_refs", "idempotency_key", "confirm"}:
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_request"})
+                if payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.create,
+                        owner_id=user.user_id,
+                        supersedes_review_id=payload["supersedes_review_id"],
+                        reviewer_agent_id=payload["reviewer_agent_id"],
+                        evidence_refs=payload["evidence_refs"],
+                        idempotency_key=payload["idempotency_key"],
+                        confirm=True,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_predecessor_not_found"})
+                except ReviewSuccessorConflict:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_request"})
+                return await self._respond(send, 201, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                    "task_created": False,
+                    "dispatched": False,
+                })
+
+            successor_approve_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/approve", path,
+            )
+            if successor_approve_match and method == "POST":
+                if self.review_successor_store is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"expected_digest", "expected_version", "confirm"}:
+                    return await self._respond(send, 400, {"error": "invalid_successor_approval_request"})
+                if payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    proposal = await asyncio.to_thread(
+                        self.review_successor_store.approve,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_approve_match.group(1),
+                        expected_digest=payload["expected_digest"],
+                        expected_version=payload["expected_version"],
+                        confirm=True,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except ReviewSuccessorConflict:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_approval_request"})
+                return await self._respond(send, 200, {
+                    "proposal": self._successor_proposal_projection(proposal),
+                    "task_created": False,
+                    "dispatched": False,
+                })
+
+            successor_materialize_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/materialize", path,
+            )
+            if successor_materialize_match and method == "POST":
+                if self.successor_review_materializer is None:
+                    return await self._respond(send, 503, {"error": "successor_review_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    task = await asyncio.to_thread(
+                        self.successor_review_materializer.materialize,
+                        owner_id=user.user_id,
+                        successor_review_id=successor_materialize_match.group(1),
+                    )
+                except SuccessorReviewMaterializationDenied:
+                    return await self._respond(send, 409, {"error": "successor_review_not_materializable"})
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_materialization_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_materialization_request"})
+                return await self._respond(send, 201, {
+                    "task": {
+                        "task_id": task.task_id,
+                        "state": task.state,
+                        "version": task.version,
+                        "requires_approval": True,
+                    },
+                    "dispatched": False,
+                    "decision_recorded": False,
+                })
+
+            successor_reconcile_match = re.fullmatch(
+                r"/v1/independent-reviews/successors/([a-f0-9]{32})/reconcile", path,
+            )
+            if successor_reconcile_match and method == "POST":
+                if self.successor_review_reconciler is None:
+                    return await self._respond(send, 503, {"error": "successor_review_reconciliation_unavailable"})
+                payload = await self._body(receive)
+                if payload != {"confirm": True}:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    result = await asyncio.to_thread(
+                        self.successor_review_reconciler.reconcile,
+                        actor_id=user.user_id,
+                        successor_review_id=successor_reconcile_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "successor_review_reconciliation_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "successor_review_not_found"})
+                except AgentPlanError:
+                    return await self._respond(send, 409, {"error": "successor_review_state_conflict"})
+                except SuccessorReviewReconciliationConflict:
+                    return await self._respond(send, 409, {"error": "successor_evidence_not_verified"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_successor_review_reconciliation"})
+                return await self._respond(send, 200, {"reconciliation": result})
 
             agent_plan_reconcile_match = re.fullmatch(
                 r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/reconcile", path,
@@ -1062,6 +1219,21 @@ class YukiConversationAPI:
                 await disconnect_watcher
             except asyncio.CancelledError:
                 pass
+
+    @staticmethod
+    def _successor_proposal_projection(proposal) -> dict[str, Any]:
+        """Return owner-actionable metadata without exposing evidence references."""
+        return {
+            "successor_review_id": proposal.successor_review_id,
+            "plan_id": proposal.plan_id,
+            "subtask_id": proposal.subtask_id,
+            "reviewer_agent_id": proposal.reviewer_agent_id,
+            "manifest_digest": proposal.manifest_digest,
+            "supersedes_review_id": proposal.supersedes_review_id,
+            "status": proposal.status,
+            "version": proposal.version,
+            "approved_at": proposal.approved_at,
+        }
 
     async def _principal(self, scope):
         headers = {
