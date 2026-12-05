@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.cryptographic_audit import HMACSQLiteAuditLedger
+
 from automation.successor_review_decisions import (
     SuccessorCriterionAssessment,
     SuccessorDecisionConflict,
@@ -162,6 +164,37 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM successor_review_audit_outbox WHERE delivered_at IS NULL"
             ).fetchone()[0]
         self.assertEqual(pending, 1)
+
+    def test_outbox_replay_is_deduplicated_by_cryptographic_audit_sink(self):
+        class Keys:
+            def current_integrity_key(self):
+                return "audit-v1", b"k" * 32
+            def get_integrity_key(self, key_id):
+                return b"k" * 32
+
+        ledger = HMACSQLiteAuditLedger(self.db, key_provider=Keys())
+        store = SuccessorReviewDecisionStore(
+            self.db,
+            authorize=lambda actor, action, resource: actor == "reviewer" and action == "agent:review:decide",
+            review_scope=lambda reviewer, review: dict(self.scope),
+            task_state=lambda reviewer, task: "succeeded",
+            audit=ledger.append,
+        )
+        store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE successor_review_audit_outbox SET delivered_at=NULL WHERE event_id LIKE 'successor-decision:%'"
+            )
+        self.assertEqual(store.flush_audit_outbox(), 1)
+        with sqlite3.connect(self.db) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM cryptographic_audit_events"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+        self.assertTrue(ledger.verify())
 
     def test_conflicting_replay_is_rejected(self):
         self.store.record(
