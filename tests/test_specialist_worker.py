@@ -149,7 +149,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         envelope_store = SignedDelegationStore(str(Path(self.tmp.name) / "envelopes.sqlite3"))
         envelope_store.put(envelope, created_at=now)
-        receipts = DelegationExecutionReceiptStore(str(Path(self.tmp.name) / "receipts.sqlite3"))
+        shared_journal = str(Path(self.tmp.name) / "delegation-journal.sqlite3")
+        receipts = DelegationExecutionReceiptStore(shared_journal)
         class IdentityRegistry:
             def resolve_public_key(self, owner_id, issuer_id, key_id):
                 if (owner_id, issuer_id, key_id) != ("alice", "jarvis", "jarvis-test-v1"):
@@ -157,7 +158,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                 return private_key.public_key()
         verifier = build_worker_delegation_verifier(
             envelope_store=envelope_store, identity_registry=IdentityRegistry(),
-            replay_store=DelegationReplayStore(str(Path(self.tmp.name) / "replay.sqlite3")),
+            replay_store=DelegationReplayStore(shared_journal),
             owner_for_task=lambda task_id: "alice",
             permission_scope_for_task=lambda task_id: ("task:execute",),
             execution_receipts=receipts, clock=lambda: now,
