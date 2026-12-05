@@ -124,6 +124,32 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_terminal_transition_rechecks_worker_lease_atomically(self):
+        queued = self.create(key="atomic-terminal-lease")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-atomic",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=60)
+        self.assertEqual(claimed.run_id, approved.run_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), claimed.run_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                claimed.run_id, expected_version=claimed.version, to_state="succeeded",
+                event_kind="task.completed", actor_id="worker-a",
+                event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, expected_lease_owner="worker-a",
+            )
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(self.store.list_task_events(claimed.run_id), [])
+
     def test_expired_lease_cannot_be_renewed(self):
         queued = self.create(key="expired-renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
