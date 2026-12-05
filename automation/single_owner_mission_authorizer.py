@@ -14,6 +14,7 @@ class SingleOwnerMissionAuthorizer:
     """Fail-closed action allowlist bound to the sole bootstrapped owner."""
 
     WORKER_PRINCIPAL_ID = "yuki-specialist-worker"
+    SUPERVISOR_PRINCIPAL_ID = "yuki-worker-supervisor"
     _WORKER_ACTIONS = frozenset({
         "task:read",
         "task:progress",
@@ -87,8 +88,16 @@ class SingleOwnerMissionAuthorizer:
         The worker principal is an internal service identity configured by the
         host, never a browser/session identity or model-provided value. It can
         only update/read an already-claimed task; it cannot create, approve,
-        retry, cancel, recover, list, or dispatch work.
+        retry, cancel, recover, list, or dispatch work. A separate supervisor
+        service principal receives only task:recover for expired-lease journaling.
         """
+        if principal_id == self.SUPERVISOR_PRINCIPAL_ID:
+            return (
+                isinstance(resource_id, str)
+                and len(resource_id) <= 200
+                and "\\x00" not in resource_id
+                and action == "task:recover"
+            )
         if principal_id == self.WORKER_PRINCIPAL_ID:
             return (
                 isinstance(resource_id, str)
