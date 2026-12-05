@@ -35,7 +35,11 @@ state, version, attempts, timestamps and lease metadata. `GET /v1/tasks/{id}`
 returns the same redacted metadata for one task and additionally requires the
 `task:read` capability. Both endpoints intentionally omit workflow definitions,
 step arguments, results, and error payloads. They do not execute, approve,
-cancel, or mutate tasks.
+cancel, or mutate tasks. `GET /v1/tasks/{id}/events` exposes a bounded,
+sequence-paginated activity feed under the same `task:read` capability. The
+feed returns event identity, type, actor and timestamp only; event payloads are
+withheld to avoid leaking prompts, progress text, artifact references or results.
+Use `after_sequence` and `limit` (1-100) to poll incrementally.
 
 ## Execution is a separate future gate
 
