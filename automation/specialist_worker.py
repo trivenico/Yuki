@@ -256,6 +256,8 @@ class SpecialistTaskWorker:
         heartbeat_interval_seconds: int = 20,
         cancellable_handlers: tuple[str, ...] = (),
         _shutdown_event: Event | None = None,
+        _active_tokens: set | None = None,
+        _active_tokens_lock: Lock | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -285,8 +287,8 @@ class SpecialistTaskWorker:
             raise TypeError("_shutdown_event must be a threading Event or None.")
         self.cancellable_handlers = frozenset(cancellable_handlers)
         self._shutdown_event = _shutdown_event or Event()
-        self._active_tokens: set[SpecialistCancellationToken] = set()
-        self._active_tokens_lock = Lock()
+        self._active_tokens = _active_tokens if _active_tokens is not None else set()
+        self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Lock()
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.runtime = runtime
@@ -392,6 +394,8 @@ class SpecialistTaskWorker:
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
                 cancellable_handlers=tuple(self.cancellable_handlers),
                 _shutdown_event=self._shutdown_event,
+                _active_tokens=self._active_tokens,
+                _active_tokens_lock=self._active_tokens_lock,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
