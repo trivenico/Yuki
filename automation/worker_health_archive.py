@@ -10,9 +10,13 @@ import base64
 import hashlib
 import json
 import re
+from datetime import datetime
 from typing import Callable, Iterable
 
-from automation.worker_health_store import WorkerLifecycleEvent, _ID
+from automation.worker_health_store import (
+    WorkerLifecycleEvent, _EVENT_KINDS, _ID, _METADATA_KEYS,
+    WorkerHealthEventStore,
+)
 
 
 _ARCHIVE_VERSION = 1
@@ -158,6 +162,17 @@ def verify_worker_event_archive(
             raise ValueError("invalid_archive_event_worker")
         if not isinstance(payload["actor_id"], str) or not _ID.fullmatch(payload["actor_id"]):
             raise ValueError("invalid_archive_event_actor")
+        if payload["kind"] not in _EVENT_KINDS:
+            raise ValueError("invalid_archive_event_kind")
+        try:
+            canonical_metadata = WorkerHealthEventStore._metadata(payload["kind"], payload["metadata"])
+            if json.loads(canonical_metadata) != payload["metadata"]:
+                raise ValueError
+            occurred_at = datetime.fromisoformat(payload["occurred_at"])
+            if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+                raise ValueError
+        except Exception:
+            raise ValueError("invalid_archive_event_metadata_or_timestamp") from None
         if item["previous_hash"] != previous_hash or not isinstance(item["hash"], str) or not _HASH.fullmatch(item["hash"]):
             raise ValueError("archive_event_chain_mismatch")
         calculated = hashlib.sha256(
