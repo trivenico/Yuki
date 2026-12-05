@@ -46,8 +46,8 @@ def normalize_manifest(entries: Iterable[tuple]) -> tuple[tuple[str, str, str, s
             not isinstance(acceptance_statement, str)
             or not acceptance_statement.strip()
             or len(acceptance_statement) > _MAX_STATEMENT
-            or "\\x00" in acceptance_statement
-            or any(ord(ch) < 32 and ch not in "\\n\\t" for ch in acceptance_statement)
+            or "\x00" in acceptance_statement
+            or any(ord(ch) < 32 and ch not in "\n\t" for ch in acceptance_statement)
         ):
             raise SuccessorManifestError("acceptance statement is invalid")
         normalized.append((criterion_id, evidence_ref, expected_sha256, acceptance_statement))
