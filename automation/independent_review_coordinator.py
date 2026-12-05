@@ -43,9 +43,11 @@ class IndependentReviewCoordinator:
         if task.state != "succeeded":
             raise IndependentReviewConflict("authoritative task is not in the succeeded state")
         manifest = tuple(sorted(
-            (item.criterion_id, item.evidence_ref, item.expected_sha256)
+            (item.criterion_id, item.evidence_ref, item.expected_sha256, item.acceptance_statement)
             for item in subtask.acceptance_criteria
         ))
+        if any(not isinstance(item[3], str) or not item[3].strip() for item in manifest):
+            raise IndependentReviewConflict("every criterion needs an owner-approved acceptance statement before semantic review")
         refs = tuple(sorted({item[1] for item in manifest}))
         if not refs:
             raise ValueError("subtask has no declared evidence references for independent review")
@@ -94,6 +96,8 @@ class IndependentReviewCoordinator:
             for item in subtask.acceptance_criteria
         ))
         current_refs = tuple(sorted({item[1] for item in current_manifest}))
+        if any(not isinstance(item[3], str) or not item[3].strip() for item in current_manifest):
+            raise IndependentReviewConflict("source criteria lack owner-approved acceptance statements")
         if current_refs != proposal.evidence_refs or current_manifest != proposal.evidence_manifest:
             raise IndependentReviewConflict("source evidence criteria or expected digests changed")
 
