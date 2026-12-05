@@ -35,6 +35,16 @@ class HMACSQLiteAuditLedgerTests(unittest.TestCase):
         self.assertTrue(reopened.verify())
         self.assertEqual(len(reopened.list_events()), 2)
 
+    def test_chain_verifies_across_integrity_key_rotation(self):
+        self.audit.append({"action": "task.created", "task_id": "task-1"})
+        self.keys.keys["audit-v2"] = b"n" * 32
+        self.keys.active = "audit-v2"
+        self.audit.append({"action": "task.completed", "task_id": "task-1"})
+
+        self.assertTrue(self.audit.verify())
+        events = self.audit.list_events()
+        self.assertEqual([item["sequence"] for item in events], [2, 1])
+
     def test_database_tampering_is_detected_without_integrity_key(self):
         self.audit.append({"action": "task.created", "task_id": "task-1"})
         with sqlite3.connect(self.path) as db:
