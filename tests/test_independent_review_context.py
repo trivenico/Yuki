@@ -45,6 +45,7 @@ class FakeCoordinator:
         criterion = SimpleNamespace(
             criterion_id="criterion-1", evidence_ref="evidence-ref",
             expected_sha256="a" * 64,
+            acceptance_statement="The source must substantiate the stated claim." ,
         )
         subtask = SimpleNamespace(
             subtask_id="subtask-1", status="succeeded", task_id="source-task",
@@ -75,7 +76,7 @@ class FakeReviewCoordinator:
 
 class IndependentReviewContextResolverTests(unittest.TestCase):
     def setUp(self):
-        evidence_manifest = (("criterion-1", "evidence-ref", "a" * 64),)
+        evidence_manifest = (("criterion-1", "evidence-ref", "a" * 64, "The source must substantiate the stated claim."),)
         canonical = json.dumps({
             "plan_id": "plan-1", "subtask_id": "subtask-1",
             "executor_agent_id": "executor-1", "reviewer_agent_id": "reviewer-1",
@@ -127,6 +128,7 @@ class IndependentReviewContextResolverTests(unittest.TestCase):
         self.assertEqual(context.total_evidence_bytes, len(self.evidence.payload))
         self.assertTrue(context.evidence_is_untrusted_data)
         self.assertEqual([item.criterion_id for item in context.criteria], ["criterion-1"])
+        self.assertEqual(context.criteria[0].acceptance_statement, "The source must substantiate the stated claim.")
         self.assertEqual(len(self.evidence.calls), 1)
 
     def test_rejects_wrong_materialized_task_before_reading_evidence(self):
