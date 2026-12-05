@@ -265,6 +265,18 @@ class TaskRuntime:
                                      expected_version=expected_version)
         return self._record(self.store.get(task_id))
 
+    def claim_next_executable(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
+        """Authorize a worker claim and select only identity-bound executable tasks."""
+        actor = self._actor(actor_id)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("executable task claim is not authorized.")
+        run = self.store.claim_next_executable(
+            worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+        )
+        return None if run is None else self._record(run)
+
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
         expected_version: int, lease_seconds: int = 60,
