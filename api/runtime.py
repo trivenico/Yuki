@@ -66,8 +66,13 @@ class ConversationRuntime:
             if message["type"] == "lifespan.startup":
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
-                self.close()
-                await send({"type": "lifespan.shutdown.complete"})
+                if self.close():
+                    await send({"type": "lifespan.shutdown.complete"})
+                else:
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": "specialist workers did not stop within the configured shutdown timeout",
+                    })
                 return
 
     def close(self) -> bool:
