@@ -19,6 +19,7 @@ class WorkerCycleReport:
     succeeded_count: int
     failed_count: int
     idle: bool
+    status: str
 
 
 class WorkerSupervisor:
@@ -66,17 +67,22 @@ class WorkerSupervisor:
         """Recover expired leases and process at most the configured number of tasks."""
         # Recovery mutates durable task state too; it is covered by the same
         # host-owned execution permit as claiming and processing work.
+        if self.execution_permit is None:
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, status="disabled",
+            )
         try:
-            permitted = self.execution_permit is not None and self.execution_permit() is True
+            permitted = self.execution_permit() is True
         except Exception:
-            permitted = False
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, status="permit_error",
+            )
         if not permitted:
             return WorkerCycleReport(
-                recovered_task_ids=(),
-                processed_count=0,
-                succeeded_count=0,
-                failed_count=0,
-                idle=True,
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, status="disabled",
             )
         recovered = self.runtime.recover_expired(
             actor_id=self.recovery_actor_id,
@@ -104,4 +110,6 @@ class WorkerSupervisor:
             succeeded_count=succeeded,
             failed_count=failed,
             idle=idle,
+            status=("idle" if processed == 0 and not recovered else
+                    "recovered" if processed == 0 else "completed"),
         )
