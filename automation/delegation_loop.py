@@ -17,7 +17,9 @@ class DelegationLoopResult:
     iterations: int
     tasks_completed_this_run: int
     stop_reason: Literal[
-        "all_tasks_succeeded_unverified", "finished_with_errors", "awaiting_approval", "no_progress", "iteration_limit",
+        "all_tasks_verified", "all_tasks_succeeded_unverified", "finished_with_errors",
+        "awaiting_approval", "awaiting_evidence_verification",
+        "awaiting_independent_review", "no_progress", "iteration_limit",
     ]
 
 
@@ -33,18 +35,41 @@ class DelegationLoop:
         self.worker = worker
 
     @staticmethod
-    def _terminal(plan: AgentPlan) -> bool:
-        return bool(plan.subtasks) and all(
-            item.status in {"succeeded", "failed", "cancelled", "blocked"}
+    def _awaiting_evidence_verification(plan: AgentPlan) -> bool:
+        return any(
+            item.status == "succeeded" and item.acceptance_criteria
+            and item.verification_status != "verified"
             for item in plan.subtasks
         )
 
     @staticmethod
+    def _awaiting_independent_review(plan: AgentPlan) -> bool:
+        return any(
+            item.status == "succeeded" and item.acceptance_criteria
+            and item.verification_status == "verified"
+            and item.semantic_review_status == "pending"
+            for item in plan.subtasks
+        )
+
+    @staticmethod
+    def _terminal(plan: AgentPlan) -> bool:
+        if not plan.subtasks or any(
+            item.status not in {"succeeded", "failed", "cancelled", "blocked"}
+            for item in plan.subtasks
+        ):
+            return False
+        return not DelegationLoop._awaiting_evidence_verification(plan) and not DelegationLoop._awaiting_independent_review(plan)
+
+    @staticmethod
     def _terminal_reason(plan: AgentPlan) -> str:
-        # A worker's succeeded state is not proof that the user's postconditions
-        # were independently verified. Preserve that distinction in the API.
         if all(item.status == "succeeded" for item in plan.subtasks):
-            return "all_tasks_succeeded_unverified"
+            if any(item.acceptance_criteria and item.verification_status != "verified" for item in plan.subtasks):
+                return "awaiting_evidence_verification"
+            if any(item.acceptance_criteria and item.semantic_review_status != "verified" for item in plan.subtasks):
+                return "awaiting_independent_review"
+            if any(not item.acceptance_criteria for item in plan.subtasks):
+                return "all_tasks_succeeded_unverified"
+            return "all_tasks_verified"
         return "finished_with_errors"
 
     @staticmethod
@@ -82,6 +107,10 @@ class DelegationLoop:
             plan = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
             if self._terminal(plan):
                 return DelegationLoopResult(plan, iteration, completed, self._terminal_reason(plan))
+            if self._awaiting_evidence_verification(plan):
+                return DelegationLoopResult(plan, iteration, completed, "awaiting_evidence_verification")
+            if self._awaiting_independent_review(plan):
+                return DelegationLoopResult(plan, iteration, completed, "awaiting_independent_review")
             if self._awaiting_approval(plan):
                 return DelegationLoopResult(plan, iteration, completed, "awaiting_approval")
             # Scope this drain to this plan's exact workflow names. A shared
@@ -100,6 +129,10 @@ class DelegationLoop:
             refreshed = self.coordinator.advance(actor_id=actor_id, plan_id=plan_id)
             if self._terminal(refreshed):
                 return DelegationLoopResult(refreshed, iteration, completed, self._terminal_reason(refreshed))
+            if self._awaiting_evidence_verification(refreshed):
+                return DelegationLoopResult(refreshed, iteration, completed, "awaiting_evidence_verification")
+            if self._awaiting_independent_review(refreshed):
+                return DelegationLoopResult(refreshed, iteration, completed, "awaiting_independent_review")
             if self._awaiting_approval(refreshed):
                 return DelegationLoopResult(refreshed, iteration, completed, "awaiting_approval")
             if not records:
