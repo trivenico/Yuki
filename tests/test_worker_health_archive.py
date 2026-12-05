@@ -82,6 +82,48 @@ class WorkerHealthArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "signature_invalid"):
                 verify_worker_event_archive(broken, public_key=self.public_key, expected_owner_id="owner-a")
 
+    def test_archive_segments_chain_to_prior_final_event_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = WorkerHealthEventStore(str(Path(root) / "missions.sqlite3"))
+            store.append(owner_id="owner-a", worker_id="worker-1", kind="worker_stopped",
+                         actor_id="owner-a")
+            first = self._archive(store.list_for_owner(owner_id="owner-a"))
+            first_result = verify_worker_event_archive(
+                first, public_key=self.public_key, expected_owner_id="owner-a",
+            )
+            store.append(owner_id="owner-a", worker_id="worker-1", kind="worker_stopping",
+                         actor_id="owner-a")
+            second = self._archive(
+                store.list_for_owner(owner_id="owner-a", after_sequence=first_result["last_sequence"]),
+                previous_archive_hash=first_result["final_event_hash"],
+            )
+            verified = verify_worker_event_archive(
+                second, public_key=self.public_key, expected_owner_id="owner-a",
+                expected_previous_archive_hash=first_result["final_event_hash"],
+                expected_after_sequence=first_result["last_sequence"],
+            )
+            self.assertEqual(verified["event_count"], 1)
+
+    def test_archive_rejects_invalid_metadata_even_if_resigned(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = WorkerHealthEventStore(str(Path(root) / "missions.sqlite3"))
+            store.append(owner_id="owner-a", worker_id="worker-1", kind="worker_stopped",
+                         actor_id="owner-a")
+            archive = self._archive(store.list_for_owner(owner_id="owner-a"))
+            payload = archive["manifest"]["events"][0]["event"]
+            payload["metadata"] = {"prompt": "must never be accepted"}
+            from automation.worker_health_archive import _canonical, _DOMAIN
+            import hashlib
+            manifest_bytes = _canonical(archive["manifest"])
+            manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+            archive["manifest_sha256"] = manifest_hash
+            import base64
+            archive["signature_ed25519"] = base64.b64encode(
+                self.private_key.sign(_DOMAIN + bytes.fromhex(manifest_hash))
+            ).decode("ascii")
+            with self.assertRaisesRegex(ValueError, "metadata_or_timestamp"):
+                verify_worker_event_archive(archive, public_key=self.public_key, expected_owner_id="owner-a")
+
     def test_archive_creation_rejects_non_increasing_sequence(self):
         with tempfile.TemporaryDirectory() as root:
             store = WorkerHealthEventStore(str(Path(root) / "missions.sqlite3"))
