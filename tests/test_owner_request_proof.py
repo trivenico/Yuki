@@ -94,6 +94,8 @@ def test_signed_owner_request_rejects_tampering(tmp_path, change):
         values["path"] = "/api/devices/revoke"
     elif change == "body":
         values["body"] = b'{"device":"other"}'
+    elif change == "body_whitespace":
+        values["body"] = b'{ "device" : "pc" }'
     elif change == "scope":
         values["required_scope"] = "devices:read"
     elif change == "nonce":
