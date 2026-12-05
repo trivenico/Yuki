@@ -154,7 +154,7 @@ def test_signed_owner_request_rejects_expired_challenge_and_revoked_grant(tmp_pa
 
 @pytest.mark.parametrize("path", [
     "/api//devices", "/api/../devices", "/api/%2Fdevices",
-    "/api/%2fdevices", "/api/devices?owner=1", "/api\\\\devices",
+    "/api/%2fdevices", "/api/%41devices", "/api/devices?owner=1", "/api\\\\devices",
 ])
 def test_request_challenge_rejects_ambiguous_paths(tmp_path, path):
     store, _, grant, _ = create_grant(tmp_path)
