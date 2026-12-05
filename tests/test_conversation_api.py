@@ -104,7 +104,7 @@ class ConversationAPITests(unittest.TestCase):
             runtime, str(root / "agent-plans.sqlite"),
             [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
             authorize=lambda actor, action, resource: (
-                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+                actor == self.user.user_id and action in {"agent:plan", "agent:read", "agent:dispatch"}
             ),
         )
         plan = coordinator.submit(
