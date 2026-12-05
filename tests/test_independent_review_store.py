@@ -58,6 +58,19 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
         self.assertNotEqual(first.review_id, changed.review_id)
         self.assertEqual(first.evidence_manifest[0][2], "a" * 64)
 
+    def test_acceptance_statement_is_part_of_immutable_digest(self):
+        first = self.create()
+        changed = self.store.create(
+            owner_id="alice", plan_id="plan-123", subtask_id="research",
+            executor_agent_id="researcher", reviewer_agent_id="reviewer",
+            evidence_refs=("artifact-report", "artifact-test-log"),
+            evidence_manifest=(
+                ("report", "artifact-report", "a" * 64, "A different approved report requirement."),
+                ("tests", "artifact-test-log", "b" * 64, "The test log must show all required tests passed."),
+            ),
+        )
+        self.assertNotEqual(first.evidence_manifest_digest, changed.evidence_manifest_digest)
+
     def test_executor_cannot_review_own_work(self):
         with self.assertRaises(ValueError):
             self.store.create(
