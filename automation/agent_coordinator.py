@@ -182,6 +182,57 @@ class SpecialistAgentCoordinator:
                     FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
                 )
             """)
+            # Preserve the legacy one-row table for compatibility while moving
+            # its immutable decisions into an append-only history and explicit
+            # active projection. This migration is safe to rerun on every startup.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_semantic_review_history (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    review_id TEXT NOT NULL UNIQUE,
+                    reviewer_agent_id TEXT NOT NULL,
+                    reviewer_task_id TEXT NOT NULL UNIQUE,
+                    manifest_digest TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('verified','failed','inconclusive','evidence_insufficient')),
+                    decision_digest TEXT NOT NULL UNIQUE,
+                    decision_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id, review_id),
+                    FOREIGN KEY(plan_id, subtask_id) REFERENCES agent_plan_subtasks(plan_id, subtask_id) ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_subtask_active_semantic_reviews (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    active_review_id TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id, subtask_id, active_review_id)
+                        REFERENCES agent_subtask_semantic_review_history(plan_id, subtask_id, review_id)
+                        ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                INSERT OR IGNORE INTO agent_subtask_semantic_review_history(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                )
+                SELECT plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                       manifest_digest, outcome, decision_digest, decision_json, created_at
+                FROM agent_subtask_semantic_reviews
+            """)
+            db.execute("""
+                INSERT OR IGNORE INTO agent_subtask_active_semantic_reviews(
+                    plan_id, subtask_id, active_review_id, updated_at
+                )
+                SELECT plan_id, subtask_id, review_id, created_at
+                FROM agent_subtask_semantic_reviews
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_semantic_review_history_subtask
+                ON agent_subtask_semantic_review_history(plan_id, subtask_id, created_at)
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_subtask_verification_history (
                     verification_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1352,7 +1403,14 @@ class SpecialistAgentCoordinator:
     def _semantic_review_status(self, plan_id: str, subtask_id: str) -> str:
         with self._connect() as db:
             row = db.execute(
-                "SELECT outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                """
+                SELECT h.outcome
+                FROM agent_subtask_active_semantic_reviews a
+                JOIN agent_subtask_semantic_review_history h
+                  ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                 AND h.review_id=a.active_review_id
+                WHERE a.plan_id=? AND a.subtask_id=?
+                """,
                 (plan_id, subtask_id),
             ).fetchone()
         return "pending" if row is None else row["outcome"]
@@ -1442,14 +1500,21 @@ class SpecialistAgentCoordinator:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT decision_digest, outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                """
+                SELECT h.review_id, h.decision_digest, h.outcome
+                FROM agent_subtask_active_semantic_reviews a
+                JOIN agent_subtask_semantic_review_history h
+                  ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                 AND h.review_id=a.active_review_id
+                WHERE a.plan_id=? AND a.subtask_id=?
+                """,
                 (proposal.plan_id, proposal.subtask_id),
             ).fetchone()
             if existing is not None:
                 if existing["decision_digest"] == decision.decision_digest:
                     return existing["outcome"]
                 raise AgentPlanError("a semantic review is already applied; a superseding review workflow is required.")
-            db.execute("""INSERT INTO agent_subtask_semantic_reviews(
+            db.execute("""INSERT INTO agent_subtask_semantic_review_history(
                 plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
                 manifest_digest, outcome, decision_digest, decision_json, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
@@ -1457,6 +1522,11 @@ class SpecialistAgentCoordinator:
                 decision.reviewer_agent_id, decision.reviewer_task_id,
                 decision.manifest_digest, decision.outcome, decision.decision_digest,
                 canonical, created_at,
+            ))
+            db.execute("""INSERT INTO agent_subtask_active_semantic_reviews(
+                plan_id, subtask_id, active_review_id, updated_at
+            ) VALUES (?, ?, ?, ?)""", (
+                proposal.plan_id, proposal.subtask_id, proposal.review_id, created_at,
             ))
         return decision.outcome
 
@@ -1637,7 +1707,14 @@ class SpecialistAgentCoordinator:
                 ),
                 semantic_review_status=(
                     db.execute(
-                        "SELECT outcome FROM agent_subtask_semantic_reviews WHERE plan_id=? AND subtask_id=?",
+                        """
+                        SELECT h.outcome
+                        FROM agent_subtask_active_semantic_reviews a
+                        JOIN agent_subtask_semantic_review_history h
+                          ON h.plan_id=a.plan_id AND h.subtask_id=a.subtask_id
+                         AND h.review_id=a.active_review_id
+                        WHERE a.plan_id=? AND a.subtask_id=?
+                        """,
                         (plan_id, s["subtask_id"]),
                     ).fetchone() or {"outcome": "pending"}
                 )["outcome"],
