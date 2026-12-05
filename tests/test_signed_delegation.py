@@ -62,6 +62,7 @@ class SignedDelegationTests(unittest.TestCase):
             "owner_id": "owner-1",
             "task_id": "task-123",
             "action_id": "independent-review",
+            "audience": "yuki-specialist-worker",
             "required_permission": "agent:review:execute",
             "payload": self.payload,
         }
@@ -98,6 +99,10 @@ class SignedDelegationTests(unittest.TestCase):
                 with self.assertRaises(DelegationEnvelopeError):
                     self.verify(**{field: value})
 
+    def test_wrong_audience_is_rejected(self):
+        with self.assertRaisesRegex(DelegationEnvelopeError, "audience_mismatch"):
+            self.verify(audience="other-worker")
+
     def test_permission_scope_does_not_grant_unlisted_action(self):
         with self.assertRaisesRegex(DelegationEnvelopeError, "scope_mismatch"):
             self.verify(required_permission="system:admin")
@@ -132,7 +137,7 @@ class SignedDelegationTests(unittest.TestCase):
             verifier.verify_and_consume(
                 self.envelope, recipient_id="reviewer-agent",
                 owner_id="owner-1", task_id="task-123",
-                action_id="independent-review",
+                action_id="independent-review", audience="yuki-specialist-worker",
                 required_permission="agent:review:execute", payload=self.payload,
             )
 
