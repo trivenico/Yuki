@@ -22,6 +22,8 @@ from automation.mission_proposals import MissionProposalStore
 from automation.mission_materializer import MissionMaterializer
 from automation.mission_intelligence import MissionDraft
 from automation.independent_review_reconciliation import IndependentReviewReconciler
+from automation.independent_review_successors import ReviewSuccessorProposalStore
+from automation.successor_review_materializer import SuccessorReviewMaterializer
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -1138,6 +1140,106 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(data, {"error": "invalid_mission_proposal"})
+
+    def test_owner_successor_review_lifecycle_is_explicit_and_redacted(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "successor-workflow.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read", "task:list"}
+            ),
+        )
+        scope = {
+            "owner_id": self.user.user_id, "plan_id": "plan-1", "subtask_id": "build",
+            "review_id": "review-old", "decision_digest": "a" * 64,
+            "outcome": "failed", "evidence_refs": ("old-evidence",),
+            "executor_agent_id": "builder", "source_task_id": "source-task",
+            "mission_version": 4, "source_task_state": "succeeded",
+        }
+        store = ReviewSuccessorProposalStore(
+            str(root / "successor-store.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "agent:review:reopen"
+            ) or (actor == self.user.user_id and action == "agent:review:read"),
+            predecessor_scope=lambda owner, review: dict(scope),
+            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
+            audit=lambda event: None,
+        )
+        manifest = ((
+            "criterion-1", "fresh-evidence", "b" * 64,
+            "The completed artifact satisfies the approved criterion.",
+        ),)
+        materializer = SuccessorReviewMaterializer(
+            store, runtime, database_path=str(root / "successor-materializations.sqlite"),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:review:materialize", "agent:review:execute"}
+            ),
+            live_scope=lambda owner, proposal: {
+                "owner_id": owner, "plan_id": proposal.plan_id,
+                "subtask_id": proposal.subtask_id,
+                "executor_agent_id": proposal.executor_agent_id,
+                "source_task_id": proposal.source_task_id,
+                "mission_version": proposal.mission_version,
+                "source_task_state": "succeeded",
+            },
+            reviewer_info=lambda owner, reviewer: {
+                "agent_id": reviewer, "enabled": True,
+                "capabilities": ["review"], "action": "emit",
+            },
+            manifest_resolver=lambda owner, proposal: manifest,
+            evidence_available=lambda owner, review, ref, digest: (
+                owner == self.user.user_id and ref == "fresh-evidence" and digest == "b" * 64
+            ),
+        )
+        self.app = YukiConversationAPI(
+            self.auth, self.app.conversations,
+            review_successor_store=store,
+            successor_review_materializer=materializer,
+        )
+        status, created, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            {
+                "supersedes_review_id": "review-old",
+                "reviewer_agent_id": "reviewer",
+                "evidence_refs": ["fresh-evidence"],
+                "idempotency_key": "api-successor-1",
+                "confirm": True,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        proposal = created["proposal"]
+        self.assertNotIn("evidence_refs", proposal)
+        self.assertFalse(created["task_created"])
+        status, approved, _ = self.request(
+            "POST", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}/approve",
+            {"expected_digest": proposal["manifest_digest"], "expected_version": 1, "confirm": True},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(approved["proposal"]["status"], "approved_pending_task")
+        status, materialized, _ = self.request(
+            "POST", f"/v1/independent-reviews/successors/{proposal['successor_review_id']}/materialize",
+            {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(materialized["task"]["state"], "queued")
+        self.assertTrue(materialized["task"]["requires_approval"])
+        self.assertFalse(materialized["dispatched"])
+        self.assertFalse(materialized["decision_recorded"])
+
+    def test_successor_review_endpoints_require_explicit_confirmation(self):
+        status, data, _ = self.request(
+            "POST", "/v1/independent-reviews/successors",
+            {
+                "supersedes_review_id": "review-old",
+                "reviewer_agent_id": "reviewer",
+                "evidence_refs": ["fresh-evidence"],
+                "idempotency_key": "api-successor-no-confirm",
+                "confirm": False,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "successor_review_unavailable"})
 
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
