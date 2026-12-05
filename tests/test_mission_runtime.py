@@ -55,6 +55,12 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
             self.assertTrue(runtime.authorizer.authorize_task_runtime(
                 runtime.authorizer.SUPERVISOR_PRINCIPAL_ID, "task:recover", "",
             ))
+            report = runtime.worker_supervisor.run_cycle()
+            self.assertTrue(report.idle)
+            with self.assertRaises(PermissionError):
+                runtime.task_runtime.recover_expired(
+                    actor_id=runtime.authorizer.WORKER_PRINCIPAL_ID,
+                )
 
     def test_without_provider_worker_supervisor_is_absent(self):
         with tempfile.TemporaryDirectory() as root:
