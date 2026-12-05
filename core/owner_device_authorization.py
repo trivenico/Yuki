@@ -231,6 +231,12 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_authorization_poll_window
                     ON owner_authorization_poll_attempts(device_code_hash, attempted_at);
+                CREATE TABLE IF NOT EXISTS owner_authorization_poll_sources (
+                    source_hash TEXT NOT NULL,
+                    attempted_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_authorization_poll_source_window
+                    ON owner_authorization_poll_sources(source_hash, attempted_at);
                 CREATE TRIGGER IF NOT EXISTS trg_owner_auth_request_binding_immutable
                 BEFORE UPDATE OF transaction_id,device_code_hash,user_code_hash,server_origin,
                     client_name,public_key,public_key_fingerprint,requested_scopes_json,created_at,expires_at
@@ -340,6 +346,48 @@ class OwnerDeviceAuthorizationStore:
             db.execute(
                 "INSERT INTO owner_authorization_attempts(owner_hash,attempted_at) VALUES(?,?)",
                 (owner_hash, issued_at),
+            )
+        return True
+
+    def allow_poll_source_attempt(self, *, peer_ip: str,
+                                  max_attempts: int = 120,
+                                  window_seconds: int = 60) -> bool:
+        """Persistently throttle poll traffic by the ASGI peer address.
+
+        Callers must use the transport peer, never an untrusted forwarding header.
+        Only a one-way address digest is stored.
+        """
+        if not isinstance(peer_ip, str):
+            raise ValueError("poll_source_invalid")
+        try:
+            canonical_ip = ipaddress.ip_address(peer_ip).compressed
+        except ValueError:
+            raise ValueError("poll_source_invalid") from None
+        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+                or not 1 <= max_attempts <= 1000
+                or isinstance(window_seconds, bool) or not isinstance(window_seconds, int)
+                or not 1 <= window_seconds <= 3600):
+            raise ValueError("poll_source_rate_limit_invalid")
+        now = self._now()
+        issued_at = int(now.timestamp())
+        source_hash = hashlib.sha256(canonical_ip.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM owner_authorization_poll_sources WHERE attempted_at<?",
+                (issued_at - window_seconds,),
+            )
+            attempts = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_poll_sources "
+                "WHERE source_hash=? AND attempted_at>=?",
+                (source_hash, issued_at - window_seconds),
+            ).fetchone()[0]
+            if attempts >= max_attempts:
+                return False
+            db.execute(
+                "INSERT INTO owner_authorization_poll_sources(source_hash,attempted_at) "
+                "VALUES(?,?)",
+                (source_hash, issued_at),
             )
         return True
 
