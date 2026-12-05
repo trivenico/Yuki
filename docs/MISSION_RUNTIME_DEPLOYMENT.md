@@ -40,6 +40,7 @@ sequence-paginated activity feed under the same `task:read` capability. The
 feed returns event identity, type, actor and timestamp only; event payloads are
 withheld to avoid leaking prompts, progress text, artifact references or results.
 Use `after_sequence` and `limit` (1-100) to poll incrementally.
+`POST /v1/tasks/{id}/cancel` requires `{\"confirm\":true,\"expected_version\":N}` and the dedicated `task:cancel` capability. It only cancels queued or approval-waiting tasks that have not been claimed. Running tasks are not force-cancelled because changing their journal state cannot reliably stop an in-flight handler or undo side effects; cancellation returns `execution_stopped: false` to make that boundary explicit.
 
 ## Execution is a separate future gate
 
