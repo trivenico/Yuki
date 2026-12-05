@@ -4,9 +4,11 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
+from api.owner_device_authorization import AuthenticatedOwnerDeviceAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService, SingleOwnerAuthService
+from core.owner_device_authorization import OwnerDeviceAuthorizationStore
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -198,6 +200,31 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"type": "lifespan.shutdown.complete"},
             ])
             self.assertTrue(runtime._closed)
+
+
+    def test_runtime_mounts_owner_device_management_only_when_explicitly_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = SingleOwnerAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = OwnerDeviceAuthorizationStore(root / "owner-grants.sqlite")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                owner_device_authorization=store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedOwnerDeviceAuthorizationAPI)
+            self.assertIs(runtime.app.store, store)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_owner_device_authorization_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = SingleOwnerAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "OwnerDeviceAuthorizationStore"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    owner_device_authorization=object(),
+                )
 
 
 
