@@ -128,3 +128,22 @@ projection (plan ID, subtask ID, review ID, outcome/status and dispatch flags),
 not serialize internal decision objects, evidence text, rationale or raw
 decision JSON. Internal digests should be exposed only where an audit use case
 requires them and the caller is authorized for that metadata.
+
+
+## First implementation increment
+
+The draft `automation/independent_review_successors.py` module implements the
+owner-scoped successor proposal boundary. It requires a dedicated
+`agent:review:reopen` authorization, explicit confirmation, a trusted
+predecessor-scope resolver, and a trusted live reviewer-eligibility callback.
+The proposal digest binds the predecessor review ID and immutable decision
+digest, current source task ID, mission version, executor, reviewer and fresh
+evidence references. SQLite enforces one successor per predecessor, while an
+idempotency key makes retries safe. Approval re-resolves the predecessor and
+revalidates the source task, mission version, executor, reviewer eligibility
+and evidence freshness.
+
+This increment intentionally stops at `approved_pending_task`. It does not
+materialize or approve a reviewer task, dispatch work, record a decision, or
+advance the active mission review pointer. Runtime wiring and reconciliation
+of successor decisions remain separate gated increments.
