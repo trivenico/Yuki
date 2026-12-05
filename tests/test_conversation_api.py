@@ -154,6 +154,73 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(data["plans"] if "plans" in data else [], [])
 
+    def test_agent_plan_cancel_requires_confirmation_and_cancels_pending_work(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-cancel.sqlite")),
+            authorize=lambda actor, action, resource: actor == self.user.user_id,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-cancel.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {
+                    "agent:plan", "agent:read", "agent:cancel",
+                }
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-cancel",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        path = f"/v1/agent-plans/{plan.plan_id}/cancel"
+        status, data, _ = self.request("POST", path, {}, self.issued.token)
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "explicit_confirmation_required")
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["cancelled"])
+        self.assertFalse(data["dispatched"])
+        self.assertEqual(data["plan"]["subtasks"][0]["status"], "cancelled")
+        self.assertIsNone(data["plan"]["subtasks"][0]["task_id"])
+
+    def test_agent_plan_cancel_is_owner_scoped_and_permission_gated(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "workflow-cancel-owner.sqlite")),
+            authorize=lambda actor, action, resource: True,
+        )
+        coordinator = SpecialistAgentCoordinator(
+            runtime, str(root / "agent-plans-cancel-owner.sqlite"),
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"agent:plan", "agent:read"}
+            ),
+        )
+        plan = coordinator.submit(
+            actor_id=self.user.user_id, idempotency_key="api-agent-plan-cancel-owner",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        self.app.agent_coordinator = coordinator
+        path = f"/v1/agent-plans/{plan.plan_id}/cancel"
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "agent_plan_cancel_forbidden")
+        self.auth.create_account("cancel-other", "a-secure-user-password")
+        other = self.auth.authenticate("cancel-other", "a-secure-user-password")
+        status, data, _ = self.request(
+            "POST", path, {"confirm": True}, other.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(coordinator.get_plan(
+            actor_id=self.user.user_id, plan_id=plan.plan_id,
+        ).subtasks[0].status, "pending")
+
     def test_agent_plan_endpoint_reports_unconfigured_host(self):
         status, data, _ = self.request(
             "GET", "/v1/agent-plans/12345678-1234-1234-1234-123456789012",

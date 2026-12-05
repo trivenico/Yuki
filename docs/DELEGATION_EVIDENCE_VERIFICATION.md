@@ -199,3 +199,17 @@ this operation only when the host explicitly injects a configured
 confirmation flag; the API returns the durable plan and explicitly reports
 that nothing was dispatched. Runtime injection is optional and disabled by
 default. No run endpoint or background recovery scheduler is enabled.
+
+
+## Owner-scoped plan cancellation
+
+The authenticated
+`POST /v1/agent-plans/{plan_id}/cancel` endpoint requires an exact
+`{"confirm": true}` body and the coordinator's dedicated `agent:cancel`
+authorization. It delegates cancellation to `SpecialistAgentCoordinator`,
+which owner-checks the plan, cancels pending subtasks without creating runtime
+tasks, and cancels already-enqueued tasks through TaskRuntime's versioned,
+audited cancellation transition. A concurrent completion is reconciled from
+the authoritative task record rather than overwritten. Cancellation does not
+start or dispatch work. The endpoint returns the resulting plan state so the
+cockpit can show partial completion alongside cancelled work.
