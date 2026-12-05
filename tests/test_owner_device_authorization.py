@@ -253,3 +253,75 @@ def test_poll_source_rate_limit_enforces_global_ceiling(tmp_path):
     assert store.allow_poll_source_attempt(
         peer_ip="192.0.2.3", max_attempts=10, max_total_attempts=2,
     ) is False
+
+def test_owner_grant_revocation_invalidates_unconsumed_signed_challenge(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending, scopes=("devices:read",))
+    enrollment_proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id,
+        device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(
+        device_code=pending.device_code,
+        signature=private.sign(enrollment_proof),
+    )
+    challenge = store.issue_request_challenge(
+        access_token=grant.access_token,
+        server_origin="https://yuki.example",
+        method="GET",
+        path="/v1/devices",
+        body=b"",
+        required_scope="devices:read",
+    )
+    proof = store.request_proof_bytes(
+        grant_id=grant.grant_id,
+        challenge_id=challenge.challenge_id,
+        nonce=challenge.nonce,
+        server_origin="https://yuki.example",
+        method="GET",
+        path="/v1/devices",
+        body_sha256=__import__("hashlib").sha256(b"").hexdigest(),
+        required_scope="devices:read",
+        issued_at=challenge.issued_at,
+    )
+    assert store.revoke(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
+    ) is True
+    assert store.revoke(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
+    ) is False
+    with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
+        store.verify_request(
+            access_token=grant.access_token,
+            challenge_id=challenge.challenge_id,
+            nonce=challenge.nonce,
+            issued_at=challenge.issued_at,
+            method="GET",
+            path="/v1/devices",
+            body=b"",
+            required_scope="devices:read",
+            signature=private.sign(proof),
+        )
+
+
+def test_owner_grant_revocation_is_owner_scoped_and_requires_confirmation(tmp_path):
+    store, private, pending, _ = setup_request(tmp_path)
+    approve(store, pending, scopes=("devices:read",))
+    proof = owner_authorization_proof_bytes(
+        transaction_id=pending.transaction_id,
+        device_code=pending.device_code,
+        server_origin="https://yuki.example",
+    )
+    grant = store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+    with pytest.raises(OwnerDeviceAuthorizationError, match="explicit_owner_confirmation_required"):
+        store.revoke(
+            authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=False
+        )
+    assert store.revoke(
+        authenticated_owner_id="another-owner", grant_id=grant.grant_id, confirm=True
+    ) is False
+    assert store.revoke(
+        authenticated_owner_id="owner-1", grant_id=grant.grant_id, confirm=True
+    ) is True
+
