@@ -148,3 +148,12 @@ def test_owner_authorization_proof_is_origin_bound(tmp_path):
     )
     with pytest.raises(OwnerDeviceAuthorizationError, match="authorization_not_available"):
         store.redeem(device_code=pending.device_code, signature=private.sign(proof))
+
+def test_owner_code_attempt_limit_persists_across_store_instances(tmp_path):
+    database = tmp_path / "owner-grants.sqlite3"
+    first = OwnerDeviceAuthorizationStore(database)
+    second = OwnerDeviceAuthorizationStore(database)
+    for _ in range(10):
+        assert first.allow_owner_code_attempt(authenticated_owner_id="owner-1") is True
+    assert second.allow_owner_code_attempt(authenticated_owner_id="owner-1") is False
+    assert second.allow_owner_code_attempt(authenticated_owner_id="owner-2") is True
