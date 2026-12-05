@@ -191,6 +191,12 @@ class ReviewSuccessorProposalStore:
         except Exception:
             return False
 
+    def _reviewer_is_eligible(self, owner: str, reviewer: str, executor: str) -> bool:
+        try:
+            return self._reviewer_eligible(owner, reviewer, executor) is True
+        except Exception:
+            return False
+
     def _resolve_predecessor(self, owner: str, review_id: str) -> dict:
         try:
             scope = self._predecessor_scope(owner, review_id)
@@ -282,7 +288,7 @@ class ReviewSuccessorProposalStore:
         predecessor = self._resolve_predecessor(owner, predecessor_id)
         if executor != predecessor["executor_agent_id"]:
             raise ReviewSuccessorConflict("successor executor does not match the authoritative mission executor.")
-        if not self._reviewer_eligible(owner, reviewer, executor):
+        if not self._reviewer_is_eligible(owner, reviewer, executor):
             raise ReviewSuccessorConflict("reviewer is not currently enabled and review-capable.")
         if set(refs) & set(predecessor["evidence_refs"]):
             raise ValueError("successor review requires fresh evidence references.")
@@ -381,7 +387,7 @@ class ReviewSuccessorProposalStore:
                 or predecessor["source_task_id"] != row["source_task_id"]
                 or predecessor["executor_agent_id"] != row["executor_agent_id"]
                 or predecessor["mission_version"] != row["mission_version"]
-                or not self._reviewer_eligible(owner, row["reviewer_agent_id"], row["executor_agent_id"])
+                or not self._reviewer_is_eligible(owner, row["reviewer_agent_id"], row["executor_agent_id"])
                 or set(json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
             ):
                 raise ReviewSuccessorConflict("predecessor or fresh evidence scope changed.")
