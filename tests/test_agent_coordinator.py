@@ -436,7 +436,11 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(retried_id, original_id)
         self.assertEqual(retried_plan.subtasks[0].status, "waiting_approval")
         fresh = self.runtime.get(actor_id="alice", task_id=retried_id)
-        self.assertEqual(fresh.state, "waiting_approval")
+        # The workflow store retains its queued state; approval_pending is
+        # the authoritative gate and the mission projection reports
+        # waiting_approval until the owner approves this fresh retry.
+        self.assertEqual(fresh.state, "queued")
+        self.assertTrue(fresh.approval_pending)
         events = self.runtime.events(actor_id="alice", task_id=retried_id)
         self.assertTrue(any(event.payload.get("retry_of") == original_id for event in events))
         timeline = self.coordinator.mission_timeline(actor_id="alice", plan_id=plan.plan_id)
