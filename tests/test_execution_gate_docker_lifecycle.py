@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from core.execution_gate_docker_lifecycle import (
     CreatedGateContainer,
     DockerGateContainerClient,
+    ExecutionGateDockerLifecycleError,
 )
 
 
@@ -24,7 +26,7 @@ LABELS = {
 
 def _client(tmp_path, runner):
     binary = tmp_path / "docker"
-    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
     binary.chmod(0o700)
     return DockerGateContainerClient(
         docker_binary=str(binary),
@@ -33,48 +35,63 @@ def _client(tmp_path, runner):
     )
 
 
-def test_start_verifies_daemon_identity_before_start_command(tmp_path):
+def _inspect_payload(*, image=IMAGE, labels=LABELS):
+    return [{
+        "Id": CONTAINER.container_id,
+        "Name": "/" + CONTAINER.name,
+        "Config": {"Image": image, "Labels": labels},
+        "State": {"Running": False, "Status": "created"},
+    }]
+
+
+def test_start_inspects_daemon_identity_before_start_command(tmp_path):
     calls = []
-    verified = []
 
     def runner(argv, **kwargs):
         calls.append(argv)
+        if argv[1] == "inspect":
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(_inspect_payload()).encode(),
+                stderr=b"",
+            )
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     client = _client(tmp_path, runner)
-    client.verify_created_container = lambda **kwargs: verified.append(kwargs)
-
     client.start(
         container=CONTAINER,
         expected_image=IMAGE,
         expected_labels=LABELS,
     )
 
-    assert verified == [{
-        "container": CONTAINER,
-        "expected_image": IMAGE,
-        "expected_labels": LABELS,
-    }]
-    assert calls == [[client.docker_binary, "start", CONTAINER.container_id]]
+    assert calls == [
+        [client.docker_binary, "inspect", "--type", "container", CONTAINER.container_id],
+        [client.docker_binary, "start", CONTAINER.container_id],
+    ]
 
 
-def test_start_never_launches_container_when_verification_fails(tmp_path):
+def test_start_never_launches_container_when_daemon_identity_mismatches(tmp_path):
     calls = []
 
     def runner(argv, **kwargs):
         calls.append(argv)
-        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(_inspect_payload(image="attacker/image:latest")).encode(),
+            stderr=b"",
+        )
 
     client = _client(tmp_path, runner)
+    removed = []
+    client.remove_container = lambda **kwargs: removed.append(kwargs) or True
 
-    def reject(**kwargs):
-        raise ValueError("daemon identity mismatch")
-
-    client.verify_created_container = reject
-    with pytest.raises(ValueError, match="identity mismatch"):
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="identity verification"):
         client.start(
             container=CONTAINER,
             expected_image=IMAGE,
             expected_labels=LABELS,
         )
-    assert calls == []
+
+    assert len(calls) == 1
+    assert calls[0][1] == "inspect"
+    assert removed == [{"container_id": CONTAINER.container_id}]
