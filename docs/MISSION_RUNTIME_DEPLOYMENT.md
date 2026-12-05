@@ -92,12 +92,23 @@ execution permission and does not interrupt the worker cycle; the returned
 cycle report marks `telemetry_degraded` so the host can alert on missing
 observability.
 
-The cursor/page bound limits each read, not total database growth. Because the
-lifecycle ledger is append-only, physical retention requires an explicit
-archive/checkpoint design before any pruning can be safe. That storage-retention
-policy and automated archival are not implemented yet; do not describe the
-journal as having bounded storage retention. Back up the journal with the
-mission database and monitor disk capacity until archival is implemented.
+The cursor/page bound limits each read, not total database growth. The
+`automation.worker_health_archive` module now provides a signed archive
+bundle format and verifier. An export contains only the already-redacted event
+fields, a monotonically ordered event list, per-event SHA-256 hash chaining, a
+manifest digest, and an Ed25519 signature. The caller must provide a signer
+backed by the owner-controlled key store; this module never loads or persists
+private keys. Verification checks the owner, signing key's public key, signature,
+event hashes, sequence bounds, and optional previous-archive/sequence anchors.
+The final event hash is the anchor to supply when creating the next segment.
+
+This is an export/verification primitive, **not an automated archival or
+retention system**. It does not persist checkpoints, upload archives, mark rows
+archived, restore rows, or prune source records. Keep all SQLite rows intact;
+verify exported bundles independently and retain tested backups. Physical
+retention remains disabled until a transactional checkpoint protocol, signed
+archive storage, restore drill, and owner-authorized pruning procedure are
+implemented and reviewed. Monitor disk capacity in the meantime.
 
 ## Operational notes
 
