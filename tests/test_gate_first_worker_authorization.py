@@ -90,9 +90,15 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
         with self.store._connect() as db:
             db.execute(
                 "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
-                ("not-a-timestamp", task.task_id),
+                ("2000-01-01T00:00:00+00:00", task.task_id),
             )
         self.assertFalse(self.authorizer("gate-worker", "task:read", task.task_id))
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
+                ("not-a-timestamp", task.task_id),
+            )
+        self.assertFalse(self.authorizer("gate-worker", "task:fail", task.task_id))
         self.assertFalse(self.authorizer("gate-worker", "task:fail", task.task_id))
 
     def test_running_task_with_another_workers_lease_is_denied(self):
