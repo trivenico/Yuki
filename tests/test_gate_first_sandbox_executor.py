@@ -25,6 +25,23 @@ def _docker_client(tmp_path, runner=None):
     )
 
 
+def _host_preflight(tmp_path):
+    return lambda: {
+        "platform": "linux",
+        "user_namespace_mapping_verified": True,
+        "release_publisher_ownership_verified": True,
+        "trusted_observer_configuration_verified": True,
+        "host_procfs_visibility_verified": True,
+        "host_capabilities_verified": True,
+        "trusted_identity_callbacks": True,
+        "trusted_supervisor_collector": True,
+        "trusted_evidence_builder": True,
+        "service_uid": 1000,
+        "docker_binary": str((tmp_path / "docker").resolve()),
+        "docker_socket": "/tmp/docker.sock",
+    }
+
+
 def test_gate_first_executor_uses_builtin_post_exec_monitor(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -109,6 +126,7 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
             lambda *args: {"verified": True}
         ),
         session_factory=FakeSession,
+        host_preflight=_host_preflight(tmp_path),
         post_exec_monitor=lambda **kwargs: (_ for _ in ()).throw(error_type("monitor failed")),
     )
     spec = AgentExecutionSpec(
@@ -220,3 +238,74 @@ def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
     assert result.output_truncated is True
     assert result.exit_code == -1
     assert calls[0][-2:] == ["rm", "-f", container.name]
+
+
+def test_gate_first_execution_requires_host_preflight_before_private_state_or_docker(tmp_path):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    client = _docker_client(tmp_path)
+    calls = []
+    client.create = lambda **kwargs: calls.append("create")
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=client,
+        docker_binary=str(tmp_path / "docker"),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+    )
+    spec = AgentExecutionSpec(
+        spec_id="spec-1", role="reviewer", instructions="Run approved task",
+        capabilities=("sandbox.execute",),
+        budget=ExecutionBudget(max_runtime_seconds=30, max_memory_mb=128),
+    )
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(timeout_seconds=30, memory_mb=128).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
+    )
+    task = SimpleNamespace(
+        run_id="task-1", owner_id="owner-1", state="running",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+    )
+    with pytest.raises(GateFirstExecutionError, match="operator-owned host preflight"):
+        executor.execute(task=task, worker_id="worker-1", execution_spec=spec, profile=profile)
+    assert calls == []
+    assert list(private_root.iterdir()) == []
+
+
+def test_gate_first_execution_rejects_incomplete_host_preflight(tmp_path):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=_docker_client(tmp_path),
+        docker_binary=str(tmp_path / "docker"),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+        host_preflight=lambda: {"platform": "linux"},
+    )
+    spec = AgentExecutionSpec(
+        spec_id="spec-1", role="reviewer", instructions="Run approved task",
+        capabilities=("sandbox.execute",),
+        budget=ExecutionBudget(max_runtime_seconds=30, max_memory_mb=128),
+    )
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy(timeout_seconds=30, memory_mb=128).validate(),
+        command=("python", "-V"), workspace_resolver=lambda task: "/workspace",
+    )
+    task = SimpleNamespace(
+        run_id="task-1", owner_id="owner-1", state="running",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+    )
+    with pytest.raises(GateFirstExecutionError, match="incomplete or untrusted"):
+        executor.execute(task=task, worker_id="worker-1", execution_spec=spec, profile=profile)
+    assert list(private_root.iterdir()) == []
