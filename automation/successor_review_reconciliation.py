@@ -76,17 +76,20 @@ class SuccessorReviewReconciler:
             raise SuccessorReviewReconciliationConflict(
                 "successor deterministic evidence verification did not pass"
             )
-        outcome = self.coordinator.record_successor_independent_review(
+        recorded = self.coordinator.record_successor_independent_review(
             actor_id=owner, proposal=proposal, decision=decision,
         )
+        advanced = recorded["active_pointer_advanced"] is True
         return {
             "successor_review_id": successor_review_id,
             "plan_id": proposal.plan_id,
             "subtask_id": proposal.subtask_id,
-            "active_review_id": successor_review_id,
-            "outcome": outcome,
+            "active_review_id": recorded["active_review_id"],
+            "outcome": recorded["outcome"],
             "decision_digest": decision.decision_digest,
-            "reconciled": True,
+            "decision_recorded": True,
+            "reconciled": advanced,
+            "active_pointer_advanced": advanced,
             "dispatched": False,
             "task_approved": False,
         }
