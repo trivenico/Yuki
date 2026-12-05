@@ -248,11 +248,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=object(), agent_loop=_loop(),
                 )
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_runtime_mounts_shared_single_owner_mission_composition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -296,3 +291,7 @@ if __name__ == "__main__":
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=api_auth, agent_loop=_loop(), mission_runtime=missions,
                 )
+
+
+if __name__ == "__main__":
+    unittest.main()
