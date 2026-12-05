@@ -107,7 +107,7 @@ preflight report rejects the run. This prevents callers from accidentally
 bypassing the deployment check by invoking the executor directly rather than
 through the expected service-startup sequence.
 
-The callback remains part of the trusted computing base: its report is not
+The report must be an exact built-in dictionary with the expected keys and literal boolean `True` values; truthy integers such as `1` are rejected. The callback remains part of the trusted computing base: its report is not
 independent cryptographic attestation, and its booleans must be derived by
 operator-controlled host checks rather than model, task, or worker input. This
 change closes an invocation-order bypass; it does not establish production
