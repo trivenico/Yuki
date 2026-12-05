@@ -166,6 +166,18 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service", execution_permit=lambda: True)
 
+    def test_shutdown_cycle_does_not_recover_or_claim_tasks(self):
+        task_id = self.create_task("shutdown-pending")
+        self.worker.request_shutdown()
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+            execution_permit=lambda: True,
+        ).run_cycle()
+        self.assertEqual(report.status, "stopping")
+        self.assertTrue(report.idle)
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_disabled_cycle_is_not_reported_as_healthy_idle(self):
         report = WorkerSupervisor(
             self.runtime, self.worker, recovery_actor_id="supervisor-service",
