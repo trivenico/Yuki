@@ -151,6 +151,20 @@ class AgentIdentityRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(DelegationEnvelopeError, "signature_invalid"):
             verify(envelope())
 
+    def test_revoked_key_state_is_terminal_even_at_database_boundary(self):
+        self.register("key-v1", self.key1)
+        self.registry.revoke(
+            owner_id="owner-1", agent_id="jarvis", key_id="key-v1",
+            actor_id="owner-1", confirm=True,
+        )
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "state_transition_invalid"):
+                db.execute(
+                    "UPDATE agent_signing_keys SET state='active' "
+                    "WHERE owner_id=? AND agent_id=? AND key_id=?",
+                    ("owner-1", "jarvis", "key-v1"),
+                )
+
     def test_key_material_and_identity_are_immutable(self):
         self.register("key-v1", self.key1)
         with sqlite3.connect(self.path) as db:
