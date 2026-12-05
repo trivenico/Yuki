@@ -158,7 +158,27 @@ class HMACSQLiteAuditLedger:
                 db.execute("ROLLBACK")
                 raise
 
-    def verify(self) -> bool:
+    def head(self) -> tuple[int, str]:
+        """Return the latest sequence/MAC for storage in an independent anchor."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT sequence,event_mac FROM cryptographic_audit_events "
+                "ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        return (row["sequence"], row["event_mac"]) if row else (0, _ZERO)
+
+    def verify(self, *, expected_head: tuple[int, str] | None = None) -> bool:
+        """Verify the chain and, when supplied, compare it with an external head anchor."""
+        if expected_head is not None:
+            if (
+                not isinstance(expected_head, tuple) or len(expected_head) != 2
+                or type(expected_head[0]) is not int or expected_head[0] < 0
+                or not isinstance(expected_head[1], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", expected_head[1])
+                or (expected_head[0] == 0 and expected_head[1] != _ZERO)
+                or (expected_head[0] > 0 and expected_head[1] == _ZERO)
+            ):
+                raise ValueError("invalid_external_audit_head")
         with self._connect() as db:
             rows = db.execute(
                 "SELECT sequence,key_id,event_json,previous_mac,event_mac,created_at "
@@ -186,6 +206,8 @@ class HMACSQLiteAuditLedger:
                 return False
             previous_mac = row["event_mac"]
             expected_sequence += 1
+        if expected_head is not None:
+            return (expected_sequence - 1, previous_mac) == expected_head
         return True
 
     def list_events(self, *, limit: int = 100) -> list[dict]:
