@@ -7,6 +7,8 @@ running and carries durable owner/spec identity.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -57,5 +59,11 @@ class GateFirstWorkerAuthorizer:
             or not task.agent_execution_spec_id
             or not task.agent_execution_spec_sha256
         ):
+            return False
+        try:
+            lease_expiry = datetime.fromisoformat(task.lease_expires_at)
+            if lease_expiry.tzinfo is None or lease_expiry <= datetime.now(timezone.utc):
+                return False
+        except (TypeError, ValueError):
             return False
         return True
