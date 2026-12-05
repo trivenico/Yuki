@@ -6,7 +6,7 @@ from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
 from automation.workflow_store import WorkflowRunStore
-from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver
+from core.auth import AuthenticationError, BuiltInAuthService, SingleOwnerAuthService, workflow_principal_resolver
 
 
 class BuiltInAuthServiceTests(unittest.TestCase):
@@ -102,6 +102,33 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(approved.approved_by, admin.user_id)
         with self.assertRaises(AuthenticationError):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
+
+
+class SingleOwnerAuthServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.database = str(Path(self.tmp.name) / "owner.sqlite3")
+
+    def test_bootstrap_creates_one_owner_and_disables_public_signup(self):
+        auth = SingleOwnerAuthService(self.database, password_iterations=100_000)
+        owner = auth.bootstrap_owner("primary.owner", "A sufficiently long owner password 9!")
+        self.assertEqual(owner.role, "admin")
+        session = auth.authenticate("primary.owner", "A sufficiently long owner password 9!")
+        self.assertEqual(auth.resolve_session(session.token).user_id, owner.user_id)
+        with self.assertRaisesRegex(PermissionError, "public_account_creation_disabled_single_owner"):
+            auth.create_account("second.user", "Another sufficiently long password 8!")
+        with self.assertRaises(PermissionError):
+            auth.bootstrap_owner("second.owner", "Another sufficiently long password 8!")
+        self.assertEqual([user.user_id for user in auth.list_users()], [owner.user_id])
+
+    def test_existing_multi_user_database_requires_explicit_migration(self):
+        legacy = BuiltInAuthService(self.database, password_iterations=100_000)
+        legacy.bootstrap_admin("first.owner", "A sufficiently long owner password 9!")
+        legacy.create_account("legacy.user", "Another sufficiently long password 8!")
+        with self.assertRaisesRegex(RuntimeError, "single_owner_auth_requires_explicit_multi_user_migration"):
+            SingleOwnerAuthService(self.database, password_iterations=100_000)
+
 
 
 if __name__ == "__main__":
