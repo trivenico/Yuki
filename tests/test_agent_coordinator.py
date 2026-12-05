@@ -1081,6 +1081,20 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(active, ("review-legacy-123",))
         self.assertEqual(still_legacy, history)
 
+        # The database enforces append-only semantics, not just application
+        # convention. Existing decision content cannot be rewritten or deleted.
+        with sqlite3.connect(self.db_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE agent_subtask_semantic_review_history SET outcome='verified' WHERE review_id=?",
+                    ("review-legacy-123",),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "DELETE FROM agent_subtask_semantic_review_history WHERE review_id=?",
+                    ("review-legacy-123",),
+                )
+
         # Reopening the runtime is an idempotent migration and cannot duplicate
         # or rewrite the historical decision.
         SpecialistAgentCoordinator(
