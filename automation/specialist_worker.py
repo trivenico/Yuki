@@ -276,6 +276,7 @@ class SpecialistTaskWorker:
         _active_tokens: set | None = None,
         _active_tokens_lock: Condition | None = None,
         _health_state: dict | None = None,
+        on_lease_heartbeat_lost: Callable[[], None] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -308,8 +309,11 @@ class SpecialistTaskWorker:
         self._active_tokens = _active_tokens if _active_tokens is not None else set()
         self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Condition()
         self._health_state = _health_state if _health_state is not None else {
-            "last_heartbeat_at": None, "last_error": None,
+            "last_heartbeat_at": None, "last_error": None, "telemetry_degraded": False,
         }
+        if on_lease_heartbeat_lost is not None and not callable(on_lease_heartbeat_lost):
+            raise TypeError("on_lease_heartbeat_lost must be callable or None.")
+        self.on_lease_heartbeat_lost = on_lease_heartbeat_lost
         self._execution_permit_configured = claim_allowed is not None
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
@@ -463,6 +467,7 @@ class SpecialistTaskWorker:
                 _shutdown_event=self._shutdown_event,
                 _active_tokens=self._active_tokens,
                 _active_tokens_lock=self._active_tokens_lock,
+                on_lease_heartbeat_lost=self.on_lease_heartbeat_lost,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -624,6 +629,14 @@ class SpecialistTaskWorker:
                         self._health_state["last_error"] = "lease_lost"
                     token.cancel("lease_lost")
                     stop.set()
+                    if self.on_lease_heartbeat_lost is not None:
+                        try:
+                            self.on_lease_heartbeat_lost()
+                        except Exception:
+                            # Audit telemetry is best-effort and cannot change the
+                            # lease-loss cancellation or task failure outcome.
+                            with self._active_tokens_lock:
+                                self._health_state["telemetry_degraded"] = True
                     return
 
         thread = Thread(target=heartbeat, name="yuki-worker-lease-heartbeat", daemon=True)
