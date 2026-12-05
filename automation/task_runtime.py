@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+import hashlib
+import json
 from typing import Any, Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
@@ -58,6 +60,7 @@ class TaskRecord:
     lease_expires_at: str | None
     owner_id: str | None
     agent_execution_spec_id: str | None
+    agent_execution_spec_sha256: str | None
 
 
 class TaskRuntime:
@@ -94,7 +97,7 @@ class TaskRuntime:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
                           run.lease_owner, run.lease_expires_at, run.owner_id,
-                          run.agent_execution_spec_id)
+                          run.agent_execution_spec_id, run.agent_execution_spec_sha256)
 
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]],
                 agent_execution_spec_id: str | None = None) -> TaskRecord:
@@ -113,8 +116,18 @@ class TaskRuntime:
                 or resolved_spec.spec_id != agent_execution_spec_id
             ):
                 raise PermissionError("execution specification is not registered under that identity.")
-        run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps,
-                                owner_id=actor, agent_execution_spec_id=agent_execution_spec_id)
+        spec_digest = None
+        if agent_execution_spec_id is not None:
+            canonical_spec = json.dumps(
+                resolved_spec.to_dict(), ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+            spec_digest = hashlib.sha256(canonical_spec).hexdigest()
+        run = self.store.create(
+            idempotency_key=idempotency_key, workflow_name=name, definition=steps,
+            owner_id=actor, agent_execution_spec_id=agent_execution_spec_id,
+            agent_execution_spec_sha256=spec_digest,
+        )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
