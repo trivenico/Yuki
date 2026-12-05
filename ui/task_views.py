@@ -89,3 +89,20 @@ def render_agent_plan(coordinator, actor_id: str, plan_id: str) -> str:
             f"  evidence={item.verification_status or 'not-configured'}"
         )
     return "\n".join(lines)
+
+
+def render_mission_timeline(coordinator, actor_id: str, plan_id: str, *, limit: int = 50) -> str:
+    """Render redacted, owner-authorized mission event metadata."""
+    if coordinator is None or not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("an authorized agent coordinator and actor are required.")
+    events = coordinator.mission_timeline(actor_id=actor_id, plan_id=plan_id, limit=limit)
+    if not events:
+        return "No mission events found."
+    lines = [f"Mission timeline {plan_id} (newest {len(events)} events):"]
+    for item in events:
+        retry = f" | retry_of={item['retry_of']}" if item.get("retry_of") else ""
+        lines.append(
+            f"{item['created_at']} | {item['subtask_id']} | {item['kind']} | "
+            f"task={item['task_id']} | seq={item['sequence']}{retry}"
+        )
+    return "\\n".join(lines)
