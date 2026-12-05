@@ -45,16 +45,16 @@ Use `after_sequence` and `limit` (1-100) to poll incrementally.
 ## Execution is a separate future gate
 
 This setting does **not** authorize specialist task execution. Do not treat
-proposal approval or task materialization as permission to run a worker. A
-The reusable `WorkerSupervisor` is a finite-cycle service, not a daemon: a
+proposal approval or task materialization as permission to run a worker. The reusable `WorkerSupervisor` is a finite-cycle service, not a daemon: a
 trusted host must explicitly invoke `run_cycle()` under its own lifecycle and
 schedule. It applies bounded task/concurrency limits, records expired leases as
 `interrupted`, and deliberately does not replay them. When composed with a
 provider-backed worker, the mission runtime creates this supervisor but never
 starts it. The supervisor uses a distinct `yuki-worker-supervisor` service
 principal with only `task:recover`; the specialist worker cannot recover leases
-or approve, create, cancel, or dispatch tasks. The host must still supply an
-explicit execution permit before a worker can claim tasks.
+or approve, create, cancel, or dispatch tasks. The host must supply an explicit execution permit before the supervisor can
+recover leases or the worker can claim tasks. Without it, a cycle is read-only
+and returns idle; even lease recovery remains disabled.
 
 A future production execution profile must additionally provide owner-controlled
 permit management, durable cancellation signalling, health monitoring, graceful
