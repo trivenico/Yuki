@@ -131,6 +131,19 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.recovered_task_ids, ())
         self.assertEqual(self.store.get(task_id).state, "running")
 
+    def test_execution_permit_errors_fail_closed(self):
+        task_id = self.create_task("permit-error")
+        def unavailable_permit():
+            raise RuntimeError("permit service unavailable")
+        report = WorkerSupervisor(
+            self.runtime, self.worker,
+            recovery_actor_id="supervisor-service",
+            execution_permit=unavailable_permit,
+        ).run_cycle()
+        self.assertTrue(report.idle)
+        self.assertEqual(report.processed_count, 0)
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0,
