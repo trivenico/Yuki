@@ -57,6 +57,7 @@ class MissionRuntimeCompositionTests(unittest.TestCase):
             ))
             report = runtime.worker_supervisor.run_cycle()
             self.assertTrue(report.idle)
+            self.assertEqual(report.status, "disabled")
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.recover_expired(
                     actor_id=runtime.authorizer.WORKER_PRINCIPAL_ID,
