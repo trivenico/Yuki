@@ -1370,5 +1370,41 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_authenticated_task_dashboard_returns_redacted_summaries(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "dashboard-workflows.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:list"}
+            ),
+        )
+        runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="dashboard-task-1",
+            name="Prepare research brief",
+            steps=[{"name": "research", "action": "emit", "argument": "summarize"}],
+        )
+        self.app.task_runtime = runtime
+
+        status, data, _ = self.request(
+            "GET", "/v1/tasks", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["limit"], 50)
+        self.assertFalse(data["details_included"])
+        self.assertEqual(data["tasks"][0]["name"], "Prepare research brief")
+        self.assertEqual(data["tasks"][0]["state"], "queued")
+        self.assertNotIn("steps", data["tasks"][0])
+        self.assertNotIn("result", data["tasks"][0])
+        self.assertNotIn("error_code", data["tasks"][0])
+
+    def test_task_dashboard_is_unavailable_when_runtime_is_not_mounted(self):
+        status, data, _ = self.request(
+            "GET", "/v1/tasks", token=self.issued.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(data, {"error": "task_runtime_unavailable"})
+
 if __name__ == "__main__":
     unittest.main()
