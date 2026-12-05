@@ -1,0 +1,124 @@
+"""Regression tests for immutable predecessor-bound successor decisions."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.successor_review_decisions import (
+    SuccessorCriterionAssessment,
+    SuccessorDecisionConflict,
+    SuccessorDecisionDenied,
+    SuccessorReviewDecisionStore,
+)
+
+
+class SuccessorReviewDecisionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = str(Path(tmp.name) / "yuki.sqlite3")
+        self.scope = {
+            "owner_id": "owner-1", "review_id": "review-new",
+            "reviewer_agent_id": "reviewer", "reviewer_task_id": "task-review",
+            "plan_id": "plan-1", "subtask_id": "build",
+            "executor_agent_id": "builder", "supersedes_review_id": "review-old",
+            "supersedes_decision_digest": "a" * 64,
+            "predecessor_decision_digest": "a" * 64,
+            "manifest_digest": "b" * 64,
+            "evidence_manifest": ((
+                "criterion-1", "fresh-evidence", "c" * 64,
+                "The delivered artifact meets the approved acceptance criterion.",
+            ),),
+        }
+        self.task = "succeeded"
+        self.audit = []
+        self.store = SuccessorReviewDecisionStore(
+            self.db,
+            authorize=lambda actor, action, resource: (
+                actor == "reviewer" and action == "agent:review:decide"
+            ) or (actor == "owner-1" and action == "agent:review:read"),
+            review_scope=lambda reviewer, review: dict(self.scope),
+            task_state=lambda reviewer, task: self.task,
+            audit=self.audit.append,
+        )
+        self.assessments = (SuccessorCriterionAssessment(
+            "criterion-1", "verified", ("fresh-evidence",),
+            "The artifact satisfies the owner-approved criterion.",
+            "The delivered artifact meets the approved acceptance criterion.",
+        ),)
+
+    def test_records_predecessor_bound_immutable_decision(self):
+        decision = self.store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        self.assertEqual(decision.outcome, "verified")
+        self.assertEqual(decision.supersedes_review_id, "review-old")
+        self.assertEqual(decision.supersedes_decision_digest, "a" * 64)
+        replay = self.store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        self.assertEqual(replay.decision_digest, decision.decision_digest)
+        self.assertEqual(self.store.get(owner_id="owner-1", review_id="review-new"), decision)
+
+    def test_requires_authoritatively_succeeded_reviewer_task(self):
+        self.task = "running"
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
+    def test_rejects_changed_predecessor_digest(self):
+        self.scope["predecessor_decision_digest"] = "d" * 64
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
+    def test_rejects_executor_as_reviewer(self):
+        self.scope["reviewer_agent_id"] = "builder"
+        with self.assertRaises(SuccessorDecisionDenied):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
+    def test_decision_rows_cannot_be_updated_or_deleted(self):
+        decision = self.store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        with sqlite3.connect(self.db) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "UPDATE successor_review_decisions SET outcome='failed' WHERE review_id=?",
+                    (decision.review_id,),
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "DELETE FROM successor_review_decisions WHERE review_id=?",
+                    (decision.review_id,),
+                )
+
+    def test_conflicting_replay_is_rejected(self):
+        self.store.record(
+            reviewer_agent_id="reviewer", review_id="review-new",
+            assessments=self.assessments,
+        )
+        changed = (SuccessorCriterionAssessment(
+            "criterion-1", "failed", ("fresh-evidence",),
+            "It does not satisfy the criterion.",
+            "The delivered artifact meets the approved acceptance criterion.",
+        ),)
+        with self.assertRaises(SuccessorDecisionConflict):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=changed,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
