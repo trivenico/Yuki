@@ -143,3 +143,39 @@ Use SQLite transactions with `BEGIN IMMEDIATE` for single-use approval, redempti
 9. Enable behind a disabled-by-default feature flag; no automatic migration or token issuance.
 
 Until all gates pass, remote device administration must continue to use an already authenticated owner session through the server's supported owner interface. Local desktop authentication is not remote owner authorization.
+
+
+## Canonical proof format (normative requirement)
+
+The implementation must not sign ad-hoc concatenated strings or an implementation-dependent JSON serialization. Define one versioned canonical byte format and use it identically in the desktop signer and server verifier.
+
+For each privileged request, construct a UTF-8 canonical JSON object with exactly these keys, sorted lexicographically and serialized with no insignificant whitespace, UTF-8 strings, no NaN/Infinity, and no duplicate keys:
+
+- `version`: integer protocol version (initially `1`);
+- `domain`: fixed string `YUKI-OWNER-GRANT-REQUEST-ED25519`;
+- `server_origin`: normalized HTTPS origin (scheme, lowercase host, effective port; no path, query, fragment, userinfo, or trailing-dot ambiguity);
+- `grant_id`: opaque non-secret grant identifier;
+- `token_id`: opaque identifier for the presented access-token record (never the raw token);
+- `challenge_id`: fresh server-issued challenge identifier;
+- `nonce`: fresh client-generated 32-byte nonce encoded as unpadded base64url;
+- `issued_at`: UTC Unix time in integer seconds;
+- `method`: uppercase HTTP method;
+- `path`: exact normalized path including the API version, with no query string;
+- `body_sha256`: lowercase hexadecimal SHA-256 of the exact transmitted body bytes;
+- `scope`: exact required scope for this operation.
+
+The Ed25519 signature is over the canonical UTF-8 bytes prefixed by the fixed byte domain separator `YUKI-OWNER-GRANT-REQUEST-ED25519\\x00`. The server must independently reconstruct the canonical object from the authenticated request and stored grant state; it must not trust client-supplied values for origin, grant owner, token ID, scope, method, path, body digest, or challenge state.
+
+Reject duplicate JSON keys, invalid UTF-8, non-canonical path encodings, unexpected content types, oversized bodies, and any mismatch between the signed body digest and the exact bytes received. Do not normalize a request differently at a reverse proxy and in the application; configure trusted proxy handling explicitly and derive the external origin only from a fixed deployment configuration, not arbitrary `Host` or forwarded headers.
+
+Challenge consumption and the privileged mutation must be serialized so a challenge cannot authorize two concurrent requests. Where the protected operation uses another database, define an explicit idempotency/reconciliation protocol rather than claiming cross-database atomicity.
+
+## Token and refresh details
+
+- Generate tokens with a cryptographically secure random generator and at least 256 bits of entropy. Use distinct token types and prefixes only as parsing hints, never as authorization.
+- Store a keyed hash (HMAC with a server-held pepper) or a strong one-way hash of each opaque token; never store the raw token. Keep the pepper outside the grant database.
+- Bind every token record to one grant, owner, public-key fingerprint, exact server origin, approved scopes, creation time, expiry, and revocation state.
+- Access tokens are short-lived (target 5–10 minutes); do not extend an access token's expiry during use.
+- If refresh tokens are introduced, issue them only after a fresh proof-of-possession check. Rotate the refresh token and update its predecessor state in one transaction. A second use of a rotated token revokes the entire grant family and emits a security audit event.
+- The browser approval must not return an access or refresh token. Only the desktop's proof-bound redemption can receive the one-time token response.
+- A grant's approved scopes may be equal to or narrower than the requested scopes, never broader. Reject unknown scopes instead of silently accepting them.
