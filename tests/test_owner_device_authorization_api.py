@@ -133,3 +133,31 @@ def test_owner_code_verification_is_rate_limited_across_requests(tmp_path):
     status, body = request(api, "/v1/owner-device/authorizations/approve",
                            method="POST", token=token, payload=payload)
     assert status == 429 and body == {"error": "owner_code_rate_limited"}
+
+def test_device_polling_returns_only_status_and_requires_no_owner_session(tmp_path):
+    _, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), None, store)
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 200
+    assert body["status"] == "authorization_pending"
+    assert body["interval_seconds"] == 5
+    assert set(body) == {"status", "expires_at", "interval_seconds"}
+
+
+def test_device_polling_slows_down_after_persistent_rate_limit(tmp_path):
+    _, _, store, pending, _ = setup(tmp_path)
+    api = AuthenticatedOwnerDeviceAuthorizationAPI(Downstream(), None, store)
+    for _ in range(30):
+        status, body = request(
+            api, "/v1/owner-device/authorizations/poll", method="POST",
+            payload={"device_code": pending.device_code},
+        )
+        assert status == 200 and body["status"] == "authorization_pending"
+    status, body = request(
+        api, "/v1/owner-device/authorizations/poll", method="POST",
+        payload={"device_code": pending.device_code},
+    )
+    assert status == 200 and body == {"status": "slow_down", "interval_seconds": 10}
