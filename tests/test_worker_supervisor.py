@@ -130,7 +130,9 @@ class WorkerSupervisorTests(unittest.TestCase):
             WorkerSupervisor(other, self.worker, recovery_actor_id="supervisor-service")
 
     def test_empty_cycle_returns_idle(self):
-        report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
+        report = WorkerSupervisor(
+            self.runtime, self.worker, recovery_actor_id="supervisor-service",
+        ).run_cycle()
         self.assertTrue(report.idle)
         self.assertEqual(report.processed_count, 0)
 
