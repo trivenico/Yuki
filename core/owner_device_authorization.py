@@ -797,6 +797,13 @@ class OwnerDeviceAuthorizationStore:
                 WHERE owner_id=? AND grant_id=? AND revoked_at IS NULL
             """, (revoked_at, owner_id, grant_id)).rowcount
             if changed == 1:
+                # Revocation and challenge cleanup share the grant database
+                # transaction: no outstanding challenge survives a committed
+                # owner revocation.
+                db.execute(
+                    "DELETE FROM owner_request_challenges WHERE grant_id=?",
+                    (grant_id,),
+                )
                 db.execute("INSERT INTO owner_device_grant_events "
                            "(grant_id,event_type,owner_id,actor_owner_id,occurred_at) VALUES(?,?,?,?,?)",
                            (grant_id, "revoked", owner_id, owner_id, revoked_at))
