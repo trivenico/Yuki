@@ -264,8 +264,18 @@ class SuccessorReviewDecisionStore:
         if len({x[0] for x in manifest}) != len(manifest):
             raise SuccessorDecisionDenied("successor criterion IDs must be unique")
         # The predecessor must be the exact failed/inconclusive decision being superseded.
-        if scope.get("predecessor_decision_digest") != fields["supersedes_decision_digest"]:
-            raise SuccessorDecisionDenied("predecessor decision digest no longer matches")
+        if (
+            scope.get("predecessor_decision_digest") != fields["supersedes_decision_digest"]
+            or scope.get("predecessor_outcome") not in {"failed", "inconclusive", "evidence_insufficient"}
+        ):
+            raise SuccessorDecisionDenied("predecessor decision is no longer eligible or its digest changed")
+        predecessor_refs = scope.get("predecessor_evidence_refs")
+        if not isinstance(predecessor_refs, (tuple, list)):
+            raise SuccessorDecisionDenied("predecessor evidence scope is unavailable")
+        if set(x[1] for x in manifest) & set(predecessor_refs):
+            raise SuccessorDecisionDenied("successor decision must cite fresh evidence")
+        if set(x[1] for x in manifest) != set(scope.get("successor_evidence_refs", ())):
+            raise SuccessorDecisionDenied("successor evidence scope does not match its approved proposal")
         try:
             state = self._task_state(reviewer, task_id)
         except Exception:
