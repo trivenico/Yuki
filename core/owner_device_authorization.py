@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -94,17 +95,35 @@ def _stamp(value):
 def _origin(value):
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("server_origin_invalid")
-    parsed = urlsplit(value)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ValueError("server_origin_invalid") from None
+    if (parsed.scheme != "https" or not hostname or parsed.username or
             parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
         raise ValueError("server_origin_must_be_https_origin")
-    host = parsed.hostname.encode("idna").decode("ascii").lower()
-    if host.endswith(".") or "%" in host:
+    if "%" in hostname:
         raise ValueError("server_origin_invalid")
-    port = parsed.port
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        try:
+            host = hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            raise ValueError("server_origin_invalid") from None
+        if host.endswith(".") or not host:
+            raise ValueError("server_origin_invalid")
+        authority_host = host
+    else:
+        if address.version == 6:
+            authority_host = f"[{address.compressed}]"
+        else:
+            authority_host = address.compressed
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("server_origin_invalid")
-    return f"https://{host}" + (f":{port}" if port and port != 443 else "")
+    return f"https://{authority_host}" + (f":{port}" if port and port != 443 else "")
 
 
 def owner_authorization_proof_bytes(*, transaction_id: str, device_code: str,
