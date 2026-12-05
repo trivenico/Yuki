@@ -310,7 +310,7 @@ class ReviewSuccessorProposalStore:
 
     def create(
         self, *, owner_id: str, supersedes_review_id: str,
-        executor_agent_id: str, reviewer_agent_id: str,
+        executor_agent_id: str | None = None, reviewer_agent_id: str,
         evidence_refs: Iterable[str], idempotency_key: str, confirm: bool,
     ) -> ReviewSuccessorProposal:
         owner = self._owner(owner_id)
@@ -319,15 +319,19 @@ class ReviewSuccessorProposalStore:
             raise ValueError("explicit owner confirmation is required.")
         if not self._allowed(owner, "agent:review:reopen", predecessor_id):
             raise PermissionError("opening a successor review is not authorized.")
-        executor = self._identifier(executor_agent_id, "executor_agent_id")
+        requested_executor = (
+            self._identifier(executor_agent_id, "executor_agent_id")
+            if executor_agent_id is not None else None
+        )
         reviewer = self._identifier(reviewer_agent_id, "reviewer_agent_id")
-        if executor == reviewer:
-            raise ValueError("independent reviewer must differ from the executor.")
         idem = self._identifier(idempotency_key, "idempotency_key")
         refs = self._normalise_refs(evidence_refs)
         predecessor = self._resolve_predecessor(owner, predecessor_id)
-        if executor != predecessor["executor_agent_id"]:
+        executor = predecessor["executor_agent_id"]
+        if requested_executor is not None and requested_executor != executor:
             raise ReviewSuccessorConflict("successor executor does not match the authoritative mission executor.")
+        if executor == reviewer:
+            raise ValueError("independent reviewer must differ from the executor.")
         if not self._reviewer_is_eligible(owner, reviewer, executor):
             raise ReviewSuccessorConflict("reviewer is not currently enabled and review-capable.")
         if set(refs) & set(predecessor["evidence_refs"]):
