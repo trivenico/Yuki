@@ -332,6 +332,15 @@ class OwnerDeviceAuthorizationStore:
         code_hash = hashlib.sha256(device_code.encode("ascii")).hexdigest()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Resolve the high-entropy capability before recording a poll. Unknown
+            # guesses must not create durable rows, otherwise random-code floods
+            # can grow the rate-limit table without bound.
+            row = db.execute(
+                "SELECT state,expires_at FROM owner_authorization_requests WHERE device_code_hash=?",
+                (code_hash,),
+            ).fetchone()
+            if row is None:
+                raise OwnerDeviceAuthorizationError("authorization_not_available")
             db.execute("DELETE FROM owner_authorization_poll_attempts WHERE attempted_at<?",
                        (issued_at - window_seconds,))
             attempts = db.execute(
@@ -344,12 +353,6 @@ class OwnerDeviceAuthorizationStore:
                 "INSERT INTO owner_authorization_poll_attempts(device_code_hash,attempted_at) VALUES(?,?)",
                 (code_hash, issued_at),
             )
-            row = db.execute(
-                "SELECT state,expires_at FROM owner_authorization_requests WHERE device_code_hash=?",
-                (code_hash,),
-            ).fetchone()
-            if row is None:
-                raise OwnerDeviceAuthorizationError("authorization_not_available")
             if row["state"] in {"pending", "approved"} and row["expires_at"] <= _stamp(now):
                 db.execute(
                     "UPDATE owner_authorization_requests SET state='expired' WHERE device_code_hash=? AND state IN ('pending','approved')",
