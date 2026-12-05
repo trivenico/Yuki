@@ -139,14 +139,14 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
                 owner_id="alice", plan_id="plan-123", subtask_id="research",
                 executor_agent_id="researcher", reviewer_agent_id="reviewer",
                 evidence_refs=("artifact-report", "artifact-report"),
-                evidence_manifest=(("report", "artifact-report", "a" * 64),),
+                evidence_manifest=(("report", "artifact-report", "a" * 64, "The report must answer the research question."),),
             )
         with self.assertRaises(ValueError):
             self.store.create(
                 owner_id="alice", plan_id="plan-123", subtask_id="research",
                 executor_agent_id="researcher", reviewer_agent_id="reviewer",
                 evidence_refs=("../private/file",),
-                evidence_manifest=(("report", "../private/file", "a" * 64),),
+                evidence_manifest=(("report", "../private/file", "a" * 64, "The report must answer the research question."),),
             )
 
 
