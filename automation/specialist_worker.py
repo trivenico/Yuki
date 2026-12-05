@@ -34,6 +34,7 @@ class SpecialistWorkerHealth:
     shutdown_requested: bool
     execution_permit_configured: bool
     last_heartbeat_at: str | None
+    last_error: str | None
 
 
 class SpecialistExecutionCancelled(RuntimeError):
@@ -306,7 +307,9 @@ class SpecialistTaskWorker:
         self._shutdown_event = _shutdown_event or Event()
         self._active_tokens = _active_tokens if _active_tokens is not None else set()
         self._active_tokens_lock = _active_tokens_lock if _active_tokens_lock is not None else Condition()
-        self._health_state = _health_state if _health_state is not None else {"last_heartbeat_at": None}
+        self._health_state = _health_state if _health_state is not None else {
+            "last_heartbeat_at": None, "last_error": None,
+        }
         self._execution_permit_configured = claim_allowed is not None
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
@@ -354,8 +357,10 @@ class SpecialistTaskWorker:
             active = len(self._active_tokens)
             stopping = self._shutdown_event.is_set()
             last_heartbeat = self._health_state.get("last_heartbeat_at")
+            last_error = self._health_state.get("last_error")
         status = (
             "stopping" if stopping else
+            "unhealthy" if last_error else
             "busy" if active else
             "idle" if self._execution_permit_configured else
             "disabled"
@@ -368,6 +373,7 @@ class SpecialistTaskWorker:
             shutdown_requested=stopping,
             execution_permit_configured=self._execution_permit_configured,
             last_heartbeat_at=last_heartbeat,
+            last_error=last_error,
         )
 
     @property
@@ -612,7 +618,10 @@ class SpecialistTaskWorker:
                     )
                     with self._active_tokens_lock:
                         self._health_state["last_heartbeat_at"] = datetime.now(timezone.utc).isoformat()
+                        self._health_state["last_error"] = None
                 except Exception:
+                    with self._active_tokens_lock:
+                        self._health_state["last_error"] = "lease_lost"
                     token.cancel("lease_lost")
                     stop.set()
                     return
