@@ -68,6 +68,41 @@ def test_gate_first_executor_uses_builtin_post_exec_monitor(tmp_path):
     assert isinstance(executor.post_exec_monitor, DockerGatePostExecMonitor)
 
 
+def test_gate_first_executor_rejects_mutated_spec_with_reused_id_before_docker(tmp_path):
+    private_root = tmp_path / "private"
+    private_root.mkdir(mode=0o700)
+    private_root.chmod(0o700)
+    executor = GateFirstDockerSandboxExecutor(
+        docker_client=_docker_client(tmp_path),
+        docker_binary=str(tmp_path / "docker"),
+        apparmor_profile="docker-default",
+        private_directory_root=str(private_root),
+        expected_gate_host_uid=1000,
+        uid_resolver=lambda pid: 1000,
+        exec_observer=lambda *args, **kwargs: True,
+        supervisor_collector_factory=lambda **kwargs: None,
+    )
+    registered = AgentExecutionSpec(
+        spec_id="spec-1", role="coder", instructions="Approved instructions",
+        capabilities=("sandbox.execute",),
+    )
+    tampered = AgentExecutionSpec(
+        spec_id="spec-1", role="coder", instructions="Changed instructions",
+        capabilities=("sandbox.execute",),
+    )
+    task = SimpleNamespace(
+        run_id="task-1", owner_id="owner-1", state="running",
+        lease_owner="worker-1", agent_execution_spec_id="spec-1",
+        agent_execution_spec_sha256=_spec_digest(registered),
+    )
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy().validate(), command=("python", "-V"),
+        workspace_resolver=lambda task: "/workspace",
+    )
+    with pytest.raises(GateFirstExecutionError, match="immutable execution specification"):
+        executor.execute(task=task, worker_id="worker-1", execution_spec=tampered, profile=profile)
+    assert list(private_root.iterdir()) == []
 def test_gate_first_executor_rejects_invalid_lease_before_docker(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
