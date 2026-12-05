@@ -9,7 +9,9 @@ from automation.task_artifact_resolver import TaskArtifactEvidenceResolver
 
 class TaskArtifactEvidenceResolverTests(unittest.TestCase):
     def setUp(self):
-        self.runtime = Mock()
+        from automation.task_runtime import TaskRuntime
+        self.runtime = object.__new__(TaskRuntime)
+        self.runtime.events = Mock()
         self.runtime.events.return_value = [
             SimpleNamespace(
                 task_id="task-1", sequence=1, kind="task.progress",
