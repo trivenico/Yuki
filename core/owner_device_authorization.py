@@ -198,6 +198,12 @@ class OwnerDeviceAuthorizationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_owner_authorization_attempts_window
                     ON owner_authorization_attempts(owner_hash, attempted_at);
+                CREATE TABLE IF NOT EXISTS owner_authorization_poll_attempts (
+                    device_code_hash TEXT NOT NULL,
+                    attempted_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_authorization_poll_window
+                    ON owner_authorization_poll_attempts(device_code_hash, attempted_at);
                 CREATE TRIGGER IF NOT EXISTS trg_owner_auth_request_binding_immutable
                 BEFORE UPDATE OF transaction_id,device_code_hash,user_code_hash,server_origin,
                     client_name,public_key,public_key_fingerprint,requested_scopes_json,created_at,expires_at
@@ -309,6 +315,61 @@ class OwnerDeviceAuthorizationStore:
                 (owner_hash, issued_at),
             )
         return True
+
+    def poll(self, *, device_code: str, max_attempts: int = 30,
+             window_seconds: int = 60) -> dict[str, str | int]:
+        """Return only device-flow status; never return owner or grant credentials."""
+        if (not isinstance(device_code, str) or not 32 <= len(device_code) <= 256
+                or not device_code.isascii()):
+            raise OwnerDeviceAuthorizationError("authorization_not_available")
+        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+                or not 1 <= max_attempts <= 120
+                or isinstance(window_seconds, bool) or not isinstance(window_seconds, int)
+                or not 1 <= window_seconds <= 3600):
+            raise ValueError("poll_rate_limit_invalid")
+        now = self._now()
+        issued_at = int(now.timestamp())
+        code_hash = hashlib.sha256(device_code.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM owner_authorization_poll_attempts WHERE attempted_at<?",
+                       (issued_at - window_seconds,))
+            attempts = db.execute(
+                "SELECT COUNT(*) FROM owner_authorization_poll_attempts WHERE device_code_hash=? AND attempted_at>=?",
+                (code_hash, issued_at - window_seconds),
+            ).fetchone()[0]
+            if attempts >= max_attempts:
+                return {"status": "slow_down", "interval_seconds": 10}
+            db.execute(
+                "INSERT INTO owner_authorization_poll_attempts(device_code_hash,attempted_at) VALUES(?,?)",
+                (code_hash, issued_at),
+            )
+            row = db.execute(
+                "SELECT state,expires_at FROM owner_authorization_requests WHERE device_code_hash=?",
+                (code_hash,),
+            ).fetchone()
+            if row is None:
+                raise OwnerDeviceAuthorizationError("authorization_not_available")
+            if row["state"] in {"pending", "approved"} and row["expires_at"] <= _stamp(now):
+                db.execute(
+                    "UPDATE owner_authorization_requests SET state='expired' WHERE device_code_hash=? AND state IN ('pending','approved')",
+                    (code_hash,),
+                )
+                state = "expired"
+            else:
+                state = row["state"]
+            status = {
+                "pending": "authorization_pending",
+                "approved": "authorization_approved",
+                "denied": "access_denied",
+                "redeemed": "already_redeemed",
+                "expired": "expired_token",
+            }[state]
+            return {
+                "status": status,
+                "expires_at": row["expires_at"],
+                "interval_seconds": 5,
+            }
 
     def approve(self, *, user_code: str, authenticated_owner_id: str,
                 approved_scopes, confirm: bool = False) -> None:
