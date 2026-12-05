@@ -300,7 +300,10 @@ class ReviewSuccessorProposalStore:
             executor_agent_id=row["executor_agent_id"], reviewer_agent_id=row["reviewer_agent_id"],
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
             evidence_manifest=normalize_manifest(json.loads(row["evidence_manifest_json"]))
-                if row["evidence_manifest_json"] is not None else (),
+                if row["evidence_manifest_json"] is not None
+                else (_ for _ in ()).throw(ReviewSuccessorConflict(
+                    "legacy proposal has no immutable approved evidence manifest; fail closed."
+                )),
             manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
             supersedes_decision_digest=row["supersedes_decision_digest"],
             source_task_id=row["source_task_id"], mission_version=row["mission_version"],
@@ -310,19 +313,20 @@ class ReviewSuccessorProposalStore:
         )
 
     @staticmethod
-    def _manifest_digest(
-        *, plan_id: str, subtask_id: str, executor_agent_id: str, reviewer_agent_id: str,
-        refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
-        source_task_id: str, mission_version: int,
-    ) -> str:
-        canonical = json.dumps({
-            "plan_id": plan_id, "subtask_id": subtask_id,
-            "executor_agent_id": executor_agent_id, "reviewer_agent_id": reviewer_agent_id,
-            "evidence_refs": refs, "supersedes_review_id": predecessor_id,
-            "supersedes_decision_digest": predecessor_digest,
-            "source_task_id": source_task_id, "mission_version": mission_version,
-        }, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    def _manifest_digest(*, binding: dict, manifest: tuple[tuple[str, str, str, str], ...]) -> str:
+        return canonical_manifest_digest(binding=binding, manifest=manifest)
+
+    @staticmethod
+    def _binding(*, owner: str, plan: str, subtask: str, executor: str, reviewer: str,
+                 refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
+                 source_task_id: str, mission_version: int) -> dict:
+        return proposal_manifest_binding(
+            owner_id=owner, plan_id=plan, subtask_id=subtask,
+            executor_agent_id=executor, reviewer_agent_id=reviewer,
+            evidence_refs=refs, supersedes_review_id=predecessor_id,
+            supersedes_decision_digest=predecessor_digest,
+            source_task_id=source_task_id, mission_version=mission_version,
+        )
 
     def create(
         self, *, owner_id: str, supersedes_review_id: str,
@@ -355,12 +359,25 @@ class ReviewSuccessorProposalStore:
         plan = predecessor["plan_id"]
         subtask = predecessor["subtask_id"]
         predecessor_digest = predecessor["decision_digest"]
-        manifest = self._manifest_digest(
-            plan_id=plan, subtask_id=subtask, executor_agent_id=executor,
-            reviewer_agent_id=reviewer, refs=refs, predecessor_id=predecessor_id,
-            predecessor_digest=predecessor_digest, source_task_id=predecessor["source_task_id"],
+        try:
+            evidence_manifest = normalize_manifest(
+                self._manifest_resolver(owner, predecessor, refs)
+            )
+        except (SuccessorManifestError, TypeError, ValueError) as exc:
+            raise ReviewSuccessorConflict("trusted successor evidence manifest is invalid.") from exc
+        except Exception as exc:
+            raise ReviewSuccessorConflict("trusted successor evidence manifest is unavailable.") from exc
+        manifest_refs = tuple(sorted({entry[1] for entry in evidence_manifest}))
+        if manifest_refs != refs:
+            raise ReviewSuccessorConflict("trusted successor manifest references do not match the requested evidence scope.")
+        binding = self._binding(
+            owner=owner, plan=plan, subtask=subtask, executor=executor, reviewer=reviewer,
+            refs=refs, predecessor_id=predecessor_id, predecessor_digest=predecessor_digest,
+            source_task_id=predecessor["source_task_id"],
             mission_version=predecessor["mission_version"],
         )
+        manifest = self._manifest_digest(binding=binding, manifest=evidence_manifest)
+        evidence_manifest_json = json.dumps(evidence_manifest, separators=(",", ":"), ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
         try:
             with self._connect() as db:
@@ -382,13 +399,13 @@ class ReviewSuccessorProposalStore:
                     db.execute("""
                         INSERT INTO independent_review_successors(
                             successor_review_id, owner_id, plan_id, subtask_id,
-                            executor_agent_id, reviewer_agent_id, evidence_refs_json, manifest_digest,
-                            supersedes_review_id, supersedes_decision_digest, source_task_id,
+                            executor_agent_id, reviewer_agent_id, evidence_refs_json, evidence_manifest_json,
+                            manifest_digest, supersedes_review_id, supersedes_decision_digest, source_task_id,
                             mission_version, idempotency_key, status, version, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
                     """, (
                         successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
-                        manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
+                        evidence_manifest_json, manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
                         predecessor["mission_version"], idem, now, now,
                     ))
                     row = db.execute(
