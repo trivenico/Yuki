@@ -1381,7 +1381,7 @@ class SpecialistAgentCoordinator:
         if not self.runtime._allowed(actor_id, "task:cancel", original_task_id):
             raise PermissionError("task cancellation permission is required for safe retry.")
         requires_approval = any(
-            step.get("requires_approval", True) is True for step in original.definition
+            step.get("requires_approval", True) is True for step in original.steps
         )
         retried = self.runtime.retry_failed(
             actor_id=actor_id, task_id=original_task_id,
