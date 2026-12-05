@@ -2,11 +2,20 @@
 
 ## Status
 
-The repository contains the SQLite authorization-grant store, Ed25519-bound one-time redemption logic, owner approval/denial and grant revocation, single-use signed-request challenge verification, authenticated owner-management routes, and an unauthenticated status-only polling route.
+The optional owner-device API adapter is implemented and mounted only when explicitly configured. The current implementation includes:
 
-The end-to-end remote device flow is **not production-ready or enabled by default**. Public enrollment and HTTP redemption are not exposed; the browser verification experience, signed-request challenge/proof middleware, Windows Credential Manager client integration, configured-origin runtime wiring, source-network abuse controls, and OCI/Windows end-to-end validation remain incomplete. The optional API adapter is mounted only when explicitly configured.
+- Public, source-rate-limited enrollment at `POST /v1/owner-device/authorizations/begin`.
+- Authenticated owner approval and denial routes.
+- Public, source-rate-limited Ed25519 redemption at `POST /v1/owner-device/authorizations/redeem`; the access token is returned once and only its hash is persisted.
+- Status-only device polling.
+- Authenticated owner grant listing and explicit-confirmation grant revocation.
+- Grant-bound, one-time challenge issuance at `POST /v1/owner-device/grants/challenge`.
+- A signed, read-only remote device inventory operation at `GET /v1/devices`, limited to the server-owned `devices:read` scope and an allow-listed response projection.
+- Browser-session requests to `GET /v1/devices` continue to the existing session-authenticated API. Requests presenting bearer or proof headers enter the signed protocol and fail closed; they never fall back to browser-session authentication.
 
-This document describes the intended protocol and security gates. Do not treat the existing store-level proof verifier as evidence that privileged HTTP operations are already protected by it. The current desktop login and OCI owner session remain separate trust domains.
+The remote-device flow is **not yet production-ready**. The browser verification experience, Windows Credential Manager and signing-key integration, refresh-token lifecycle, signed remote device mutations, OCI/Windows end-to-end validation, and operational abuse monitoring remain incomplete. The optional adapter requires explicit runtime configuration and a canonical HTTPS server origin.
+
+The current signed operation is read-only. Challenge verification consumes the challenge transactionally, but a later side effect in another database transaction is not atomic with grant revocation. Do not add remote mutations until authorization and mutation share a proven transaction boundary or a separately reviewed idempotent reconciliation protocol. The existing authenticated browser-session device-revocation route remains separate.
 
 ## Goal
 
@@ -29,7 +38,7 @@ This flow is for owner administration from a desktop client. Inference workers c
 - Rate limits apply by source network, authorization transaction, owner, and public-key fingerprint. Per-device limits alone are not sufficient for a public endpoint.
 - No account creation, tenant selection, organization role, or multi-owner administration is introduced.
 
-## Proposed protocol
+## Protocol contract and implementation notes
 
 The API names below are proposed and are not implemented by this document.
 
