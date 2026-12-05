@@ -71,6 +71,13 @@
             <button id="refresh-missions" class="quiet-button" type="button">Refresh</button>
           </div>
           <div id="mission-list" class="mission-list" aria-live="polite"><p class="mission-empty">Loading missions…</p></div>
+          <form id="mission-draft-form" class="mission-draft-form">
+            <label for="mission-objective">Ask JARVIS to plan a mission</label>
+            <textarea id="mission-objective" rows="2" maxlength="4000" placeholder="Describe the outcome you want Yuki to achieve…" required></textarea>
+            <button id="mission-draft-submit" class="quiet-button" type="submit">Draft mission</button>
+          </form>
+          <div id="mission-draft-preview" class="mission-list" aria-live="polite"></div>
+
           <div class="proposal-heading"><span class="section-label">PROPOSED MISSIONS</span><span class="mission-caption">Review-only · no execution authorization</span></div>
           <div id="proposal-list" class="mission-list" aria-live="polite"><p class="mission-empty">Loading proposals…</p></div>
         </section>
