@@ -186,6 +186,7 @@ def test_unknown_device_code_polls_do_not_create_rate_limit_rows(tmp_path):
         ("https://[2001:0db8:0000:0000:0000:0000:0000:0001]", "https://[2001:db8::1]"),
         ("https://192.0.2.10:443", "https://192.0.2.10"),
         ("https://EXAMPLE.COM:8443/", "https://example.com:8443"),
+        ("https://bücher.example/", "https://xn--bcher-kva.example"),
     ],
 )
 def test_owner_authorization_canonicalizes_https_origins(value, expected):
@@ -200,6 +201,10 @@ def test_owner_authorization_canonicalizes_https_origins(value, expected):
         "https://example.com./",
         "https://user@example.com",
         "https://example.com/path",
+        "https://bad_host.example",
+        "https://-bad.example",
+        "https://bad-.example",
+        "https://a..example",
     ],
 )
 def test_owner_authorization_rejects_malformed_origin_authorities(value):
