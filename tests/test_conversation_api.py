@@ -139,7 +139,7 @@ class ConversationAPITests(unittest.TestCase):
         coordinator = SpecialistAgentCoordinator(
             runtime, str(root / "agent-plans-list.sqlite"),
             [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
-            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read"},
+            authorize=lambda actor, action, resource: actor == self.user.user_id and action in {"agent:plan", "agent:read", "agent:dispatch"},
         )
         plan = coordinator.submit(
             actor_id=self.user.user_id, idempotency_key="api-agent-plan-list",
