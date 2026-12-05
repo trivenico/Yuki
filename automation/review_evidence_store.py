@@ -197,8 +197,6 @@ class ReviewEvidenceStore:
         """Check approved evidence availability without loading its content bytes."""
         actor = self._actor(actor_id)
         review = self._identifier(review_id, "review_id")
-        if max_bytes is not None and (type(max_bytes) is not int or not 1 <= max_bytes <= _MAX_EVIDENCE_BYTES):
-            raise ReviewEvidenceInvalid("max_bytes must be between 1 byte and the 2 MiB evidence limit.")
         if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_ref):
             raise ReviewEvidenceInvalid("evidence_ref is invalid.")
         if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
@@ -237,6 +235,8 @@ class ReviewEvidenceStore:
         """Release bytes only for the exact evidence tuple in an approved review."""
         actor = self._actor(actor_id)
         review = self._identifier(review_id, "review_id")
+        if max_bytes is not None and (type(max_bytes) is not int or not 1 <= max_bytes <= _MAX_EVIDENCE_BYTES):
+            raise ReviewEvidenceInvalid("max_bytes must be between 1 byte and the 2 MiB evidence limit.")
         if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_ref):
             raise ReviewEvidenceInvalid("evidence_ref is invalid.")
         if not isinstance(expected_sha256, str) or not _SHA256.fullmatch(expected_sha256):
