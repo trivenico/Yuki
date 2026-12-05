@@ -246,13 +246,13 @@ class IndependentReviewContextResolver:
                 key = (evidence_ref, digest)
                 evidence = resolved_by_ref.get(key)
                 if evidence is None:
+                    remaining = self.max_context_bytes - total
                     evidence = self.evidence_store.resolve_for_review(
                         actor_id=actor, review_id=review_id,
                         evidence_ref=evidence_ref, expected_sha256=digest,
+                        max_bytes=remaining,
                     )
                     total += len(evidence.content)
-                    if total > self.max_context_bytes:
-                        raise IndependentReviewContextDenied("approved evidence exceeds the aggregate review context limit.")
                     resolved_by_ref[key] = evidence
                 criteria.append(ReviewCriterionEvidence(criterion_id, evidence))
         except Exception:
