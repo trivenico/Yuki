@@ -129,6 +129,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.runtime, self.worker, recovery_actor_id="supervisor-service",
         ).run_cycle()
         self.assertEqual(report.recovered_task_ids, ())
+        self.assertEqual(report.status, "disabled")
         self.assertEqual(self.store.get(task_id).state, "running")
 
     def test_execution_permit_errors_fail_closed(self):
@@ -141,6 +142,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             execution_permit=unavailable_permit,
         ).run_cycle()
         self.assertTrue(report.idle)
+        self.assertEqual(report.status, "permit_error")
         self.assertEqual(report.processed_count, 0)
         self.assertEqual(self.store.get(task_id).state, "queued")
 
@@ -167,6 +169,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.runtime, self.worker, recovery_actor_id="supervisor-service",
         ).run_cycle()
         self.assertTrue(report.idle)
+        self.assertEqual(report.status, "disabled")
         self.assertEqual(report.processed_count, 0)
 
 
