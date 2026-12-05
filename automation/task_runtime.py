@@ -282,6 +282,8 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if not self._allowed(actor, "task:claim", ""):
             raise PermissionError("executable task claim is not authorized.")
+        if worker_id.strip() != actor:
+            raise PermissionError("executable worker identity must match the authenticated actor.")
         if self.execution_spec_resolver is None:
             raise PermissionError("executable workers require a trusted execution-spec registry.")
 
