@@ -161,7 +161,7 @@ class SuccessorReviewReconciliationTests(unittest.TestCase):
             evidence_verifier=lambda owner, proposal, decision: True,
         )
         result = reconciler.reconcile(
-            actor_id="alice", successor_review_id=self.proposal.successor_review_id,
+            actor_id="alice", successor_review_id=self.proposal.successor_review_id, confirm=True,
         )
         self.assertTrue(result["reconciled"])
         self.assertEqual(result["active_review_id"], self.proposal.successor_review_id)
