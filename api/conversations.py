@@ -40,6 +40,7 @@ from automation.successor_review_reconciliation import (
     SuccessorReviewReconciliationConflict, SuccessorReviewReconciler,
 )
 from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
+from automation.task_runtime import TaskRuntime
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -64,6 +65,7 @@ class YukiConversationAPI:
         mission_draft_generator: Callable[[str], MissionDraft] | None = None,
         mission_materializer: MissionMaterializer | None = None,
         delegation_loop: DelegationLoop | None = None,
+        task_runtime: TaskRuntime | None = None,
         independent_review_reconciler: IndependentReviewReconciler | None = None,
         review_successor_store: ReviewSuccessorProposalStore | None = None,
         successor_review_materializer: SuccessorReviewMaterializer | None = None,
@@ -109,6 +111,9 @@ class YukiConversationAPI:
         if delegation_loop is not None and not isinstance(delegation_loop, DelegationLoop):
             raise TypeError("delegation_loop must be a DelegationLoop")
         self.delegation_loop = delegation_loop
+        if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
+            raise TypeError("task_runtime must be a TaskRuntime")
+        self.task_runtime = task_runtime
         if independent_review_reconciler is not None and not isinstance(independent_review_reconciler, IndependentReviewReconciler):
             raise TypeError("independent_review_reconciler must be an IndependentReviewReconciler")
         self.independent_review_reconciler = independent_review_reconciler
@@ -258,6 +263,26 @@ class YukiConversationAPI:
                 except PermissionError:
                     return await self._respond(send, 403, {"error": "learning_control_forbidden"})
                 return await self._respond(send, 200, status)
+
+            if method == "GET" and path == "/v1/tasks":
+                if self.task_runtime is None:
+                    return await self._respond(send, 503, {"error": "task_runtime_unavailable"})
+                try:
+                    summaries = await asyncio.to_thread(
+                        self.task_runtime.list_task_summaries,
+                        actor_id=user.user_id,
+                        limit=50,
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "task_listing_forbidden"})
+                except (ValueError, RuntimeError):
+                    return await self._respond(send, 503, {"error": "task_listing_unavailable"})
+                return await self._respond(send, 200, {
+                    "tasks": [asdict(item) for item in summaries],
+                    "count": len(summaries),
+                    "limit": 50,
+                    "details_included": False,
+                })
 
             if method == "POST" and path == "/v1/specialists/recommendations":
                 if self.agent_coordinator is None:
