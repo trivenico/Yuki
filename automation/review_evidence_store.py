@@ -152,7 +152,7 @@ class ReviewEvidenceStore:
             raise ReviewEvidenceDenied("evidence must originate from an owner-readable succeeded task.")
         if not isinstance(content, bytes) or not content or len(content) > _MAX_EVIDENCE_BYTES:
             raise ReviewEvidenceInvalid("evidence must be non-empty bytes within the 2 MiB limit.")
-        if media_type not in _MEDIA_TYPES:
+        if not isinstance(media_type, str) or media_type not in _MEDIA_TYPES:
             raise ReviewEvidenceInvalid("unsupported evidence media type.")
         try:
             decoded = content.decode("utf-8")
@@ -175,6 +175,8 @@ class ReviewEvidenceStore:
                     "FROM review_evidence WHERE owner_id=? AND source_task_id=? AND sha256=?",
                     (actor, task_id, digest),
                 ).fetchone()
+                if row is not None and row[2] != media_type:
+                    raise ReviewEvidenceInvalid("the same task artifact digest cannot be registered under a different media type.")
                 if row is None:
                     ref = secrets.token_urlsafe(32)
                     db.execute(
