@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.cryptographic_audit import HMACSQLiteAuditLedger
+
 from automation.independent_review_successors import (
     ReviewSuccessorConflict, ReviewSuccessorProposalStore,
 )
@@ -198,6 +200,42 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
         )
         self.assertEqual(recovery.flush_audit_outbox(), 1)
         self.assertEqual(delivered[0]["successor_review_id"], proposal.successor_review_id)
+
+    def test_proposal_outbox_replay_is_deduplicated_by_cryptographic_audit_sink(self):
+        class Keys:
+            def current_integrity_key(self):
+                return "audit-v1", b"k" * 32
+            def get_integrity_key(self, key_id):
+                return b"k" * 32
+
+        ledger = HMACSQLiteAuditLedger(self.store.database_path, key_provider=Keys())
+        store = ReviewSuccessorProposalStore(
+            self.store.database_path,
+            authorize=lambda actor, action, resource: actor == "owner-1",
+            predecessor_scope=lambda owner, review: dict(self.scope),
+            reviewer_eligible=lambda owner, reviewer, executor: reviewer == "independent-reviewer",
+            audit=ledger.append,
+        )
+        proposal = store.create(
+            owner_id="owner-1", supersedes_review_id="review-old",
+            executor_agent_id="builder", reviewer_agent_id="independent-reviewer",
+            evidence_refs=("fresh-evidence",), idempotency_key="audit-replay-ledger",
+            confirm=True,
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE review_successor_audit_outbox SET delivered_at=NULL WHERE event_id LIKE 'successor-proposed:%'"
+            )
+        self.assertEqual(store.flush_audit_outbox(), 1)
+        with sqlite3.connect(self.store.database_path) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM cryptographic_audit_events"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+        self.assertTrue(ledger.verify())
+        self.assertEqual(store.get(
+            owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+        ).successor_review_id, proposal.successor_review_id)
 
     def test_owner_scope_and_version_are_enforced(self):
         proposal = self._create()
