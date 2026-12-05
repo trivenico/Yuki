@@ -30,6 +30,7 @@ _GRANTS_PATH = "/v1/owner-device/grants"
 _POLL_PATH = "/v1/owner-device/authorizations/poll"
 _BEGIN_PATH = "/v1/owner-device/authorizations/begin"
 _REDEEM_PATH = "/v1/owner-device/authorizations/redeem"
+_CHALLENGE_PATH = "/v1/owner-device/grants/challenge"
 _VERIFICATION_PATH = "/device/authorize"
 
 
@@ -73,7 +74,7 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
         path = scope.get("path", "")
         grant_match = re.fullmatch(r"/v1/owner-device/grants/([A-Za-z0-9_-]{16,64})", path)
         if not (
-            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH, _REDEEM_PATH})
+            (method == "POST" and path in {_APPROVE_PATH, _DENY_PATH, _POLL_PATH, _BEGIN_PATH, _REDEEM_PATH, _CHALLENGE_PATH})
             or (method == "GET" and path == _GRANTS_PATH)
             or (method == "DELETE" and grant_match is not None)
         ):
@@ -196,6 +197,56 @@ class AuthenticatedOwnerDeviceAuthorizationAPI:
                 await self._respond(send, 400, {"error": "invalid_request"})
             except Exception:
                 await self._respond(send, 503, {"error": "redemption_unavailable"})
+            return
+
+        # Challenge issuance proves possession of a live grant token and
+        # binds the exact intended request before the device signs it.
+        if method == "POST" and path == _CHALLENGE_PATH:
+            if self.canonical_server_origin is None:
+                await self._respond(send, 503, {"error": "request_challenge_unavailable"})
+                return
+            content_types = [value for key, value in scope.get("headers", [])
+                             if isinstance(key, bytes) and key.lower() == b"content-type"]
+            if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json":
+                await self._respond(send, 415, {"error": "application_json_required"})
+                return
+            try:
+                payload = await self._body(receive)
+                if set(payload) != {"access_token", "method", "path", "body", "required_scope"}:
+                    raise ValueError("invalid_request")
+                encoded_body = payload["body"]
+                if not isinstance(encoded_body, str) or len(encoded_body) > 2732:
+                    raise ValueError("request_body_invalid")
+                if encoded_body and not re.fullmatch(r"[A-Za-z0-9_-]+", encoded_body):
+                    raise ValueError("request_body_invalid")
+                try:
+                    target_body = base64.b64decode(
+                        encoded_body + "=" * (-len(encoded_body) % 4),
+                        altchars=b"-_", validate=True,
+                    ) if encoded_body else b""
+                except (binascii.Error, ValueError):
+                    raise ValueError("request_body_invalid") from None
+                if len(target_body) > 2048:
+                    raise ValueError("request_body_invalid")
+                challenge = await asyncio.to_thread(
+                    self.store.issue_request_challenge,
+                    access_token=payload["access_token"],
+                    server_origin=self.canonical_server_origin,
+                    method=payload["method"], path=payload["path"],
+                    body=target_body, required_scope=payload["required_scope"],
+                )
+                await self._respond(send, 200, {
+                    "challenge_id": challenge.challenge_id,
+                    "nonce": challenge.nonce,
+                    "issued_at": challenge.issued_at,
+                    "expires_at": challenge.expires_at,
+                })
+            except OwnerDeviceAuthorizationError:
+                await self._respond(send, 404, {"error": "authorization_not_available"})
+            except (ValueError, TypeError):
+                await self._respond(send, 400, {"error": "invalid_request"})
+            except Exception:
+                await self._respond(send, 503, {"error": "request_challenge_unavailable"})
             return
 
         # Device polling is intentionally unauthenticated: the device code is
