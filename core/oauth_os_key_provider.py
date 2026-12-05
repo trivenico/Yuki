@@ -169,6 +169,16 @@ class OSKeyringOAuthKeyProvider:
             except Exception:
                 raise OAuthOSKeyStoreError("os_key_provider_integrity_failure") from None
 
+    def current_integrity_key(self) -> tuple[str, bytes]:
+        """Expose the independent OS-held HMAC key to keyed audit consumers."""
+        return "hmac-v1", self.hmac_key()
+
+    def get_integrity_key(self, key_id: str) -> bytes:
+        """Resolve the current integrity key by explicit version identifier."""
+        if key_id != "hmac-v1":
+            raise OAuthOSKeyStoreError("historical_integrity_key_unavailable")
+        return self.hmac_key()
+
     def rotate(self) -> str:
         """Create a new active AES key while retaining all historical decrypt keys."""
         with self._LOCK:
