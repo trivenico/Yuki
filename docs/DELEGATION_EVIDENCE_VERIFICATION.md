@@ -381,3 +381,22 @@ They do not yet change assignment decisions, specialist permissions, skills,
 or model weights. Any future adaptive routing must define minimum sample
 thresholds, avoid penalizing specialists for task difficulty or owner-specific
 mix, and remain reviewable before affecting execution.
+
+
+## Adaptive specialist recommendations
+
+The read-only coordinator method \`recommend_specialists\` and authenticated
+\`POST /v1/specialists/recommendations\` endpoint rank eligible specialists for
+each proposed subtask. Eligibility is always gated first by the current enabled
+registry, required capabilities, and required permissions. Historical outcomes
+are considered only when both the completion sample and verification sample
+meet the configured minimum (default five). Otherwise, ranking falls back to
+lower active workload, tighter capability fit, and stable specialist ID order.
+
+The endpoint accepts a strict mission-draft schema and returns at most five
+candidate summaries per subtask, the recommended specialist, sample sizes,
+and an explanation. It does not persist a plan, change an assignment, approve
+anything, or dispatch work. The caller must present the recommendation for
+human review; plan creation and approval must independently revalidate current
+policy. Historical owner-specific outcomes are a weak signal and must not be
+treated as a universal quality ranking or an automatic routing entitlement.
