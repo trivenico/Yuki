@@ -177,6 +177,14 @@ class ReviewSuccessorProposalStore:
             db.close()
 
     def flush_audit_outbox(self, *, limit: int = 50) -> int:
+        """Deliver pending audit events with at-least-once semantics.
+
+        The callback receives a stable event_id and MUST deduplicate that ID
+        durably. A process can crash after the sink commits but before this
+        outbox marks the row delivered, and concurrent flushers may observe the
+        same pending row. Exactly-once delivery cannot be guaranteed across
+        this SQLite transaction and an external audit sink.
+        """
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100")
         with self._connect() as db:
