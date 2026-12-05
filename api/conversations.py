@@ -412,6 +412,30 @@ class YukiConversationAPI:
                     return await self._respond(send, 403, {"error": "agent_plan_forbidden"})
                 return await self._respond(send, 200, {"plans": [asdict(plan) for plan in plans]})
 
+            agent_plan_cancel_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})/cancel", path)
+            if agent_plan_cancel_match and method == "POST":
+                if self.agent_coordinator is None:
+                    return await self._respond(send, 503, {"error": "agent_coordination_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    plan = await asyncio.to_thread(
+                        self.agent_coordinator.cancel_plan,
+                        actor_id=user.user_id, plan_id=agent_plan_cancel_match.group(1),
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "agent_plan_cancel_forbidden"})
+                except KeyError:
+                    return await self._respond(send, 404, {"error": "agent_plan_not_found"})
+                except WorkflowConflict:
+                    return await self._respond(send, 409, {"error": "agent_plan_state_conflict"})
+                return await self._respond(send, 200, {
+                    "plan": asdict(plan),
+                    "cancelled": all(item.status in {"succeeded", "failed", "cancelled", "blocked"} for item in plan.subtasks),
+                    "dispatched": False,
+                })
+
             agent_plan_match = re.fullmatch(r"/v1/agent-plans/([A-Za-z0-9-]{16,64})", path)
             if agent_plan_match and method == "GET":
                 if self.agent_coordinator is None:
