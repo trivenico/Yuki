@@ -65,6 +65,11 @@ class WorkerSupervisor:
 
     def run_cycle(self) -> WorkerCycleReport:
         """Recover expired leases and process at most the configured number of tasks."""
+        if self.worker.shutdown_requested:
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, status="stopping",
+            )
         # Recovery mutates durable task state too; it is covered by the same
         # host-owned execution permit as claiming and processing work.
         if self.execution_permit is None:
