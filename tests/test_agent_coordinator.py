@@ -1108,5 +1108,45 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+    def test_legacy_semantic_review_migration_rejects_conflicting_active_pointer(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="semantic-review-pointer-conflict",
+            subtasks=[SubtaskSpec("research", "Prepare report", ("research",))],
+        )
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""
+                INSERT INTO agent_subtask_semantic_review_history(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                plan.plan_id, "research", "review-preexisting", "reviewer",
+                "task-reviewer-preexisting", "a" * 64, "failed", "b" * 64,
+                '{"review_id":"review-preexisting","outcome":"failed"}',
+                "2026-12-05T00:00:00+00:00",
+            ))
+            db.execute("""
+                INSERT INTO agent_subtask_active_semantic_reviews(
+                    plan_id, subtask_id, active_review_id, updated_at
+                ) VALUES (?, ?, ?, ?)
+            """, (plan.plan_id, "research", "review-preexisting", "2026-12-05T00:00:00+00:00"))
+            db.execute("""
+                INSERT INTO agent_subtask_semantic_reviews(
+                    plan_id, subtask_id, review_id, reviewer_agent_id, reviewer_task_id,
+                    manifest_digest, outcome, decision_digest, decision_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                plan.plan_id, "research", "review-legacy-conflict", "reviewer",
+                "task-reviewer-legacy-conflict", "c" * 64, "verified", "d" * 64,
+                '{"review_id":"review-legacy-conflict","outcome":"verified"}',
+                "2026-12-05T00:01:00+00:00",
+            ))
+
+        with self.assertRaisesRegex(RuntimeError, "conflicting active-review pointers"):
+            SpecialistAgentCoordinator(
+                self.runtime, self.db_path, (), authorize=self.agent_auth,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
