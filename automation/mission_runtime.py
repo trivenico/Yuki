@@ -178,6 +178,8 @@ def build_single_owner_mission_runtime(
             worker,
             recovery_actor_id=authorizer.SUPERVISOR_PRINCIPAL_ID,
             execution_permit=execution_permit,
+            event_store=worker_event_store,
+            owner_id=authorizer.owner_id,
         )
 
     return SingleOwnerMissionRuntime(
