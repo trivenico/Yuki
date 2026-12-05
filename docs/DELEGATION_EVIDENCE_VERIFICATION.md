@@ -150,10 +150,21 @@ The authenticated owner can retrieve one proposal through
 `GET /v1/mission-proposals/{proposal_id}`; the detail lookup is owner-scoped
 and returns the same immutable digest stored with the canonical objective,
 summary and normalized subtask graph. The cockpit displays a short fingerprint
-for visual confirmation. A future approval request must submit the full digest
-and compare it atomically with the stored proposal before any plan is created.
+for visual confirmation. The authenticated owner can now approve a proposal through
+`POST /v1/mission-proposals/{proposal_id}/approve`. The request requires
+an explicit confirmation flag and the full SHA-256 digest. The store performs
+an owner-scoped compare-and-set under a SQLite write transaction and records
+the approver, timestamp, digest and deterministic plan-materialization
+idempotency key. Replays for the same digest are idempotent; stale digests,
+other owners and missing approval permission fail closed. Approval produces
+`approved_pending_plan` only. A trusted worker can retrieve the durable
+approval intent by owner and proposal ID to recover after a restart.
 
-This is intentionally only the proposal and review foundation. There is no
-approval or run endpoint yet. Approval must re-check the live owner, policy and
-specialist registry, then create a durable plan through the coordinator; a
-separate explicit execution action must remain distinct from proposal creation.
+The API refreshes and checks live specialist routing before recording approval.
+That preview is not a cross-database transaction with the proposal store, so
+plan materialization must repeat owner authorization, policy and specialist
+registry validation immediately before creating the plan. The coordinator
+must receive the persisted idempotency key, and retries must reuse it. This
+approval endpoint does not create a plan, workflow task or dispatch; each
+subtask remains approval-required for its own action boundary. A separate
+explicit execution action remains distinct from mission approval.
