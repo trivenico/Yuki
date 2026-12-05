@@ -176,6 +176,19 @@ def build_single_owner_mission_runtime(
             claim_allowed=execution_permit,
         )
         delegation_loop = DelegationLoop(coordinator, worker)
+
+        def record_lease_heartbeat_loss() -> None:
+            # Keep the event deliberately content-free: no task ID, provider
+            # exception, prompt, argument, or result enters the lifecycle journal.
+            worker_event_store.append(
+                owner_id=authorizer.owner_id,
+                worker_id=worker.worker_id,
+                kind="lease_heartbeat_lost",
+                actor_id=authorizer.WORKER_PRINCIPAL_ID,
+                metadata={"error_code": "lease_lost"},
+            )
+
+        worker.on_lease_heartbeat_lost = record_lease_heartbeat_loss
         worker_event_store.append(
             owner_id=authorizer.owner_id, worker_id=worker.worker_id,
             kind="worker_configured", actor_id=authorizer.owner_id,
