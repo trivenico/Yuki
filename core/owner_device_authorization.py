@@ -202,8 +202,10 @@ class OwnerDeviceAuthorizationStore:
     def _scopes(scopes):
         if not isinstance(scopes, (tuple, list, set, frozenset)) or not scopes:
             raise ValueError("authorization_scopes_required")
+        if any(not isinstance(x, str) or x not in _ALLOWED_SCOPES for x in scopes):
+            raise ValueError("authorization_scope_invalid")
         values = tuple(sorted(set(scopes)))
-        if len(values) != len(scopes) or any(not isinstance(x, str) or x not in _ALLOWED_SCOPES for x in values):
+        if len(values) != len(scopes):
             raise ValueError("authorization_scope_invalid")
         return values
 
@@ -323,25 +325,6 @@ class OwnerDeviceAuthorizationStore:
                        (_stamp(now), row["transaction_id"]))
         return OwnerDeviceGrant(grant_id, access_token, row["owner_id"], row["server_origin"],
                                 row["public_key_fingerprint"], scopes, _stamp(expires))
-
-    def authorize_token(self, *, access_token: str, server_origin: str, required_scope: str) -> OwnerGrantRecord:
-        if not isinstance(access_token, str) or not 32 <= len(access_token) <= 256 or required_scope not in _ALLOWED_SCOPES:
-            raise OwnerDeviceAuthorizationError("authorization_not_available")
-        origin = _origin(server_origin)
-        now = _stamp(self._now())
-        with self._connect() as db:
-            row = db.execute("""
-                SELECT * FROM owner_device_grants WHERE token_hash=? AND server_origin=?
-                    AND revoked_at IS NULL AND expires_at>?
-            """, (hashlib.sha256(access_token.encode("ascii")).hexdigest(), origin, now)).fetchone()
-        if row is None:
-            raise OwnerDeviceAuthorizationError("authorization_not_available")
-        scopes = tuple(json.loads(row["scopes_json"]))
-        if required_scope not in scopes:
-            raise OwnerDeviceAuthorizationError("authorization_not_available")
-        return OwnerGrantRecord(row["grant_id"], row["owner_id"], row["client_name"] if "client_name" in row.keys() else "Yuki desktop",
-                                row["server_origin"], row["public_key_fingerprint"], scopes,
-                                row["created_at"], row["expires_at"], row["revoked_at"])
 
     def revoke(self, *, authenticated_owner_id: str, grant_id: str, confirm: bool = False) -> bool:
         owner_id = self._owner(authenticated_owner_id)
