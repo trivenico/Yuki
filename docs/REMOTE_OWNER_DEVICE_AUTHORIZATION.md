@@ -288,3 +288,18 @@ the subsequent enrollment and signed-redemption routes. Omitting it leaves
 those future flows unconfigured; it does not infer an origin from an inbound
 request. This configuration boundary does not yet expose enrollment or
 redemption endpoints.
+
+
+### Public enrollment endpoint
+
+When a canonical origin is configured, `POST /v1/owner-device/authorizations/begin`
+accepts exactly `client_name`, a base64url Ed25519 `public_key`, and requested
+`scopes`. The server constructs the verification URI from the configured origin
+and fixed `/device/authorize` path; it never trusts request host headers. The
+response returns the one-time device and human codes, verification URI, expiry,
+and polling interval. Persisted records contain only hashes of both codes.
+Enrollment is throttled independently by canonical source IP (20/minute/source,
+600/minute globally by default) before request parsing. Deployments behind a
+proxy must inject a resolver that authenticates the immediate proxy peer before
+deriving the client IP. The enrollment route does not redeem credentials or
+grant access; owner approval and signed redemption remain separate steps.
