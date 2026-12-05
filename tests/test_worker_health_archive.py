@@ -114,6 +114,11 @@ class WorkerHealthArchiveTests(unittest.TestCase):
             payload["metadata"] = {"prompt": "must never be accepted"}
             from automation.worker_health_archive import _canonical, _DOMAIN
             import hashlib
+            item = archive["manifest"]["events"][0]
+            item["hash"] = hashlib.sha256(
+                b"YUKI-WORKER-LIFECYCLE-EVENT\\x00" + bytes.fromhex(item["previous_hash"]) + _canonical(payload)
+            ).hexdigest()
+            archive["manifest"]["final_event_hash"] = item["hash"]
             manifest_bytes = _canonical(archive["manifest"])
             manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
             archive["manifest_sha256"] = manifest_hash
