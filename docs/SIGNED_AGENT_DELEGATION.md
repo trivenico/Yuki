@@ -66,11 +66,17 @@ handler invocation. Do not simply permit nonce reuse.
 
 - Generate Ed25519 keys with the maintained `cryptography` library.
 - Keep private keys in the OS credential store or a hardware-backed provider.
-- Publish only public keys through a trusted registry.
-- Use immutable versioned key IDs; retain old public keys while valid envelopes
-  may still need verification.
-- Add explicit key activation, revocation, rotation, and recovery procedures.
-- Do not silently regenerate missing keys or trust a key supplied by a task.
+- Publish only public keys through the owner-scoped
+  `AgentIdentityRegistry` in `automation/agent_identity_registry.py`.
+- Registering, activating, and revoking keys requires a trusted authorization
+  callback and explicit confirmation.
+- Use immutable versioned key IDs; retain retired public keys for verification
+  while valid envelopes may still need verification. Revoked keys fail closed.
+- Activate a replacement key explicitly; never silently regenerate missing
+  keys or trust a key supplied by a task.
+- Store only raw public key bytes in the registry. Private-key creation,
+  persistence, signing and recovery remain the responsibility of a host OS
+  credential-store or hardware-backed provider.
 
 ## Current limitations
 
@@ -90,8 +96,10 @@ handler invocation. Do not simply permit nonce reuse.
   configured.
 - The host must install the optional `cryptography` dependency (already listed
   in the production-storage and desktop extras).
-- The public-key resolver is a trusted integration boundary; this module does
-  not yet implement an owner-managed agent identity registry or revocation DB.
+- The owner-scoped public-key registry and revocation lifecycle are now
+  implemented. The host must inject its authorization callback and connect the
+  registry resolver to `Ed25519DelegationVerifier`; the registry does not
+  provision or persist private signing keys.
 - SQLite nonce state is suitable for a single local/OCI instance. A multi-node
   deployment must use a shared transactional store with equivalent uniqueness
   guarantees.
