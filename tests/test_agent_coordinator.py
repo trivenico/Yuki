@@ -421,7 +421,8 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-one", lease_seconds=60)
         failed = self.runtime.fail(
             actor_id="alice", task_id=original_id,
-            expected_version=claimed.version, error_code="provider_timeout",
+            expected_version=claimed.version, worker_id="worker-one",
+            error_code="provider_timeout",
         )
         failed_plan = self.coordinator.reconcile_plan(
             actor_id="alice", plan_id=plan.plan_id,
