@@ -75,13 +75,19 @@ class FakeReviewCoordinator:
 
 class IndependentReviewContextResolverTests(unittest.TestCase):
     def setUp(self):
-        self.manifest_digest = hashlib.sha256(b"manifest").hexdigest()
+        evidence_manifest = (("criterion-1", "evidence-ref", "a" * 64),)
+        canonical = json.dumps({
+            "plan_id": "plan-1", "subtask_id": "subtask-1",
+            "executor_agent_id": "executor-1", "reviewer_agent_id": "reviewer-1",
+            "evidence_refs": ("evidence-ref",), "evidence_manifest": evidence_manifest,
+        }, sort_keys=True, separators=(",", ":"))
+        self.manifest_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         self.proposal = SimpleNamespace(
             status="approved_pending_task", evidence_manifest_digest=self.manifest_digest,
             reviewer_agent_id="reviewer-1", review_id="review-1",
             plan_id="plan-1", subtask_id="subtask-1",
-            executor_agent_id="executor-1",
-            evidence_manifest=(("criterion-1", "evidence-ref", "a" * 64),),
+            executor_agent_id="executor-1", evidence_refs=("evidence-ref",),
+            evidence_manifest=evidence_manifest,
         )
         step = {
             "name": "independent_review", "action": "emit",
