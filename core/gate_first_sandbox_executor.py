@@ -162,6 +162,10 @@ class GateFirstDockerSandboxExecutor:
         ):
             raise GateFirstExecutionError("sandbox profile does not satisfy the execution budget")
         profile.policy.validate()
+        # Do not rely on an operator remembering to call the deployment check
+        # during startup. Revalidate the trusted host boundary at the execution
+        # entry point, before creating private state or contacting Docker.
+        self.validate_deployment_host()
 
         private_dir = tempfile.mkdtemp(prefix="yuki-gate-", dir=self.private_directory_root)
         os.chmod(private_dir, 0o700)
