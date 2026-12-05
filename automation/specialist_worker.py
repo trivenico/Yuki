@@ -411,18 +411,11 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 result=envelope,
+                execution_receipt=(
+                    {"owner_id": receipt_context[0], "envelope_sha256": receipt_context[1]}
+                    if receipt_context is not None else None
+                ),
             )
-            if receipt_context is not None:
-                result_digest = hashlib.sha256(
-                    json.dumps(envelope, sort_keys=True, separators=(",", ":"),
-                               ensure_ascii=False, allow_nan=False).encode("utf-8")
-                ).hexdigest()
-                self.execution_receipts.finish(
-                    owner_id=receipt_context[0], task_id=claimed.run_id,
-                    envelope_sha256=receipt_context[1], state="completed",
-                    finished_at=datetime.now(timezone.utc),
-                    result_sha256=result_digest,
-                )
             return completed
         except Exception:
             # Redact provider/handler details; never persist secrets or prompt contents
@@ -443,14 +436,11 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 error_code="specialist_handler_failed",
+                execution_receipt=(
+                    {"owner_id": receipt_context[0], "envelope_sha256": receipt_context[1]}
+                    if receipt_context is not None else None
+                ),
             )
-            if receipt_context is not None:
-                self.execution_receipts.finish(
-                    owner_id=receipt_context[0], task_id=claimed.run_id,
-                    envelope_sha256=receipt_context[1], state="failed",
-                    finished_at=datetime.now(timezone.utc),
-                    error_code="specialist_handler_failed",
-                )
             return failed
 
     @staticmethod
