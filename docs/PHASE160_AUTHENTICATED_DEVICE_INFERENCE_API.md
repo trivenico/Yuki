@@ -58,3 +58,15 @@ Legacy devices without a public key continue using the documented bearer-token f
 
 
 The reusable `RemoteInferenceJobClient` supports both compatibility bearer mode and signed mode. Signed mode is configured with `device_id` and a trusted `signer(bytes) -> bytes` callback, with no bearer token. It fetches a new challenge for each claim/completion request and signs the bound context. The callback is the client-side security boundary: production desktop/worker composition must source it from a non-exportable or OS-protected Ed25519 private key, never a plaintext config value. `LocalInferenceWorker` accepts this signed transport with `device_token=None`; its model allow-list and bounded Ollama execution policy remain unchanged.
+
+## Windows device private-key storage
+
+The desktop extra already includes `cryptography` and `keyring`. `core.device_signing_key_store.WindowsDeviceSigningKeyStore` explicitly selects the Windows Credential Manager backend (`WinVaultKeyring`) and fails closed when it is unavailable; it does not use keyring's automatic backend selection or a file/plaintext fallback.
+
+The owner device-enrollment flow should:
+1. Construct the store on Windows and call `create_pending_key()`. This generates Ed25519 locally and persists the private key in Credential Manager before any network enrollment. The returned raw 32-byte public key is the only key material sent to Yuki.
+2. Obtain an owner-authenticated pairing code from `POST /v1/devices/pairing-challenges` and redeem it at `POST /v1/devices/pair` with the public key.
+3. After receiving the server-issued `device_id`, call `bind_device(pending_id, device_id)`. The store writes and reads back the device-scoped credential before deleting the pending entry. If the process stops before binding completes, the pending credential remains available for recovery.
+4. Construct the worker transport with `RemoteInferenceJobClient.from_device_key_store(base_url, device_id, key_store)`. The client receives only a signing callback; private-key bytes are loaded from Credential Manager only when a request needs signing.
+
+The key-store tests use an injected in-memory credential backend and do not claim to validate Windows Credential Manager behavior. A Windows CI/runtime validation and an end-to-end enrollment test remain required. Device-key rotation is not yet exposed as an in-place API operation; until that lifecycle is implemented, rotate by owner-authorized revocation and fresh enrollment on the replacement device.
