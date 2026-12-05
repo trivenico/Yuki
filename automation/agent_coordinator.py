@@ -757,6 +757,69 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
+    def mission_timeline(
+        self, *, actor_id: str, plan_id: str, limit: int = 100,
+    ) -> tuple[dict[str, object], ...]:
+        """Return a bounded, redacted timeline across the plan's attached tasks.
+
+        The task journal remains authoritative. Only event metadata and a
+        validated retry relationship are projected; payloads and task results
+        are never returned. This method is read-only and never dispatches work.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100.")
+        if not self._allowed(actor_id, "agent:read", plan_id):
+            raise PermissionError("agent plan timeline read is not authorized.")
+        with self._connect() as db:
+            plan = db.execute(
+                "SELECT owner_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+            ).fetchone()
+            if plan is None:
+                raise KeyError("agent plan not found.")
+            if plan["owner_id"] != actor_id.strip():
+                raise PermissionError("agent plan belongs to a different owner.")
+            rows = db.execute(
+                "SELECT subtask_id, task_id FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND task_id IS NOT NULL ORDER BY subtask_id",
+                (plan_id,),
+            ).fetchall()
+
+        timeline: list[dict[str, object]] = []
+        # Follow the durable retry_of link so earlier attempts remain visible
+        # after the mission subtask is attached to its newest task ID.
+        for row in rows:
+            pending = [(row["task_id"], 0)]
+            seen: set[str] = set()
+            while pending:
+                task_id, depth = pending.pop(0)
+                if task_id in seen or depth > 10:
+                    continue
+                seen.add(task_id)
+                events = self.runtime.events(
+                    actor_id=actor_id, task_id=task_id, limit=100,
+                )
+                for event in events:
+                    item: dict[str, object] = {
+                        "event_id": event.event_id,
+                        "task_id": event.task_id,
+                        "subtask_id": row["subtask_id"],
+                        "sequence": event.sequence,
+                        "kind": event.kind,
+                        "created_at": event.created_at,
+                    }
+                    retry_of = (
+                    event.payload.get("retry_of")
+                    if event.kind == "task.created" and isinstance(event.payload, dict)
+                    else None
+                )
+                    if isinstance(retry_of, str) and _ID.fullmatch(retry_of):
+                        item["retry_of"] = retry_of
+                        if retry_of not in seen:
+                            pending.append((retry_of, depth + 1))
+                    timeline.append(item)
+        timeline.sort(key=lambda item: (str(item["created_at"]), int(item["event_id"])))
+        return tuple(timeline[-limit:])
+
     def retry_subtask(
         self, *, actor_id: str, plan_id: str, subtask_id: str,
         expected_version: int,

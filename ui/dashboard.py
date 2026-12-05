@@ -7,7 +7,7 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
 from ui.task_views import (
-    render_agent_plan, render_agent_plans, render_task_events, render_task_summaries,
+    render_agent_plan, render_agent_plans, render_mission_timeline, render_task_events, render_task_summaries,
 )
 
 
@@ -31,7 +31,7 @@ def run_dashboard(
             with Vertical():
                 yield Label("Yuki supervision console · sensitive actions remain approval-gated")
                 yield RichLog(id="log", wrap=True, markup=False)
-                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /tasks · /events TASK_ID", id="command")
+                yield Input(placeholder="/plans · /plan PLAN_ID · /plan execute PLAN_ID EXECUTE · /plan approve PLAN_ID SUBTASK VERSION APPROVE · /plan cancel PLAN_ID CANCEL · /timeline PLAN_ID · /tasks · /events TASK_ID", id="command")
             yield Footer()
         def on_mount(self):
             self.query_one("#log", RichLog).write("Dashboard ready. No background actions are running.")
@@ -72,17 +72,29 @@ def run_dashboard(
                 except Exception:
                     log.write("Task creation failed or the requested specialist is unavailable.")
                 return
+            if command == "/plans":
+                if coordinator is None or actor_id is None:
+                    log.write("Plan monitoring is not configured.")
+                    return
+                try:
+                    log.write(render_agent_plans(coordinator, actor_id))
+                except Exception:
+                    log.write("Plan listing failed or is not authorized.")
+                return
+            if command == "/timeline" or command.startswith("/timeline "):
+                parts = command.split()
+                if len(parts) != 2 or coordinator is None or actor_id is None:
+                    log.write("Usage: /timeline PLAN_ID")
+                    return
+                try:
+                    log.write(render_mission_timeline(coordinator, actor_id, parts[1]))
+                except PermissionError:
+                    log.write("Mission timeline is not authorized.")
+                except Exception:
+                    log.write("Mission timeline unavailable; reload the plan and task state.")
+                return
             if command == "/plan" or command.startswith("/plan "):
 
-                if command == "/plans":
-                    if coordinator is None or actor_id is None:
-                        log.write("Plan monitoring is not configured.")
-                        return
-                    try:
-                        log.write(render_agent_plans(coordinator, actor_id))
-                    except Exception:
-                        log.write("Plan listing failed or is not authorized.")
-                    return
                 if command.startswith("/plan execute "):
                     parts = command.split()
                     if len(parts) != 4 or parts[3] != "EXECUTE" or delegation_loop is None or actor_id is None:
@@ -193,7 +205,7 @@ def run_dashboard(
                     except Exception:
                         log.write("Plan cancellation failed; inspect current task states before retrying.")
                     return
-                log.write("Usage: /plans | /plan PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
+                log.write("Usage: /plans | /plan PLAN_ID | /timeline PLAN_ID | /plan execute PLAN_ID EXECUTE | /plan approve PLAN_ID SUBTASK VERSION APPROVE | /plan cancel PLAN_ID CANCEL")
                 return
             if command.startswith("/approve "):
                 parts = command.split()
