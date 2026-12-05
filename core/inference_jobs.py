@@ -59,11 +59,11 @@ class InferenceJobService:
    db.execute("INSERT INTO inference_jobs(job_id,owner_id,model_id,device_id,status,input_text,result_text,error_code,created_at,updated_at,lease_expires_at,lease_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)",(jid,owner_id,model_id,device_id,"queued",input_text,None,None,stamp,stamp,None))
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(jid,)).fetchone()
   return self._job(row)
- def claim_next(self,device_token):
+ def claim_next(self,device_token=None,*,device_id=None):
   now=_now(); stamp=_stamp(now); expiry=_stamp(now+timedelta(seconds=self.lease_seconds))
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
-   device=self.pairing.authenticate_device_in_transaction(db, device_token)
+   device=(self.pairing.authenticate_device_in_transaction(db, device_token) if device_id is None else self.pairing.authenticate_signed_device_in_transaction(db, device_id))
    if device is None: raise PermissionError("invalid_device_credential")
    db.execute("UPDATE inference_jobs SET status='queued',lease_expires_at=NULL,lease_token_hash=NULL,updated_at=? WHERE device_id=? AND status='running' AND lease_expires_at<=?",(stamp,device.device_id,stamp))
    row=db.execute("SELECT * FROM inference_jobs WHERE device_id=? AND status='queued' ORDER BY created_at,job_id LIMIT 1",(device.device_id,)).fetchone()
@@ -72,7 +72,7 @@ class InferenceJobService:
    if db.execute("UPDATE inference_jobs SET status='running',lease_expires_at=?,lease_token_hash=?,updated_at=? WHERE job_id=? AND status='queued'",(expiry,lease_token_hash,stamp,row["job_id"])).rowcount!=1: return None
    claimed=db.execute("SELECT * FROM inference_jobs WHERE job_id=?",(row["job_id"],)).fetchone()
   return self._job(claimed, lease_token=lease_token)
- def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None):
+ def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None,device_id=None):
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
   if not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token): raise ValueError("invalid_lease_token")
   if (result_text is None)==(error_code is None): raise ValueError("provide_exactly_one_result_or_error")
@@ -81,7 +81,7 @@ class InferenceJobService:
   stamp=_stamp(_now())
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
-   device=self.pairing.authenticate_device_in_transaction(db, device_token)
+   device=(self.pairing.authenticate_device_in_transaction(db, device_token) if device_id is None else self.pairing.authenticate_signed_device_in_transaction(db, device_id))
    if device is None: raise PermissionError("invalid_device_credential")
    row=db.execute("SELECT * FROM inference_jobs WHERE job_id=? AND device_id=?",(job_id,device.device_id)).fetchone()
    if row is None: raise LookupError("job_not_found")
