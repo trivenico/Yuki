@@ -260,6 +260,16 @@ class SpecialistAgentCoordinator:
             """).fetchone()[0]
             if legacy_conflicts:
                 raise RuntimeError("legacy semantic review migration found conflicting history rows")
+            pointer_conflicts = db.execute("""
+                SELECT COUNT(*)
+                FROM agent_subtask_semantic_reviews l
+                LEFT JOIN agent_subtask_active_semantic_reviews a
+                  ON a.plan_id=l.plan_id AND a.subtask_id=l.subtask_id
+                 AND a.active_review_id=l.review_id
+                WHERE a.active_review_id IS NULL
+            """).fetchone()[0]
+            if pointer_conflicts:
+                raise RuntimeError("legacy semantic review migration found conflicting active-review pointers")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_semantic_review_history_subtask
                 ON agent_subtask_semantic_review_history(plan_id, subtask_id, created_at)
