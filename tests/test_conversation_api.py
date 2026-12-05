@@ -1426,6 +1426,60 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn("result", data["task"])
         self.assertNotIn("error_code", data["task"])
 
+    def test_task_activity_feed_is_paginated_and_omits_event_payloads(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-events.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action in {"task:create", "task:read"}
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-events-1",
+            name="Activity task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+            query=b"after_sequence=0&limit=10",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["events"][0]["kind"], "task.created")
+        self.assertFalse(data["payloads_included"])
+        self.assertNotIn("payload", data["events"][0])
+        self.assertNotIn("private prompt", repr(data))
+
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+            query=b"limit=101",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_event_query"})
+
+    def test_task_activity_feed_requires_task_read_authorization(self):
+        root = Path(self.tempdir.name)
+        runtime = TaskRuntime(
+            WorkflowRunStore(str(root / "task-events-denied.sqlite")),
+            authorize=lambda actor, action, resource: (
+                actor == self.user.user_id and action == "task:create"
+            ),
+        )
+        task = runtime.enqueue(
+            actor_id=self.user.user_id,
+            idempotency_key="task-events-denied-1",
+            name="Activity task",
+            steps=[{"name": "research", "action": "emit", "argument": "private prompt"}],
+        )
+        self.app.task_runtime = runtime
+        status, data, _ = self.request(
+            "GET", f"/v1/tasks/{task.task_id}/events", token=self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data, {"error": "task_read_forbidden"})
+
     def test_task_detail_does_not_bypass_task_read_authorization(self):
         root = Path(self.tempdir.name)
         runtime = TaskRuntime(
