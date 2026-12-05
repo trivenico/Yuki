@@ -36,6 +36,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
             idempotency_key="owner-bound", workflow_name="coding",
             definition=self.definition, owner_id="alice",
             agent_execution_spec_id="spec-v1",
+            agent_execution_spec_sha256="a" * 64,
         )
         self.assertEqual(first.owner_id, "alice")
         self.assertEqual(first.agent_execution_spec_id, "spec-v1")
@@ -44,12 +45,14 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 idempotency_key="owner-bound", workflow_name="coding",
                 definition=self.definition, owner_id="bob",
                 agent_execution_spec_id="spec-v1",
+                agent_execution_spec_sha256="a" * 64,
             )
         with self.assertRaises(WorkflowConflict):
             self.store.create(
                 idempotency_key="owner-bound", workflow_name="coding",
                 definition=self.definition, owner_id="alice",
                 agent_execution_spec_id="spec-v2",
+                agent_execution_spec_sha256="b" * 64,
             )
     def test_concurrent_idempotent_creates_return_same_run(self):
         results = []
