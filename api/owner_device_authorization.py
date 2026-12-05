@@ -20,7 +20,6 @@ from core.owner_device_authorization import (
     OwnerDeviceAuthorizationError,
     OwnerDeviceAuthorizationStore,
     normalize_owner_device_server_origin,
-    owner_authorization_proof_bytes,
 )
 
 _MAX_BODY = 4096
