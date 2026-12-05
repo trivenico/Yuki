@@ -115,6 +115,10 @@ class BuiltInAuthService:
                 "CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_window "
                 "ON auth_login_attempts(username_digest,attempted_at)"
             )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_timestamp "
+                "ON auth_login_attempts(attempted_at)"
+            )
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -200,6 +204,14 @@ class BuiltInAuthService:
                 )
                 allowed = True
             db.execute("DELETE FROM auth_login_attempts WHERE attempted_at < ?", (now - 86400,))
+            db.execute("""
+                DELETE FROM auth_login_attempts
+                WHERE rowid IN (
+                    SELECT rowid FROM auth_login_attempts
+                    ORDER BY attempted_at DESC
+                    LIMIT -1 OFFSET 100000
+                )
+            """)
             return allowed
 
     def authenticate(self, username, password):
