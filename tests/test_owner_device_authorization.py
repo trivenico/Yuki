@@ -222,3 +222,22 @@ def test_non_ascii_device_code_is_rejected_without_encoding_error(tmp_path):
             server_origin="https://yuki.example",
         )
     assert store.poll(device_code=pending.device_code)["status"] == "authorization_pending"
+
+def test_poll_source_rate_limit_is_persistent_and_hashes_peer_ip(tmp_path):
+    store, _, pending, _ = setup_request(tmp_path)
+    assert store.allow_poll_source_attempt(peer_ip="2001:0db8::1", max_attempts=2)
+    second = OwnerDeviceAuthorizationStore(store.database_path)
+    assert second.allow_poll_source_attempt(peer_ip="2001:db8:0:0:0:0:0:1", max_attempts=2) is True
+    assert second.allow_poll_source_attempt(peer_ip="2001:db8::1", max_attempts=2) is False
+    with store._connect() as db:
+        rows = db.execute("SELECT source_hash FROM owner_authorization_poll_sources").fetchall()
+        assert len(rows) == 2
+        assert all(len(row["source_hash"]) == 64 for row in rows)
+    assert store.poll(device_code=pending.device_code)["status"] == "authorization_pending"
+
+
+@pytest.mark.parametrize("peer_ip", ["not-an-ip", "", "example.com"])
+def test_poll_source_rate_limit_rejects_non_ip_peer_addresses(tmp_path, peer_ip):
+    store, _, _, _ = setup_request(tmp_path)
+    with pytest.raises(ValueError, match="poll_source_invalid"):
+        store.allow_poll_source_attempt(peer_ip=peer_ip)
