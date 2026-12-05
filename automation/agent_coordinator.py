@@ -464,8 +464,18 @@ class SpecialistAgentCoordinator:
                 if counts is None:
                     continue
                 counts["total"] += 1
-                if subtask.status in counts:
-                    counts[subtask.status] += 1
+                workload_state = subtask.status
+                if subtask.task_id:
+                    try:
+                        task = self.runtime.get(actor_id=actor_id, task_id=subtask.task_id)
+                    except KeyError:
+                        task = None
+                    if task is not None:
+                        workload_state = (
+                            "waiting_approval" if task.approval_pending else task.state
+                        )
+                if workload_state in counts:
+                    counts[workload_state] += 1
         performance: dict[str, dict[str, object]] = {}
         for item in specialists:
             agent_id = item["agent_id"]
@@ -975,7 +985,7 @@ class SpecialistAgentCoordinator:
                     status, reason, action = "blocked", "specialist_unavailable", "enable_or_reassign_specialist"
                 else:
                     status, reason, action = "ready", "ready_to_dispatch", "dispatch_after_explicit_execution"
-            elif task.state == "waiting_approval":
+            elif task.state == "waiting_approval" or getattr(task, "approval_pending", False):
                 status, reason, action = "waiting", "approval_required", "review_and_approve_exact_task_version"
             elif task.state == "queued":
                 status, reason, action = "queued", "awaiting_worker", "worker_may_claim_task"
