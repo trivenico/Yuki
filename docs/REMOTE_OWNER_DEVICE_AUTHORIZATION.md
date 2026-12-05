@@ -37,7 +37,10 @@ New specialist delegation verification resolves only the currently active key.
 Retired keys remain available through the general historical key resolver, but
 the worker delegation verifier no longer accepts them for new task execution.
 Revoking either key also cancels pending rotations that reference it, preventing
-a revoked replacement from leaving a stale challenge that blocks later rotation.
+a revoked replacement from leaving a stale challenge that blocks later rotation. Revocation is also recorded in a separate append-only
+owner/agent/key/actor audit table; database triggers reject event updates and
+deletes, and the key-state change, pending-challenge cancellation, and audit
+record commit in one transaction.
 
 This is currently a registry-level capability, not yet an exposed Windows or
 remote-owner API workflow. The desktop key store, owner UI/session flow, server
