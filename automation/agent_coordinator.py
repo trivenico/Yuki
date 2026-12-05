@@ -22,6 +22,9 @@ from automation.delegation_verifier import (
 from automation.task_runtime import TaskRecord, TaskRuntime
 from automation.workflow_engine import WorkflowEngine
 from automation.workflow_store import WorkflowConflict
+from automation.signed_delegation import (
+    DelegationEnvelopeError, Ed25519DelegationSigner, SignedDelegationStore,
+)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _PERMISSION = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,99}$")
@@ -93,6 +96,9 @@ class SpecialistAgentCoordinator:
         authorize: Callable[[str, str, str], bool],
         max_subtasks: int = _MAX_SUBTASKS,
         evidence_resolver: Callable[[str], bytes] | None = None,
+        delegation_signer_for_owner: Callable[[str], Ed25519DelegationSigner] | None = None,
+        delegation_store: SignedDelegationStore | None = None,
+        require_signed_delegation: bool = False,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -109,6 +115,19 @@ class SpecialistAgentCoordinator:
         if evidence_resolver is not None and not callable(evidence_resolver):
             raise TypeError("evidence_resolver must be callable or None.")
         self.evidence_resolver = evidence_resolver
+        if delegation_signer_for_owner is not None and not callable(delegation_signer_for_owner):
+            raise TypeError("delegation_signer_for_owner must be callable or None.")
+        if delegation_store is not None and not isinstance(delegation_store, SignedDelegationStore):
+            raise TypeError("delegation_store must be a SignedDelegationStore or None.")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool.")
+        if require_signed_delegation and (
+            delegation_signer_for_owner is None or delegation_store is None
+        ):
+            raise ValueError("signed_delegation_issuer_and_store_required")
+        self.delegation_signer_for_owner = delegation_signer_for_owner
+        self.delegation_store = delegation_store
+        self.require_signed_delegation = require_signed_delegation
         self.max_subtasks = max_subtasks
         self._agent_lock = RLock()
         agent_map: dict[str, SpecialistAgent] = {}
@@ -1063,6 +1082,39 @@ class SpecialistAgentCoordinator:
                     "requires_approval": bool(row["requires_approval"]),
                 }],
             )
+            if self.delegation_signer_for_owner is not None and self.delegation_store is not None:
+                try:
+                    self.delegation_store.get(
+                        owner_id=actor_id.strip(), task_id=task.task_id,
+                    )
+                except DelegationEnvelopeError as missing:
+                    if str(missing) != "signed_delegation_not_found":
+                        raise
+                    signer = self.delegation_signer_for_owner(actor_id.strip())
+                    if not isinstance(signer, Ed25519DelegationSigner):
+                        raise AgentPlanError("trusted_delegation_signer_unavailable")
+                    permission_scope = tuple(json.loads(row["permissions_json"]))
+                    if not permission_scope:
+                        raise AgentPlanError("signed_delegation_permission_scope_required")
+                    payload = json.dumps(
+                        task.steps, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False, allow_nan=False,
+                    ).encode("utf-8")
+                    envelope = signer.issue(
+                        recipient_id=agent.agent_id,
+                        owner_id=actor_id.strip(),
+                        task_id=task.task_id,
+                        action_id=agent.action,
+                        permission_scope=permission_scope,
+                        payload=payload,
+                        idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
+                        audience="yuki-specialist-worker",
+                    )
+                    self.delegation_store.put(
+                        envelope, created_at=datetime.now(timezone.utc),
+                    )
+            elif self.require_signed_delegation:
+                raise AgentPlanError("signed_delegation_issuer_unavailable")
             if not self._attach_task_if_active(
                 actor_id=actor_id, plan_id=plan_id,
                 subtask_id=row["subtask_id"], task=task,
