@@ -39,6 +39,7 @@ jobs:
           python -m unittest discover -s tests -p "test_workspace_oauth_refresh_cycle_runner.py" -v
           python -m unittest discover -s tests -p "test_provider_rate_limit_ledger.py" -v
           python -m unittest discover -s tests -p "test_workspace_oauth_refresh_observability.py" -v
+          python -m unittest discover -s tests -p "test_workspace_oauth_refresh_api.py" -v
           python -m unittest discover -s tests -p "test_oauth_authorization_service.py" -v
           python -m unittest discover -s tests -p "test_workspace_oauth_registry.py" -v
           python -m unittest discover -s tests -p "test_workspace_oauth_lifecycle.py" -v
