@@ -1,0 +1,127 @@
+import sqlite3
+import unittest
+
+from automation.mission_conflict_resolution import MissionConflictResolutionStore
+from automation.mission_quality_gate import MissionQualityGateService
+from automation.mission_recovery_outcomes import (
+    MissionRecoveryOutcomeConflict, MissionRecoveryOutcomeStore,
+)
+from test_mission_review_store import MissionReviewStoreFixture
+
+
+class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.resolutions = MissionConflictResolutionStore(
+            self.store,
+            authorize=lambda actor, action, mission: actor == "alice" and action in {
+                "mission:conflict:resolve", "mission:conflict:read",
+            },
+            human_authorized=lambda actor, mission, snapshot: actor == "alice",
+        )
+        self.gate = MissionQualityGateService(
+            self.evidence, self.store, self.resolutions,
+            required_independent_reviews=2,
+        )
+        self.outcomes = MissionRecoveryOutcomeStore(
+            self.evidence, self.gate,
+            authorize=lambda actor, action, mission: actor == "alice" and action in {
+                "mission:recovery:outcome:record", "mission:recovery:outcome:read",
+            },
+        )
+
+    def later_snapshot(self, key):
+        with self.missions._connect() as db:
+            db.execute(
+                "UPDATE missions SET version=version+1 WHERE mission_id='review-mission'"
+            )
+        result = self.evidence.capture(
+            actor_id="alice", mission_id="review-mission", idempotency_key=key,
+        )
+        self.snapshot_id = result["snapshot_id"]
+        self.submit("security-reviewer", "agree", "outcome-security-" + key[-8:])
+        self.submit("qa-reviewer", "agree", "outcome-qa-" + key[-8:])
+        return result
+
+    def test_records_observed_improvement_without_claiming_causation(self):
+        before = self.snapshot_id
+        after = self.later_snapshot("outcome-after-0001")
+        result = self.outcomes.record(
+            actor_id="alice", before_snapshot_id=before,
+            after_snapshot_id=after["snapshot_id"],
+            idempotency_key="outcome-observation-01", plan_id=None,
+        )
+        self.assertEqual(result["outcome"]["category"], "observed_improvement")
+        self.assertEqual(result["outcome"]["interpretation"], "observational_not_causal")
+        self.assertFalse(result["outcome"]["mission_accepted"])
+        self.assertFalse(result["outcome"]["externally_verified"])
+        self.assertEqual(result["outcome"]["automatic_actions_taken"], 0)
+
+    def test_idempotent_replay_and_integrity_read(self):
+        before = self.snapshot_id
+        after = self.later_snapshot("outcome-after-0002")
+        first = self.outcomes.record(
+            actor_id="alice", before_snapshot_id=before,
+            after_snapshot_id=after["snapshot_id"],
+            idempotency_key="outcome-observation-02",
+        )
+        replay = self.outcomes.record(
+            actor_id="alice", before_snapshot_id=before,
+            after_snapshot_id=after["snapshot_id"],
+            idempotency_key="outcome-observation-02",
+        )
+        self.assertEqual(first["outcome_id"], replay["outcome_id"])
+        self.assertTrue(replay["replayed"])
+        loaded = self.outcomes.get(actor_id="alice", outcome_id=first["outcome_id"])
+        self.assertEqual(loaded["outcome_sha256"], first["outcome_sha256"])
+        with self.assertRaises(KeyError):
+            self.outcomes.get(actor_id="mallory", outcome_id=first["outcome_id"])
+
+    def test_same_or_older_snapshot_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.outcomes.record(
+                actor_id="alice", before_snapshot_id=self.snapshot_id,
+                after_snapshot_id=self.snapshot_id,
+                idempotency_key="outcome-same-0001",
+            )
+
+    def test_cross_mission_comparison_is_rejected(self):
+        self.missions.create(
+            mission_id="other-outcome-mission", plan_id="other-outcome-plan",
+            owner_id="alice", plan={"subtasks": [{
+                "subtask_id": "other", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["other work"],
+            }]},
+        )
+        other = self.evidence.capture(
+            actor_id="alice", mission_id="other-outcome-mission",
+            idempotency_key="outcome-other-snapshot",
+        )
+        with self.assertRaises(MissionRecoveryOutcomeConflict):
+            self.outcomes.record(
+                actor_id="alice", before_snapshot_id=self.snapshot_id,
+                after_snapshot_id=other["snapshot_id"],
+                idempotency_key="outcome-cross-mission-01",
+            )
+
+    def test_append_only_and_authorization(self):
+        before = self.snapshot_id
+        after = self.later_snapshot("outcome-after-0003")
+        result = self.outcomes.record(
+            actor_id="alice", before_snapshot_id=before,
+            after_snapshot_id=after["snapshot_id"],
+            idempotency_key="outcome-append-0001",
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.outcomes._connect() as db:
+                db.execute("DELETE FROM mission_recovery_outcomes WHERE outcome_id=?",
+                           (result["outcome_id"],))
+        denied = MissionRecoveryOutcomeStore(
+            self.evidence, self.gate, authorize=lambda *args: False,
+        )
+        with self.assertRaises(PermissionError):
+            denied.get(actor_id="alice", outcome_id=result["outcome_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
