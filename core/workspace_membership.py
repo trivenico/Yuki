@@ -325,6 +325,23 @@ class SQLiteWorkspaceMembershipStore:
             return None
         return rows[0]["workspace_id"]
 
+    def resolve_workspace_for_user(self, user_id: str, workspace_id: str) -> str | None:
+        """Resolve only an explicitly selected active workspace membership."""
+        if not isinstance(user_id, str) or not _USER.fullmatch(user_id):
+            return None
+        if not isinstance(workspace_id, str) or not _WORKSPACE.fullmatch(workspace_id):
+            return None
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT w.workspace_id FROM workspace_memberships m
+                   JOIN workspaces w ON w.workspace_id=m.workspace_id
+                   JOIN auth_users u ON u.user_id=m.user_id AND u.disabled=0
+                   WHERE m.user_id=? AND m.workspace_id=?
+                     AND m.status='active' AND w.status='active'""",
+                (user_id, workspace_id),
+            ).fetchone()
+        return row["workspace_id"] if row is not None else None
+
     def list_active_memberships(self, actor_id: str, user_id: str) -> tuple[str, ...]:
         self._identity(actor_id, _USER, "actor")
         self._identity(user_id, _USER, "user")
