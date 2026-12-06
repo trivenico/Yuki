@@ -1,0 +1,128 @@
+import unittest
+
+from automation.mission_execution_coordinator import MissionExecutionCoordinator
+from automation.mission_orchestration import MissionOrchestrationService
+from test_mission_review_store import MissionReviewStoreTests
+
+
+class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
+    def _coordinator(self, *, policy=None, authorize=None):
+        orchestration = MissionOrchestrationService(self.missions, self.runtime)
+        return MissionExecutionCoordinator(
+            self.missions, self.runtime, orchestration,
+            resolve_task_definition=lambda specialist, criteria: {
+                "name": "prepared-" + specialist,
+                "steps": [{
+                    "name": "work", "action": "emit",
+                    "argument": "; ".join(criteria), "requires_approval": True,
+                }],
+            },
+            authorize_coordination=authorize or (
+                lambda actor, mission, action: actor == "alice"
+                and mission == "review-mission" and action == "mission:coordinate"
+            ),
+            policy_check=policy or (
+                lambda actor, mission, subtask, specialist: actor == "alice"
+                and mission == "review-mission" and specialist == "researcher"
+            ),
+        )
+
+    def test_prepares_only_ready_task_and_leaves_it_unapproved(self):
+        coordinator = self._coordinator()
+        result = coordinator.prepare_ready(
+            actor_id="alice", mission_id="review-mission", limit=5,
+        )
+        self.assertEqual(result["tasks_created"], 0)
+        # Existing fixture subtask is already succeeded; completed work is never re-enqueued.
+        self.assertEqual(result["tasks_approved"], 0)
+        self.assertEqual(result["tasks_executed"], 0)
+        self.assertFalse(result["execution_started"])
+
+    def test_ready_subtask_becomes_queued_task_and_link(self):
+        self.missions.create(
+            mission_id="coordination-mission", plan_id="coordination-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["produce a source-backed summary"],
+            }]},
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda specialist, criteria: {
+                "name": "research-task",
+                "steps": [{"name": "work", "action": "emit",
+                           "argument": criteria[0], "requires_approval": True}],
+            },
+            authorize_coordination=lambda actor, mission, action: True,
+            policy_check=lambda actor, mission, subtask, specialist: True,
+        )
+        result = coordinator.prepare_ready(
+            actor_id="alice", mission_id="coordination-mission", limit=1,
+        )
+        self.assertEqual(result["tasks_created"], 1)
+        self.assertEqual(result["tasks_approved"], 0)
+        self.assertEqual(result["tasks_executed"], 0)
+        task_id = result["prepared"][0]["task_id"]
+        task = self.runtime.get(actor_id="alice", task_id=task_id)
+        self.assertEqual(task.state, "queued")
+        self.assertIsNone(task.approved_by)
+        subtask = self.missions.list_subtasks(
+            mission_id="coordination-mission", owner_id="alice"
+        )[0]
+        self.assertEqual(subtask["state"], "running")
+        self.assertEqual(subtask["source_task_id"], task_id)
+
+    def test_policy_denial_creates_no_task(self):
+        self.missions.create(
+            mission_id="denied-mission", plan_id="denied-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+            }]},
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda *args: self.fail("resolver must not run"),
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: False,
+        )
+        with self.assertRaises(PermissionError):
+            coordinator.prepare_ready(actor_id="alice", mission_id="denied-mission")
+        report = MissionOrchestrationService(self.missions, self.runtime).report(
+            actor_id="alice", mission_id="denied-mission"
+        )
+        self.assertEqual(report["ready_subtasks"], ["research"])
+
+    def test_resolver_failure_fails_closed_without_link(self):
+        self.missions.create(
+            mission_id="resolver-mission", plan_id="resolver-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+            }]},
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda *args: {"name": "unsafe", "steps": [], "path": "/tmp"},
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+        )
+        with self.assertRaises(RuntimeError):
+            coordinator.prepare_ready(actor_id="alice", mission_id="resolver-mission")
+        report = MissionOrchestrationService(self.missions, self.runtime).report(
+            actor_id="alice", mission_id="resolver-mission"
+        )
+        self.assertEqual(report["ready_subtasks"], ["research"])
+
+    def test_batch_is_bounded(self):
+        with self.assertRaises(ValueError):
+            self._coordinator().prepare_ready(
+                actor_id="alice", mission_id="review-mission", limit=21,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
