@@ -70,6 +70,12 @@ class MissionSpecialistWorker:
         mission = self.missions.get(mission_id=mission_id, owner_id=owner_id)
         if mission.status != "active":
             return None
+        # This text-only specialist worker is not a gate-first executable worker.
+        # Capability-constrained mission tasks must never fall back to this path.
+        capability_requirements = {
+            item["subtask_id"]: tuple(item.get("required_capabilities", ()))
+            for item in mission.plan["subtasks"]
+        }
         subtasks = self.missions.list_subtasks(mission_id=mission_id, owner_id=owner_id)
         subtask_by_id = {item["subtask_id"]: item for item in subtasks}
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
@@ -79,6 +85,7 @@ class MissionSpecialistWorker:
             assigned = subtask_by_id.get(link["subtask_id"])
             if (
                 assigned is None or assigned["state"] != "running"
+                or capability_requirements.get(link["subtask_id"], ())
                 or any(
                     subtask_by_id.get(dependency, {}).get("state") != "succeeded"
                     for dependency in assigned["dependencies"]
