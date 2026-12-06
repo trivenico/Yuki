@@ -58,7 +58,7 @@ class AuthenticatedRecoveryAPI:
                 send, 503, {"error": "recovery_unavailable"}
             )
         try:
-            payload = await self.app._body(receive)
+            payload = await self._body(receive)
             if payload:
                 return await self._respond(send, 400, {"error": "empty_request_required"})
             # The resolver revalidates this session and resolves its owner using
@@ -114,3 +114,25 @@ class AuthenticatedRecoveryAPI:
             ],
         })
         await send({"type": "http.response.body", "body": body})
+
+    @staticmethod
+    async def _body(receive):
+        chunks = bytearray()
+        while True:
+            event = await receive()
+            if event.get("type") == "http.disconnect":
+                raise ValueError("client disconnected")
+            if event.get("type") != "http.request":
+                continue
+            chunks.extend(event.get("body", b""))
+            if len(chunks) > 24_000:
+                raise ValueError("request body too large")
+            if not event.get("more_body", False):
+                break
+        try:
+            value = json.loads(chunks.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("invalid JSON") from None
+        if not isinstance(value, dict):
+            raise ValueError("JSON body must be an object")
+        return value
