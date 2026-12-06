@@ -131,7 +131,16 @@ class MissionExecutionCoordinator:
                 break
             required = tuple(plan_by_subtask[subtask_id].get("required_capabilities", ()))
             if required:
-                registered = capability_registry.get(specialist) if capability_registry is not None else None
+                # Refresh immediately before each materialization; a batch must
+                # not rely on an earlier specialist-registry snapshot.
+                try:
+                    capability_registry = {
+                        item["agent_id"]: item
+                        for item in self.specialist_coordinator.list_agents(actor_id=actor_id)
+                    }
+                except Exception as exc:
+                    raise MissionCoordinationError("specialist capability registry became unavailable") from exc
+                registered = capability_registry.get(specialist)
                 declared = set(registered["capabilities"]) if registered and registered["enabled"] else set()
                 missing = sorted(set(required) - declared)
                 if registered is None or not registered["enabled"]:
