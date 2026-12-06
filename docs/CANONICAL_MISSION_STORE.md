@@ -698,3 +698,29 @@ authority source. A stop request does not revoke or forcibly terminate a task
 already claimed; active-task cancellation remains governed by the worker's
 lease guard and sandbox lifecycle. Reconciliation of already-completed work
 still runs before new claims so durable successes are not lost.
+
+## Durable mission execution cycle ledger
+
+`automation.mission_cycle_ledger.MissionCycleLedger` records explicit host
+invocations of mission supervision in the same SQLite database as the
+workflow store. A cycle has a unique ID, owner and mission scope, an
+idempotency key, a bounded task budget, start/heartbeat/finish timestamps,
+a version, a terminal outcome, and a bounded sanitized report.
+
+The host starts a cycle with `mission:cycle:start`, periodically records
+progress with `mission:cycle:write`, and records a terminal report with the
+same write permission. Read access requires `mission:cycle:read`.
+Stale-cycle recovery requires `mission:cycle:recover` and an explicit
+offset-aware cutoff. Recovery marks old running cycle records
+`interrupted`; it does not restart the supervisor, reclaim tasks, or replay
+side effects. Cycle start idempotency is scoped to owner, mission and key.
+Terminal completion is idempotent only for an exact same terminal state,
+report and error code.
+
+Cycle records are operational lifecycle metadata, not a source of truth for
+mission/task state. The ledger does not itself invoke a worker, start a
+scheduler, terminate an active sandbox, grant approval, retry a task, or
+accept a mission. The authenticated host must resolve owner identity and
+decide when to invoke supervision. A cycle marked interrupted may have
+completed some tasks before the host stopped; inspect canonical workflow
+state and durable evidence before any further operator action.
