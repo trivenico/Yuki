@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from automation.process_identity import ProcessIdentity
 from automation.bounded_process_execution_ledger import (
     BoundedProcessExecutionLedger,
     ProcessExecutionConflict,
@@ -27,6 +28,44 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
             ),
             confirm_process_stopped=lambda owner, execution_id: True,
         )
+
+    def test_registers_immutable_process_identity_before_start(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-identity",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        identity = ProcessIdentity(
+            host_id="worker-host-a", boot_id="boot-123", pid=4321,
+            start_ticks=98765, process_group_id=4321, session_id=4321,
+        )
+        self.ledger.register_process_identity(
+            owner_id="tenant-a", execution_id="exec-identity", identity=identity
+        )
+        self.ledger.register_process_identity(
+            owner_id="tenant-a", execution_id="exec-identity", identity=identity
+        )
+        with self.assertRaises(ProcessExecutionConflict):
+            self.ledger.register_process_identity(
+                owner_id="tenant-a", execution_id="exec-identity",
+                identity=ProcessIdentity(
+                    host_id="worker-host-a", boot_id="boot-123", pid=4322,
+                    start_ticks=98765, process_group_id=4322, session_id=4322,
+                ),
+            )
+
+    def test_process_identity_rejects_non_dedicated_group(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-bad-identity",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        with self.assertRaises(ValueError):
+            self.ledger.register_process_identity(
+                owner_id="tenant-a", execution_id="exec-bad-identity",
+                identity=ProcessIdentity(
+                    host_id="worker-host-a", boot_id="boot-123", pid=4321,
+                    start_ticks=98765, process_group_id=1, session_id=4321,
+                ),
+            )
 
     def test_reserve_start_finish_and_owner_scoped_read(self):
         self.ledger.reserve(
