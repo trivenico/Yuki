@@ -147,8 +147,7 @@ class MissionEvidenceStore:
         if len(encoded.encode("utf-8")) > _MAX_SNAPSHOT_BYTES:
             raise ValueError("mission evidence snapshot exceeds 512 KiB")
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        db = self._connect()
-        try:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("""
                 SELECT snapshot_id,snapshot_sha256,snapshot_json
@@ -157,7 +156,6 @@ class MissionEvidenceStore:
             if existing is not None:
                 if existing["snapshot_sha256"] != digest:
                     raise MissionEvidenceConflict("idempotency key reused for different evidence")
-                db.commit()
                 return {
                     "snapshot_id": existing["snapshot_id"],
                     "snapshot_sha256": existing["snapshot_sha256"],
@@ -170,16 +168,10 @@ class MissionEvidenceStore:
                 (snapshot_id,mission_id,owner_id,idempotency_key,snapshot_sha256,snapshot_json)
                 VALUES(?,?,?,?,?,?)
             """, (snapshot_id, mission_id, actor_id, idempotency_key, digest, encoded))
-            db.commit()
             return {
                 "snapshot_id": snapshot_id, "snapshot_sha256": digest,
                 "snapshot": snapshot, "replayed": False,
             }
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
 
     def get(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
         with self._connect() as db:
