@@ -52,7 +52,7 @@ class MissionExecutionReconciler:
             raise PermissionError("trusted task actor resolution is unavailable") from exc
         if (
             not isinstance(actor, str) or not actor.strip()
-            or len(actor) > 200 or "\\x00" in actor
+            or len(actor) > 200 or "\x00" in actor
         ):
             raise PermissionError("trusted task actor resolution returned an invalid principal")
         return actor.strip()
