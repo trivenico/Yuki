@@ -68,6 +68,15 @@ class GateFirstRecoverySupervisorTests(unittest.TestCase):
         self.assertEqual(set(report.attempted_task_ids), {"task-1", "task-2"})
         self.assertTrue(all(owner == "alice" for owner, _ in recovery.calls))
 
+    def test_rejects_noncanonical_owner_identity_without_normalizing(self):
+        supervisor = GateFirstCodingRecoverySupervisor(
+            evidence_stager=self.stager, recovery=FakeRecovery(self.stager),
+        )
+        for owner in (" alice", "alice ", "alice\\n", "alice\\x00", "alice\\x7f", "", " "):
+            with self.subTest(owner=owner):
+                with self.assertRaises(ValueError):
+                    supervisor.run_cycle(owner_id=owner)
+
     def test_requires_shared_stager_and_bounded_limits(self):
         recovery = FakeRecovery(self.stager)
         with self.assertRaises(ValueError):
