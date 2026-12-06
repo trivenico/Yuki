@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -6,6 +7,9 @@ from pathlib import Path
 
 from automation.workflow_store import (
     WorkflowConflict, WorkflowRunStore, WorkflowTransitionError,
+)
+from automation.signed_delegation import (
+    DelegationEnvelope, DelegationExecutionReceiptStore,
 )
 
 
@@ -234,6 +238,67 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.list_runs(state="queued")), 1)
         with self.assertRaises(ValueError):
             self.store.list_runs(limit=101)
+
+    def test_signed_receipt_finalizes_atomically_with_task_transition(self):
+        database = str(Path(self.tmp.name) / "workflows.sqlite3")
+        receipts = DelegationExecutionReceiptStore(database)
+        run = self.create(key="signed-atomic-transition")
+        run = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=run.version,
+        )
+        running = self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="worker-a", lease_seconds=60,
+        )
+        envelope = DelegationEnvelope(
+            schema_version=1, issuer_id="review-agent", recipient_id="review-agent",
+            owner_id="alice", task_id=run.run_id, action_id="emit",
+            permission_scope=("task:execute",), payload_sha256="a" * 64,
+            idempotency_key="signed-atomic-transition",
+            audience="yuki-specialist-worker",
+            issued_at=datetime.now(timezone.utc).isoformat(),
+            expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            nonce="n" * 32, key_id="review-key-v1", signature="s" * 86,
+        )
+        digest = receipts.begin(
+            envelope, worker_id="worker-a", started_at=datetime.now(timezone.utc),
+        )
+        with sqlite3.connect(database) as db:
+            db.execute("""
+                CREATE TRIGGER reject_receipt_completion
+                BEFORE UPDATE OF state ON delegation_execution_receipts
+                WHEN NEW.state='completed'
+                BEGIN SELECT RAISE(ABORT,'injected_receipt_failure'); END
+            """)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.transition_with_event(
+                run.run_id, expected_version=running.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="worker-service", event_payload={"state_version": running.version + 1},
+                result={"output": "finished"},
+            )
+        self.assertEqual(self.store.get(run.run_id).state, "running")
+        self.assertEqual(
+            receipts.get(owner_id="alice", task_id=run.run_id)["state"], "started",
+        )
+        self.assertEqual(self.store.list_task_events(run.run_id), [])
+
+        with sqlite3.connect(database) as db:
+            db.execute("DROP TRIGGER reject_receipt_completion")
+        completed = self.store.transition_with_event(
+            run.run_id, expected_version=running.version,
+            to_state="succeeded", event_kind="task.completed",
+            actor_id="worker-service", event_payload={"state_version": running.version + 1},
+            result={"output": "finished"},
+        )
+        receipt = receipts.get(owner_id="alice", task_id=run.run_id)
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(receipt["state"], "completed")
+        self.assertEqual(receipt["envelope_sha256"], digest)
+        self.assertIsNotNone(receipt["result_sha256"])
+        self.assertIsNotNone(receipt["finished_at"])
 
     def test_connections_are_closed(self):
         run = self.create()
