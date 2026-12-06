@@ -38,6 +38,7 @@ def build_gate_first_recovery_scheduler(
     evidence_task_state,
     review_allows_evidence,
     evidence_audit,
+    recovery_observe_authorize,
 ) -> GateFirstAuthenticatedRecoveryScheduler:
     """Compose recovery using explicit, trusted application-owned adapters.
 
@@ -75,6 +76,7 @@ def build_gate_first_recovery_scheduler(
         "evidence_task_state": evidence_task_state,
         "review_allows_evidence": review_allows_evidence,
         "evidence_audit": evidence_audit,
+        "recovery_observe_authorize": recovery_observe_authorize,
     }
     for name, callback in callbacks.items():
         if not callable(callback):
@@ -101,7 +103,7 @@ def build_gate_first_recovery_scheduler(
     )
     cycle_ledger = RecoveryCycleLedger(
         workflow_store.database_path,
-        authorize=staging_authorize,
+        authorize=recovery_observe_authorize,
     )
     supervisor = GateFirstCodingRecoverySupervisor(
         evidence_stager=stager,
