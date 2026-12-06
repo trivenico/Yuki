@@ -193,7 +193,7 @@ class AuthenticatedRecurringAutomationAPI:
                 )
                 return await self._respond(send, 200, {"schedule": self._public_schedule(result)})
             return await self._respond(send, 405, {"error": "method_not_allowed"})
-        except RecurringJobDenied:
+        except PermissionError:
             return await self._respond(send, 403, {"error": "workspace_action_denied"})
         except RecurringJobConflict:
             return await self._respond(send, 409, {"error": "schedule_conflict"})
