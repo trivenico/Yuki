@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from automation.independent_review_successors import ReviewSuccessorProposalStore
+from automation.mission_store import MissionStore
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.successor_review_composition import SuccessorReviewComposition
 from automation.successor_review_decisions import SuccessorReviewDecisionStore
@@ -49,9 +50,11 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 review_allows_evidence=allow,
                 evidence_audit=audit,
                 verification_live_scope=empty_scope,
-                reconcile_verified=allow,
+                mission_authorize=allow,
             )
             self.assertIsInstance(composition.proposals, ReviewSuccessorProposalStore)
+            self.assertIsInstance(composition.missions, MissionStore)
+            self.assertEqual(composition.missions.database_path, runtime.store.database_path)
             self.assertIsInstance(composition.evidence, ReviewEvidenceStore)
             self.assertIsInstance(composition.materializer, SuccessorReviewMaterializer)
             self.assertIsInstance(composition.decisions, SuccessorReviewDecisionStore)
@@ -91,7 +94,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                     review_allows_evidence=lambda *args: True,
                     evidence_audit=lambda event: None,
                     verification_live_scope=lambda *args: {},
-                    reconcile_verified=lambda **kwargs: None,
+                    mission_authorize=lambda *args: True,
                 )
 
 
@@ -123,7 +126,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                     decision_audit=audit, evidence_authorize=allow,
                     evidence_task_state=lambda *args: "succeeded",
                     review_allows_evidence=allow, evidence_audit=audit,
-                    verification_live_scope=scope, reconcile_verified=allow,
+                    verification_live_scope=scope, mission_authorize=allow,
                 )
 
 
