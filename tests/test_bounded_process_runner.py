@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import time
 import unittest
 
@@ -31,6 +33,14 @@ def non_json_handler(payload):
     return {"not_serializable": object()}
 
 
+def nested_process_handler(payload):
+    completed = subprocess.run(
+        [sys.executable, "-c", "print('nested-child-ok')"],
+        check=True, capture_output=True, text=True,
+    )
+    return {"stdout": completed.stdout.strip()}
+
+
 class BoundedProcessRunnerTests(unittest.TestCase):
     def test_spawned_handler_returns_json_value_from_child_process(self):
         runner = BoundedProcessRunner(timeout_seconds=5)
@@ -41,6 +51,15 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertEqual(result.value["echo"], {"message": "hello"})
         self.assertNotEqual(result.value["pid"], __import__("os").getpid())
         self.assertGreaterEqual(result.duration_seconds, 0)
+
+    def test_handler_can_create_a_bounded_nested_subprocess(self):
+        runner = BoundedProcessRunner(timeout_seconds=5)
+        result = runner.run(
+            handler_path="tests.test_bounded_process_runner:nested_process_handler",
+            payload={},
+        )
+        self.assertEqual(result.value, {"stdout": "nested-child-ok"})
+        self.assertEqual(result.exit_code, 0)
 
     def test_timeout_terminates_child(self):
         runner = BoundedProcessRunner(timeout_seconds=0.2, termination_grace_seconds=0.1)
