@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -96,9 +97,6 @@ class MissionStoreTests(unittest.TestCase):
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
-        self.missions.mark_source_task_succeeded(
-            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
-        )
         first = self.missions.reconcile_successor(
             owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
             expected_version=3, predecessor_decision_digest="a" * 64,
@@ -140,6 +138,42 @@ class MissionStoreTests(unittest.TestCase):
         args["predecessor_decision_digest"] = "c" * 64
         with self.assertRaises(MissionConflict):
             self.missions.reconcile_successor(**args)
+
+
+    def test_concurrent_reconciliations_have_one_cas_winner(self):
+        task = self.create_succeeded_task()
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
+        barrier = threading.Barrier(2)
+        results, errors = [], []
+
+        def reconcile(digest, key):
+            try:
+                barrier.wait(timeout=3)
+                results.append(self.missions.reconcile_successor(
+                    owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+                    expected_version=3, predecessor_decision_digest="a" * 64,
+                    successor_decision_digest=digest, idempotency_key=key, outcome="verified",
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=reconcile, args=("b" * 64, "decision-b")),
+            threading.Thread(target=reconcile, args=("c" * 64, "decision-c")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], MissionConflict)
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 4)
 
     def test_reconciliation_requires_source_task_success(self):
         run = self.workflow.create(
