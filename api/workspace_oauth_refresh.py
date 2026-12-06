@@ -36,11 +36,15 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-cycles/([0-9a-f]{{32}})/resolve",
             path,
         )
+        schedule = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-schedules/({_PROVIDER})/({_PROVIDER})",
+            path,
+        )
         reauth = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-schedules/({_PROVIDER})/({_PROVIDER})/reauthorize",
             path,
         )
-        if stale is None and reauth is None:
+        if stale is None and reauth is None and schedule is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -50,7 +54,17 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
             actor = await asyncio.to_thread(self.auth.resolve_session, token)
             if actor is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
-            if scope.get("method", "").upper() != "POST":
+            method = scope.get("method", "").upper()
+            if schedule is not None and method == "GET":
+                workspace_id, provider_id, account_id = schedule.groups()
+                result = await asyncio.to_thread(
+                    self.ledger.get_schedule, actor=actor, workspace_id=workspace_id,
+                    provider_id=provider_id, account_id=account_id,
+                )
+                if result is None:
+                    return await self._respond(send, 404, {"error": "schedule_not_found"})
+                return await self._respond(send, 200, {"schedule": result})
+            if method != "POST":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             payload = await self._body(receive)
             if stale is not None:
