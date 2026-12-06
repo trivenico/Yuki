@@ -124,7 +124,8 @@ class MissionExecutionCoordinator:
                     row for row in subtask_records if row["subtask_id"] == subtask_id
                 )
                 envelope = self._definition(
-                    self._resolve(specialist, tuple(assigned["acceptance_criteria"]))
+                    self._resolve(specialist, tuple(assigned["acceptance_criteria"])),
+                    specialist,
                 )
             except Exception as exc:
                 raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
