@@ -24,6 +24,7 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
                     "agent:process:reconcile",
                 }
             ),
+            confirm_process_stopped=lambda owner, execution_id: True,
         )
 
     def test_reserve_start_finish_and_owner_scoped_read(self):
@@ -96,6 +97,51 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ProcessExecutionLedgerError):
             self.ledger.finish(**{**outcome, "result_bytes": b'{"ok":false}'})
 
+    def test_reconcile_refuses_to_mark_process_interrupted_without_host_proof(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-still-alive",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-still-alive")
+        ledger_without_host_proof = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "workflow.sqlite3"),
+            authorize=lambda actor, action, resource: True,
+            confirm_process_stopped=lambda owner, execution_id: False,
+        )
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            ledger_without_host_proof.reconcile_abandoned(
+                actor_id="tenant-a", older_than=cutoff
+            ),
+            0,
+        )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "running")
+
+    def test_reconcile_fails_closed_when_host_supervisor_cannot_verify(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-unknown",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-unknown")
+        def unavailable(owner, execution_id):
+            raise RuntimeError("host supervisor unavailable")
+        ledger_with_broken_host = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "workflow.sqlite3"),
+            authorize=lambda actor, action, resource: True,
+            confirm_process_stopped=unavailable,
+        )
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            ledger_with_broken_host.reconcile_abandoned(
+                actor_id="tenant-a", older_than=cutoff
+            ),
+            0,
+        )
+        self.assertEqual(
+            self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "running"
+        )
+
     def test_reconcile_includes_old_reserved_attempt_and_requires_timezone(self):
         self.ledger.reserve(
             owner_id="tenant-a", execution_id="exec-reserved",
@@ -134,6 +180,7 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         denied = BoundedProcessExecutionLedger(
             str(Path(self.tmp.name) / "denied.sqlite3"),
             authorize=lambda actor, action, resource: False,
+            confirm_process_stopped=lambda owner, execution_id: True,
         )
         with self.assertRaises(ProcessExecutionDenied):
             denied.reserve(
