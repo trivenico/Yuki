@@ -172,6 +172,8 @@ def build_conversation_runtime(
     if recurring_job_store is not None and recurring_job_store._authorize != workspace_policy.authorize_user:
         raise ValueError("recurring_job_store must use the configured central workspace policy")
     if recurring_alert_service is not None:
+        if workspace_policy is None:
+            raise ValueError("recurring alerts require the central workspace_policy")
         if not isinstance(recurring_alert_service, RecurringAlertService):
             raise TypeError("recurring_alert_service must be a RecurringAlertService")
         if recurring_job_store is None or recurring_alert_service._store is not recurring_job_store:
