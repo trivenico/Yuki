@@ -130,71 +130,77 @@ class MissionExecutionCoordinator:
                 skipped.append({"subtask_id": subtask_id, "reason": "invalid_specialist_assignment"})
                 break
             required = tuple(plan_by_subtask[subtask_id].get("required_capabilities", ()))
-            if required:
-                # Refresh immediately before each materialization; a batch must
-                # not rely on an earlier specialist-registry snapshot.
-                try:
-                    capability_registry = {
-                        item["agent_id"]: item
-                        for item in self.specialist_coordinator.list_agents(actor_id=actor_id)
-                    }
-                except Exception as exc:
-                    raise MissionCoordinationError("specialist capability registry became unavailable") from exc
-                registered = capability_registry.get(specialist)
-                declared = set(registered["capabilities"]) if registered and registered["enabled"] else set()
-                missing = sorted(set(required) - declared)
-                if registered is None or not registered["enabled"]:
-                    skipped.append({
-                        "subtask_id": subtask_id,
-                        "reason": "specialist_unavailable",
-                        "required_capabilities": list(required),
-                    })
-                    break
-                if missing:
-                    skipped.append({
-                        "subtask_id": subtask_id,
-                        "reason": "capability_requirements_not_met",
-                        "missing_capabilities": missing,
-                    })
-                    break
-            self._decision(
-                self._policy, (actor_id, mission_id, subtask_id, specialist),
-                "mission task policy denied or unavailable",
+            snapshot_context = (
+                self.specialist_coordinator.capability_snapshot(actor_id=actor_id)
+                if required else nullcontext(None)
             )
             try:
-                subtask_records = self.missions.list_subtasks(
-                    mission_id=mission_id, owner_id=actor_id
-                )
-                assigned = next(
-                    row for row in subtask_records if row["subtask_id"] == subtask_id
-                )
-                envelope = self._definition(
-                    self._resolve(specialist, tuple(assigned["acceptance_criteria"])),
-                    specialist,
-                )
+                with snapshot_context as snapshot:
+                    if required:
+                        capability_registry = {
+                            item["agent_id"]: item for item in snapshot["agents"]
+                        }
+                        registered = capability_registry.get(specialist)
+                        declared = set(registered["capabilities"]) if registered and registered["enabled"] else set()
+                        missing = sorted(set(required) - declared)
+                        if registered is None or not registered["enabled"]:
+                            skipped.append({
+                                "subtask_id": subtask_id,
+                                "reason": "specialist_unavailable",
+                                "required_capabilities": list(required),
+                            })
+                            break
+                        if missing:
+                            skipped.append({
+                                "subtask_id": subtask_id,
+                                "reason": "capability_requirements_not_met",
+                                "missing_capabilities": missing,
+                            })
+                            break
+                    self._decision(
+                        self._policy, (actor_id, mission_id, subtask_id, specialist),
+                        "mission task policy denied or unavailable",
+                    )
+                    try:
+                        subtask_records = self.missions.list_subtasks(
+                            mission_id=mission_id, owner_id=actor_id
+                        )
+                        assigned = next(
+                            row for row in subtask_records if row["subtask_id"] == subtask_id
+                        )
+                        envelope = self._definition(
+                            self._resolve(specialist, tuple(assigned["acceptance_criteria"])),
+                            specialist,
+                        )
+                    except Exception as exc:
+                        raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
+                    key_material = f"mission-task:{actor_id}:{mission_id}:{subtask_id}"
+                    idempotency_key = "mission-" + hashlib.sha256(key_material.encode("utf-8")).hexdigest()
+                    task = self.runtime.enqueue(
+                        actor_id=actor_id,
+                        idempotency_key=idempotency_key,
+                        name=envelope["name"],
+                        steps=envelope["steps"],
+                        agent_execution_spec_id=envelope["agent_execution_spec_id"],
+                    )
+                    if task.owner_id != actor_id or task.state != "queued":
+                        raise MissionCoordinationError("materialized task is not in the expected owner-scoped queued state")
+                    self.missions.link_task(
+                        mission_id=mission_id, owner_id=actor_id,
+                        subtask_id=subtask_id, task_id=task.task_id,
+                    )
+                    prepared.append({
+                        "subtask_id": subtask_id,
+                        "specialist": specialist,
+                        "task_id": task.task_id,
+                        "task_state": task.state,
+                    })
+            except PermissionError as exc:
+                raise MissionCoordinationError("specialist capability registry is unauthorized") from exc
             except Exception as exc:
-                raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
-            key_material = f"mission-task:{actor_id}:{mission_id}:{subtask_id}"
-            idempotency_key = "mission-" + hashlib.sha256(key_material.encode("utf-8")).hexdigest()
-            task = self.runtime.enqueue(
-                actor_id=actor_id,
-                idempotency_key=idempotency_key,
-                name=envelope["name"],
-                steps=envelope["steps"],
-                agent_execution_spec_id=envelope["agent_execution_spec_id"],
-            )
-            if task.owner_id != actor_id or task.state != "queued":
-                raise MissionCoordinationError("materialized task is not in the expected owner-scoped queued state")
-            self.missions.link_task(
-                mission_id=mission_id, owner_id=actor_id,
-                subtask_id=subtask_id, task_id=task.task_id,
-            )
-            prepared.append({
-                "subtask_id": subtask_id,
-                "specialist": specialist,
-                "task_id": task.task_id,
-                "task_state": task.state,
-            })
+                if isinstance(exc, MissionCoordinationError):
+                    raise
+                raise MissionCoordinationError("specialist capability snapshot or task preparation failed") from exc
         latest = self.orchestration.report(actor_id=actor_id, mission_id=mission_id)
         return {
             "mission_id": mission_id,
