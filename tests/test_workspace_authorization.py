@@ -58,6 +58,30 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
             self.member, "workspace:members:read", None,
         ))
 
+    def test_evaluation_permissions_follow_workspace_membership_role(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+        )
+        for user in (self.global_admin, self.other_admin, self.member):
+            self.assertTrue(self.policy.authorize_user(
+                user, "evaluations:read", self.workspace_a,
+            ))
+        self.assertTrue(self.policy.authorize_user(
+            self.global_admin, "evaluations:manage", self.workspace_a,
+        ))
+        self.assertTrue(self.policy.authorize_user(
+            self.other_admin, "evaluations:manage", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "evaluations:manage", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "evaluations:read", self.workspace_b,
+        ))
+
     def test_membership_listing_cannot_read_another_users_workspaces(self):
         with self.assertRaises(WorkspaceMembershipDenied):
             self.store.list_active_memberships(
