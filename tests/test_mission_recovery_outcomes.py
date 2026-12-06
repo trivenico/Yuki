@@ -90,6 +90,21 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
         regressed["quality_gate_status"] = "awaiting_additional_independent_review"
         category, _ = MissionRecoveryOutcomeStore._compare(baseline, regressed)
         self.assertEqual(category, "observed_regression")
+
+        # Real incomplete snapshots can contain failed/incomplete subtasks.
+        # Their regression signal must not be hidden by the evidence-complete gate.
+        partial_failure = dict(baseline)
+        partial_failure["evidence_status"] = "incomplete"
+        partial_failure["failed_subtasks"] = ["research"]
+        category, _ = MissionRecoveryOutcomeStore._compare(baseline, partial_failure)
+        self.assertEqual(category, "observed_regression")
+
+        # An incomplete baseline does not establish a positive improvement.
+        incomplete_baseline = dict(baseline)
+        incomplete_baseline["evidence_status"] = "incomplete"
+        category, _ = MissionRecoveryOutcomeStore._compare(incomplete_baseline, baseline)
+        self.assertEqual(category, "insufficient_data")
+
         incomplete_review = dict(baseline)
         incomplete_review["review_count"] = 1
         incomplete_review["quality_gate_status"] = "awaiting_additional_independent_review"
