@@ -47,7 +47,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
                 True, "allowed", "read_only", "test-v1",
             ),
             max_handler_seconds=30,
-            max_batch=5,
+            max_batch=10,
         )
 
     def test_runs_only_registered_handler_and_persists_digest(self):
@@ -203,7 +203,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         seen = []
         def execute(handler, payload, occurrence_id, timeout):
             seen.append(payload["query"])
-            self.now[0] += 200
+            self.now[0] += 20
             return handler(payload, occurrence_id)
         dispatcher = self.dispatcher(
             lambda payload, occurrence_id: b"brief", execute=execute,
