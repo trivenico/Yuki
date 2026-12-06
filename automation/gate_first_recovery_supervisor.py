@@ -50,9 +50,12 @@ class GateFirstCodingRecoverySupervisor:
     def run_cycle(self, *, owner_id: str, max_tasks: int = 20,
                   scan_limit: int = 1000) -> GateFirstRecoveryCycleReport:
         """Recover at most max_tasks records; failures remain eligible for retry."""
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
-            raise ValueError("owner_id must be bounded non-empty text")
-        owner = owner_id.strip()
+        if (not isinstance(owner_id, str) or not owner_id
+                or owner_id != owner_id.strip() or len(owner_id) > 200
+                or any(ord(character) < 32 or ord(character) == 127
+                       for character in owner_id)):
+            raise ValueError("owner_id must be canonical bounded text")
+        owner = owner_id
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100")
         task_ids = self.evidence_stager.list_recoverable_tasks(
