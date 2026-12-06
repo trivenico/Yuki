@@ -1,0 +1,185 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from automation.recurring_job_store import (
+    RecurringJobConflict, RecurringJobDenied, RecurringJobStore,
+)
+
+
+class RecurringJobStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.now = [10_000]
+        self.actor = SimpleNamespace(user_id="workspace-owner")
+        self.workspace = "ws-" + "r" * 24
+        self.store = RecurringJobStore(
+            str(Path(self.temp.name) / "recurring.sqlite"),
+            authorize=lambda actor, action, workspace: (
+                actor is self.actor and workspace == self.workspace
+                and action in {"automation:manage", "automation:read",
+                               "automation:run", "workspace:audit:read"}
+            ),
+            allowed_task_types={"research.brief", "repository.health"},
+            clock=lambda: self.now[0],
+        )
+
+    def create(self, key="create-1", first=10_060, interval=60):
+        return self.store.create_schedule(
+            actor=self.actor, workspace_id=self.workspace,
+            task_type="research.brief", input_data={"topic": "security"},
+            interval_seconds=interval, first_run_at=first,
+            idempotency_key=key,
+        )
+
+    def test_create_is_idempotent_and_conflicts_on_changed_request(self):
+        first = self.create()
+        replay = self.create()
+        self.assertEqual(first["schedule_id"], replay["schedule_id"])
+        self.assertEqual(first["version"], replay["version"])
+        with self.assertRaises(RecurringJobConflict):
+            self.create(first=10_120)
+
+    def test_due_claim_coalesces_missed_intervals_and_prevents_overlap(self):
+        schedule = self.create()
+        self.now[0] = 10_300
+        claims = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, limit=10,
+        )
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0].scheduled_for, 10_060)
+        current = self.store.get_schedule(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        self.assertEqual(current["next_run_at"], 10_360)
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, limit=10,
+        ), ())
+        self.assertTrue(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=claims[0].occurrence_id, lease_token=claims[0].lease_token,
+            status="succeeded", result_bytes=b"brief output",
+        ))
+        self.now[0] = 10_360
+        next_claim = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, limit=10,
+        )
+        self.assertEqual(len(next_claim), 1)
+        self.assertNotEqual(next_claim[0].occurrence_id, claims[0].occurrence_id)
+
+    def test_lease_expiry_reclaims_with_new_fencing_token(self):
+        self.create()
+        self.now[0] = 10_060
+        first = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+            lease_seconds=10,
+        )[0]
+        self.assertTrue(self.store.heartbeat(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=first.occurrence_id, lease_token=first.lease_token,
+            lease_seconds=10,
+        ))
+        self.now[0] += 11
+        second = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+            lease_seconds=10,
+        )[0]
+        self.assertEqual(first.occurrence_id, second.occurrence_id)
+        self.assertNotEqual(first.lease_token, second.lease_token)
+        self.assertFalse(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=first.occurrence_id, lease_token=first.lease_token,
+            status="succeeded", result_bytes=b"stale result",
+        ))
+        self.assertTrue(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=second.occurrence_id, lease_token=second.lease_token,
+            status="succeeded", result_bytes=b"fresh result",
+        ))
+
+    def test_expired_lease_exhausts_retry_budget_without_reexecution(self):
+        self.create()
+        self.now[0] = 10_060
+        first = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+            lease_seconds=10, max_attempts=1,
+        )[0]
+        self.now[0] += 11
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+            lease_seconds=10, max_attempts=1,
+        ), ())
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=first.schedule_id,
+        )
+        self.assertEqual(history[0]["status"], "failed")
+        self.assertEqual(history[0]["outcome_category"], "lease_expired")
+
+    def test_schedule_pause_resume_uses_versioned_transition(self):
+        schedule = self.create()
+        paused = self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="paused",
+            expected_version=schedule["version"],
+        )
+        self.now[0] = 10_060
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), ())
+        with self.assertRaises(RecurringJobConflict):
+            self.store.set_status(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=schedule["schedule_id"], status="active",
+                expected_version=schedule["version"],
+            )
+        self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="active",
+            expected_version=paused["version"],
+        )
+        self.assertEqual(len(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+        )), 1)
+
+    def test_allowlist_payload_and_authorization_fail_closed(self):
+        with self.assertRaises(ValueError):
+            self.store.create_schedule(
+                actor=self.actor, workspace_id=self.workspace,
+                task_type="python:exec", input_data={},
+                interval_seconds=60, first_run_at=10_060,
+                idempotency_key="unsafe",
+            )
+        with self.assertRaises(ValueError):
+            self.store.create_schedule(
+                actor=self.actor, workspace_id=self.workspace,
+                task_type="research.brief", input_data={"not_json": object()},
+                interval_seconds=60, first_run_at=10_060,
+                idempotency_key="bad-input",
+            )
+        denied = RecurringJobStore(
+            str(Path(self.temp.name) / "denied.sqlite"),
+            authorize=lambda *_: False,
+            allowed_task_types={"research.brief"},
+            clock=lambda: self.now[0],
+        )
+        with self.assertRaises(RecurringJobDenied):
+            denied.list_schedules(actor=self.actor, workspace_id=self.workspace)
+
+    def test_audit_is_workspace_scoped_and_append_only(self):
+        schedule = self.create()
+        events = self.store.list_audit(
+            actor=self.actor, workspace_id=self.workspace,
+        )
+        self.assertEqual([event["action"] for event in events], ["schedule.created"])
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM recurring_schedule_audit")
+
+
+if __name__ == "__main__":
+    unittest.main()
