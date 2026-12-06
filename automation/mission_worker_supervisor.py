@@ -152,8 +152,16 @@ class MissionWorkerSupervisor:
 
     def _reconcile_succeeded(self, owner_id: str, mission_id: str) -> int:
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
+        subtask_states = {
+            item["subtask_id"]: item["state"]
+            for item in self.missions.list_subtasks(
+                mission_id=mission_id, owner_id=owner_id,
+            )
+        }
         reconciled = 0
         for link in links:
+            if subtask_states.get(link["subtask_id"]) != "running":
+                continue
             worker = self.workers.get(link["executor_agent_id"])
             if worker is None:
                 continue
