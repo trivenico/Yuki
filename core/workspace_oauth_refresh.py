@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import time
 from typing import Any, Callable, Mapping
 
+from core.oauth_credential_vault import OAuthCredentialError
 from core.workspace_oauth_credentials import WorkspaceOAuthCredentialService
 
 
@@ -64,6 +65,10 @@ class WorkspaceOAuthRefreshService:
                 provider_id=provider_id, account_id=account_id,
                 expected_version=credential.version,
             )
+        except OAuthCredentialError as exc:
+            if str(exc) == "refresh_outcome_uncertain":
+                raise WorkspaceOAuthRefreshError("reauthorization_required") from None
+            raise WorkspaceOAuthRefreshError("refresh_not_started") from None
         except Exception:
             raise WorkspaceOAuthRefreshError("refresh_not_started") from None
 
