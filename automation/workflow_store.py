@@ -315,30 +315,35 @@ class WorkflowRunStore:
                     " AND EXISTS (SELECT 1 FROM signed_delegations sd "
                     "WHERE sd.task_id=workflow_runs.run_id)"
                 )
-            if workflow_names is None:
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
-                    + signed_filter + " ORDER BY created_at, run_id LIMIT 100"
-                ).fetchall()
-            else:
-                placeholders = ",".join("?" for _ in workflow_names)
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
-                    f"AND workflow_name IN ({placeholders})"
-                    + signed_filter + " ORDER BY created_at, run_id LIMIT 100",
-                    workflow_names,
-                ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
-                    candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
-                    and candidate["approval_digest"] == candidate["request_digest"]
-                )
-            ), None)
-            if row is None:
-                return None
+            offset = 0
+            row = None
+            while row is None:
+                if workflow_names is None:
+                    rows = db.execute(
+                        "SELECT * FROM workflow_runs WHERE state='queued' "
+                        + signed_filter + " ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                        (offset,),
+                    ).fetchall()
+                else:
+                    placeholders = ",".join("?" for _ in workflow_names)
+                    rows = db.execute(
+                        "SELECT * FROM workflow_runs WHERE state='queued' "
+                        f"AND workflow_name IN ({placeholders})"
+                        + signed_filter + " ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                        (*workflow_names, offset),
+                    ).fetchall()
+                if not rows:
+                    return None
+                row = next((
+                    candidate for candidate in rows
+                    if not self._requires_approval(json.loads(candidate["definition_json"]))
+                    or (
+                        candidate["approved_by"] and candidate["approved_at"]
+                        and candidate["approved_session_hash"]
+                        and candidate["approval_digest"] == candidate["request_digest"]
+                    )
+                ), None)
+                offset += len(rows)
             updated = db.execute("""
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
