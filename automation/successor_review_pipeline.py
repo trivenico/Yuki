@@ -6,7 +6,18 @@ the pipeline never infers authority from model output.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Callable
+
+
+@dataclass(frozen=True, slots=True)
+class MissionReconciliationReceipt:
+    """Receipt returned only after the authoritative mission store commits a CAS."""
+    mission_id: str
+    expected_version: int
+    new_version: int
+    idempotency_key: str
+    applied: bool
 
 
 class SuccessorReviewPipelineError(RuntimeError):
@@ -96,11 +107,26 @@ class SuccessorReviewPipeline:
         # byte-valid failed/inconclusive review must never mark work verified.
         if decision.outcome != "verified":
             return {"status": decision.outcome, "reconciled": False, "decision_digest": decision.decision_digest}
+        expected_version = getattr(proposal, "mission_version", None)
+        mission_id = getattr(proposal, "mission_id", None)
+        if (not isinstance(mission_id, str) or not mission_id.strip()
+                or type(expected_version) is not int or expected_version < 1):
+            raise SuccessorReviewPipelineError("proposal lacks authoritative mission identity and version")
+        idempotency_key = "successor-review:" + decision.decision_digest
         try:
-            result = self.reconcile_verified(
+            receipt = self.reconcile_verified(
                 owner_id=owner_id, proposal=proposal, decision=decision,
+                mission_id=mission_id, expected_version=expected_version,
+                idempotency_key=idempotency_key,
             )
         except Exception as exc:
             raise SuccessorReviewPipelineError("verified decision could not be reconciled") from exc
+        if (not isinstance(receipt, MissionReconciliationReceipt)
+                or receipt.mission_id != mission_id
+                or receipt.expected_version != expected_version
+                or receipt.new_version != expected_version + 1
+                or receipt.idempotency_key != idempotency_key
+                or receipt.applied is not True):
+            raise SuccessorReviewPipelineError("authoritative mission CAS did not return a valid commit receipt")
         return {"status": "verified", "reconciled": True,
-                "decision_digest": decision.decision_digest, "reconciliation": result}
+                "decision_digest": decision.decision_digest, "reconciliation": receipt}
