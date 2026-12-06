@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from automation.bounded_process_execution_ledger import BoundedProcessExecutionLedger
-from automation.host_process_stop_verifier import HostProcessStopVerifier
+from automation.host_process_stop_verifier import (\n    HostProcessStopVerifier, build_host_verified_process_ledger,\n)
 from automation.process_identity import capture_process_identity
 
 
@@ -62,6 +62,44 @@ class HostProcessStopVerifierTests(unittest.TestCase):
         )
         self.assertFalse(verifier("tenant-a", "exec-1"))
         self.assertFalse(verifier("tenant-b", "exec-1"))
+
+
+    def test_composed_ledger_reconciles_only_after_host_verifies_group_absent(self):
+        composed = build_host_verified_process_ledger(
+            str(Path(self.tmp.name) / "composed.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action in {
+                    "agent:process:execute", "agent:process:reconcile",
+                    "agent:process:observe",
+                }
+            ),
+            host_id="worker-host-a",
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            start_new_session=True,
+        )
+        identity = capture_process_identity(host_id="worker-host-a", pid=child.pid)
+        composed.reserve(
+            owner_id="tenant-a", execution_id="exec-composed",
+            handler_id="handler-v1", input_bytes=b"{}",
+        )
+        composed.register_process_identity(
+            owner_id="tenant-a", execution_id="exec-composed", identity=identity
+        )
+        composed.mark_running(owner_id="tenant-a", execution_id="exec-composed")
+        cutoff = "2999-01-01T00:00:00+00:00"
+        self.assertEqual(
+            composed.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 0
+        )
+        child.kill()
+        child.wait()
+        self.assertEqual(
+            composed.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 1
+        )
+        self.assertEqual(
+            composed.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
+        )
 
     def test_invalid_host_configuration_rejected(self):
         with self.assertRaises(ValueError):
