@@ -35,6 +35,7 @@ class MissionReviewStore:
         *,
         authorize: Callable[[str, str, str], bool],
         reviewer_authorized: Callable[[str, str, str, str], bool],
+        reviewer_assignment_check: Callable[[str, str, str, str], bool] | None = None,
     ):
         if not isinstance(evidence_store, MissionEvidenceStore):
             raise TypeError("evidence_store must be a MissionEvidenceStore")
@@ -44,6 +45,9 @@ class MissionReviewStore:
         self.database_path = evidence_store.database_path
         self._authorize = authorize
         self._reviewer_authorized = reviewer_authorized
+        if reviewer_assignment_check is not None and not callable(reviewer_assignment_check):
+            raise TypeError("reviewer_assignment_check must be callable")
+        self._reviewer_assignment_check = reviewer_assignment_check
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS mission_specialist_reviews (
@@ -144,6 +148,13 @@ class MissionReviewStore:
             raise PermissionError("reviewer assignment is unavailable") from exc
         if reviewer_allowed is not True:
             raise PermissionError("reviewer is not authorized for this mission snapshot")
+        if self._reviewer_assignment_check is not None:
+            try:
+                assigned = self._reviewer_assignment_check(actor, mission_id, snapshot_id, reviewer)
+            except Exception as exc:
+                raise PermissionError("reviewer assignment check is unavailable") from exc
+            if assigned is not True:
+                raise PermissionError("reviewer has no active assignment for this snapshot")
         allowed_refs = {
             value
             for item in snapshot["findings"]
