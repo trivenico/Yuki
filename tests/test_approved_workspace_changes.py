@@ -101,6 +101,7 @@ class ApprovedWorkspaceChangesTests(unittest.TestCase):
             broken.apply(principal=self.principal, changes=[self.change()])
         self.assertEqual(self.file.read_text(encoding="utf-8"), "VALUE = 1\n")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX file modes are not portable")
     def test_rollback_restores_original_file_mode(self):
         second = self.root / "second.py"
         second.write_text("SECOND = 1\n", encoding="utf-8")
