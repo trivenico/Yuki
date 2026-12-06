@@ -539,3 +539,30 @@ Specialist activity and review dispositions remain a separate participation
 report and are never used as execution-success signals. A missing or
 unreadable authoritative task record fails the report rather than being
 silently counted as success or failure.
+
+
+## Specialist capability coverage
+
+Mission subtask plans may optionally declare up to 32 unique
+`required_capabilities` identifiers. These are explicit requirements supplied
+by the trusted planner; the mission store preserves them in the canonical plan
+digest and leaves legacy plans without the field unchanged.
+
+The authenticated
+`GET /v1/missions/{mission_id}/specialist-capability-coverage` report compares
+those requirements with the assigned specialist's current enabled registry
+declaration from `SpecialistAgentCoordinator`. It reports covered and missing
+capability IDs, unavailable specialists, and an aggregate coverage ratio.
+The caller needs mission recovery read authorization and the coordinator's
+separate `agent:read` permission. The coordinator must be explicitly injected
+when constructing `MissionRecoveryOutcomeStore`; otherwise the endpoint fails
+closed as unavailable.
+
+A registry declaration is not verified competence, evidence of past success,
+or proof that a specialist can safely perform a task. Missing requirements are
+not silently inferred from natural-language acceptance criteria. Tasks without
+explicit capability requirements are labelled
+`requirements_not_declared`. This report is descriptive only: it does not
+route, enable, disable, reassign, or dispatch specialists and does not change
+permissions or policy. Capability coverage must be interpreted alongside the
+separate authoritative execution report and human-reviewed evidence.
