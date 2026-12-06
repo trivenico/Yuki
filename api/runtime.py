@@ -1,6 +1,7 @@
 """Composable ASGI runtime for authenticated Yuki conversations."""
 from __future__ import annotations
 
+import threading
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
@@ -31,8 +32,12 @@ from evaluation.service import EvaluationService
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(
+        self, app: Any, application: ConversationApplicationRuntime,
+        recovery_shutdown_event: threading.Event | None = None,
+    ):
         self.app = app
+        self.recovery_shutdown_event = recovery_shutdown_event or threading.Event()
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
@@ -57,6 +62,7 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
+        self.recovery_shutdown_event.set()
         self.application.close()
         self._closed = True
 
@@ -138,6 +144,7 @@ def build_conversation_runtime(
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
     )
+    recovery_shutdown_event = threading.Event()
     try:
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
@@ -167,8 +174,9 @@ def build_conversation_runtime(
         app = AuthenticatedRecoveryAPI(
             app, auth_service, recovery_scheduler,
             max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
+            should_stop=recovery_shutdown_event.is_set,
         )
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, recovery_shutdown_event)
     except Exception:
         application.close()
         raise
