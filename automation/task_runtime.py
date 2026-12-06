@@ -340,7 +340,11 @@ class TaskRuntime:
         def validate_spec(spec_id: str, expected_digest: str, required: tuple[str, ...]) -> tuple[bool, bool]:
             try:
                 registered = self.execution_spec_resolver(spec_id)
-                if not isinstance(registered, AgentExecutionSpec) or registered.spec_id != spec_id:
+                if (
+                    not isinstance(registered, AgentExecutionSpec)
+                    or registered.spec_id != spec_id
+                    or registered.role != specialist_id
+                ):
                     return False, True
                 actual_digest = hashlib.sha256(json.dumps(
                     registered.to_dict(), ensure_ascii=False, sort_keys=True,
