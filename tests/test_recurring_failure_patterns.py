@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from automation.recurring_job_store import RecurringJobStore
+
+
+class RecurringFailurePatternTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.now = [3_000_000]
+        self.actor = SimpleNamespace(user_id="failure-owner")
+        self.workspace = "ws-" + "f" * 24
+        self.allowed = True
+        self.store = RecurringJobStore(
+            str(Path(self.temp.name) / "recurring.db"),
+            authorize=lambda actor, action, workspace: (
+                self.allowed and actor is self.actor and workspace == self.workspace
+                and action in {"automation:read", "automation:manage"}
+            ),
+            allowed_task_types={"research.brief"}, clock=lambda: self.now[0],
+        )
+        self.schedule = self.store.create_schedule(
+            actor=self.actor, workspace_id=self.workspace, task_type="research.brief",
+            input_data={"private": "must-not-appear"}, interval_seconds=3600,
+            first_run_at=self.now[0] + 60, idempotency_key="failure-schedule",
+        )
+
+    def _record(self, index, category, *, status="failed", workspace=None, finished=None):
+        finished = self.now[0] - index if finished is None else finished
+        with self.store._connect() as db:
+            db.execute("""INSERT INTO recurring_occurrences
+                (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                 started_at,heartbeat_at,finished_at,outcome_category)
+                VALUES(?,?,?,?,?,1,?,?,?,?)""",
+                (f"{index:032x}", self.schedule["schedule_id"],
+                 workspace or self.workspace, index, status, finished - 5,
+                 finished - 5, finished, category))
+
+    def test_repeated_failure_categories_return_safe_recommendations(self):
+        for i in range(1, 4):
+            self._record(i, "handler_failed")
+        self._record(10, "deadline_exceeded")
+        self._record(11, "policy_denied")
+        report = self.store.failure_pattern_report(
+            actor=self.actor, workspace_id=self.workspace,
+        )
+        self.assertEqual(report["category_totals"], (
+            {"outcome_category": "handler_failed", "occurrences": 3},
+            {"outcome_category": "deadline_exceeded", "occurrences": 1},
+            {"outcome_category": "policy_denied", "occurrences": 1},
+        ))
+        self.assertEqual(len(report["repeated_patterns"]), 1)
+        pattern = report["repeated_patterns"][0]
+        self.assertEqual(pattern["outcome_category"], "handler_failed")
+        self.assertEqual(pattern["severity"], "medium")
+        self.assertIn("idempotency", pattern["recommendation"])
+        self.assertNotIn("private", str(report))
+        self.assertNotIn("input_data", str(report))
+        self.assertEqual(report["automatic_actions_taken"], 0)
+
+    def test_window_minimum_and_workspace_isolation(self):
+        self._record(1, "handler_failed", workspace="ws-" + "x" * 24)
+        self._record(2, "handler_failed", finished=self.now[0] - 40 * 86400)
+        report = self.store.failure_pattern_report(
+            actor=self.actor, workspace_id=self.workspace,
+        )
+        self.assertEqual(report["category_totals"], ())
+        with self.assertRaises(ValueError):
+            self.store.failure_pattern_report(
+                actor=self.actor, workspace_id=self.workspace, window_days=31,
+            )
+        with self.assertRaises(ValueError):
+            self.store.failure_pattern_report(
+                actor=self.actor, workspace_id=self.workspace, min_occurrences=1,
+            )
+
+    def test_authorization_fails_closed(self):
+        self.allowed = False
+        with self.assertRaises(PermissionError):
+            self.store.failure_pattern_report(
+                actor=self.actor, workspace_id=self.workspace,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
