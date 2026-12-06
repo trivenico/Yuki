@@ -20,21 +20,18 @@ from core.sandbox_executor import SandboxExecutionResult, SandboxExecutionProfil
 class ReviewEvidencePersister:
     """Persist bounded text output in the immutable owner-scoped evidence vault."""
 
-    def __init__(self, evidence_store, *, actor_id: str, media_type: str = "text/plain") -> None:
+    def __init__(self, evidence_store, *, media_type: str = "text/plain") -> None:
         if not callable(getattr(evidence_store, "register", None)):
             raise TypeError("evidence_store must provide register()")
-        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
-            raise ValueError("actor_id must be bounded non-empty text")
         if media_type not in {"text/plain", "text/markdown"}:
             raise ValueError("coding execution evidence must be plain text or Markdown")
         self.evidence_store = evidence_store
-        self.actor_id = actor_id.strip()
         self.media_type = media_type
 
     def __call__(self, task: TaskRecord, result: SandboxExecutionResult) -> Mapping[str, str | int]:
         content = b"stdout:\\n" + result.stdout + b"\\nstderr:\\n" + result.stderr
         evidence = self.evidence_store.register(
-            actor_id=self.actor_id, source_task_id=task.task_id,
+            actor_id=task.owner_id, source_task_id=task.task_id,
             content=content, media_type=self.media_type,
         )
         return {
