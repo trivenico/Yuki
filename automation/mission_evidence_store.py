@@ -6,6 +6,7 @@ included. The store never promotes generated text to externally verified evidenc
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import re
 import sqlite3
@@ -61,13 +62,21 @@ class MissionEvidenceStore:
                 END
             """)
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def capture(self, *, actor_id: str, mission_id: str, idempotency_key: str) -> dict[str, Any]:
         if not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key):
@@ -164,19 +173,15 @@ class MissionEvidenceStore:
             db.close()
 
     def get(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
-        db = self._connect()
-        try:
+        with self._connect() as db:
             row = db.execute("""
                 SELECT mission_id FROM mission_evidence_snapshots
                 WHERE snapshot_id=? AND owner_id=?
             """, (snapshot_id, actor_id)).fetchone()
-        finally:
-            db.close()
         if row is None:
             raise KeyError("evidence snapshot not found")
         self.missions.get(mission_id=row["mission_id"], owner_id=actor_id)
-        db = self._connect()
-        try:
+        with self._connect() as db:
             stored = db.execute("""
                 SELECT snapshot_id,snapshot_sha256,snapshot_json,created_at
                 FROM mission_evidence_snapshots
@@ -193,5 +198,3 @@ class MissionEvidenceStore:
                 "created_at": stored["created_at"],
                 "snapshot": json.loads(encoded),
             }
-        finally:
-            db.close()
