@@ -264,6 +264,7 @@ class MissionStore:
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
         sid, tid = self._id(subtask_id, "subtask_id"), self._id(task_id, "task_id")
+        self._require(owner, "mission:task:link", mid)
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
