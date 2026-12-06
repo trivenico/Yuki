@@ -69,7 +69,7 @@ class AuthenticatedWorkspaceAPITests(unittest.TestCase):
         self.assertEqual(body["workspace_ids"], [workspace_id])
 
     def test_add_and_revoke_member_updates_recovery_owner_resolution(self):
-        workspace_id = self.store.create_workspace(self.admin.user.user_id, "Team")
+        workspace_id = self.store.create_workspace(self.admin.user_id, "Team")
         path = f"/v1/workspaces/{workspace_id}/members"
         status, body = self.request(
             "POST", path, self.admin_session.token,
