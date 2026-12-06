@@ -1,0 +1,263 @@
+"""Durable owner-scoped lifecycle ledger for host-invoked mission cycles.
+
+Cycle records are operational telemetry, not authority over workflow tasks or
+mission acceptance. A host explicitly starts, heartbeats, and finishes cycles.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import re
+import sqlite3
+import uuid
+from typing import Any, Callable
+
+from automation.workflow_store import WorkflowRunStore
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_TERMINAL = {"completed", "stopped", "failed", "interrupted"}
+_STATUSES = {"running", *_TERMINAL}
+
+
+class MissionCycleConflict(RuntimeError):
+    """A cycle transition or idempotency key conflicts with durable state."""
+
+
+class MissionCycleLedger:
+    """Append-only identity plus controlled lifecycle transitions in shared SQLite."""
+
+    def __init__(
+        self, workflow_store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool],
+    ) -> None:
+        if not isinstance(workflow_store, WorkflowRunStore):
+            raise TypeError("workflow_store must be a WorkflowRunStore")
+        if not callable(authorize):
+            raise TypeError("a trusted cycle authorization callback is required")
+        self.database_path = workflow_store.database_path
+        self._authorize = authorize
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_execution_cycles (
+                    cycle_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    mission_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('running','completed','stopped','failed','interrupted')),
+                    max_tasks INTEGER NOT NULL CHECK(max_tasks BETWEEN 1 AND 50),
+                    started_at TEXT NOT NULL,
+                    heartbeat_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    report_json TEXT,
+                    error_code TEXT,
+                    version INTEGER NOT NULL CHECK(version >= 1),
+                    UNIQUE(owner_id, mission_id, idempotency_key)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_mission_cycles_owner_mission
+                ON mission_execution_cycles(owner_id, mission_id, started_at DESC)
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _owner(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
+            raise ValueError("owner_id must be bounded non-empty text")
+        return value.strip()
+
+    @staticmethod
+    def _id(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _ID.fullmatch(value):
+            raise ValueError(f"{field} must be a bounded identifier")
+        return value
+
+    def _require(self, owner: str, action: str, mission_id: str) -> None:
+        try:
+            allowed = self._authorize(owner, action, mission_id)
+        except Exception as exc:
+            raise PermissionError("mission cycle authorization is unavailable") from exc
+        if allowed is not True:
+            raise PermissionError("mission cycle action is not authorized")
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "cycle_id": row["cycle_id"], "owner_id": row["owner_id"],
+            "mission_id": row["mission_id"], "status": row["status"],
+            "max_tasks": row["max_tasks"], "started_at": row["started_at"],
+            "heartbeat_at": row["heartbeat_at"], "finished_at": row["finished_at"],
+            "report": json.loads(row["report_json"]) if row["report_json"] else None,
+            "error_code": row["error_code"], "version": row["version"],
+        }
+
+    def start(
+        self, *, owner_id: str, mission_id: str, idempotency_key: str,
+        max_tasks: int,
+    ) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        key = self._id(idempotency_key, "idempotency_key")
+        if type(max_tasks) is not int or not 1 <= max_tasks <= 50:
+            raise ValueError("max_tasks must be between 1 and 50")
+        self._require(owner, "mission:cycle:start", mission)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND idempotency_key=?",
+                (owner, mission, key),
+            ).fetchone()
+            if existing:
+                if existing["max_tasks"] != max_tasks:
+                    raise MissionCycleConflict("idempotency key was reused with a different task budget")
+                return self._record(existing)
+            cycle_id = uuid.uuid4().hex
+            db.execute("""
+                INSERT INTO mission_execution_cycles(
+                    cycle_id, owner_id, mission_id, idempotency_key, status,
+                    max_tasks, started_at, heartbeat_at, version
+                ) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, 1)
+            """, (cycle_id, owner, mission, key, max_tasks, now, now))
+            row = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cycle_id,)
+            ).fetchone()
+            return self._record(row)
+
+    def heartbeat(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        cid = self._id(cycle_id, "cycle_id")
+        self._require(owner, "mission:cycle:write", mission)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=? AND owner_id=? AND mission_id=?",
+                (cid, owner, mission),
+            ).fetchone()
+            if row is None:
+                raise KeyError("mission cycle not found")
+            if row["status"] != "running":
+                raise MissionCycleConflict("only a running cycle can heartbeat")
+            db.execute("""
+                UPDATE mission_execution_cycles SET heartbeat_at=?, version=version+1
+                WHERE cycle_id=? AND status='running'
+            """, (now, cid))
+            return self._record(db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)
+            ).fetchone())
+
+    def finish(
+        self, *, owner_id: str, mission_id: str, cycle_id: str,
+        status: str, report: dict[str, Any], error_code: str | None = None,
+    ) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        cid = self._id(cycle_id, "cycle_id")
+        if status not in _TERMINAL:
+            raise ValueError("finish status must be a terminal cycle state")
+        if not isinstance(report, dict):
+            raise ValueError("report must be an object")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)
+        ):
+            raise ValueError("error_code must be a bounded machine-readable code")
+        encoded = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 32 * 1024:
+            raise ValueError("cycle report exceeds 32 KiB")
+        self._require(owner, "mission:cycle:write", mission)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=? AND owner_id=? AND mission_id=?",
+                (cid, owner, mission),
+            ).fetchone()
+            if row is None:
+                raise KeyError("mission cycle not found")
+            if row["status"] != "running":
+                if row["status"] == status and row["report_json"] == encoded and row["error_code"] == error_code:
+                    return self._record(row)
+                raise MissionCycleConflict("mission cycle is already terminal")
+            db.execute("""
+                UPDATE mission_execution_cycles
+                SET status=?, finished_at=?, heartbeat_at=?, report_json=?,
+                    error_code=?, version=version+1
+                WHERE cycle_id=? AND status='running'
+            """, (status, now, now, encoded, error_code, cid))
+            return self._record(db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)
+            ).fetchone())
+
+    def interrupt_stale(
+        self, *, owner_id: str, mission_id: str, heartbeat_before: str,
+        max_rows: int = 50,
+    ) -> tuple[dict[str, Any], ...]:
+        """Mark stale running cycles interrupted; never resumes or replays work."""
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        if not isinstance(heartbeat_before, str) or not heartbeat_before:
+            raise ValueError("heartbeat_before must be an ISO timestamp")
+        try:
+            datetime.fromisoformat(heartbeat_before)
+        except ValueError as exc:
+            raise ValueError("heartbeat_before must be an ISO timestamp") from exc
+        if type(max_rows) is not int or not 1 <= max_rows <= 50:
+            raise ValueError("max_rows must be between 1 and 50")
+        self._require(owner, "mission:cycle:recover", mission)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""
+                SELECT cycle_id FROM mission_execution_cycles
+                WHERE owner_id=? AND mission_id=? AND status='running' AND heartbeat_at<?
+                ORDER BY heartbeat_at LIMIT ?
+            """, (owner, mission, heartbeat_before, max_rows)).fetchall()
+            ids = [row["cycle_id"] for row in rows]
+            for cid in ids:
+                db.execute("""
+                    UPDATE mission_execution_cycles
+                    SET status='interrupted', finished_at=?, version=version+1,
+                        error_code='host_cycle_interrupted'
+                    WHERE cycle_id=? AND status='running'
+                """, (now, cid))
+            if not ids:
+                return ()
+            placeholders = ",".join("?" for _ in ids)
+            records = db.execute(
+                f"SELECT * FROM mission_execution_cycles WHERE cycle_id IN ({placeholders}) ORDER BY started_at",
+                ids,
+            ).fetchall()
+            return tuple(self._record(row) for row in records)
+
+    def get(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        cid = self._id(cycle_id, "cycle_id")
+        self._require(owner, "mission:cycle:read", mission)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE cycle_id=? AND owner_id=? AND mission_id=?",
+                (cid, owner, mission),
+            ).fetchone()
+        if row is None:
+            raise KeyError("mission cycle not found")
+        return self._record(row)
