@@ -96,6 +96,7 @@ def build_conversation_runtime(
     workspace_memberships: SQLiteWorkspaceMembershipStore | None = None,
     workspace_authorize: Callable[[Any, str, str | None], bool] | None = None,
     workspace_policy: WorkspaceAuthorizationPolicy | None = None,
+    income_authorize: Callable[[Any, str, str], bool] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -145,6 +146,8 @@ def build_conversation_runtime(
         raise ValueError("workspace_memberships must share the authentication database")
     if workspace_authorize is not None and not callable(workspace_authorize):
         raise TypeError("workspace_authorize must be callable")
+    if income_authorize is not None and not callable(income_authorize):
+        raise TypeError("income_authorize must be callable")
     if workspace_policy is not None:
         if not isinstance(workspace_policy, WorkspaceAuthorizationPolicy):
             raise TypeError("workspace_policy must be a WorkspaceAuthorizationPolicy")
@@ -155,6 +158,11 @@ def build_conversation_runtime(
         if workspace_authorize is not None:
             raise ValueError("workspace_policy cannot be combined with workspace_authorize")
         workspace_authorize = workspace_policy.authorize_user
+        if income_authorize is not None:
+            raise ValueError("workspace_policy cannot be combined with income_authorize")
+        income_authorize = lambda user, action, workspace_id: workspace_policy.authorize_user(
+            user, action, workspace_id
+        )
         if recovery_authorize is not None:
             additional_recovery_authorize = recovery_authorize
             recovery_authorize = lambda user, workspace_id: (
