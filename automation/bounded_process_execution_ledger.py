@@ -80,6 +80,13 @@ class BoundedProcessExecutionLedger:
                 CREATE INDEX IF NOT EXISTS idx_bounded_process_status_heartbeat
                 ON bounded_process_executions(status, heartbeat_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS process_reconciliation_cursors (
+                    owner_id TEXT PRIMARY KEY,
+                    last_created_at TEXT NOT NULL,
+                    last_execution_id TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def _connect(self):
@@ -322,15 +329,56 @@ class BoundedProcessExecutionLedger:
             # boundary. Recheck the cutoff and status atomically afterwards so
             # a concurrent heartbeat cannot be overwritten by stale evidence.
             with self._connect() as db:
-                candidates = db.execute(
-                    """SELECT execution_id, status FROM bounded_process_executions
-                    WHERE owner_id=? AND status IN ('reserved', 'running')
-                    AND COALESCE(heartbeat_at, created_at) < ?
-                    ORDER BY created_at, execution_id LIMIT ?""",
-                    (owner, cutoff_text, limit),
-                ).fetchall()
+                db.execute("BEGIN IMMEDIATE")
+                cursor_row = db.execute(
+                    """SELECT last_created_at, last_execution_id
+                    FROM process_reconciliation_cursors WHERE owner_id=?""",
+                    (owner,),
+                ).fetchone()
+                candidates = []
+                if cursor_row:
+                    candidates = db.execute(
+                        """SELECT execution_id, status, created_at
+                        FROM bounded_process_executions
+                        WHERE owner_id=? AND status IN ('reserved', 'running')
+                        AND COALESCE(heartbeat_at, created_at) < ?
+                        AND (created_at > ? OR
+                             (created_at = ? AND execution_id > ?))
+                        ORDER BY created_at, execution_id LIMIT ?""",
+                        (owner, cutoff_text, cursor_row[0], cursor_row[0],
+                         cursor_row[1], limit),
+                    ).fetchall()
+                if len(candidates) < limit:
+                    remaining = limit - len(candidates)
+                    wrap = db.execute(
+                        """SELECT execution_id, status, created_at
+                        FROM bounded_process_executions
+                        WHERE owner_id=? AND status IN ('reserved', 'running')
+                        AND COALESCE(heartbeat_at, created_at) < ?
+                        AND (? IS NULL OR created_at < ? OR
+                             (created_at = ? AND execution_id <= ?))
+                        ORDER BY created_at, execution_id LIMIT ?""",
+                        (owner, cutoff_text,
+                         cursor_row[0] if cursor_row else None,
+                         cursor_row[0] if cursor_row else None,
+                         cursor_row[0] if cursor_row else None,
+                         cursor_row[1] if cursor_row else None, remaining),
+                    ).fetchall()
+                    seen = {row[0] for row in candidates}
+                    candidates.extend(row for row in wrap if row[0] not in seen)
+                if candidates:
+                    last = candidates[-1]
+                    db.execute(
+                        """INSERT INTO process_reconciliation_cursors
+                        (owner_id, last_created_at, last_execution_id)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(owner_id) DO UPDATE SET
+                        last_created_at=excluded.last_created_at,
+                        last_execution_id=excluded.last_execution_id""",
+                        (owner, last[2], last[0]),
+                    )
             reconciled = 0
-            for execution_id, prior_status in candidates:
+            for execution_id, prior_status, _created_at in candidates:
                 try:
                     stopped = self._confirm_process_stopped(owner, execution_id)
                 except Exception:
