@@ -422,6 +422,116 @@ class MissionRecoveryOutcomeStore:
         }
 
 
+    def specialist_execution_report(
+        self, *, actor_id: str, mission_id: str, min_sample: int = 3,
+    ) -> dict[str, Any]:
+        """Report authoritative assigned-task outcomes without ranking specialists.
+
+        Assignment comes from the canonical mission plan; execution state comes
+        from the owner-authorized TaskRuntime read. Snapshot participation and
+        reviewer dispositions are deliberately not used as success signals.
+        """
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(mission_id, str) or not _ID.fullmatch(mission_id):
+            raise ValueError("mission_id is invalid")
+        if type(min_sample) is not int or not 3 <= min_sample <= 100:
+            raise ValueError("min_sample must be between 3 and 100")
+        self._require(actor_id, "mission:recovery:outcome:read", mission_id)
+
+        mission = self.evidence.missions.get(mission_id=mission_id, owner_id=actor_id)
+        subtasks = self.evidence.missions.list_subtasks(
+            mission_id=mission_id, owner_id=actor_id,
+        )
+        links = self.evidence.missions.list_task_links(
+            mission_id=mission_id, owner_id=actor_id,
+        )
+        assignments = {
+            item["subtask_id"]: item["executor_agent_id"]
+            for item in mission.plan["subtasks"]
+        }
+        subtask_state = {item["subtask_id"]: item["state"] for item in subtasks}
+        report: dict[str, dict[str, Any]] = {}
+        for specialist in set(assignments.values()):
+            report[specialist] = {
+                "specialist_id": specialist,
+                "assigned_subtasks": 0,
+                "unlinked_subtasks": 0,
+                "completed_subtasks": 0,
+                "needs_work_subtasks": 0,
+                "running_subtasks": 0,
+                "pending_subtasks": 0,
+                "linked_task_attempts": 0,
+                "succeeded_task_attempts": 0,
+                "failed_task_attempts": 0,
+                "cancelled_task_attempts": 0,
+                "interrupted_task_attempts": 0,
+                "active_task_attempts": 0,
+            }
+        for subtask_id, specialist in assignments.items():
+            item = report[specialist]
+            item["assigned_subtasks"] += 1
+            state = subtask_state.get(subtask_id)
+            if state == "succeeded":
+                item["completed_subtasks"] += 1
+            elif state == "needs_work":
+                item["needs_work_subtasks"] += 1
+            elif state == "running":
+                item["running_subtasks"] += 1
+            elif state == "pending":
+                item["pending_subtasks"] += 1
+
+        linked_by_subtask: dict[str, int] = {}
+        for link in links:
+            subtask_id = link["subtask_id"]
+            specialist = assignments.get(subtask_id)
+            if specialist is None or link["executor_agent_id"] != specialist:
+                raise ValueError("stored mission task assignment binding is invalid")
+            task = self.evidence.runtime.get(actor_id=actor_id, task_id=link["task_id"])
+            if task.owner_id != actor_id:
+                raise PermissionError("mission task owner binding is invalid")
+            item = report[specialist]
+            item["linked_task_attempts"] += 1
+            linked_by_subtask[subtask_id] = linked_by_subtask.get(subtask_id, 0) + 1
+            state_key = {
+                "succeeded": "succeeded_task_attempts",
+                "failed": "failed_task_attempts",
+                "cancelled": "cancelled_task_attempts",
+                "interrupted": "interrupted_task_attempts",
+                "queued": "active_task_attempts",
+                "running": "active_task_attempts",
+                "waiting_approval": "active_task_attempts",
+            }.get(task.state)
+            if state_key is None:
+                raise ValueError("workflow task state is unsupported")
+            item[state_key] += 1
+
+        for subtask_id, specialist in assignments.items():
+            if not linked_by_subtask.get(subtask_id):
+                report[specialist]["unlinked_subtasks"] += 1
+
+        participants = sorted(report.values(), key=lambda item: item["specialist_id"])
+        terminal_attempts = sum(
+            item["succeeded_task_attempts"] + item["failed_task_attempts"]
+            + item["cancelled_task_attempts"] + item["interrupted_task_attempts"]
+            for item in participants
+        )
+        return {
+            "mission_id": mission_id,
+            "assigned_subtask_count": len(assignments),
+            "linked_task_attempt_count": sum(item["linked_task_attempts"] for item in participants),
+            "terminal_task_attempt_count": terminal_attempts,
+            "minimum_sample": min_sample,
+            "confidence": "insufficient_sample" if terminal_attempts < min_sample
+                          else "descriptive_execution_data_available",
+            "participants": participants,
+            "interpretation": "authoritative_assignment_and_workflow_state_counts_not_quality_scores",
+            "ranking": False,
+            "automatic_reassignment": False,
+            "policy_updates": 0,
+        }
+
+
     def get(self, *, actor_id: str, outcome_id: str) -> dict[str, Any]:
         if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
             raise ValueError("actor_id is invalid")
