@@ -1,0 +1,174 @@
+"""Bounded process isolation for trusted, importable recovery handlers.
+
+The handler path and JSON payload are operator-owned configuration. This module
+is not a sandbox: handlers must still run with an appropriately restricted OS
+identity/container. The parent owns the deadline and always reaps its child.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import multiprocessing
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+
+class BoundedProcessError(RuntimeError):
+    """A child could not return a valid bounded result."""
+
+
+class BoundedProcessTimedOut(BoundedProcessError):
+    """The child exceeded its configured execution deadline."""
+
+
+class BoundedProcessCancelled(BoundedProcessError):
+    """The parent requested cooperative cancellation and terminated the child."""
+
+
+@dataclass(frozen=True, slots=True)
+class BoundedProcessResult:
+    value: object
+    exit_code: int
+    duration_seconds: float
+
+
+def _resolve_handler(handler_path: str):
+    module_name, separator, qualified_name = handler_path.partition(":")
+    if not separator or not module_name or not qualified_name:
+        raise ValueError("handler_path must be module:callable")
+    if any(not part.isidentifier() for part in module_name.split(".")):
+        raise ValueError("handler module path is invalid")
+    target = importlib.import_module(module_name)
+    for part in qualified_name.split("."):
+        if not part.isidentifier() or part.startswith("_"):
+            raise ValueError("handler callable path is invalid")
+        target = getattr(target, part)
+    if not callable(target):
+        raise TypeError("configured handler is not callable")
+    return target
+
+
+def _child_entry(connection, handler_path: str, payload_json: str, max_result_bytes: int):
+    try:
+        handler = _resolve_handler(handler_path)
+        payload = json.loads(payload_json)
+        result = handler(payload)
+        result_json = json.dumps(
+            {"ok": True, "value": result},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        encoded = result_json.encode("utf-8")
+        if len(encoded) > max_result_bytes:
+            raise ValueError("handler result exceeds configured size limit")
+        connection.send_bytes(encoded)
+    except BaseException:
+        # Do not serialize exception text, traceback, secrets, or arbitrary
+        # exception objects across the process boundary.
+        try:
+            connection.send_bytes(b'{"ok":false,"error":"handler_failed"}')
+        except (BrokenPipeError, OSError):
+            pass
+    finally:
+        connection.close()
+
+
+class BoundedProcessRunner:
+    """Run one trusted import-path handler in a spawn-isolated child process."""
+
+    def __init__(self, *, timeout_seconds: float, termination_grace_seconds: float = 2.0,
+                 max_payload_bytes: int = 256 * 1024, max_result_bytes: int = 256 * 1024,
+                 poll_interval_seconds: float = 0.02) -> None:
+        for name, value in (
+            ("timeout_seconds", timeout_seconds),
+            ("termination_grace_seconds", termination_grace_seconds),
+            ("poll_interval_seconds", poll_interval_seconds),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"{name} must be positive")
+        for name, value in (
+            ("max_payload_bytes", max_payload_bytes),
+            ("max_result_bytes", max_result_bytes),
+        ):
+            if type(value) is not int or not 1 <= value <= 4 * 1024 * 1024:
+                raise ValueError(f"{name} must be an integer from 1 to 4194304")
+        self.timeout_seconds = float(timeout_seconds)
+        self.termination_grace_seconds = float(termination_grace_seconds)
+        self.max_payload_bytes = max_payload_bytes
+        self.max_result_bytes = max_result_bytes
+        self.poll_interval_seconds = min(float(poll_interval_seconds), 0.25)
+
+    def run(self, *, handler_path: str, payload: dict,
+            should_cancel: Callable[[], bool] | None = None) -> BoundedProcessResult:
+        if not isinstance(handler_path, str) or len(handler_path) > 512:
+            raise ValueError("handler_path must be bounded text")
+        if should_cancel is not None and not callable(should_cancel):
+            raise TypeError("should_cancel must be callable")
+        payload_json = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        if len(payload_json.encode("utf-8")) > self.max_payload_bytes:
+            raise ValueError("handler payload exceeds configured size limit")
+
+        context = multiprocessing.get_context("spawn")
+        receive, send = context.Pipe(duplex=False)
+        process = context.Process(
+            target=_child_entry,
+            args=(send, handler_path, payload_json, self.max_result_bytes),
+            daemon=True,
+        )
+        started = time.monotonic()
+        process.start()
+        send.close()
+        deadline = started + self.timeout_seconds
+        try:
+            while True:
+                if should_cancel is not None:
+                    cancel = should_cancel()
+                    if type(cancel) is not bool:
+                        raise TypeError("should_cancel must return a boolean")
+                    if cancel:
+                        self._stop(process)
+                        raise BoundedProcessCancelled("bounded handler was cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._stop(process)
+                    raise BoundedProcessTimedOut("bounded handler exceeded its deadline")
+                if receive.poll(min(self.poll_interval_seconds, remaining)):
+                    raw = receive.recv_bytes(self.max_result_bytes + 1)
+                    if len(raw) > self.max_result_bytes:
+                        raise BoundedProcessError("bounded handler result exceeded its size limit")
+                    try:
+                        envelope = json.loads(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        raise BoundedProcessError("bounded handler returned invalid data") from exc
+                    process.join(self.termination_grace_seconds)
+                    if process.is_alive():
+                        self._stop(process)
+                    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+                        raise BoundedProcessError("bounded handler failed")
+                    return BoundedProcessResult(
+                        value=envelope.get("value"),
+                        exit_code=process.exitcode if process.exitcode is not None else -1,
+                        duration_seconds=max(0.0, time.monotonic() - started),
+                    )
+                if not process.is_alive():
+                    process.join()
+                    raise BoundedProcessError("bounded handler exited without a result")
+        finally:
+            receive.close()
+            if process.is_alive():
+                self._stop(process)
+            process.join(self.termination_grace_seconds)
+            if process.is_alive():
+                process.kill()
+                process.join()
+
+    def _stop(self, process) -> None:
+        if process.is_alive():
+            process.terminate()
+            process.join(self.termination_grace_seconds)
+        if process.is_alive():
+            process.kill()
+            process.join()
