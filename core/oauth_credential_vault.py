@@ -391,6 +391,10 @@ class SQLiteOAuthCredentialVault:
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
                         (owner, provider, account, expected_version),
                     )
+                if cursor.rowcount == 1:
+                    db.execute("""DELETE FROM oauth_refresh_attempts
+                        WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (owner, provider, account))
                 db.execute("COMMIT")
                 return cursor.rowcount == 1
             except Exception:
