@@ -99,6 +99,11 @@ class SQLiteWorkspaceMembershipStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            if actor is None:
+                raise WorkspaceMembershipDenied("active actor account required")
             db.execute(
                 "INSERT INTO workspaces VALUES(?,?,?,?,?)",
                 (workspace_id, display_name.strip(), "active", actor_id, now),
@@ -122,6 +127,14 @@ class SQLiteWorkspaceMembershipStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            target = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (user_id,)
+            ).fetchone()
+            if actor is None or target is None:
+                raise WorkspaceMembershipDenied("active actor and target accounts required")
             workspace = db.execute(
                 "SELECT status FROM workspaces WHERE workspace_id=?", (workspace_id,)
             ).fetchone()
@@ -155,6 +168,11 @@ class SQLiteWorkspaceMembershipStore:
         from datetime import datetime, timezone
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            if actor is None:
+                raise WorkspaceMembershipDenied("active actor account required")
             row = db.execute(
                 """SELECT membership_role,status FROM workspace_memberships
                    WHERE workspace_id=? AND user_id=?""", (workspace_id, user_id)
@@ -198,6 +216,7 @@ class SQLiteWorkspaceMembershipStore:
                 """SELECT m.workspace_id
                    FROM workspace_memberships m
                    JOIN workspaces w ON w.workspace_id=m.workspace_id
+                   JOIN auth_users u ON u.user_id=m.user_id AND u.disabled=0
                    WHERE m.user_id=? AND m.status='active' AND w.status='active'
                    ORDER BY m.workspace_id LIMIT 2""",
                 (user_id,),
