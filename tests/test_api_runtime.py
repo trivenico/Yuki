@@ -86,7 +86,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth.database_path,
                 authorize=lambda actor, action, workspace: True,
             )
-            with self.assertRaisesRegex(ValueError, "configured together"):
+            with self.assertRaisesRegex(ValueError, "requires workspace authorization"):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
