@@ -13,6 +13,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 _MAX_BODY = 12_000
 _MAX_QUERY = 2_048
 _ID = re.compile(r"^[0-9a-f]{32}$")
+_WORKSPACE_ID = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
 _ALLOWED_CREATE = frozenset({
     "platform_id", "title", "category", "source_url", "description",
     "evidence_level", "currency", "estimated_net_minor", "startup_cost_minor",
@@ -23,12 +24,40 @@ _ALLOWED_CREATE = frozenset({
 class AuthenticatedIncomeOpportunityAPI:
     """Owner-session routes; owner identity is never accepted from request data."""
 
-    def __init__(self, app, auth_service, opportunities: SQLiteIncomeOpportunityStore):
+    def __init__(self, app, auth_service, opportunities: SQLiteIncomeOpportunityStore, *, authorize_workspace=None):
         if not isinstance(opportunities, SQLiteIncomeOpportunityStore):
             raise TypeError("opportunities must be a SQLiteIncomeOpportunityStore")
         self.app = app
         self.auth = auth_service
+        if authorize_workspace is not None and not callable(authorize_workspace):
+            raise TypeError("authorize_workspace must be callable")
+        self.authorize_workspace = authorize_workspace
         self.opportunities = opportunities
+
+
+    async def _scope(self, user, workspace_id, action, send):
+        if workspace_id is None:
+            return user.user_id
+        if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+            await self._respond(send, 400, {"error": "invalid_workspace_id"})
+            return None
+        if self.authorize_workspace is None:
+            await self._respond(send, 403, {"error": "workspace_access_denied"})
+            return None
+        try:
+            allowed = await asyncio.to_thread(self.authorize_workspace, user, action, workspace_id)
+        except Exception:
+            allowed = False
+        if allowed is not True:
+            await self._respond(send, 404, {"error": "not_found"})
+            return None
+        return workspace_id
+
+    @staticmethod
+    def _public(item):
+        value = asdict(item)
+        value.pop("owner_id", None)
+        return value
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -52,12 +81,14 @@ class AuthenticatedIncomeOpportunityAPI:
                     payload = await self._body(receive)
                     if not {"platform_id", "title", "category", "source_url"} <= set(payload):
                         return await self._respond(send, 400, {"error": "invalid_request"})
-                    if set(payload) - _ALLOWED_CREATE:
+                    if set(payload) - (_ALLOWED_CREATE | {"workspace_id"}):
                         return await self._respond(send, 400, {"error": "invalid_request"})
-                    item = await asyncio.to_thread(
-                        self.opportunities.create, user.user_id, **payload
-                    )
-                    return await self._respond(send, 201, {"opportunity": asdict(item)})
+                    workspace_id = payload.pop("workspace_id", None)
+                    owner_id = await self._scope(user, workspace_id, "income:manage", send)
+                    if owner_id is None:
+                        return
+                    item = await asyncio.to_thread(self.opportunities.create, owner_id, **payload)
+                    return await self._respond(send, 201, {"opportunity": self._public(item)})
                 if method == "GET":
                     raw_query = scope.get("query_string", b"")
                     if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
@@ -66,10 +97,13 @@ class AuthenticatedIncomeOpportunityAPI:
                         raw_query.decode("ascii"),
                         keep_blank_values=True, strict_parsing=True,
                     )
-                    if set(query) - {"status", "platform_id", "limit"} or any(
+                    if set(query) - {"status", "platform_id", "limit", "workspace_id"} or any(
                         len(values) != 1 for values in query.values()
                     ):
                         return await self._respond(send, 400, {"error": "invalid_query"})
+                    owner_id = await self._scope(user, query.get("workspace_id", [None])[0], "income:read", send)
+                    if owner_id is None:
+                        return
                     kwargs = {}
                     if "status" in query:
                         kwargs["status"] = query["status"][0]
@@ -81,10 +115,10 @@ class AuthenticatedIncomeOpportunityAPI:
                             return await self._respond(send, 400, {"error": "invalid_query"})
                         kwargs["limit"] = int(raw_limit)
                     items = await asyncio.to_thread(
-                        self.opportunities.list, user.user_id, **kwargs
+                        self.opportunities.list, owner_id, **kwargs
                     )
                     return await self._respond(send, 200, {
-                        "opportunities": [asdict(item) for item in items],
+                        "opportunities": [self._public(item) for item in items],
                     })
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
 
@@ -94,27 +128,40 @@ class AuthenticatedIncomeOpportunityAPI:
             opportunity_id, status_suffix = match.groups()
             if status_suffix == "/status" and method == "POST":
                 payload = await self._body(receive)
-                if set(payload) != {"new_status"} or not isinstance(payload["new_status"], str):
+                if set(payload) - {"new_status", "workspace_id"} or "new_status" not in payload or not isinstance(payload["new_status"], str):
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                owner_id = await self._scope(user, payload.get("workspace_id"), "income:manage", send)
+                if owner_id is None:
+                    return
                 item = await asyncio.to_thread(
-                    self.opportunities.transition, user.user_id, opportunity_id,
+                    self.opportunities.transition, owner_id, opportunity_id,
                     new_status=payload["new_status"],
                 )
                 return await self._respond(
                     send, 200 if item else 404,
-                    {"opportunity": asdict(item)} if item else {"error": "not_found"},
+                    {"opportunity": self._public(item)} if item else {"error": "not_found"},
                 )
+            workspace_values = query.get("workspace_id", [None])
+            if set(query) - {"workspace_id"}:
+                return await self._respond(send, 400, {"error": "invalid_query"})
+            workspace_id = workspace_values[0]
             if status_suffix is None and method == "GET":
+                owner_id = await self._scope(user, workspace_id, "income:read", send)
+                if owner_id is None:
+                    return
                 item = await asyncio.to_thread(
-                    self.opportunities.get, user.user_id, opportunity_id
+                    self.opportunities.get, owner_id, opportunity_id
                 )
                 return await self._respond(
                     send, 200 if item else 404,
-                    {"opportunity": asdict(item)} if item else {"error": "not_found"},
+                    {"opportunity": self._public(item)} if item else {"error": "not_found"},
                 )
             if status_suffix is None and method == "DELETE":
+                owner_id = await self._scope(user, workspace_id, "income:manage", send)
+                if owner_id is None:
+                    return
                 deleted = await asyncio.to_thread(
-                    self.opportunities.delete, user.user_id, opportunity_id
+                    self.opportunities.delete, owner_id, opportunity_id
                 )
                 return await self._respond(
                     send, 200 if deleted else 404,
