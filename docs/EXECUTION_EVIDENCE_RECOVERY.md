@@ -81,11 +81,18 @@ running a trusted importable `module:callable` handler with a parent-owned
 deadline, bounded JSON input/output, cooperative parent cancellation, and
 terminate-then-kill cleanup. Handler identifiers must be present in a fixed
 operator-supplied allowlist established when the runner is constructed; a
-request cannot select an arbitrary import path. The child is a multiprocessing
-daemon and cannot create nested `multiprocessing` children. This does **not**
-prevent a handler from launching subprocesses with `subprocess` or another OS
-API, and terminating the direct child does not prove those descendants stopped.
-There is not yet process-tree containment or restart-safe OS process identity.
+request cannot select an arbitrary import path. On POSIX, the child calls `setsid()` before loading the handler and signals a
+parent-side readiness event only after the dedicated session/process group is
+established. Timeout, cancellation, and final cleanup signal the entire process
+group (TERM, then KILL if it remains) and reap the direct child. This contains
+ordinary subprocess descendants that inherit the group; a regression test
+spawns a real subprocess and verifies it is no longer running after timeout.
+The child remains a multiprocessing daemon, which also prevents nested Python
+`multiprocessing` children. This is not a security boundary against a handler
+that deliberately escapes into a new session/process group, and process-group
+cleanup does not survive an abrupt parent/host crash. There is not yet
+restart-safe OS process identity, cgroup/systemd containment, or Windows Job
+Object support; the runner currently fails closed on non-POSIX platforms.
 A result is accepted only after the direct child exits normally with code 0;
 a child that sends a result but remains alive or exits abnormally is treated as
 failed. Startup failures close both pipe endpoints. Child exceptions are reduced
