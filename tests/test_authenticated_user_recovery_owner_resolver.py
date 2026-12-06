@@ -16,13 +16,12 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
             str(Path(self.temp.name) / "auth.sqlite"),
             password_iterations=100_000,
         )
-        self.user = self.auth.register_user(
-            username="recovery-user",
-            password="correct horse battery staple",
-            role="user",
-            permissions={"agent:recovery:run"},
+        self.user = self.auth.bootstrap_admin(
+            "recovery-admin", "correct horse battery staple",
         )
-        self.session = self.auth.create_session(self.user.user_id)
+        self.session = self.auth.authenticate(
+            "recovery-admin", "correct horse battery staple",
+        )
         self.principal = AuthenticatedRecoveryPrincipal(
             user=self.user, session_token=self.session.token,
         )
@@ -50,9 +49,8 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_principal_user_must_match_current_session_user(self):
-        other = self.auth.register_user(
-            username="other-user", password="another secure password",
-            role="user", permissions={"agent:recovery:run"},
+        other = self.auth.create_account(
+            "other-user", "another secure password",
         )
         forged = AuthenticatedRecoveryPrincipal(
             user=other, session_token=self.session.token,
@@ -62,12 +60,23 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         )
         self.assertIsNone(resolver(forged))
 
-    def test_missing_recovery_permission_is_rejected(self):
-        self.auth.set_user_permissions(self.user.user_id, set())
-        resolver = AuthenticatedUserRecoveryOwnerResolver(
-            auth_service=self.auth, owner_for_user=lambda user_id: "tenant-a",
+    def test_user_role_is_not_authorized_for_recovery(self):
+        regular = self.auth.create_account(
+            "regular-user", "another secure password",
         )
-        self.assertIsNone(resolver(self.principal))
+        issued = self.auth.authenticate(
+            "regular-user", "another secure password",
+        )
+        principal = AuthenticatedRecoveryPrincipal(
+            user=regular, session_token=issued.token,
+        )
+        calls = []
+        resolver = AuthenticatedUserRecoveryOwnerResolver(
+            auth_service=self.auth,
+            owner_for_user=lambda user_id: calls.append(user_id) or "tenant-a",
+        )
+        self.assertIsNone(resolver(principal))
+        self.assertEqual(calls, [])
 
     def test_malformed_owner_mapping_fails_closed(self):
         for owner in ("", " tenant-a", "tenant-a ", "tenant-a\\n", None, 42):
