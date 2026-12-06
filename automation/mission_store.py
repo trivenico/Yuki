@@ -8,14 +8,12 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import hashlib
 import json
 import re
 import sqlite3
 from typing import Any
 
 from automation.workflow_store import WorkflowRunStore
-from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -35,6 +33,7 @@ class MissionConflict(MissionError):
 class MissionRecord:
     mission_id: str
     owner_id: str
+    plan_id: str
     plan: dict[str, Any]
     version: int
     active_decision_digest: str | None
@@ -68,6 +67,7 @@ class MissionStore:
                 CREATE TABLE IF NOT EXISTS missions (
                     mission_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL,
                     plan_json TEXT NOT NULL,
                     version INTEGER NOT NULL CHECK(version >= 1),
                     active_decision_digest TEXT,
@@ -102,6 +102,7 @@ class MissionStore:
                 CREATE TABLE IF NOT EXISTS mission_reconciliations (
                     idempotency_key TEXT PRIMARY KEY,
                     mission_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL,
                     subtask_id TEXT NOT NULL,
                     expected_version INTEGER NOT NULL,
                     predecessor_digest TEXT NOT NULL,
@@ -203,14 +204,14 @@ class MissionStore:
     @staticmethod
     def _record(row: sqlite3.Row) -> MissionRecord:
         return MissionRecord(
-            row["mission_id"], row["owner_id"], json.loads(row["plan_json"]),
+            row["mission_id"], row["owner_id"], row["plan_id"], json.loads(row["plan_json"]),
             row["version"], row["active_decision_digest"], row["status"],
             row["created_at"], row["updated_at"],
         )
 
-    def create(self, *, mission_id: str, owner_id: str, plan: dict[str, Any],
+    def create(self, *, mission_id: str, plan_id: str, owner_id: str, plan: dict[str, Any],
                initial_decision_digest: str | None = None) -> MissionRecord:
-        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        mid, pid, owner = self._id(mission_id, "mission_id"), self._id(plan_id, "plan_id"), self._owner(owner_id)
         if initial_decision_digest is not None:
             self._digest(initial_decision_digest, "initial_decision_digest")
         canonical, subtasks = self._plan(plan)
@@ -221,12 +222,12 @@ class MissionStore:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM missions WHERE mission_id=?", (mid,)).fetchone()
             if existing:
-                if existing["owner_id"] != owner or existing["plan_json"] != encoded:
+                if existing["owner_id"] != owner or existing["plan_id"] != pid or existing["plan_json"] != encoded:
                     raise MissionConflict("mission ID already belongs to a different owner or plan")
                 return self._record(existing)
             db.execute(
-                "INSERT INTO missions VALUES (?, ?, ?, 1, ?, 'active', ?, ?)",
-                (mid, owner, encoded, initial_decision_digest, now, now),
+                "INSERT INTO missions VALUES (?, ?, ?, ?, 1, ?, 'active', ?, ?)",
+                (mid, owner, pid, encoded, initial_decision_digest, now, now),
             )
             for item in subtasks:
                 db.execute("""
@@ -260,7 +261,7 @@ class MissionStore:
                 raise PermissionError("mission is not available to this owner")
             if task is None or task["owner_id"] != owner:
                 raise PermissionError("task is not owned by this mission owner")
-            if subtask is None or subtask["state"] not in ("pending", "running"):
+            if subtask is None or subtask["state"] != "pending":
                 raise MissionConflict("subtask is not eligible for task linkage")
             try:
                 db.execute("INSERT INTO mission_task_links VALUES (?, ?, ?, ?)", (tid, mid, sid, now))
@@ -268,13 +269,15 @@ class MissionStore:
                 raise MissionConflict("task is already linked or mission linkage conflicts") from exc
             db.execute("UPDATE mission_subtasks SET state='running', source_task_id=? WHERE mission_id=? AND subtask_id=?",
                        (tid, mid, sid))
+            db.execute("UPDATE missions SET version=version+1, updated_at=? WHERE mission_id=? AND owner_id=?",
+                       (now, mid, owner))
 
-    def reconcile_successor(self, *, owner_id: str, mission_id: str, subtask_id: str,
+    def reconcile_successor(self, *, owner_id: str, mission_id: str, plan_id: str, subtask_id: str,
                              expected_version: int, predecessor_decision_digest: str,
                              successor_decision_digest: str, idempotency_key: str,
                              outcome: str) -> MissionReconciliationReceipt:
         owner = self._owner(owner_id)
-        mid, sid = self._id(mission_id, "mission_id"), self._id(subtask_id, "subtask_id")
+        mid, pid, sid = self._id(mission_id, "mission_id"), self._id(plan_id, "plan_id"), self._id(subtask_id, "subtask_id")
         predecessor = self._digest(predecessor_decision_digest, "predecessor_decision_digest")
         successor = self._digest(successor_decision_digest, "successor_decision_digest")
         if type(expected_version) is not int or expected_version < 1:
@@ -289,8 +292,8 @@ class MissionStore:
             db.execute("BEGIN IMMEDIATE")
             replay = db.execute("SELECT * FROM mission_reconciliations WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if replay:
-                expected = (mid, sid, expected_version, predecessor, successor, outcome)
-                actual = (replay["mission_id"], replay["subtask_id"], replay["expected_version"],
+                expected = (mid, pid, sid, expected_version, predecessor, successor, outcome)
+                actual = (replay["mission_id"], replay["plan_id"], replay["subtask_id"], replay["expected_version"],
                           replay["predecessor_digest"], replay["successor_digest"], replay["outcome"])
                 if actual != expected:
                     raise MissionConflict("idempotency key was replayed with a different reconciliation payload")
@@ -300,6 +303,8 @@ class MissionStore:
             subtask = db.execute("SELECT * FROM mission_subtasks WHERE mission_id=? AND subtask_id=?", (mid, sid)).fetchone()
             if mission is None or subtask is None:
                 raise KeyError("mission or subtask not found")
+            if mission["plan_id"] != pid:
+                raise MissionConflict("plan does not belong to this mission")
             if mission["status"] != "active" or mission["version"] != expected_version:
                 raise MissionConflict("mission status or version changed")
             if mission["active_decision_digest"] != predecessor:
@@ -319,10 +324,10 @@ class MissionStore:
                        (next_state, mid, sid))
             db.execute("""
                 INSERT INTO mission_reconciliations(
-                    idempotency_key, mission_id, subtask_id, expected_version,
+                    idempotency_key, mission_id, plan_id, subtask_id, expected_version,
                     predecessor_digest, successor_digest, outcome, new_version, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (idempotency_key, mid, sid, expected_version, predecessor, successor,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (idempotency_key, mid, pid, sid, expected_version, predecessor, successor,
                   outcome, new_version, now))
             return MissionReconciliationReceipt(mid, sid, expected_version, new_version,
                 predecessor, successor, idempotency_key, outcome, True)
