@@ -54,12 +54,13 @@ class AuthenticatedRecurringAutomationAPI:
         stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
         reliability = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-reliability", path)
         duration_anomalies = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-duration-anomalies", path)
+        failure_patterns = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-failure-patterns", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         occurrence_action = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{{32}})/(retry|cancel)",
             path,
         )
-        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, alert_action, occurrence_action)):
+        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, failure_patterns, alert_action, occurrence_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -130,6 +131,17 @@ class AuthenticatedRecurringAutomationAPI:
                     min_sample=min_sample, limit=limit,
                 )
                 return await self._respond(send, 200, {"duration_anomalies": report})
+            if failure_patterns and method == "GET":
+                window_days = self._query_int(scope, "window_days", 7, 1, 30)
+                min_occurrences = self._query_int(scope, "min_occurrences", 2, 2, 20)
+                limit = self._query_int(scope, "limit", 100, 1, 100)
+                report = await asyncio.to_thread(
+                    self.store.failure_pattern_report, actor=user,
+                    workspace_id=failure_patterns.group(1),
+                    window_days=window_days, min_occurrences=min_occurrences,
+                    limit=limit,
+                )
+                return await self._respond(send, 200, {"failure_patterns": report})
             if stale and method == "GET":
                 limit = self._query_int(scope, "limit", 50, 1, 200)
                 rows = await asyncio.to_thread(
