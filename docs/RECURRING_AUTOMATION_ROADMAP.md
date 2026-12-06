@@ -190,3 +190,12 @@ The recurring store now exposes a bounded, workspace-authorized duration anomaly
 For each schedule with sufficient historical data, the report compares a recent window against a non-overlapping earlier baseline. It uses the baseline median and median absolute deviation (MAD), with a 3.5 scaled-MAD upper fence; when MAD is zero it uses a conservative 50% relative allowance plus one second. Baseline and recent samples include completed succeeded/failed executions only; policy-denied runs, unfinished work and future-dated rows are excluded. At most 1,000 baseline and 1,000 recent durations are examined per schedule, and the schedule list is bounded.
 
 The report is diagnostic, not a failure prediction or SLA. Sparse baselines are reported as insufficient rather than flagged. It returns anomalous-run counts and safe duration statistics, not task inputs or outputs. It never pauses schedules, retries work, terminates workers or takes another automatic action; `automatic_actions_taken` remains zero. Hosts may schedule report collection separately, but no background evaluator is started by this API.
+
+
+## Recurring failure-pattern intelligence
+
+The store exposes a bounded, workspace-authorized report at `GET /v1/workspaces/{workspace_id}/automation/recurring-failure-patterns`. Query parameters are `window_days` (1–30, default 7), `min_occurrences` (2–20, default 2), and `limit` (1–100, default 100).
+
+The report groups terminal failed/cancelled occurrences by schedule and fixed outcome category. It returns category totals and repeated patterns with a bounded count, latest timestamp, coarse severity and static operational guidance. Guidance is selected only from a fixed mapping for known outcome categories; it does not inspect task input, result bytes, provider payloads, exception messages or stack traces. Workspace scoping is enforced in every query and policy-denied occurrences remain distinct from handler failures.
+
+The report is diagnostic, not root-cause proof. Recommendations are prompts for authorized operators to inspect trusted operational telemetry; they do not automatically retry, pause, cancel or alter schedules. No background analyzer is started. Results are bounded and never include task input, result digests, lease credentials or arbitrary exception text.
