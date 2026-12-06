@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
 
@@ -31,6 +35,16 @@ def non_json_handler(payload):
     return {"not_serializable": object()}
 
 
+def spawn_descendant_and_wait_handler(payload):
+    child = subprocess.Popen([
+        sys.executable, "-c", "import time; time.sleep(60)"
+    ])
+    with open(payload["pid_file"], "w", encoding="ascii") as stream:
+        stream.write(str(child.pid))
+    time.sleep(60)
+    return {"child_pid": child.pid}
+
+
 
 class BoundedProcessRunnerTests(unittest.TestCase):
     ALLOWED_HANDLERS = frozenset({
@@ -39,6 +53,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         "tests.test_bounded_process_runner:failing_handler",
         "tests.test_bounded_process_runner:crashing_handler",
         "tests.test_bounded_process_runner:non_json_handler",
+        "tests.test_bounded_process_runner:spawn_descendant_and_wait_handler",
     })
 
     def test_spawned_handler_returns_json_value_from_child_process(self):
@@ -69,6 +84,34 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 handler_path="tests.test_bounded_process_runner:slow_handler",
                 payload={"seconds": 5},
             )
+
+    def test_timeout_terminates_subprocess_descendants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = os.path.join(directory, "descendant.pid")
+            runner = BoundedProcessRunner(
+                timeout_seconds=1,
+                allowed_handlers=self.ALLOWED_HANDLERS,
+                termination_grace_seconds=0.1,
+            )
+            with self.assertRaises(BoundedProcessTimedOut):
+                runner.run(
+                    handler_path="tests.test_bounded_process_runner:spawn_descendant_and_wait_handler",
+                    payload={"pid_file": pid_file},
+                )
+            with open(pid_file, encoding="ascii") as stream:
+                descendant_pid = int(stream.read())
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                try:
+                    with open(f"/proc/{descendant_pid}/stat", encoding="ascii") as stream:
+                        state = stream.read().split()[2]
+                    if state == "Z":
+                        break
+                except FileNotFoundError:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("subprocess descendant survived process-group termination")
 
     def test_parent_cancellation_terminates_child(self):
         runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS, termination_grace_seconds=0.1)
