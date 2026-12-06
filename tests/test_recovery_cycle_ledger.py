@@ -18,12 +18,13 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         self.ledger = RecoveryCycleLedger(
             str(Path(self.tmp.name) / "workflow.sqlite3"),
             authorize=lambda actor, action, resource: (
-                actor in self.allowed
-                and (action == "agent:recovery:observe"
-                     or (actor == "tenant-a" and action in {
-                         "agent:recovery:cycle:interrupt",
-                         "agent:recovery:cycle:resolve",
-                     }))
+                actor in self.allowed and action == "agent:recovery:observe"
+            ),
+            interrupt_authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action == "agent:recovery:cycle:interrupt"
+            ),
+            resolve_authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action == "agent:recovery:cycle:resolve"
             ),
         )
 
