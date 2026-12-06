@@ -92,7 +92,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: True,
-            resolve_task_actor=lambda owner, mission: "gate-worker",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
         )
         report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
         self.assertEqual(report["counts"]["pending_evidence"], 1)
@@ -126,7 +126,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: owner == "alice",
-            resolve_task_actor=lambda owner, mission: "gate-worker",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
         )
         report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
         self.assertEqual(report["counts"]["reconciled"], 1)
@@ -144,7 +144,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: False,
-            resolve_task_actor=lambda owner, mission: "alice",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
         )
         with self.assertRaises(PermissionError):
             reconciler.reconcile(owner_id="alice", mission_id="mission-1")
