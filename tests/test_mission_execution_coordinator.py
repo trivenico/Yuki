@@ -123,6 +123,55 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
             ["research"],
         )
 
+    def test_registry_revision_change_during_preparation_prevents_enqueue(self):
+        self.missions.create(
+            mission_id="capability-revision-mission",
+            plan_id="capability-revision-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+                "required_capabilities": ["research"],
+            }]},
+        )
+        registry = SpecialistAgentCoordinator(
+            self.runtime, str(self.tmp.name) + "/revision-registry.sqlite3",
+            [SpecialistAgent(
+                agent_id="researcher", name="Researcher",
+                capabilities=frozenset({"research"}), action="emit",
+            )],
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action in {"agent:read", "agent:manage"}
+            ),
+        )
+        def resolve(specialist, criteria):
+            registry.set_agent_enabled(
+                actor_id="alice", agent_id="researcher", enabled=False,
+            )
+            return {
+                "name": "agent-researcher-revision-check",
+                "steps": [{"name": "work", "action": "emit",
+                           "argument": criteria[0], "requires_approval": True}],
+            }
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=resolve,
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+            specialist_coordinator=registry,
+        )
+        result = coordinator.prepare_ready(
+            actor_id="alice", mission_id="capability-revision-mission", limit=1,
+        )
+        self.assertEqual(result["tasks_created"], 0)
+        self.assertEqual(result["skipped"][0]["reason"], "specialist_registry_changed_during_preparation")
+        self.assertEqual(
+            MissionOrchestrationService(self.missions, self.runtime).report(
+                actor_id="alice", mission_id="capability-revision-mission",
+            )["ready_subtasks"],
+            ["research"],
+        )
+
     def test_explicit_capability_requirements_fail_closed_without_registry(self):
         self.missions.create(
             mission_id="unconfigured-capability-mission",
