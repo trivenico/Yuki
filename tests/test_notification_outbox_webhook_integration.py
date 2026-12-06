@@ -84,7 +84,7 @@ class NotificationOutboxWebhookIntegrationTests(unittest.TestCase):
             outbox = WorkspaceOAuthNotificationOutbox(
                 database_path=database,
                 authorize=lambda principal, action, workspace_id: (
-                    principal is actor and action == "integrations:manage"
+                    principal is actor and action in {"integrations:manage", "integrations:read"}
                     and workspace_id == workspace
                 ),
                 destinations_for_workspace=lambda principal, workspace_id: [
