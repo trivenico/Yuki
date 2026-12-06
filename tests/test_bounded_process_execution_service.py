@@ -80,6 +80,47 @@ class BoundedProcessExecutionServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-a"), ())
 
+
+    def test_oversized_payload_is_rejected_before_reservation(self):
+        with self.assertRaisesRegex(ValueError, "configured size limit"):
+            self.service.execute(
+                owner_id="tenant-a", execution_id="oversized",
+                handler_id="echo-v1", payload={"blob": "x" * (300 * 1024)},
+            )
+        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-a"), ())
+
+    def test_timeout_before_identity_registration_keeps_reservation_nonterminal(self):
+        from automation.bounded_process_runner import BoundedProcessTimedOut
+
+        def timeout_before_start(**kwargs):
+            raise BoundedProcessTimedOut("timeout before child registration")
+
+        self.runner.run = timeout_before_start
+        with self.assertRaises(BoundedProcessTimedOut):
+            self.service.execute(
+                owner_id="tenant-a", execution_id="startup-timeout",
+                handler_id="echo-v1", payload={"x": 1},
+            )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "reserved")
+        self.assertIsNone(row["pid"])
+
+    def test_cancel_before_identity_registration_keeps_reservation_nonterminal(self):
+        from automation.bounded_process_runner import BoundedProcessCancelled
+
+        def cancel_before_start(**kwargs):
+            raise BoundedProcessCancelled("cancelled before child registration")
+
+        self.runner.run = cancel_before_start
+        with self.assertRaises(BoundedProcessCancelled):
+            self.service.execute(
+                owner_id="tenant-a", execution_id="startup-cancel",
+                handler_id="echo-v1", payload={"x": 1},
+            )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "reserved")
+        self.assertIsNone(row["pid"])
+
     def test_execute_requires_canonical_payload(self):
         with self.assertRaises(TypeError):
             self.service.execute(
