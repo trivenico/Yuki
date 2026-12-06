@@ -195,7 +195,8 @@ class AuthenticatedMissionRecoveryOutcomeAPI:
         learning = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-learning", path)
         specialist_activity = re.fullmatch(rf"/v1/missions/({_MISSION})/specialist-activity", path)
         specialist_execution = re.fullmatch(rf"/v1/missions/({_MISSION})/specialist-execution", path)
-        if not create and not read and not learning and not specialist_activity and not specialist_execution:
+        specialist_capabilities = re.fullmatch(rf"/v1/missions/({_MISSION})/specialist-capability-coverage", path)
+        if not create and not read and not learning and not specialist_activity and not specialist_execution and not specialist_capabilities:
             await self.app(scope, receive, send)
             return
         user = await AuthenticatedMissionRecoveryAPI._user(self, scope)
@@ -284,6 +285,13 @@ class AuthenticatedMissionRecoveryOutcomeAPI:
                 result = await asyncio.to_thread(
                     self.outcomes.specialist_execution_report, actor_id=user.user_id,
                     mission_id=specialist_execution.group(1), min_sample=min_sample,
+                )
+                return await AuthenticatedMissionRecoveryAPI._respond(send, 200, result)
+
+            if specialist_capabilities and method == "GET":
+                result = await asyncio.to_thread(
+                    self.outcomes.specialist_capability_coverage_report,
+                    actor_id=user.user_id, mission_id=specialist_capabilities.group(1),
                 )
                 return await AuthenticatedMissionRecoveryAPI._respond(send, 200, result)
             return await AuthenticatedMissionRecoveryAPI._respond(send, 405, {"error": "method_not_allowed"})
