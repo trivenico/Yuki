@@ -104,7 +104,7 @@ class SQLiteWorkspaceMembershipStore:
                 (workspace_id, display_name.strip(), "active", actor_id, now),
             )
             db.execute(
-                "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,?,NULL)",
+                "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,NULL)",
                 (workspace_id, actor_id, "owner", "active", actor_id, now),
             )
         return workspace_id
