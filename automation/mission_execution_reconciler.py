@@ -27,7 +27,7 @@ class MissionExecutionReconciler:
     ) -> None:
         if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
             raise TypeError("concrete mission and task runtime stores are required")
-        if missions._workflow_store.database_path != runtime.store.database_path:
+        if missions.database_path != runtime.store.database_path:
             raise ValueError("mission and task runtime must share the exact workflow database")
         if not callable(authorize_reconciliation) or not callable(resolve_task_actor):
             raise TypeError("trusted reconciliation authorization and task-actor resolvers are required")
@@ -50,13 +50,6 @@ class MissionExecutionReconciler:
             raise PermissionError("mission reconciliation authorization is unavailable") from exc
         if authorized is not True:
             raise PermissionError("mission reconciliation is not authorized")
-
-        try:
-            task_actor = self._resolve_task_actor(owner_id, mission_id)
-        except Exception as exc:
-            raise PermissionError("trusted task actor resolution is unavailable") from exc
-        if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
-            raise PermissionError("trusted task actor resolution returned an invalid principal")
 
         try:
             task_actor = self._resolve_task_actor(owner_id, mission_id)
