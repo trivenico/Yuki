@@ -7,10 +7,15 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from typing import Callable, Mapping
 from uuid import uuid4
 
+from automation.signed_delegation import DelegationExecutionReceiptStore
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.specialist_result import SpecialistResult
 
@@ -209,6 +214,9 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         allowed_workflow_names: tuple[str, ...] | None = None,
         claim_allowed: Callable[[], bool] | None = None,
+        verify_delegation: Callable[[object, str], tuple[str, str]] | None = None,
+        require_signed_delegation: bool = False,
+        execution_receipts: DelegationExecutionReceiptStore | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -238,9 +246,24 @@ class SpecialistTaskWorker:
             raise ValueError("allowed_workflow_names must be a unique tuple of bounded workflow names.")
         if claim_allowed is not None and not callable(claim_allowed):
             raise TypeError("claim_allowed must be callable")
+        if verify_delegation is not None and not callable(verify_delegation):
+            raise TypeError("verify_delegation must be callable or None")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool")
+        if execution_receipts is not None and not isinstance(execution_receipts, DelegationExecutionReceiptStore):
+            raise TypeError("execution_receipts must be a DelegationExecutionReceiptStore or None")
+        if require_signed_delegation and (verify_delegation is None or execution_receipts is None):
+            raise ValueError("signed_delegation_verifier_and_receipts_required")
+        if verify_delegation is not None and execution_receipts is None:
+            raise ValueError("delegation_execution_receipts_required")
+        if execution_receipts is not None and Path(execution_receipts.database_path).resolve() != Path(runtime.store.database_path).resolve():
+            raise ValueError("workflow_and_delegation_receipts_must_share_database")
         self.handlers = validated
         self.allowed_workflow_names = allowed_workflow_names
         self.claim_allowed = claim_allowed or (lambda: True)
+        self.verify_delegation = verify_delegation
+        self.require_signed_delegation = require_signed_delegation
+        self.execution_receipts = execution_receipts
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -293,6 +316,9 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 allowed_workflow_names=effective_workflow_names,
                 claim_allowed=self.claim_allowed,
+                verify_delegation=self.verify_delegation,
+                require_signed_delegation=self.require_signed_delegation,
+                execution_receipts=self.execution_receipts,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -327,9 +353,19 @@ class SpecialistTaskWorker:
                 error_code="unknown_specialist",
             )
 
+        receipt_context: tuple[str, str] | None = None
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
+            if self.verify_delegation is not None:
+                verified = self.verify_delegation(claimed, agent_id)
+                if (not isinstance(verified, tuple) or len(verified) != 2
+                        or any(not isinstance(value, str) or not value for value in verified)
+                        or not re.fullmatch(r"[0-9a-f]{64}", verified[1])):
+                    raise ValueError("invalid_delegation_verification_receipt")
+                receipt_context = verified
+            elif self.require_signed_delegation:
+                raise ValueError("signed_delegation_verifier_unavailable")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
             # A running handler may not be interruptible (for example, an in-flight
@@ -339,6 +375,12 @@ class SpecialistTaskWorker:
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
+                if receipt_context is not None:
+                    self.execution_receipts.finish(
+                        owner_id=receipt_context[0], task_id=claimed.run_id,
+                        envelope_sha256=receipt_context[1], state="interrupted",
+                        finished_at=datetime.now(timezone.utc), error_code="task_cancelled",
+                    )
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
@@ -346,22 +388,41 @@ class SpecialistTaskWorker:
                 raise ValueError("specialist returned an empty result.")
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
-            return self.runtime.complete(
+            completed = self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 result=envelope,
             )
+            if receipt_context is not None:
+                encoded_result = json.dumps(
+                    envelope, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                ).encode("utf-8")
+                self.execution_receipts.finish(
+                    owner_id=receipt_context[0], task_id=claimed.run_id,
+                    envelope_sha256=receipt_context[1], state="completed",
+                    finished_at=datetime.now(timezone.utc),
+                    result_sha256=hashlib.sha256(encoded_result).hexdigest(),
+                )
+            return completed
         except Exception:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
-            return self.runtime.fail(
+            failed = self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 error_code="specialist_handler_failed",
             )
+            if receipt_context is not None:
+                self.execution_receipts.finish(
+                    owner_id=receipt_context[0], task_id=claimed.run_id,
+                    envelope_sha256=receipt_context[1], state="failed",
+                    finished_at=datetime.now(timezone.utc), error_code="specialist_handler_failed",
+                )
+            return failed
 
     @staticmethod
     def _agent_id(workflow_name: str, registered_ids) -> str:
