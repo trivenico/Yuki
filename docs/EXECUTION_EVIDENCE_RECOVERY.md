@@ -38,6 +38,21 @@ Those callbacks are security-critical adapters, not defaults. The factory does
 not create a web endpoint, background thread, cron job, queue consumer, or
 scheduler identity. The host application must provide and operate those pieces.
 
+## Recovery-cycle observability
+
+The trusted composition installs `RecoveryCycleLedger` in the workflow database.
+Each finite cycle writes an owner-scoped summary containing its cycle ID,
+timestamp, attempted/recovered/failed counts, and a coarse failure category.
+It deliberately omits task IDs, staged bytes, exception messages, and stack
+traces. Reading and writing summaries requires the explicit
+`agent:recovery:observe` authorization action through the configured
+authorization adapter.
+
+The cycle report exposes the persisted cycle ID. A ledger write failure is
+surfaced to the scheduler caller rather than silently claiming the cycle was
+recorded. This is a durable operational summary, not a replacement for
+security audit events or a full metrics/alerting backend.
+
 ## Integration requirements and limitations
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
