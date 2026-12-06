@@ -59,6 +59,7 @@ class GateFirstCodingWorker:
         executor: GateFirstDockerSandboxExecutor,
         profile_resolver: Callable[[AgentExecutionSpec, str], SandboxExecutionProfile],
         evidence_persister: Callable[[TaskRecord, SandboxExecutionResult], Mapping[str, str]],
+        evidence_stager=None,
         lease_seconds: int = 90,
         renew_before_seconds: int = 30,
     ) -> None:
@@ -81,6 +82,9 @@ class GateFirstCodingWorker:
         self.executor = executor
         self.profile_resolver = profile_resolver
         self.evidence_persister = evidence_persister
+        if evidence_stager is not None and not callable(getattr(evidence_stager, "stage", None)):
+            raise TypeError("evidence_stager must provide stage()")
+        self.evidence_stager = evidence_stager
         self.lease_seconds = lease_seconds
         self.renew_before_seconds = renew_before_seconds
 
@@ -146,6 +150,16 @@ class GateFirstCodingWorker:
                 profile=profile, cancellation_check=guard,
                 lifecycle_callback=lifecycle,
             )
+            # Preserve bounded output before the irreversible success transition.
+            # If evidence registration or event attachment fails, an authorized
+            # recovery can retrieve these immutable bytes without rerunning work.
+            if self.evidence_stager is not None:
+                staged_content = (b"stdout:" + bytes([10]) + result.stdout
+                                  + bytes([10]) + b"stderr:" + bytes([10]) + result.stderr)
+                self.evidence_stager.stage(
+                    owner_id=task.owner_id, task_id=task.task_id,
+                    content=staged_content,
+                )
             completed = self.runtime.complete(
                 actor_id=self.actor_id, task_id=task.task_id,
                 expected_version=current.version, worker_id=self.actor_id,
