@@ -91,6 +91,24 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
             self.runtime.get(actor_id="alice", task_id=task.task_id).state, "queued"
         )
 
+    def test_capability_constrained_mission_task_is_not_claimed_by_text_worker(self):
+        self.missions.create(
+            mission_id="capability-worker-mission", plan_id="capability-worker-plan",
+            owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["analyze"],
+                "required_capabilities": ["research", "citation-management"],
+            }]},
+        )
+        task = self._queued_task(mission_id="capability-worker-mission")
+        self.assertIsNone(self._worker().run_once(
+            owner_id="alice", mission_id="capability-worker-mission"
+        ))
+        self.assertEqual(
+            self.runtime.get(actor_id="alice", task_id=task.task_id).state, "queued"
+        )
+
     def test_wrong_specialist_identity_is_rejected_without_claim(self):
         self.missions.create(
             mission_id="wrong-specialist-mission", plan_id="wrong-specialist-plan", owner_id="alice",
