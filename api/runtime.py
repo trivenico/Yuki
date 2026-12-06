@@ -97,6 +97,7 @@ def build_conversation_runtime(
     workspace_authorize: Callable[[Any, str, str | None], bool] | None = None,
     workspace_policy: WorkspaceAuthorizationPolicy | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
+    evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -154,6 +155,8 @@ def build_conversation_runtime(
         raise TypeError("workspace_authorize must be callable")
     if income_authorize is not None and not callable(income_authorize):
         raise TypeError("income_authorize must be callable")
+    if evaluation_authorize is not None and not callable(evaluation_authorize):
+        raise TypeError("evaluation_authorize must be callable")
     if workspace_policy is not None:
         if not isinstance(workspace_policy, WorkspaceAuthorizationPolicy):
             raise TypeError("workspace_policy must be a WorkspaceAuthorizationPolicy")
@@ -167,6 +170,11 @@ def build_conversation_runtime(
         if income_authorize is not None:
             raise ValueError("workspace_policy cannot be combined with income_authorize")
         income_authorize = lambda user, action, workspace_id: workspace_policy.authorize_user(
+            user, action, workspace_id
+        )
+        if evaluation_authorize is not None:
+            raise ValueError("workspace_policy cannot be combined with evaluation_authorize")
+        evaluation_authorize = lambda user, action, workspace_id: workspace_policy.authorize_user(
             user, action, workspace_id
         )
         if recovery_authorize is not None:
@@ -212,7 +220,10 @@ def build_conversation_runtime(
             authorize_recovery=recovery_authorize,
         )
         if evaluation_service is not None:
-            app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
+            app = AuthenticatedEvaluationAPI(
+                app, auth_service, evaluation_service,
+                authorize_workspace=evaluation_authorize,
+            )
         if device_pairing is not None:
             app = AuthenticatedInferenceAPI(app, auth_service, device_pairing, inference_jobs)
         if income_opportunities is not None:
