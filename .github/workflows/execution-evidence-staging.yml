@@ -29,6 +29,7 @@ jobs:
           python -m unittest discover -s tests -p "test_gate_first_recovery_scheduler.py" -v
           python -m unittest discover -s tests -p "test_authenticated_user_recovery_owner_resolver.py" -v
           python -m unittest discover -s tests -p "test_workspace_membership.py" -v
+          python -m unittest discover -s tests -p "test_workspace_api.py" -v
           python -m unittest discover -s tests -p "test_gate_first_recovery_composition.py" -v
           python -m unittest discover -s tests -p "test_recovery_api.py" -v
           python -m unittest discover -s tests -p "test_api_runtime.py" -v
