@@ -45,8 +45,10 @@ class GateFirstCodingRecoverySupervisor:
             raise ValueError("recovery and supervisor must share the exact evidence stager")
         if not callable(getattr(recovery, "recover", None)):
             raise TypeError("recovery must provide a callable recover() method")
-        if cycle_ledger is not None and not callable(getattr(cycle_ledger, "record", None)):
-            raise TypeError("cycle_ledger must provide a callable record() method")
+        if cycle_ledger is not None:
+            required = ("start_cycle", "heartbeat", "finish_cycle", "interrupt_cycle")
+            if any(not callable(getattr(cycle_ledger, name, None)) for name in required):
+                raise TypeError("cycle_ledger must implement the durable lifecycle contract")
         self.evidence_stager = evidence_stager
         self.recovery = recovery
         self.cycle_ledger = cycle_ledger
