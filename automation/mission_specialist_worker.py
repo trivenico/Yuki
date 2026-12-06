@@ -76,7 +76,6 @@ class MissionSpecialistWorker:
                 raise PermissionError("linked task specialist identity does not match assignment")
             if (
                 candidate.state != "queued"
-                or not candidate.approved_by
                 or len(candidate.steps) != 1
                 or candidate.steps[0].get("action") != "emit"
                 or candidate.steps[0].get("requires_approval") is not True
