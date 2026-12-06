@@ -39,8 +39,8 @@ class RecurringTaskDispatcher:
             raise TypeError("a non-empty trusted handler mapping is required")
         if not callable(authorize) or not callable(execute):
             raise TypeError("trusted authorization and bounded execution callbacks are required")
-        if type(max_handler_seconds) is not int or not 1 <= max_handler_seconds <= 3600:
-            raise ValueError("max_handler_seconds must be from 1 to 3600")
+        if type(max_handler_seconds) is not int or not 1 <= max_handler_seconds <= 3585:
+            raise ValueError("max_handler_seconds must be from 1 to 3585")
         if type(max_batch) is not int or not 1 <= max_batch <= 100:
             raise ValueError("max_batch must be from 1 to 100")
         normalized: dict[str, Callable] = {}
@@ -73,12 +73,12 @@ class RecurringTaskDispatcher:
             raise PermissionError("recurring automation dispatch denied")
         if should_stop is not None and not callable(should_stop):
             raise TypeError("should_stop must be callable")
-        claims = self._store.claim_due(
-            actor=actor, workspace_id=workspace_id, limit=limit,
-        )
-        succeeded = failed = lease_lost = 0
+        succeeded = failed = lease_lost = claimed_count = 0
         interrupted = False
-        for occurrence in claims:
+        lease_seconds = self._max_handler_seconds + 15
+        # Claim only when ready to execute. Batch-claiming would leave later
+        # occurrences unrenewed while an earlier handler consumes its lease.
+        while claimed_count < limit:
             if should_stop is not None:
                 try:
                     stop = should_stop()
@@ -89,11 +89,19 @@ class RecurringTaskDispatcher:
                 if stop:
                     interrupted = True
                     break
+            claims = self._store.claim_due(
+                actor=actor, workspace_id=workspace_id, limit=1,
+                lease_seconds=lease_seconds,
+            )
+            if not claims:
+                break
+            occurrence = claims[0]
+            claimed_count += 1
             if not self._store.heartbeat(
                 actor=actor, workspace_id=workspace_id,
                 occurrence_id=occurrence.occurrence_id,
                 lease_token=occurrence.lease_token,
-                lease_seconds=max(10, min(3600, self._max_handler_seconds + 15)),
+                lease_seconds=lease_seconds,
             ):
                 lease_lost += 1
                 continue
@@ -144,6 +152,6 @@ class RecurringTaskDispatcher:
             else:
                 failed += 1
         return RecurringDispatchReport(
-            claimed=len(claims), succeeded=succeeded, failed=failed,
+            claimed=claimed_count, succeeded=succeeded, failed=failed,
             lease_lost=lease_lost, interrupted=interrupted,
         )
