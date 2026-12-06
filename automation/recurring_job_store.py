@@ -1063,7 +1063,7 @@ class RecurringJobStore:
         event_id = uuid.uuid4().hex
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("""SELECT event_id,request_sha256,pattern_id
+            existing = db.execute("""SELECT event_id,request_sha256,pattern_id,verified_at
                 FROM recurring_remediation_evidence WHERE workspace_id=? AND idempotency_key=?""",
                 (workspace_id, idempotency_key)).fetchone()
             if existing is not None:
@@ -1072,7 +1072,7 @@ class RecurringJobStore:
                     raise RecurringJobConflict("idempotency key reused with different remediation")
                 db.execute("COMMIT")
                 return {"event_id": existing["event_id"], "pattern_id": existing["pattern_id"],
-                        "verified_at": now, "replayed": True}
+                        "verified_at": int(existing["verified_at"]), "replayed": True}
             db.execute("""INSERT INTO recurring_remediation_evidence
                 (event_id,workspace_id,schedule_id,pattern_id,outcome_category,
                  evidence_reference,actor_id,idempotency_key,request_sha256,verified_at)
