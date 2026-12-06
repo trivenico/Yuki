@@ -13,7 +13,7 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         store = WorkflowRunStore(str(Path(self.tmp.name) / "cycles.db"))
-        self.ledger = MissionCycleLedger(store, authorize=lambda owner, action, mission: owner == "alice" and mission == "mission-1")
+        self.ledger = MissionCycleLedger(store, authorize=lambda owner, action, mission: owner == "alice" and mission in {"mission-1", "mission-auto"})
         cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="alert-cycle-1", max_tasks=1)
         self.ledger.finish(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], status="failed", report={}, error_code="worker_failed")
         self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", failure_threshold=1)
