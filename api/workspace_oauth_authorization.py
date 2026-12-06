@@ -62,7 +62,9 @@ class AuthenticatedWorkspaceOAuthAuthorizationAPI:
             )
             if not isinstance(service, WorkspaceOAuthAuthorizationService):
                 return await self._respond(send, 404, {"error": "provider_not_configured"})
-            if (service.provider_id != provider_id or service.account_id != account_id):
+            if (service.provider_id != provider_id or service.account_id != account_id
+                    or service.vault.workspace_id != workspace_id
+                    or getattr(service.vault.actor, "user_id", None) != user.user_id):
                 return await self._respond(send, 404, {"error": "provider_not_configured"})
             if not await asyncio.to_thread(
                 self.registry.has_active_consent, actor=user, workspace_id=workspace_id,
