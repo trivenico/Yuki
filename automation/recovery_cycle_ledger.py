@@ -24,11 +24,18 @@ class RecoveryCycleAlreadyActive(RecoveryCycleLedgerError):
 class RecoveryCycleLedger:
     """Persist tenant-scoped cycle state without task IDs or exception contents."""
 
-    def __init__(self, database_path: str, *, authorize) -> None:
+    def __init__(self, database_path: str, *, authorize, interrupt_authorize=None,
+                 resolve_authorize=None) -> None:
         if not callable(authorize):
             raise TypeError("trusted authorize callback is required")
+        if interrupt_authorize is not None and not callable(interrupt_authorize):
+            raise TypeError("interrupt_authorize must be callable")
+        if resolve_authorize is not None and not callable(resolve_authorize):
+            raise TypeError("resolve_authorize must be callable")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
+        self._interrupt_authorize = interrupt_authorize
+        self._resolve_authorize = resolve_authorize
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS gate_first_recovery_cycles (
@@ -183,7 +190,8 @@ class RecoveryCycleLedger:
 
     def mark_stale(self, *, actor_id: str, older_than_seconds: int) -> int:
         owner = self._owner(actor_id)
-        if not self._allowed(owner, "agent:recovery:cycle:interrupt"):
+        if (self._interrupt_authorize is None
+                or self._interrupt_authorize(owner, "agent:recovery:cycle:interrupt", "") is not True):
             raise RecoveryCycleLedgerDenied("recovery cycle interruption is not authorized")
         if type(older_than_seconds) is not int or not 1 <= older_than_seconds <= 86400:
             raise ValueError("older_than_seconds must be from 1 to 86400")
@@ -203,7 +211,8 @@ class RecoveryCycleLedger:
     def resolve_stale(self, *, actor_id: str, cycle_id: str) -> None:
         """Release a stale-cycle lock only after an explicit operator decision."""
         owner = self._owner(actor_id)
-        if not self._allowed(owner, "agent:recovery:cycle:resolve"):
+        if (self._resolve_authorize is None
+                or self._resolve_authorize(owner, "agent:recovery:cycle:resolve", "") is not True):
             raise RecoveryCycleLedgerDenied("stale recovery cycle resolution is not authorized")
         if not isinstance(cycle_id, str) or not cycle_id or len(cycle_id) > 64:
             raise ValueError("cycle_id must be bounded text")
