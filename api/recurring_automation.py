@@ -45,7 +45,7 @@ class AuthenticatedRecurringAutomationAPI:
         item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})", path)
         action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|run-now|occurrences)", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
-        if not any((base, item, action, audit, dashboard)):
+        if not any((base, item, action, audit, dashboard, retry_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
