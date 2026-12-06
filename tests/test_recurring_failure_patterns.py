@@ -150,7 +150,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
         self.assertFalse(result["replayed"])
         self.assertEqual(len(seen), 1)
         pending = self.store.remediation_effectiveness_report(
-            actor=self.actor, workspace_id=self.workspace, min_sample=3,
+            actor=self.actor, workspace_id=self.workspace, min_sample=3, window_days=1,
         )
         self.assertEqual(pending["remediations"][0]["assessment"], "insufficient_data")
         self.now[0] += 86400
