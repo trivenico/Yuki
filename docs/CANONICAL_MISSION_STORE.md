@@ -86,3 +86,21 @@ selected review identifier and human rationale. Reports explicitly state that
 dissent is preserved, source reviews are unchanged, external verification is
 not established, and no general approval is granted. Any consequential
 workflow approval remains a separate host-controlled authorization boundary.
+
+
+## Read-only mission orchestration projection
+
+`MissionStore.list_subtasks()` exposes bounded, owner-authorized assignment,
+dependency, state, and source-task metadata. `MissionOrchestrationService`
+combines that canonical state with owner-authorized task runtime reads to
+produce a readiness projection: ready, dependency-blocked, running, succeeded,
+needs-work, cancelled, failed execution, or unavailable execution.
+
+The projection does not create, claim, approve, dispatch, retry, or complete
+tasks. It reports ready subtask IDs as information only; a separate trusted
+scheduler/dispatcher must enforce current authorization, task policy, lease
+fencing, resource limits, and approval before any execution. The report is
+bounded to the canonical 200-subtask mission limit and exposes no task output,
+credentials, or exception details. It requires mission and task stores to share
+the same SQLite database. No HTTP endpoint or background scheduler is created
+by this module.
