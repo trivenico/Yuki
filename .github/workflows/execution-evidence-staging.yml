@@ -52,6 +52,7 @@ jobs:
           python -m unittest discover -s tests -p "test_recurring_job_store.py" -v
           python -m unittest discover -s tests -p "test_recurring_alerts.py" -v
           python -m unittest discover -s tests -p "test_recurring_reliability.py" -v
+          python -m unittest discover -s tests -p "test_recurring_duration_anomalies.py" -v
           python -m unittest discover -s tests -p "test_recurring_task_dispatcher.py" -v
           python -m unittest discover -s tests -p "test_recurring_execution_policy.py" -v
           python -m unittest discover -s tests -p "test_recurring_automation_api.py" -v
