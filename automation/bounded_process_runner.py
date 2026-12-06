@@ -149,6 +149,7 @@ class BoundedProcessRunner:
         started = time.monotonic()
         process_started = False
         process_group_ready = False
+        process_group_cleanup_done = False
         try:
             process.start()
             process_started = True
@@ -164,10 +165,12 @@ class BoundedProcessRunner:
                         raise TypeError("should_cancel must return a boolean")
                     if cancel:
                         self._stop(process, process_group_ready=process_group_ready)
+                        process_group_cleanup_done = True
                         raise BoundedProcessCancelled("bounded handler was cancelled")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self._stop(process, process_group_ready=process_group_ready)
+                    process_group_cleanup_done = True
                     raise BoundedProcessTimedOut("bounded handler exceeded its deadline")
                 if receive.poll(min(self.poll_interval_seconds, remaining)):
                     try:
@@ -185,6 +188,7 @@ class BoundedProcessRunner:
                     process.join(self.termination_grace_seconds)
                     if process.is_alive():
                         self._stop(process, process_group_ready=process_group_ready)
+                        process_group_cleanup_done = True
                         raise BoundedProcessError(
                             "bounded handler did not exit after returning a result"
                         )
@@ -208,8 +212,9 @@ class BoundedProcessRunner:
             if not process_started:
                 send.close()
             else:
-                if process_group_ready:
+                if process_group_ready and not process_group_cleanup_done:
                     self._stop(process, process_group_ready=True)
+                    process_group_cleanup_done = True
                 elif process.is_alive():
                     process.terminate()
                     process.join(self.termination_grace_seconds)
