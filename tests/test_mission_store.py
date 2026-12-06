@@ -26,15 +26,17 @@ class MissionStoreTests(unittest.TestCase):
             plan=self.plan, initial_decision_digest="a" * 64,
         )
 
-    def create_succeeded_task(self, key="task-1"):
-        run = self.workflow.create(
+    def create_task(self, key="task-1"):
+        return self.workflow.create(
             idempotency_key=key, workflow_name="coding",
             definition=[{"name": "execute", "action": "emit", "argument": "run", "requires_approval": True}],
             owner_id="alice",
         )
+
+    def complete_task(self, task, key="task-1"):
         approved = self.workflow.approve(
-            run.run_id, actor_id="alice", session_id="session-" + key,
-            expected_version=run.version,
+            task.run_id, actor_id="alice", session_id="session-" + key,
+            expected_version=task.version,
         )
         claimed = self.workflow.claim_next(worker_id="alice", lease_seconds=60)
         self.assertEqual(claimed.run_id, approved.run_id)
@@ -57,7 +59,7 @@ class MissionStoreTests(unittest.TestCase):
                 mission_id="mission-1", plan_id="plan-other", owner_id="alice", plan=self.plan,
                 initial_decision_digest="a" * 64,
             )
-        with self.assertRaises(KeyError):
+        with self.assertRaises(PermissionError):
             self.missions.get(mission_id="mission-1", owner_id="bob")
 
     def test_plan_rejects_cycles_and_unknown_dependencies(self):
@@ -74,13 +76,17 @@ class MissionStoreTests(unittest.TestCase):
             self.missions.create(mission_id="unknown", plan_id="p", owner_id="alice", plan=unknown)
 
     def test_task_link_requires_owner_and_completed_dependencies(self):
-        task = self.create_succeeded_task()
+        task = self.create_task()
         with self.assertRaises(MissionConflict):
             self.missions.link_task(
                 mission_id="mission-1", owner_id="alice", subtask_id="review", task_id=task.run_id,
             )
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        self.complete_task(task)
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
         current = self.missions.get(mission_id="mission-1", owner_id="alice")
         self.assertEqual(current.version, 2)
@@ -90,10 +96,11 @@ class MissionStoreTests(unittest.TestCase):
             )
 
     def test_successor_reconciliation_is_versioned_and_idempotent(self):
-        task = self.create_succeeded_task()
+        task = self.create_task()
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        self.complete_task(task)
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
@@ -120,10 +127,11 @@ class MissionStoreTests(unittest.TestCase):
         self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 4)
 
     def test_reconciliation_rejects_stale_version_and_wrong_predecessor(self):
-        task = self.create_succeeded_task()
+        task = self.create_task()
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        self.complete_task(task)
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
@@ -141,10 +149,11 @@ class MissionStoreTests(unittest.TestCase):
 
 
     def test_concurrent_reconciliations_have_one_cas_winner(self):
-        task = self.create_succeeded_task()
+        task = self.create_task()
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        self.complete_task(task)
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
