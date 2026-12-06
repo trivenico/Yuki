@@ -22,6 +22,9 @@ class GateFirstRecoveryCompositionTests(unittest.TestCase):
             "evidence_task_state": lambda actor, task: "unavailable",
             "review_allows_evidence": lambda actor, review, reference, digest: False,
             "evidence_audit": lambda event: None,
+            "recovery_observe_authorize": lambda actor, action, resource: (
+                actor == "tenant-a" and action == "agent:recovery:observe"
+            ),
         }
 
     def build(self, **overrides):
@@ -68,6 +71,8 @@ class GateFirstRecoveryCompositionTests(unittest.TestCase):
     def test_requires_all_trusted_adapters(self):
         with self.assertRaisesRegex(TypeError, "trusted callback"):
             self.build(staging_authorize=None)
+        with self.assertRaisesRegex(TypeError, "trusted callback"):
+            self.build(recovery_observe_authorize=None)
 
 
 if __name__ == "__main__":
