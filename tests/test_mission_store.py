@@ -128,7 +128,7 @@ class MissionStoreTests(unittest.TestCase):
         # whether the original key belongs to another mission.
         bob = MissionStore(
             self.workflow,
-            authorize=lambda actor, action, resource: actor == "bob" and action == "mission:create",
+            authorize=lambda actor, action, resource: actor == "bob" and action in {"mission:create", "mission:review:reconcile"},
         )
         bob.create(
             mission_id="mission-bob", plan_id="plan-bob", owner_id="bob",
