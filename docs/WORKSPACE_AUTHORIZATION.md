@@ -305,3 +305,22 @@ The verification callback is a security boundary: it must use the same strict HT
 
 Audit rows record verification, secret rotation and disable events, and SQLite triggers reject ordinary updates/deletes. This is application-level append-only protection, not tamper-proof against database administrators. Secret values and challenge contents are never stored in the registry or audit. Rotation verifies the new secret before activation; hosts remain responsible for retiring the old secret in their secret manager after the registry switches references.
 
+## Authenticated webhook destination API
+
+When configured, `AuthenticatedWebhookDestinationAPI` exposes these workspace routes:
+
+- `POST /v1/workspaces/{workspace_id}/integrations/webhooks` registers a destination with `destination_id`, HTTPS `endpoint_url`, and a shared secret in the request body.
+- `GET /v1/workspaces/{workspace_id}/integrations/webhooks` lists safe active destination metadata.
+- `GET /v1/workspaces/{workspace_id}/integrations/webhooks/{destination_id}` reads one active destination.
+- `POST /v1/workspaces/{workspace_id}/integrations/webhooks/{destination_id}/rotate-secret` verifies and rotates its shared secret.
+- `DELETE /v1/workspaces/{workspace_id}/integrations/webhooks/{destination_id}` disables the destination and requests local secret deletion.
+- `GET /v1/workspaces/{workspace_id}/integrations/webhooks/audit` returns bounded append-only lifecycle history.
+
+All routes derive the actor from a live bearer session. The API requires the central workspace policy through the registry authorization callback and is mounted only when the host supplies both a destination registry and trusted secret-store callbacks. The API never returns the submitted secret, secret reference, full endpoint URL or endpoint path. The raw shared secret is passed directly to the host secret-store callback and is not written to SQLite. The host callback must return an opaque bounded reference; the registry uses that reference only inside its trusted delivery resolver.
+
+The host secret-store callback contract is `store_secret(actor, workspace_id, destination_id, secret_value) -> secret_ref`; deletion is `delete_secret(secret_ref)`. The host must encrypt secrets at rest, scope references to the exact workspace/destination, prevent reference reuse across tenants, and restrict secret reads to the webhook adapter. The registry's verification callback must resolve the reference from that same secret manager and perform the cryptographic challenge described above.
+
+Registration and rotation clean up a newly provisioned secret reference if registry verification/commit fails. Rotation switches the active reference before requesting deletion of the previous reference. Disable commits the disabled state before requesting secret deletion, so delivery is denied even if cleanup fails. Secret-manager deletion failures are deliberately not surfaced as credential material or rolled back; production hosts should reconcile orphaned secret references from registry state and their secret manager inventory. The callback operations are not a distributed transaction.
+
+The host must construct `SQLiteWebhookDestinationRegistry` with the same central workspace authorization policy used by other workspace APIs, an explicit exact-host allowlist, and a secure verification callback. The registry database path and secret-manager namespace must be private to the service. These routes do not provision or expose a public webhook receiver.
+
