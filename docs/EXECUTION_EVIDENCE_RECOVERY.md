@@ -9,6 +9,11 @@ contains the byte length and SHA-256 digest. Recovery reads are authorized for
 the task owner and are permitted only after the authoritative workflow state is
 `succeeded`; stored bytes are re-hashed before release.
 
+`ExecutionEvidenceStager.list_recoverable_tasks()` provides a bounded, owner-scoped
+candidate list using a separate `agent:evidence:recover:list` permission. It
+returns only tasks whose authoritative state is `succeeded`; candidate scanning
+is capped independently from the returned batch.
+
 `ExecutionEvidenceRecovery` promotes the staged bytes through
 `ReviewEvidencePersister.persist_content()`, validates that the resulting
 evidence receipt is bound to the exact task and staged digest, then attaches
@@ -20,12 +25,13 @@ attachment fails closed. Recovery never re-runs the coding task.
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
   access-controlled storage with appropriate backup and retention policies.
-- The worker's `evidence_stager` argument is currently optional for backward
-  compatibility. Production composition must supply it; otherwise the
-  pre-success staging guarantee does not apply.
-- `ExecutionEvidenceRecovery` is a callable recovery service, not a scheduled
-  background worker. The application must invoke it from a trusted recovery
-  job or operator workflow with the exact owner and task identity.
+- `GateFirstCodingWorker` now requires an evidence stager at construction and
+  validates both staging and recovery methods. The trusted composition must
+  still configure owner-scoped stage, recover, and recovery-list permissions.
+- `GateFirstCodingRecoverySupervisor` runs a finite batch for one explicitly
+  supplied owner and reports per-task successes/failures. It does not create a
+  background thread or schedule itself; an application scheduler or operator
+  must invoke `run_cycle()` using a trusted owner identity.
 - The worker/recovery service actor must be authorized for task reads and
   completed-evidence attachment. The task owner must be authorized to stage,
   recover, and register evidence. Review evidence reads require a separate
