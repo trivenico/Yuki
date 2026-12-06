@@ -39,6 +39,24 @@ class MissionExecutionReconciler:
         self._resolve_task_actor = resolve_task_actor
         self._recover_evidence = recover_evidence
 
+    def resolve_task_actor(
+        self, *, owner_id: str, mission_id: str, subtask_id: str,
+        task_id: str, specialist_id: str,
+    ) -> str:
+        """Resolve the trusted worker principal for one exact mission link."""
+        try:
+            actor = self._resolve_task_actor(
+                owner_id, mission_id, subtask_id, task_id, specialist_id,
+            )
+        except Exception as exc:
+            raise PermissionError("trusted task actor resolution is unavailable") from exc
+        if (
+            not isinstance(actor, str) or not actor.strip()
+            or len(actor) > 200 or "\\x00" in actor
+        ):
+            raise PermissionError("trusted task actor resolution returned an invalid principal")
+        return actor.strip()
+
     def reconcile(
         self, *, owner_id: str, mission_id: str, max_tasks: int = 200,
     ) -> dict[str, Any]:
@@ -72,17 +90,11 @@ class MissionExecutionReconciler:
                 continue
             counts["examined"] += 1
             try:
-                task_actor = self._resolve_task_actor(
-                    owner_id, mission_id, link["subtask_id"],
-                    link["task_id"], link["executor_agent_id"],
+                task_actor = self.resolve_task_actor(
+                    owner_id=owner_id, mission_id=mission_id,
+                    subtask_id=link["subtask_id"], task_id=link["task_id"],
+                    specialist_id=link["executor_agent_id"],
                 )
-            except Exception:
-                counts["rejected"] += 1
-                continue
-            if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
-                counts["rejected"] += 1
-                continue
-            try:
                 task = self.runtime.get(actor_id=task_actor, task_id=link["task_id"])
             except Exception:
                 counts["rejected"] += 1
