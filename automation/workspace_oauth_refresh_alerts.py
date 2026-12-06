@@ -107,8 +107,7 @@ class WorkspaceOAuthRefreshAlertService:
         )
         now = int(self._clock())
         opened = resolved = unchanged = 0
-        db = self._connect()
-        try:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for alert_type, value, threshold in rules:
                 active = db.execute("""SELECT alert_id,observed_value,threshold
@@ -152,8 +151,6 @@ class WorkspaceOAuthRefreshAlertService:
             if db.in_transaction:
                 db.execute("ROLLBACK")
             raise
-        finally:
-            db.close()
         return {"opened": opened, "resolved": resolved, "unchanged": unchanged}
 
     def list_events(self, *, actor: Any, workspace_id: str, limit: int = 100) -> tuple[dict[str, Any], ...]:
@@ -175,15 +172,12 @@ class WorkspaceOAuthRefreshAlertService:
         self._allowed(actor, workspace_id, "integrations:read")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be from 1 to 200")
-        db = self._connect()
-        try:
+        with self._connect() as db:
             rows = db.execute("""SELECT alert_id,alert_type,status,observed_value,
                 threshold,opened_at,updated_at,resolved_at
                 FROM workspace_oauth_refresh_alerts WHERE workspace_id=?
                 ORDER BY opened_at DESC,alert_id DESC LIMIT ?""",
                 (workspace_id, limit)).fetchall()
-        finally:
-            db.close()
         return tuple({
             "alert_id": r[0], "alert_type": r[1], "status": r[2],
             "observed_value": r[3], "threshold": r[4], "opened_at": r[5],
