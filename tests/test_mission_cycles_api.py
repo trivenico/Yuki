@@ -86,6 +86,31 @@ class MissionCycleAPITests(unittest.TestCase):
         self.assertEqual(recovered["resumed"], 0)
         self.assertEqual(recovered["interrupted"][0]["status"], "interrupted")
 
+    def test_dashboard_history_and_summary_are_read_only(self):
+        base = "/v1/missions/cycle-api-mission/cycles"
+        status, created = self.request(
+            "POST", base, token=self.session.token,
+            headers=[(b"idempotency-key", b"cycle-api-dash-001")],
+            payload={"max_tasks": 2},
+        )
+        self.assertEqual(status, 201)
+        status, history = self.request("GET", base + "?limit=10", token=self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["items"]), 1)
+        self.assertFalse(history["items"][0]["execution_claimed"])
+        status, summary = self.request("GET", base + "/summary", token=self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(summary["summary"]["total_cycles"], 1)
+        self.assertEqual(summary["summary"]["running_cycles"], 1)
+        self.assertEqual(summary["summary"]["automatic_replay"], False)
+
+    def test_dashboard_rejects_malformed_pagination(self):
+        status, _ = self.request(
+            "GET", "/v1/missions/cycle-api-mission/cycles?limit=1&limit=2",
+            token=self.session.token,
+        )
+        self.assertEqual(status, 400)
+
     def test_strict_payload_and_invalid_owner_mapping(self):
         base = "/v1/missions/cycle-api-mission/cycles"
         status, _ = self.request(
