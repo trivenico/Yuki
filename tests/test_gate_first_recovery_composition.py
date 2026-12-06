@@ -49,6 +49,11 @@ class GateFirstRecoveryCompositionTests(unittest.TestCase):
         self.assertEqual(recovery.actor_id, "recovery-service")
         report = scheduler.run_cycle(principal="authenticated-a")
         self.assertTrue(report.idle)
+        self.assertIsNotNone(report.cycle_id)
+        cycle_rows = supervisor.cycle_ledger.list_for_owner(actor_id="tenant-a")
+        self.assertEqual(len(cycle_rows), 1)
+        self.assertEqual(cycle_rows[0]["cycle_id"], report.cycle_id)
+        self.assertEqual(cycle_rows[0]["attempted_count"], 0)
 
     def test_rejects_runtime_bound_to_another_workflow_store(self):
         other = WorkflowRunStore(str(Path(self.tmp.name) / "other.sqlite3"))
