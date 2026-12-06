@@ -905,6 +905,85 @@ class RecurringJobStore:
             "automatic_actions_taken": 0,
         }
 
+    def failure_pattern_report(
+        self, *, actor: Any, workspace_id: str, window_days: int = 7,
+        min_occurrences: int = 2, limit: int = 100,
+    ) -> dict[str, Any]:
+        """Summarize repeated failure categories without reading task inputs or outputs."""
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(window_days) is not int or not 1 <= window_days <= 30:
+            raise ValueError("window_days must be from 1 to 30")
+        if type(min_occurrences) is not int or not 2 <= min_occurrences <= 20:
+            raise ValueError("min_occurrences must be from 2 to 20")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        guidance = {
+            "handler_failed": (
+                "Inspect the trusted handler's sanitized operational logs and dependency health; "
+                "verify downstream idempotency before retrying."
+            ),
+            "deadline_exceeded": (
+                "Review bounded executor timeout, dependency latency and workload sizing; "
+                "do not increase limits without capacity review."
+            ),
+            "lease_expired": (
+                "Inspect worker liveness, heartbeat cadence and host recovery; an expired lease "
+                "alone does not prove the worker stopped."
+            ),
+            "policy_denied": (
+                "Review current workspace consent, occurrence-specific approval and budget policy; "
+                "do not bypass policy checks."
+            ),
+            "schedule_inactive": (
+                "Check whether the schedule was paused or deactivated before dispatch; "
+                "resume only with workspace authorization."
+            ),
+            "cancelled": "Review the authorized cancellation decision and expected schedule behavior.",
+        }
+        now = self._now()
+        since = max(0, now - window_days * 86400)
+        with self._connect() as db:
+            rows = db.execute("""SELECT schedule_id,outcome_category,
+                COUNT(*) AS occurrences,MAX(finished_at) AS latest_at
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND status IN ('failed','cancelled')
+                  AND finished_at>=? AND finished_at<=?
+                GROUP BY schedule_id,outcome_category
+                HAVING COUNT(*)>=?
+                ORDER BY occurrences DESC,latest_at DESC,schedule_id,outcome_category
+                LIMIT ?""",
+                (workspace_id, since, now, min_occurrences, limit)).fetchall()
+            totals = db.execute("""SELECT outcome_category,COUNT(*) AS occurrences
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND status IN ('failed','cancelled')
+                  AND finished_at>=? AND finished_at<=?
+                GROUP BY outcome_category ORDER BY occurrences DESC,outcome_category""",
+                (workspace_id, since, now)).fetchall()
+        patterns = []
+        for row in rows:
+            category = row["outcome_category"]
+            if category not in guidance:
+                continue
+            count = int(row["occurrences"])
+            patterns.append({
+                "schedule_id": row["schedule_id"],
+                "outcome_category": category,
+                "occurrences": count,
+                "latest_at": int(row["latest_at"]),
+                "severity": "high" if count >= 5 else "medium",
+                "recommendation": guidance[category],
+            })
+        return {
+            "generated_at": now, "window_days": window_days,
+            "minimum_occurrences": min_occurrences,
+            "category_totals": tuple({
+                "outcome_category": row["outcome_category"],
+                "occurrences": int(row["occurrences"]),
+            } for row in totals if row["outcome_category"] in guidance),
+            "repeated_patterns": tuple(patterns),
+            "automatic_actions_taken": 0,
+        }
+
     def dashboard(self, *, actor: Any, workspace_id: str) -> dict[str, Any]:
         """Return workspace-level operational counts without task inputs or identifiers."""
         self._allowed(actor, workspace_id, "automation:read")
