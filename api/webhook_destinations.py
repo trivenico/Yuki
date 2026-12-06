@@ -40,7 +40,7 @@ class AuthenticatedWebhookDestinationAPI:
             return
         path = scope.get("path", "/")
         collection = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/integrations/webhooks", path)
-        item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/integrations/webhooks/({_DESTINATION})", path)
+        item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/integrations/webhooks/((?!audit$){_DESTINATION})", path)
         rotate = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/integrations/webhooks/({_DESTINATION})/rotate-secret", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/integrations/webhooks/audit", path)
         if not any((collection, item, rotate, audit)):
@@ -106,6 +106,8 @@ class AuthenticatedWebhookDestinationAPI:
                     self._store_secret, actor, workspace_id, destination_id, secret,
                 )
                 if not isinstance(secret_ref, str) or not re.fullmatch(_DESTINATION, secret_ref):
+                    if isinstance(secret_ref, str):
+                        await asyncio.to_thread(self._safe_delete_secret, secret_ref)
                     return await self._respond(send, 503, {"error": "secret_store_unavailable"})
                 try:
                     row = await asyncio.to_thread(
@@ -134,6 +136,8 @@ class AuthenticatedWebhookDestinationAPI:
                     self._store_secret, actor, workspace_id, destination_id, payload["secret"],
                 )
                 if not isinstance(new_ref, str) or not re.fullmatch(_DESTINATION, new_ref):
+                    if isinstance(new_ref, str):
+                        await asyncio.to_thread(self._safe_delete_secret, new_ref)
                     return await self._respond(send, 503, {"error": "secret_store_unavailable"})
                 old_binding = await asyncio.to_thread(
                     self.registry.resolve_for_trusted_delivery,
