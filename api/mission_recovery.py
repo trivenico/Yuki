@@ -168,3 +168,80 @@ class AuthenticatedMissionRecoveryAPI:
             (b"x-content-type-options", b"nosniff"),
         ]})
         await send({"type": "http.response.body", "body": body})
+
+
+class AuthenticatedMissionRecoveryOutcomeAPI:
+    """Expose immutable before/after recovery observations for authenticated owners."""
+
+    def __init__(self, app: Any, auth_service: BuiltInAuthService, outcomes: Any):
+        from automation.mission_recovery_outcomes import MissionRecoveryOutcomeStore
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService")
+        if not isinstance(outcomes, MissionRecoveryOutcomeStore):
+            raise TypeError("outcomes must be a MissionRecoveryOutcomeStore")
+        self.app, self.auth, self.outcomes = app, auth_service, outcomes
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "/")
+        create = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-outcomes", path)
+        read = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-outcomes/({_RECORD})", path)
+        if not create and not read:
+            await self.app(scope, receive, send)
+            return
+        user = await AuthenticatedMissionRecoveryAPI._user(self, scope)
+        if user is None:
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 401, {"error": "authentication_required"})
+        method = scope.get("method", "GET").upper()
+        try:
+            if create and method == "POST":
+                payload = await AuthenticatedMissionRecoveryAPI._body(receive)
+                if set(payload) - {"before_snapshot_id", "after_snapshot_id", "plan_id"}:
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                if not {"before_snapshot_id", "after_snapshot_id"} <= set(payload):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                if any(not isinstance(payload.get(key), str) or not re.fullmatch(_RECORD, payload[key])
+                       for key in ("before_snapshot_id", "after_snapshot_id")):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                if "plan_id" in payload and (
+                    not isinstance(payload["plan_id"], str) or not re.fullmatch(_RECORD, payload["plan_id"])
+                ):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                key = AuthenticatedMissionRecoveryAPI._header(scope, b"idempotency-key")
+                if key is None or not _KEY.fullmatch(key):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "idempotency_key_required"})
+                result = await asyncio.to_thread(
+                    self.outcomes.record, actor_id=user.user_id,
+                    before_snapshot_id=payload["before_snapshot_id"],
+                    after_snapshot_id=payload["after_snapshot_id"],
+                    plan_id=payload.get("plan_id"), idempotency_key=key,
+                )
+                if result["outcome"]["mission_id"] != create.group(1):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 404, {"error": "not_found"})
+                return await AuthenticatedMissionRecoveryAPI._respond(
+                    send, 200 if result["replayed"] else 201, result,
+                )
+            if read and method == "GET":
+                result = await asyncio.to_thread(
+                    self.outcomes.get, actor_id=user.user_id, outcome_id=read.group(2),
+                )
+                if result["outcome"]["mission_id"] != read.group(1):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 404, {"error": "not_found"})
+                return await AuthenticatedMissionRecoveryAPI._respond(send, 200, result)
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 405, {"error": "method_not_allowed"})
+        except PermissionError:
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 403, {"error": "mission_action_denied"})
+        except KeyError:
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 404, {"error": "not_found"})
+        except Exception as exc:
+            from automation.mission_recovery_outcomes import MissionRecoveryOutcomeConflict
+            if isinstance(exc, MissionRecoveryOutcomeConflict):
+                return await AuthenticatedMissionRecoveryAPI._respond(send, 409, {"error": "recovery_state_conflict"})
+            if isinstance(exc, (ValueError, TypeError, UnicodeDecodeError)):
+                return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 503, {"error": "mission_recovery_unavailable"})
