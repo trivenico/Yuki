@@ -951,13 +951,17 @@ class RecurringJobStore:
                 (workspace_id, idempotency_key)).fetchone()
             if existing is not None:
                 expected = hashlib.sha256(
-                    f"{schedule}|{outcome}".encode("utf-8")
+                    f"{schedule}|{outcome_category}|{outcome}".encode("utf-8")
                 ).hexdigest()
                 if existing["request_sha256"] != expected:
                     db.execute("ROLLBACK")
                     raise RecurringJobConflict("idempotency key reused with different feedback")
                 db.execute("COMMIT")
-                return {"event_id": existing["event_id"], "outcome": existing["outcome"], "replayed": True}
+                replay_pattern_id = hashlib.sha256(
+                    f"{workspace_id}|{schedule}|{outcome_category}".encode("utf-8")
+                ).hexdigest()
+                return {"event_id": existing["event_id"], "pattern_id": replay_pattern_id,
+                        "outcome": existing["outcome"], "replayed": True}
             row = db.execute("""SELECT COUNT(*) AS count FROM recurring_occurrences
                 WHERE workspace_id=? AND schedule_id=? AND outcome_category=?
                   AND status IN ('failed','cancelled') AND finished_at>=? AND finished_at<=?""",
