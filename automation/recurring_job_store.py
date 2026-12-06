@@ -151,6 +151,11 @@ class RecurringJobStore:
             if "trigger_kind" not in occurrence_columns:
                 db.execute("ALTER TABLE recurring_occurrences ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'scheduled'")
 
+    @property
+    def allowed_task_types(self) -> frozenset[str]:
+        """Read-only host-configured task-type allowlist."""
+        return self._allowed_task_types
+
     @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
