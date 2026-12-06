@@ -136,8 +136,14 @@ identity capture and conservative liveness verification using an operator
 host ID, kernel boot ID, PID, `/proc/<pid>/stat` start ticks, process-group ID,
 and session ID. It requires the child to own its dedicated session. A live or
 reused PID, a surviving process group, a host/boot mismatch, or unavailable
-inspection fails closed. It does not kill processes and is not yet wired into
-the runner or ledger.
+inspection fails closed. It does not kill processes.
+
+`BoundedProcessExecutionLedger.register_process_identity()` now persists this
+identity in additive nullable SQLite columns and rejects conflicting retries.
+The registration is owner-authorized and limited to a reserved execution.
+However, the runner does not yet perform the required two-phase handshake or
+call this method before handler execution; existing ledger lifecycle callers
+must not treat this as proof that every running record has an OS identity.
 
 This ledger is not yet wired into `BoundedProcessRunner` or recovery
 composition. The application must supply distinct execute, observe, and
