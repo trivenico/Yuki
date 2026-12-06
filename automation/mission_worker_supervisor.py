@@ -144,7 +144,10 @@ class MissionWorkerSupervisor:
             "counts": counts,
             "remaining_ready_subtasks": projection["ready_subtasks"],
             "interrupted": interrupted,
-            "idle": not interrupted and counts["attempted"] == 0,
+            "idle": (
+                not interrupted and counts["attempted"] == 0
+                and counts["reconciled"] == 0 and counts["worker_errors"] == 0
+            ),
             "automatic_approval": False,
             "automatic_retry": False,
             "human_review_required": True,
