@@ -847,3 +847,6 @@ The API resolves owner identity from the authenticated session and the trusted h
 
 
 Alert transitions can now enqueue notification intents transactionally. Before alert evaluation or acknowledgement, the authenticated API refreshes the mission's trusted destination IDs/channels through the host resolver. An SQLite trigger on the immutable alert-event ledger inserts one pending outbox row per enabled destination in the same transaction as the alert event. A failed alert transaction therefore cannot leave a notification intent without its corresponding event, or vice versa. Destination refresh is a separate preflight transaction; it does not dispatch messages. The explicit dispatch endpoint remains the only delivery path.
+
+
+Notification destination refresh also revokes removed destinations: pending, retrying, and leased outbox rows for removed destinations are marked cancelled, and dispatch only claims rows whose destination is currently enabled. Dispatch rechecks destination enablement immediately before invoking the host delivery callback. Revocation cannot recall an external request already in flight; hosts should make delivery callbacks bounded and use the stable idempotency key for downstream deduplication. Cancelled rows are retained for audit and are not automatically replayed if a destination is later re-enabled.
