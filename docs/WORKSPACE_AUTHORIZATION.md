@@ -270,3 +270,8 @@ Email and arbitrary webhook adapters are not enabled by this implementation. Do 
 The adapter resolves the SMTP password just in time, uses a bounded connection timeout, emits only fixed alert labels and numeric metrics, and derives a deterministic Message-ID from the outbox idempotency key. SMTP Message-ID is not a guaranteed deduplication mechanism: delivery remains at-least-once. Host configuration must enforce sender/recipient policy, use a dedicated least-privilege SMTP credential, and monitor provider-side send limits.
 
 The adapter does not support arbitrary SMTP hosts, plaintext SMTP, caller-provided message content, attachments, or arbitrary headers. Exceptions are sanitized before reaching the outbox.
+
+
+#### Combining delivery channels
+
+Use `automation.notification_delivery_router.NotificationDeliveryRouter` as the outbox `deliver` callback to combine the reviewed adapters. Its channel-to-handler map is fixed by trusted host configuration; event data cannot choose an import path or handler. For example, configure `{"slack": slack_adapter, "email": email_adapter}` and pass the router to `WorkspaceOAuthNotificationOutbox`. Unconfigured channels fail closed. A webhook adapter is intentionally not supplied until its URL resolution, DNS/IP policy, redirect handling, and network egress controls are implemented and reviewed.
