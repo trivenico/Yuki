@@ -615,3 +615,22 @@ report therefore identifies the version used for validation but must not be
 interpreted as a distributed lock or immutable authorization grant. Deployments
 requiring strict serialization must place registry and workflow writes behind
 one transactional store or provide a shared lease/transaction coordinator.
+
+## Capability requirements in executable task contracts
+
+When a canonical mission subtask declares `required_capabilities`, successful
+registry routing is not sufficient to materialize a task. The trusted task
+definition must also name a registered `AgentExecutionSpec`. The coordinator
+resolves that spec through the runtime's operator-owned
+`execution_spec_resolver` and requires every mission capability to be present
+in the spec's immutable `capabilities` tuple. Missing, malformed, or
+insufficient trusted specs fail closed before enqueue.
+
+The task runtime persists the execution spec identity and canonical SHA-256
+digest. The gate-first worker resolves the same trusted spec after claim and
+checks its digest before sandbox execution. This carries the declared
+capability contract across the preparation/claim boundary; the mission's
+registry declaration remains metadata, not proof of competence or a grant of
+runtime permissions. Actual tool and resource authorization remains enforced
+by the execution environment and its trusted policy adapters.
+
