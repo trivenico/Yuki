@@ -139,3 +139,28 @@ resolver mistake from routing one specialist's task to another handler or
 creating an unapproved specialist task. Gate-first coding tasks remain a
 separate worker path and are not implicitly routed through this text-only
 coordinator.
+
+
+## Mission-scoped specialist worker claims
+
+`MissionSpecialistWorker` is the execution-side counterpart to task preparation.
+Before claiming anything, it requires a trusted host assignment authorization and
+loads the mission's bounded task-link set. It considers only links assigned to
+its exact specialist ID, verifies the task owner matches the mission owner, and
+checks the workflow name and single approval-gated text-only `emit` step.
+
+The worker then claims that exact task ID. `WorkflowRunStore.claim_task`
+performs the state transition under `BEGIN IMMEDIATE` and rechecks the approval
+digest/session fields in the same transaction. The new `TaskRuntime.claim_task`
+method applies the normal `task:claim` authorization before invoking that
+atomic claim. This avoids the unsafe pattern of globally claiming an arbitrary
+queued task and validating its mission assignment afterward.
+
+The worker receives exactly one specialist handler, produces the existing
+bounded `SpecialistResult` envelope, and completes or fails only while its
+lease remains current. It does not approve tasks, execute coding steps, bypass
+the gate-first coding worker, or reconcile mission success. The host remains
+responsible for supplying a service actor with narrowly scoped task permissions,
+a trusted assignment authorizer, worker lifecycle supervision, lease-duration
+sizing, and any process/provider timeouts. This service is not automatically
+scheduled or exposed as an API endpoint.
