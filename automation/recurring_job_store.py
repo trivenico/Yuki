@@ -424,6 +424,37 @@ class RecurringJobStore:
                 "started_at": now, "finished_at": None, "outcome_category": "none",
                 "result_sha256": None, "trigger_kind": "manual"}
 
+    def cancel_queued_occurrence(
+        self, *, actor: Any, workspace_id: str, occurrence_id: str,
+    ) -> dict[str, Any]:
+        """Cancel queued work only; running work must finish or be cooperatively stopped."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"[0-9a-f]{32}", occurrence_id):
+            raise ValueError("invalid_occurrence_id")
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT schedule_id,status,trigger_kind,retry_of
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND occurrence_id=?""",
+                (workspace_id, occurrence_id)).fetchone()
+            if row is None:
+                raise RecurringJobConflict("occurrence is unavailable")
+            if row["status"] != "queued":
+                raise RecurringJobConflict("only queued occurrences can be cancelled")
+            cursor = db.execute("""UPDATE recurring_occurrences
+                SET status='cancelled',finished_at=?,outcome_category='operator_cancelled'
+                WHERE workspace_id=? AND occurrence_id=? AND status='queued'""",
+                (now, workspace_id, occurrence_id))
+            if cursor.rowcount != 1:
+                raise RecurringJobConflict("occurrence state changed")
+            self._audit(db, workspace_id, row["schedule_id"], actor_id,
+                        "occurrence.cancelled", now)
+            db.execute("COMMIT")
+        return {"occurrence_id": occurrence_id, "status": "cancelled",
+                "finished_at": now, "outcome_category": "operator_cancelled",
+                "trigger_kind": row["trigger_kind"], "retry_of": row["retry_of"]}
+
     def request_retry(
         self, *, actor: Any, workspace_id: str, occurrence_id: str,
         idempotency_key: str, max_retries: int = 3,
