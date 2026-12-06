@@ -310,16 +310,18 @@ class MissionStore:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT m.owner_id, m.status, s.state, l.task_id,
-                       w.owner_id AS task_owner, w.state AS task_state
+                       w.owner_id AS task_owner, w.state AS task_state,
+                       s.source_task_id AS current_source_task_id
                 FROM missions m
                 JOIN mission_subtasks s ON s.mission_id=m.mission_id AND s.subtask_id=?
                 JOIN mission_task_links l ON l.mission_id=m.mission_id AND l.subtask_id=s.subtask_id
                 JOIN workflow_runs w ON w.run_id=l.task_id
-                WHERE m.mission_id=?
-            """, (sid, mid)).fetchone()
+                WHERE m.mission_id=? AND l.task_id=?
+            """, (sid, mid, tid)).fetchone()
             if row is None or row["owner_id"] != owner or row["task_owner"] != owner:
                 raise PermissionError("mission task linkage is not available to this owner")
-            if row["status"] != "active" or row["task_id"] != tid or row["task_state"] != "succeeded":
+            if (row["status"] != "active" or row["task_id"] != tid
+                    or row["current_source_task_id"] != tid or row["task_state"] != "succeeded"):
                 raise MissionConflict("linked workflow task has not authoritatively succeeded")
             if row["state"] not in ("running", "succeeded"):
                 raise MissionConflict("subtask is not eligible to record source task success")
