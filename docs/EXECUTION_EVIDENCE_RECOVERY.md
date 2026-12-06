@@ -172,6 +172,14 @@ group inspection; missing identity, host/boot mismatch, PID reuse, permission
 errors, and inspection failures all fail closed. Its regression tests are
 included in the execution-evidence workflow.
 
+`build_host_verified_process_ledger` now constructs the ledger and
+`HostProcessStopVerifier` together, binding the verifier to the same ledger
+instance and an operator-supplied host ID. Abandoned reconciliation processes
+at most 100 candidates by default (configurable to 1–500), avoiding an
+unbounded host-inspection sweep. A reservation without registered process
+identity is deliberately not considered stopped by this host verifier; it
+requires separate trusted startup-cleanup evidence or operator intervention.
+
 The execution service composes the runner and ledger as a library
 boundary, but is not yet wired into the gate-first recovery scheduler or a
 deployed application service. The host must still provide distinct execute,
