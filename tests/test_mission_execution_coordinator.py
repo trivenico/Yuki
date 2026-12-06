@@ -72,6 +72,10 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
         )[0]
         self.assertEqual(subtask["state"], "running")
         self.assertEqual(subtask["source_task_id"], task_id)
+        projection = MissionOrchestrationService(self.missions, self.runtime).report(
+            actor_id="alice", mission_id="coordination-mission"
+        )
+        self.assertEqual(projection["subtasks"][0]["orchestration_status"], "awaiting_approval")
 
     def test_policy_denial_creates_no_task(self):
         self.missions.create(
