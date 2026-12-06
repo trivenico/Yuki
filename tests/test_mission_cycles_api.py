@@ -111,6 +111,18 @@ class MissionCycleAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_authenticated_cycle_event_history(self):
+        base = "/v1/missions/cycle-api-mission/cycles"
+        status, created = self.request("POST", base, token=self.session.token, headers=[(b"idempotency-key", b"cycle-api-events-001")], payload={"max_tasks": 2})
+        self.assertEqual(status, 201)
+        cycle_id = created["cycle"]["cycle_id"]
+        self.ledger.claim_execution(owner_id=self.user.user_id, mission_id="cycle-api-mission", cycle_id=cycle_id)
+        status, events = self.request("GET", base + "/" + cycle_id + "/events?limit=10", token=self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["event_type"] for item in events["items"]], ["execution_claimed", "cycle_started"])
+        status, _ = self.request("GET", base + "/" + cycle_id + "/events?limit=101", token=self.session.token)
+        self.assertEqual(status, 400)
+
     def test_strict_payload_and_invalid_owner_mapping(self):
         base = "/v1/missions/cycle-api-mission/cycles"
         status, _ = self.request(
