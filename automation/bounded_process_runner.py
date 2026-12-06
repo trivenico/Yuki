@@ -9,6 +9,8 @@ from __future__ import annotations
 import importlib
 import json
 import multiprocessing
+import os
+import signal
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -51,6 +53,9 @@ def _resolve_handler(handler_path: str):
 
 def _child_entry(connection, handler_path: str, payload_json: str, max_result_bytes: int):
     try:
+        if os.name != "posix":
+            raise RuntimeError("process-group containment is unavailable on this platform")
+        os.setsid()
         handler = _resolve_handler(handler_path)
         payload = json.loads(payload_json)
         result = handler(payload)
@@ -106,6 +111,8 @@ class BoundedProcessRunner:
             raise ValueError("allowed_handlers must contain bounded handler identifiers")
         for handler in handlers:
             _resolve_handler(handler)
+        if os.name != "posix":
+            raise NotImplementedError("bounded process-group execution currently requires POSIX")
         self.allowed_handlers = handlers
         self.timeout_seconds = float(timeout_seconds)
         self.termination_grace_seconds = float(termination_grace_seconds)
@@ -137,18 +144,22 @@ class BoundedProcessRunner:
         )
         started = time.monotonic()
         process_started = False
+        process_group_ready = False
         try:
             process.start()
             process_started = True
             send.close()
             deadline = started + self.timeout_seconds
+            process_group_ready = self._wait_for_process_group(process, deadline)
+            if not process_group_ready:
+                raise BoundedProcessError("child process-group isolation could not be established")
             while True:
                 if should_cancel is not None:
                     cancel = should_cancel()
                     if type(cancel) is not bool:
                         raise TypeError("should_cancel must return a boolean")
                     if cancel:
-                        self._stop(process)
+                        self._stop(process, process_group_ready=process_group_ready)
                         raise BoundedProcessCancelled("bounded handler was cancelled")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -200,10 +211,40 @@ class BoundedProcessRunner:
                     process.kill()
                     process.join()
 
-    def _stop(self, process) -> None:
-        if process.is_alive():
-            process.terminate()
+    def _wait_for_process_group(self, process, deadline: float) -> bool:
+        """Wait until the child has created a dedicated POSIX session/group."""
+        while time.monotonic() < deadline:
+            if not process.is_alive():
+                return False
+            try:
+                if os.getpgid(process.pid) == process.pid:
+                    return True
+            except ProcessLookupError:
+                return False
+            time.sleep(min(self.poll_interval_seconds, 0.01))
+        return False
+
+    def _stop(self, process, *, process_group_ready: bool) -> None:
+        """Terminate the dedicated process group, then reap the direct child."""
+        if process_group_ready:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             process.join(self.termination_grace_seconds)
+            try:
+                os.killpg(process.pid, 0)
+                group_exists = True
+            except ProcessLookupError:
+                group_exists = False
+            if group_exists:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        elif process.is_alive():
+            process.terminate()
+        process.join(self.termination_grace_seconds)
         if process.is_alive():
             process.kill()
             process.join()
