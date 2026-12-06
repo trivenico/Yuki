@@ -331,3 +331,33 @@ policy, and the exact proposal decision before materializing work. Rejected
 proposals remain auditable. Proposal and decision rows have SQLite
 application-level append-only triggers; these are not tamper-proof against a
 database administrator.
+
+
+## Approval-gated remediation task preparation
+
+`automation/mission_remediation_execution.py` composes the immutable
+remediation decision with the existing mission and task runtimes. It requires
+the exact configured `MissionRemediationStore`, `MissionStore`,
+`TaskRuntime`, and `MissionOrchestrationService` instances and trusted host
+callbacks for specialist task-definition resolution, execution authorization,
+and a fresh policy decision.
+
+Preparation requires an approved decision, intact evidence digest, active
+mission, unchanged mission version, unchanged specialist assignment, completed
+dependencies, and an eligible `pending` or `needs_work` subtask. A failed
+task whose mission subtask remains `running` is deliberately not reset or
+replaced by this coordinator; it needs a separately audited canonical mission
+state transition first.
+
+The trusted resolver receives only the assigned specialist, acceptance
+criteria, and fixed remediation category. Its result is constrained to one
+approval-gated `emit` step and a specialist-bound task name. The workflow task
+uses a deterministic proposal/decision idempotency key, is linked to the
+canonical subtask, and remains queued. A lost response after linkage can be
+replayed only when the exact deterministic task is still the current subtask
+link and the mission version reflects only that linkage.
+
+This coordinator never approves, claims, executes, retries, or completes the
+task, and never accepts caller-supplied commands, handler paths, or task
+definitions. The task's normal workflow approval and execution gates remain
+mandatory. Mission acceptance remains a separate human decision.
