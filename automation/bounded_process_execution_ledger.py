@@ -170,16 +170,8 @@ class BoundedProcessExecutionLedger:
                     (self._now(), execution, owner),
                 )
                 if cursor.rowcount != 1:
-                    existing = db.execute(
-                        """SELECT status, result_sha256, failure_category
-                        FROM bounded_process_executions
-                        WHERE execution_id=? AND owner_id=?""",
-                        (execution, owner),
-                    ).fetchone()
-                    if existing == (status, result_digest, failure_category):
-                        return
                     raise ProcessExecutionLedgerError(
-                        "running process execution was not found or outcome conflicts"
+                        "running process execution was not found"
                     )
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("process execution heartbeat failed") from exc
@@ -213,7 +205,17 @@ class BoundedProcessExecutionLedger:
                     (status, self._now(), result_digest, failure_category, execution, owner),
                 )
                 if cursor.rowcount != 1:
-                    raise ProcessExecutionLedgerError("running process execution was not found")
+                    existing = db.execute(
+                        """SELECT status, result_sha256, failure_category
+                        FROM bounded_process_executions
+                        WHERE execution_id=? AND owner_id=?""",
+                        (execution, owner),
+                    ).fetchone()
+                    if existing == (status, result_digest, failure_category):
+                        return
+                    raise ProcessExecutionLedgerError(
+                        "running process execution was not found or outcome conflicts"
+                    )
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("process execution outcome could not be recorded") from exc
 
