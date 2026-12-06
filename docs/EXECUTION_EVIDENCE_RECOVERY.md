@@ -168,7 +168,8 @@ The execution ledger now exposes a narrowly scoped internal process-identity
 lookup requiring `agent:process:reconcile`. Ordinary owner listings do not
 include PID, boot, or host identity. `HostProcessStopVerifier` binds that
 lookup to an operator-configured host ID and uses Linux procfs plus process
-group inspection; missing identity, host/boot mismatch, PID reuse, permission
+group inspection. Durable identity registration now rejects non-Linux hosts
+before spawning a child, rather than failing after process startup; missing identity, host/boot mismatch, PID reuse, permission
 errors, and inspection failures all fail closed. Its regression tests are
 included in the execution-evidence workflow.
 
