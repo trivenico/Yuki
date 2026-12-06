@@ -53,12 +53,14 @@ def _resolve_handler(handler_path: str):
     return target
 
 
-def _child_entry(connection, ready_event, handler_path: str, payload_json: str, max_result_bytes: int):
+def _child_entry(connection, ready_event, start_event, startup_timeout: float, handler_path: str, payload_json: str, max_result_bytes: int):
     try:
         if os.name != "posix":
             raise RuntimeError("process-group containment is unavailable on this platform")
         os.setsid()
         ready_event.set()
+        if not start_event.wait(startup_timeout):
+            raise RuntimeError("trusted parent did not release handler start gate")
         handler = _resolve_handler(handler_path)
         payload = json.loads(payload_json)
         result = handler(payload)
@@ -124,11 +126,18 @@ class BoundedProcessRunner:
         self.poll_interval_seconds = min(float(poll_interval_seconds), 0.25)
 
     def run(self, *, handler_path: str, payload: dict,
-            should_cancel: Callable[[], bool] | None = None) -> BoundedProcessResult:
+            should_cancel: Callable[[], bool] | None = None,
+            host_id: str | None = None, on_process_started=None) -> BoundedProcessResult:
         if not isinstance(handler_path, str) or handler_path not in self.allowed_handlers:
             raise ValueError("handler_path is not in the trusted handler allowlist")
         if should_cancel is not None and not callable(should_cancel):
             raise TypeError("should_cancel must be callable")
+        if (host_id is None) != (on_process_started is None):
+            raise ValueError("host_id and on_process_started must be supplied together")
+        if host_id is not None and (not isinstance(host_id, str) or not host_id or host_id != host_id.strip()):
+            raise ValueError("host_id must be canonical operator-owned text")
+        if on_process_started is not None and not callable(on_process_started):
+            raise TypeError("on_process_started must be callable")
         if type(payload) is not dict:
             raise TypeError("payload must be a JSON object")
         payload_json = json.dumps(
@@ -141,9 +150,10 @@ class BoundedProcessRunner:
         context = multiprocessing.get_context("spawn")
         receive, send = context.Pipe(duplex=False)
         ready_event = context.Event()
+        start_event = context.Event()
         process = context.Process(
             target=_child_entry,
-            args=(send, ready_event, handler_path, payload_json, self.max_result_bytes),
+            args=(send, ready_event, start_event, self.timeout_seconds, handler_path, payload_json, self.max_result_bytes),
             daemon=True,
         )
         started = time.monotonic()
@@ -158,6 +168,11 @@ class BoundedProcessRunner:
             process_group_ready = ready_event.wait(max(0.0, deadline - time.monotonic()))
             if not process_group_ready:
                 raise BoundedProcessError("child process-group isolation could not be established")
+            if on_process_started is not None:
+                from automation.process_identity import capture_process_identity
+                identity = capture_process_identity(host_id, process.pid)
+                on_process_started(identity)
+            start_event.set()
             while True:
                 if should_cancel is not None:
                     cancel = should_cancel()
