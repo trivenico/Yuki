@@ -49,3 +49,14 @@ Successor proposals and immutable reviewer decisions now persist `mission_id`; t
 Snapshots preserve task IDs, specialist IDs, output text, declared evidence basis and limitations. They always record `verified_externally=false`, require human review, and mark conflict review as not performed. A specialist's text is a contribution, not an approval or independently verified fact. The snapshot digest is SHA-256 over canonical JSON; rows are append-only at the SQLite application layer, not tamper-proof against a database administrator. Capture is idempotent per mission/key and rejects key reuse when mission version or evidence changes. The evidence store must share the exact SQLite database path used by MissionStore and TaskRuntime.
 
 This component is a persistence and aggregation primitive, not a hosted API, agent scheduler, conflict adjudicator, or autonomous approval mechanism. Host applications must continue to enforce workspace authorization and route approval decisions through the existing review workflow.
+
+
+## Independent specialist review ledger
+
+`automation/mission_review_store.py` adds an append-only review ledger over immutable mission evidence snapshots. Review submission requires both mission-level authorization and a trusted reviewer-assignment callback. The reviewer identity must be independent of every specialist represented in the snapshot. Review evidence references are restricted to task and subtask IDs already present in that snapshot.
+
+Supported dispositions are `agree`, `disagree`, and `needs_more_evidence`. Each reviewer may submit one immutable assessment per snapshot; idempotent retries return the original review, while changed retries and second submissions conflict. Review rationale and references are bounded. Read reports are owner-scoped and preserve each reviewer's individual assessment.
+
+The aggregate status is descriptive only: disagreement is surfaced as `conflicting_assessments`; a request for more evidence is surfaced separately; unanimous agreement is labelled `reviewers_agree_no_approval_granted`. There is no majority-vote score, confidence-weighted truth claim, automatic adjudication, or approval grant. Every report retains `approval_granted=false` and `human_review_required=true`. The trusted host must separately route any approval through the existing authorized review workflow.
+
+The review store shares the mission evidence SQLite database. Append-only SQLite triggers protect against ordinary application mutation, but do not provide tamper-proof storage against a database administrator. This is a persistence primitive; no public API, reviewer scheduler, or automatic specialist invocation is added by this change.
