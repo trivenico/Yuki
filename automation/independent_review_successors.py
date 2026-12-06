@@ -45,6 +45,7 @@ class ReviewSuccessorProposal:
     supersedes_decision_digest: str
     source_task_id: str
     mission_version: int
+    mission_id: str
     idempotency_key: str
     status: str
     version: int
@@ -100,6 +101,7 @@ class ReviewSuccessorProposalStore:
                     supersedes_decision_digest TEXT NOT NULL,
                     source_task_id TEXT NOT NULL,
                     mission_version INTEGER NOT NULL CHECK(mission_version >= 1),
+                    mission_id TEXT,
                     idempotency_key TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN (
                         'pending_approval','approved_pending_task','rejected'
@@ -116,6 +118,8 @@ class ReviewSuccessorProposalStore:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(independent_review_successors)")}
             if "evidence_manifest_json" not in columns:
                 db.execute("ALTER TABLE independent_review_successors ADD COLUMN evidence_manifest_json TEXT")
+            if "mission_id" not in columns:
+                db.execute("ALTER TABLE independent_review_successors ADD COLUMN mission_id TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_review_successors_owner_created
                 ON independent_review_successors(owner_id, created_at DESC)
@@ -147,6 +151,7 @@ class ReviewSuccessorProposalStore:
                     NEW.supersedes_decision_digest IS NOT OLD.supersedes_decision_digest OR
                     NEW.source_task_id IS NOT OLD.source_task_id OR
                     NEW.mission_version IS NOT OLD.mission_version OR
+                    NEW.mission_id IS NOT OLD.mission_id OR
                     NEW.idempotency_key IS NOT OLD.idempotency_key OR
                     NEW.created_at IS NOT OLD.created_at
                 BEGIN
@@ -264,7 +269,7 @@ class ReviewSuccessorProposalStore:
             raise ReviewSuccessorConflict("trusted predecessor scope is invalid.")
         required = ("owner_id", "plan_id", "subtask_id", "review_id", "decision_digest",
                     "outcome", "evidence_refs", "executor_agent_id", "source_task_id",
-                    "mission_version", "source_task_state")
+                    "mission_version", "mission_id", "source_task_state")
         if any(key not in scope for key in required):
             raise ReviewSuccessorConflict("trusted predecessor scope is incomplete.")
         if (
@@ -274,6 +279,7 @@ class ReviewSuccessorProposalStore:
             or type(scope["mission_version"]) is not int or scope["mission_version"] < 1
         ):
             raise ReviewSuccessorConflict("predecessor is not eligible for owner correction.")
+        self._identifier(scope["mission_id"], "mission_id")
         self._identifier(scope["plan_id"], "plan_id")
         self._identifier(scope["subtask_id"], "subtask_id")
         self._identifier(scope["executor_agent_id"], "executor_agent_id")
@@ -311,6 +317,7 @@ class ReviewSuccessorProposalStore:
             manifest_digest=row["manifest_digest"], supersedes_review_id=row["supersedes_review_id"],
             supersedes_decision_digest=row["supersedes_decision_digest"],
             source_task_id=row["source_task_id"], mission_version=row["mission_version"],
+            mission_id=row["mission_id"],
             idempotency_key=row["idempotency_key"], status=row["status"], version=row["version"],
             created_at=row["created_at"], updated_at=row["updated_at"],
             approved_by=row["approved_by"], approved_at=row["approved_at"],
@@ -323,13 +330,14 @@ class ReviewSuccessorProposalStore:
     @staticmethod
     def _binding(*, owner: str, plan: str, subtask: str, executor: str, reviewer: str,
                  refs: tuple[str, ...], predecessor_id: str, predecessor_digest: str,
-                 source_task_id: str, mission_version: int) -> dict:
+                 source_task_id: str, mission_version: int, mission_id: str) -> dict:
         return proposal_manifest_binding(
             owner_id=owner, plan_id=plan, subtask_id=subtask,
             executor_agent_id=executor, reviewer_agent_id=reviewer,
             evidence_refs=refs, supersedes_review_id=predecessor_id,
             supersedes_decision_digest=predecessor_digest,
             source_task_id=source_task_id, mission_version=mission_version,
+            mission_id=mission_id,
         )
 
     def create(
@@ -379,6 +387,7 @@ class ReviewSuccessorProposalStore:
             refs=refs, predecessor_id=predecessor_id, predecessor_digest=predecessor_digest,
             source_task_id=predecessor["source_task_id"],
             mission_version=predecessor["mission_version"],
+            mission_id=predecessor["mission_id"],
         )
         manifest = self._manifest_digest(binding=binding, manifest=evidence_manifest)
         evidence_manifest_json = json.dumps(evidence_manifest, separators=(",", ":"), ensure_ascii=False)
@@ -405,12 +414,12 @@ class ReviewSuccessorProposalStore:
                             successor_review_id, owner_id, plan_id, subtask_id,
                             executor_agent_id, reviewer_agent_id, evidence_refs_json, evidence_manifest_json,
                             manifest_digest, supersedes_review_id, supersedes_decision_digest, source_task_id,
-                            mission_version, idempotency_key, status, version, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
+                            mission_version, mission_id, idempotency_key, status, version, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 1, ?, ?)
                     """, (
                         successor_id, owner, plan, subtask, executor, reviewer, json.dumps(refs),
                         evidence_manifest_json, manifest, predecessor_id, predecessor_digest, predecessor["source_task_id"],
-                        predecessor["mission_version"], idem, now, now,
+                        predecessor["mission_version"], predecessor["mission_id"], idem, now, now,
                     ))
                     row = db.execute(
                         "SELECT * FROM independent_review_successors WHERE successor_review_id=?",
@@ -489,6 +498,7 @@ class ReviewSuccessorProposalStore:
                 refs=refs, predecessor_id=row["supersedes_review_id"],
                 predecessor_digest=row["supersedes_decision_digest"],
                 source_task_id=row["source_task_id"], mission_version=row["mission_version"],
+                mission_id=row["mission_id"],
             )
             recomputed_digest = self._manifest_digest(binding=binding, manifest=stored_manifest)
             if current_manifest != stored_manifest or recomputed_digest != row["manifest_digest"]:
@@ -500,6 +510,7 @@ class ReviewSuccessorProposalStore:
                 or predecessor["source_task_id"] != row["source_task_id"]
                 or predecessor["executor_agent_id"] != row["executor_agent_id"]
                 or predecessor["mission_version"] != row["mission_version"]
+                or predecessor["mission_id"] != row["mission_id"]
                 or not self._reviewer_is_eligible(owner, row["reviewer_agent_id"], row["executor_agent_id"])
                 or set(json.loads(row["evidence_refs_json"])) & set(predecessor["evidence_refs"])
             ):
