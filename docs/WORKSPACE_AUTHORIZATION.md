@@ -219,3 +219,18 @@ Hosts should expose these routes only through the configured central workspace a
 Provider quota visibility is optional and enabled only when the host supplies a trusted `ProviderRateLimitLedger` to `build_conversation_runtime(workspace_oauth_provider_rate_limiter=...)` alongside the refresh ledger. The dashboard includes a `provider_quotas` object only for workspace managers authorized for `integrations:manage`, and only for providers present in that workspace's bounded schedule page: configured capacity, current available token estimate, refill rate, and estimated wait for one token. Ordinary members see an empty quota object. This restriction matters because snapshot reads do not consume quota and the values are provider-wide across workspaces and workers using the same SQLite ledger; they are not tenant-specific allocations. A missing policy is reported as `configured: false`. The quota ledger is only coordinated across processes sharing that same SQLite database; it is not a multi-region distributed limiter.
 
 The host remains responsible for configuring realistic provider quotas and alert thresholds. The dashboard exposes raw bounded signals, not a built-in paging/alerting service; operators should alert on stale cycles, quarantined schedules, sustained failures, and low provider token availability using their deployment's monitoring stack.
+
+
+### OAuth refresh threshold alerts
+
+Hosts may inject a `WorkspaceOAuthRefreshAlertService` into `build_conversation_runtime(workspace_oauth_refresh_alerts=...)`. The service must use the exact configured refresh ledger and its database. Configure bounded positive thresholds for stale cycles, failed refreshes in the trailing 24 hours, and due schedules.
+
+The authenticated operator routes are:
+
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-alerts/evaluate` — explicitly evaluate current workspace health and atomically open or resolve threshold alerts; requires `integrations:manage`.
+- `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-alerts` — read current and historical alert states; requires `integrations:read`.
+- `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-alert-events` — read append-only opened/resolved transitions; requires `integrations:read`.
+
+One active alert per workspace/rule is maintained by a partial unique index. Repeated evaluations update the active observation without emitting duplicate opened events; an alert resolves when its condition falls below threshold. A later recurrence creates a new alert. Transition events are append-only at the SQLite application layer, not tamper-proof against database administrators or filesystem modification.
+
+Evaluation is an explicit bounded request and does not start a worker, timer, cron job, or notification delivery. Hosts should invoke evaluation from a managed scheduler with an authenticated service principal, then forward newly observed transitions to their chosen notification/monitoring system. Thresholds are service configuration, never request parameters. Alerting is a signal layer, not a substitute for provider-side status checks or distributed monitoring.
