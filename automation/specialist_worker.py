@@ -336,8 +336,9 @@ class SpecialistTaskWorker:
         """Claim and execute at most one task; returns None if no approved task is ready."""
         if self.claim_allowed() is not True:
             return None
-        claimed = self.runtime.store.claim_next(
-            worker_id=self.worker_id, workflow_names=self.allowed_workflow_names,
+        claimed = self.runtime.claim_next(
+            actor_id=self.service_actor_id, worker_id=self.worker_id,
+            workflow_names=self.allowed_workflow_names,
         )
         if claimed is None:
             return None
