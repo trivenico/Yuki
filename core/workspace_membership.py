@@ -233,6 +233,56 @@ class SQLiteWorkspaceMembershipStore:
                         datetime.now(timezone.utc).isoformat())
             return True
 
+    def transfer_ownership(self, actor_id: str, workspace_id: str, new_owner_id: str) -> None:
+        """Atomically transfer the sole owner role to an existing active member."""
+        self._identity(actor_id, _USER, "actor")
+        self._identity(new_owner_id, _USER, "new owner")
+        self._identity(workspace_id, _WORKSPACE, "workspace")
+        if actor_id == new_owner_id:
+            raise WorkspaceMembershipConflict("new owner must be a different member")
+        if not self._allowed(actor_id, "workspace:owner:transfer", workspace_id):
+            raise WorkspaceMembershipDenied("ownership transfer is not authorized")
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            target = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (new_owner_id,)
+            ).fetchone()
+            if actor is None or target is None:
+                raise WorkspaceMembershipDenied("active actor and target accounts required")
+            workspace = db.execute(
+                "SELECT status FROM workspaces WHERE workspace_id=?", (workspace_id,)
+            ).fetchone()
+            if workspace is None or workspace["status"] != "active":
+                raise WorkspaceMembershipConflict("workspace is unavailable")
+            current_owner = db.execute(
+                """SELECT membership_role,status FROM workspace_memberships
+                   WHERE workspace_id=? AND user_id=?""", (workspace_id, actor_id)
+            ).fetchone()
+            target_member = db.execute(
+                """SELECT membership_role,status FROM workspace_memberships
+                   WHERE workspace_id=? AND user_id=?""", (workspace_id, new_owner_id)
+            ).fetchone()
+            if current_owner is None or current_owner["status"] != "active" or current_owner["membership_role"] != "owner":
+                raise WorkspaceMembershipDenied("active workspace owner required")
+            if target_member is None or target_member["status"] != "active":
+                raise WorkspaceMembershipConflict("new owner must be an active workspace member")
+            db.execute(
+                """UPDATE workspace_memberships SET membership_role='admin'
+                   WHERE workspace_id=? AND user_id=? AND status='active'""",
+                (workspace_id, actor_id),
+            )
+            db.execute(
+                """UPDATE workspace_memberships SET membership_role='owner'
+                   WHERE workspace_id=? AND user_id=? AND status='active'""",
+                (workspace_id, new_owner_id),
+            )
+            self._audit(db, actor_id, "workspace.ownership_transferred", workspace_id, new_owner_id, now)
+
     def disable_workspace(self, actor_id: str, workspace_id: str) -> bool:
         self._identity(actor_id, _USER, "actor")
         self._identity(workspace_id, _WORKSPACE, "workspace")
