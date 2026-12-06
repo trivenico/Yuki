@@ -31,4 +31,5 @@ jobs:
           python -m unittest discover -s tests -p "test_recovery_cycle_ledger.py" -v
           python -m unittest discover -s tests -p "test_bounded_process_runner.py" -v
           python -m unittest discover -s tests -p "test_bounded_process_execution_ledger.py" -v
+          python -m unittest discover -s tests -p "test_bounded_process_execution_service.py" -v
           python -m unittest discover -s tests -p "test_process_identity.py" -v
