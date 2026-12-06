@@ -219,11 +219,8 @@ class WorkspaceOAuthRefreshLedger:
                 (int(self._clock()), workspace_id, cutoff))
             return cursor.rowcount
 
-    def resolve_stale(self, *, actor: Any, workspace_id: str, cycle_id: str,
-                      next_run_at: int) -> None:
+    def resolve_stale(self, *, actor: Any, workspace_id: str, cycle_id: str) -> None:
         self._allowed(actor, workspace_id, "integrations:manage")
-        if type(next_run_at) is not int or next_run_at < 0:
-            raise ValueError("invalid_next_run_at")
         now = int(self._clock())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
