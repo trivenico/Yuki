@@ -82,6 +82,21 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(winners[0].state, "running")
         self.assertEqual(winners[0].attempts, 1)
 
+    def test_unsigned_worker_skips_tasks_with_signed_delegation_envelopes(self):
+        signed = self.create(key="signed-task")
+        unsigned = self.create(key="unsigned-task")
+        for run in (signed, unsigned):
+            self.store.approve(
+                run.run_id, actor_id="reviewer-1", session_id="session-1",
+                expected_version=run.version,
+            )
+        with self.store._connect() as db:
+            db.execute("CREATE TABLE signed_delegations (task_id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO signed_delegations(task_id) VALUES (?)", (signed.run_id,))
+        claimed = self.store.claim_next(worker_id="unsigned-worker")
+        self.assertEqual(claimed.run_id, unsigned.run_id)
+        self.assertEqual(self.store.get(signed.run_id).state, "queued")
+
     def test_claim_paginates_past_first_hundred_unapproved_tasks(self):
         queued = [self.create(key=f"starvation-{index}") for index in range(105)]
         eligible = self.store.approve(
