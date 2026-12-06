@@ -1,0 +1,92 @@
+"""Workspace-bound encrypted OAuth credential access.
+
+This service deliberately exposes credentials only to trusted owner/admin
+operations. Workspace members may receive safe connection metadata elsewhere,
+but membership alone never grants token retrieval or execution authority.
+"""
+from __future__ import annotations
+
+import re
+from typing import Callable, Any
+
+from core.oauth_credential_vault import SQLiteOAuthCredentialVault
+
+_WORKSPACE = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
+
+
+class WorkspaceOAuthCredentialAccessDenied(PermissionError):
+    pass
+
+
+class WorkspaceOAuthCredentialService:
+    """Namespace encrypted credentials by workspace and enforce live policy."""
+
+    def __init__(
+        self,
+        vault: SQLiteOAuthCredentialVault,
+        *,
+        authorize: Callable[[Any, str, str], bool],
+    ):
+        if not isinstance(vault, SQLiteOAuthCredentialVault):
+            raise TypeError("vault must be a SQLiteOAuthCredentialVault")
+        if not callable(authorize):
+            raise TypeError("trusted workspace authorization callback is required")
+        self.vault = vault
+        self._authorize = authorize
+
+    @staticmethod
+    def _owner(workspace_id: str) -> str:
+        if not isinstance(workspace_id, str) or not _WORKSPACE.fullmatch(workspace_id):
+            raise ValueError("invalid_workspace_id")
+        # Separate namespace from personal user-owner IDs, even if a user ID
+        # happens to have the same textual value as a workspace identifier.
+        return "workspace:" + workspace_id
+
+    def _require(self, actor: Any, workspace_id: str) -> str:
+        owner = self._owner(workspace_id)
+        try:
+            allowed = self._authorize(actor, "integrations:manage", workspace_id) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise WorkspaceOAuthCredentialAccessDenied("workspace integration access denied")
+        return owner
+
+    def store(self, *, actor: Any, workspace_id: str, provider_id: str,
+              account_id: str, access_token: str, refresh_token: str | None,
+              expires_at: int, scopes) -> int:
+        owner = self._require(actor, workspace_id)
+        return self.vault.store(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+            access_token=access_token, refresh_token=refresh_token,
+            expires_at=expires_at, scopes=scopes,
+        )
+
+    def get_for_trusted_execution(self, *, actor: Any, workspace_id: str,
+                                  provider_id: str, account_id: str):
+        """Return secrets only after the same owner/admin manage authorization."""
+        owner = self._require(actor, workspace_id)
+        return self.vault.get(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+        )
+
+    def rotate(self, *, actor: Any, workspace_id: str, provider_id: str,
+               account_id: str, expected_version: int,
+               expected_refresh_token: str, access_token: str,
+               refresh_token: str | None, expires_at: int, scopes) -> int:
+        owner = self._require(actor, workspace_id)
+        return self.vault.rotate(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+            expected_version=expected_version,
+            expected_refresh_token=expected_refresh_token,
+            access_token=access_token, refresh_token=refresh_token,
+            expires_at=expires_at, scopes=scopes,
+        )
+
+    def disconnect(self, *, actor: Any, workspace_id: str, provider_id: str,
+                   account_id: str, expected_version: int | None = None) -> bool:
+        owner = self._require(actor, workspace_id)
+        return self.vault.disconnect(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+            expected_version=expected_version,
+        )
