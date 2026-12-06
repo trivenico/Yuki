@@ -328,7 +328,7 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not isinstance(missions, MissionStore) or missions.database_path != self.store.database_path:
             raise ValueError("mission and task stores must share the exact workflow database")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be bounded non-empty text")
         if worker_id.strip() != actor:
             raise PermissionError("executable worker identity must match the authenticated actor")
