@@ -36,12 +36,16 @@ class WorkspaceOAuthRefreshLedger:
     """
 
     def __init__(self, database_path: str, *, authorize: Callable,
-                 clock: Callable[[], float]):
+                 clock: Callable[[], float],
+                 reauthorization_check: Callable[[Any, str, str, str], bool] | None = None):
         if not callable(authorize) or not callable(clock):
             raise TypeError("trusted authorization and clock callbacks are required")
+        if reauthorization_check is not None and not callable(reauthorization_check):
+            raise TypeError("reauthorization_check must be callable")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._clock = clock
+        self._reauthorization_check = reauthorization_check
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS workspace_oauth_refresh_schedule (
                 workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -217,7 +221,7 @@ class WorkspaceOAuthRefreshLedger:
 
     def resolve_stale(self, *, actor: Any, workspace_id: str, cycle_id: str,
                       next_run_at: int) -> None:
-        self._allowed(actor, workspace_id, "workspace:audit:read")
+        self._allowed(actor, workspace_id, "integrations:manage")
         if type(next_run_at) is not int or next_run_at < 0:
             raise ValueError("invalid_next_run_at")
         now = int(self._clock())
@@ -231,8 +235,46 @@ class WorkspaceOAuthRefreshLedger:
             db.execute("""UPDATE workspace_oauth_refresh_cycles SET status='resolved'
                 WHERE cycle_id=? AND workspace_id=? AND status='stale'""",
                 (cycle_id, workspace_id))
+            # A stale process may have reached the provider before disappearing.
+            # Never make its refresh token automatically reusable.
             db.execute("""UPDATE workspace_oauth_refresh_schedule SET next_run_at=?,
-                last_status='stale_resolved',updated_at=?
+                last_status='stale_resolved_reauthorization_required',updated_at=?,
+                consecutive_failures=consecutive_failures+1
                 WHERE workspace_id=? AND provider_id=? AND account_id=?""",
-                (next_run_at, now, workspace_id, row[0], row[1]))
+                (9223372036854775807, now, workspace_id, row[0], row[1]))
+            db.execute("COMMIT")
+
+    def reschedule_after_reauthorization(
+        self, *, actor: Any, workspace_id: str, provider_id: str,
+        account_id: str, expected_updated_at: int, next_run_at: int,
+    ) -> None:
+        """Release quarantine only when host confirms a fresh credential generation."""
+        self._allowed(actor, workspace_id, "integrations:manage")
+        provider, account = self._provider_account(provider_id, account_id)
+        if (type(expected_updated_at) is not int or expected_updated_at < 0
+                or type(next_run_at) is not int or next_run_at < 0):
+            raise ValueError("invalid_schedule_version")
+        if self._reauthorization_check is None:
+            raise WorkspaceOAuthRefreshDenied("reauthorization confirmation unavailable")
+        try:
+            confirmed = self._reauthorization_check(actor, workspace_id, provider, account) is True
+        except Exception:
+            confirmed = False
+        if not confirmed:
+            raise WorkspaceOAuthRefreshDenied("fresh credential confirmation required")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE workspace_oauth_refresh_schedule
+                SET next_run_at=?,consecutive_failures=0,last_status='reauthorized',
+                    updated_at=?
+                WHERE workspace_id=? AND provider_id=? AND account_id=?
+                  AND updated_at=? AND last_status IN (
+                    'stale_resolved_reauthorization_required','uncertain',
+                    'permanent','interrupted'
+                  )""",
+                (next_run_at, now, workspace_id, provider, account, expected_updated_at))
+            if cursor.rowcount != 1:
+                db.execute("ROLLBACK")
+                raise WorkspaceOAuthRefreshLedgerError("schedule changed or is not quarantined")
             db.execute("COMMIT")
