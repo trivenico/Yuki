@@ -12,6 +12,9 @@ from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthori
 from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
 from api.recurring_automation import AuthenticatedRecurringAutomationAPI
+from api.mission_quality import AuthenticatedMissionQualityAPI
+from automation.mission_evidence_store import MissionEvidenceStore
+from automation.mission_quality_gate import MissionQualityGateService
 from automation.recurring_job_store import RecurringJobStore
 from automation.recurring_alerts import RecurringAlertService
 from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
@@ -118,6 +121,8 @@ def build_conversation_runtime(
     workspace_oauth_notification_outbox: WorkspaceOAuthNotificationOutbox | None = None,
     recurring_job_store: RecurringJobStore | None = None,
     recurring_alert_service: RecurringAlertService | None = None,
+    mission_evidence_store: MissionEvidenceStore | None = None,
+    mission_quality_gate: MissionQualityGateService | None = None,
     webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
     webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
     webhook_secret_delete: Callable[[str], Any] | None = None,
@@ -167,6 +172,14 @@ def build_conversation_runtime(
         raise TypeError("recovery_authorize must be callable")
     if recurring_job_store is not None and not isinstance(recurring_job_store, RecurringJobStore):
         raise TypeError("recurring_job_store must be a RecurringJobStore")
+    if (mission_evidence_store is None) != (mission_quality_gate is None):
+        raise ValueError("mission_evidence_store and mission_quality_gate must be configured together")
+    if mission_evidence_store is not None and not isinstance(mission_evidence_store, MissionEvidenceStore):
+        raise TypeError("mission_evidence_store must be a MissionEvidenceStore")
+    if mission_quality_gate is not None and not isinstance(mission_quality_gate, MissionQualityGateService):
+        raise TypeError("mission_quality_gate must be a MissionQualityGateService")
+    if mission_quality_gate is not None and mission_quality_gate.evidence is not mission_evidence_store:
+        raise ValueError("mission_quality_gate must use the configured mission_evidence_store")
     if recurring_job_store is not None and workspace_policy is None:
         raise ValueError("recurring automation API requires the central workspace_policy")
     if recurring_job_store is not None and recurring_job_store._authorize != workspace_policy.authorize_user:
@@ -316,6 +329,10 @@ def build_conversation_runtime(
         if workspace_memberships is not None:
             app = AuthenticatedWorkspaceAPI(
                 app, auth_service, workspace_memberships, workspace_authorize,
+            )
+        if mission_evidence_store is not None:
+            app = AuthenticatedMissionQualityAPI(
+                app, auth_service, mission_evidence_store, mission_quality_gate,
             )
         if recurring_job_store is not None:
             app = AuthenticatedRecurringAutomationAPI(
