@@ -112,3 +112,18 @@ These routes manage consent and existing connections; they do not initiate OAuth
 
 
 Credential authorization is additionally bound to the live consent record. Construct `WorkspaceOAuthCredentialService` with a trusted `consent_check` callback that delegates to `SQLiteWorkspaceOAuthRegistry.has_active_consent` for the exact workspace, provider, account, and requested scope set. Store, trusted retrieval, and token rotation fail closed if consent is absent, revoked, or too narrow. Disconnect remains available to purge local ciphertext even after consent has been revoked; in that state provider revocation cannot be attempted from the deleted/unauthorized credential.
+
+
+## Workspace OAuth authorization-code flow
+
+The dedicated `AuthenticatedWorkspaceOAuthAuthorizationAPI` adds:
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/providers/{provider_id}/{account_id}/authorize`
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/providers/{provider_id}/{account_id}/callback`
+
+Both routes require a live authenticated session and pre-existing consent for the provider/account and the configured authorization scopes. The resolver is host-owned and receives the authenticated user plus the route's workspace/provider/account tuple. The returned `WorkspaceOAuthAuthorizationService` must be bound to that exact workspace and initiating user; the API verifies those bindings before use.
+
+`WorkspaceOAuthVaultAdapter` adapts the existing PKCE, state, token-response, identity and optional OIDC validation engine to `WorkspaceOAuthCredentialService`. OAuth transaction owner identity is the distinct `workspace:{workspace_id}` namespace, while the authenticated session token is separately bound to the transaction. The adapter rejects personal-owner or alternate-workspace overrides and persists only through consent-checked workspace credential storage. Connection metadata is registered only after token exchange; failed registration triggers version-conditional local credential compensation.
+
+Runtime hosts opt in with `workspace_oauth_authorization_service_for_provider` alongside the workspace OAuth registry/lifecycle and central workspace policy. The host resolver must build each service with trusted provider endpoints, transport pinning, client configuration, identity verification, transaction store, and the workspace-bound vault adapter. Never construct provider endpoints, account IDs, callback destinations, or service objects from model-controlled data. The host must also ensure its OAuth transaction store has durable storage and suitable cleanup/retention.
+
+This flow does not itself implement provider-specific refresh scheduling or provider-side token revocation. Those remain separate lifecycle integrations.
