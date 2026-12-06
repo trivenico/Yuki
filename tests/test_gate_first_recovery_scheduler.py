@@ -80,7 +80,7 @@ class RecoverySchedulerTests(unittest.TestCase):
         self.assertEqual(self.recovery.calls, [])
 
     def test_invalid_owner_resolution_fails_closed(self):
-        for invalid in ("", "  ", "x" * 201, "tenant\\x00a", 123):
+        for invalid in ("", "  ", "x" * 201, "tenant\x00a", 123):
             scheduler = GateFirstAuthenticatedRecoveryScheduler(
                 supervisor=self.supervisor, resolve_owner=lambda principal, value=invalid: value,
             )
