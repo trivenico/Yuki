@@ -1,0 +1,149 @@
+"""Bounded dispatcher for recurring occurrences and host-allowlisted handlers.
+
+This module coordinates claims and outcomes. The host remains responsible for
+providing handlers that enforce their own execution deadline/resource boundary.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+from typing import Any, Callable, Mapping
+
+from automation.recurring_job_store import RecurringJobStore, RecurringOccurrence
+
+
+@dataclass(frozen=True)
+class RecurringDispatchReport:
+    claimed: int
+    succeeded: int
+    failed: int
+    lease_lost: int
+    interrupted: bool
+
+
+class RecurringTaskDispatcher:
+    """Dispatch only task types registered by trusted application composition."""
+
+    def __init__(
+        self,
+        *,
+        store: RecurringJobStore,
+        handlers: Mapping[str, Callable[[dict[str, Any], str], bytes]],
+        authorize: Callable[[Any, str, str], bool],
+        clock: Callable[[], float] = time.time,
+        max_handler_seconds: int = 300,
+        max_batch: int = 20,
+    ) -> None:
+        if not isinstance(store, RecurringJobStore):
+            raise TypeError("a RecurringJobStore is required")
+        if not isinstance(handlers, Mapping) or not handlers:
+            raise TypeError("a non-empty trusted handler mapping is required")
+        if not callable(authorize) or not callable(clock):
+            raise TypeError("trusted authorization and clock callbacks are required")
+        if type(max_handler_seconds) is not int or not 1 <= max_handler_seconds <= 3600:
+            raise ValueError("max_handler_seconds must be from 1 to 3600")
+        if type(max_batch) is not int or not 1 <= max_batch <= 100:
+            raise ValueError("max_batch must be from 1 to 100")
+        normalized: dict[str, Callable] = {}
+        for task_type, handler in handlers.items():
+            if task_type not in store._allowed_task_types or not callable(handler):
+                raise ValueError("handler registry contains an unapproved task type or handler")
+            normalized[task_type] = handler
+        self._store = store
+        self._handlers = normalized
+        self._authorize = authorize
+        self._clock = clock
+        self._max_handler_seconds = max_handler_seconds
+        self._max_batch = max_batch
+
+    def run_cycle(
+        self,
+        *,
+        actor: Any,
+        workspace_id: str,
+        limit: int = 10,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> RecurringDispatchReport:
+        if type(limit) is not int or not 1 <= limit <= self._max_batch:
+            raise ValueError("limit exceeds configured dispatcher batch")
+        try:
+            authorized = self._authorize(actor, "automation:run", workspace_id) is True
+        except Exception:
+            authorized = False
+        if not authorized:
+            raise PermissionError("recurring automation dispatch denied")
+        if should_stop is not None and not callable(should_stop):
+            raise TypeError("should_stop must be callable")
+        claims = self._store.claim_due(
+            actor=actor, workspace_id=workspace_id, limit=limit,
+        )
+        succeeded = failed = lease_lost = 0
+        interrupted = False
+        for occurrence in claims:
+            if should_stop is not None:
+                try:
+                    stop = should_stop()
+                except Exception:
+                    stop = True
+                if type(stop) is not bool:
+                    stop = True
+                if stop:
+                    interrupted = True
+                    break
+            if not self._store.heartbeat(
+                actor=actor, workspace_id=workspace_id,
+                occurrence_id=occurrence.occurrence_id,
+                lease_token=occurrence.lease_token,
+                lease_seconds=max(10, min(3600, self._max_handler_seconds + 15)),
+            ):
+                lease_lost += 1
+                continue
+            handler = self._handlers.get(occurrence.task_type)
+            if handler is None:
+                completed = self._store.finish(
+                    actor=actor, workspace_id=workspace_id,
+                    occurrence_id=occurrence.occurrence_id,
+                    lease_token=occurrence.lease_token, status="failed",
+                    outcome_category="policy_denied",
+                )
+                if completed:
+                    failed += 1
+                else:
+                    lease_lost += 1
+                continue
+            started = self._clock()
+            try:
+                result = handler(dict(occurrence.input_data), occurrence.occurrence_id)
+                elapsed = self._clock() - started
+                if elapsed > self._max_handler_seconds:
+                    status = "failed"
+                    category = "deadline_exceeded"
+                    payload = None
+                elif not isinstance(result, bytes) or not result or len(result) > 4 * 1024 * 1024:
+                    status = "failed"
+                    category = "handler_failed"
+                    payload = None
+                else:
+                    status = "succeeded"
+                    category = "none"
+                    payload = result
+            except Exception:
+                status = "failed"
+                category = "handler_failed"
+                payload = None
+            completed = self._store.finish(
+                actor=actor, workspace_id=workspace_id,
+                occurrence_id=occurrence.occurrence_id,
+                lease_token=occurrence.lease_token, status=status,
+                outcome_category=category, result_bytes=payload,
+            )
+            if not completed:
+                lease_lost += 1
+            elif status == "succeeded":
+                succeeded += 1
+            else:
+                failed += 1
+        return RecurringDispatchReport(
+            claimed=len(claims), succeeded=succeeded, failed=failed,
+            lease_lost=lease_lost, interrupted=interrupted,
+        )
