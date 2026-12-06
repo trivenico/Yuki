@@ -98,3 +98,14 @@ Important integration boundary: this registry does not itself delete encrypted v
 The service first obtains the credential inside the trusted owner/admin boundary, optionally attempts provider-side revocation, deletes local encrypted credentials, and then revokes consent/removes connection metadata. Provider errors are contained and do not prevent local credential deletion. If metadata revocation fails after local deletion, a retry can complete the consent/metadata step; provider revocation is not retried once the local credential has been deleted because the refresh token is no longer available.
 
 The result distinguishes local deletion, consent revocation, whether remote revocation was attempted, and whether the provider confirmed it. A false remote result means only that remote revocation was not confirmed; it must not be represented as a guarantee that the provider token remains valid or invalid. The host must supply a provider-specific revoker with correct provider semantics and should surface remote status accurately to administrators.
+
+
+## Authenticated workspace OAuth management API
+
+When the host has constructed the workspace OAuth registry, encrypted credential service, and lifecycle coordinator, pass `workspace_oauth_registry` and `workspace_oauth_lifecycle` to `build_conversation_runtime`. Both must be supplied together, the lifecycle must reference the exact registry instance, and the central `workspace_policy` is mandatory. The API derives the actor from a live bearer session; callers cannot supply actor or owner IDs.
+
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/consents` accepts exactly `provider_id`, `account_id`, and `scopes`; it records explicit owner/admin consent.
+- `GET /v1/workspaces/{workspace_id}/integrations/oauth/connections` returns safe connection metadata to authorized workspace members.
+- `DELETE /v1/workspaces/{workspace_id}/integrations/oauth/connections/{provider_id}/{account_id}` invokes the disconnect saga, deleting local credentials and revoking consent before reporting the remote revocation result.
+
+These routes manage consent and existing connections; they do not initiate OAuth authorization-code flows. The personal OAuth authorization service remains user-owner-bound. A workspace authorization flow must use a separate transaction model that binds workspace identity, authenticated initiator, provider, state, PKCE verifier, and consent snapshot, and must not accept workspace identity from the callback payload.
