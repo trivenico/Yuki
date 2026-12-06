@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -130,6 +131,11 @@ class MissionCycleLedgerTests(unittest.TestCase):
         self.assertEqual(len(older["items"]), 2)
         event_types = {event["event_type"] for event in page["items"] + older["items"]}
         self.assertEqual(event_types, {"cycle_started", "execution_claimed", "heartbeat", "cycle_finished"})
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE mission_execution_cycle_events SET event_type='tampered'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM mission_execution_cycle_events")
         with self.assertRaises(PermissionError):
             self.ledger.list_events(owner_id="mallory", mission_id="mission-1", cycle_id=cycle["cycle_id"])
 
