@@ -35,7 +35,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
                 (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
                  started_at,heartbeat_at,finished_at,outcome_category)
                 VALUES(?,?,?,?,?,1,?,?,?,?)""",
-                (f"{index:032x}", self.schedule["schedule_id"],
+                (f"{index:032x}", schedule_id or self.schedule["schedule_id"],
                  workspace or self.workspace, index, status, finished - 5,
                  finished - 5, finished, category))
 
