@@ -7,6 +7,7 @@ from automation.agent_execution_spec import AgentExecutionSpec
 from automation.mission_store import MissionStore
 from automation.mission_execution_reconciler import MissionExecutionReconciler
 from automation.mission_gate_first_worker_supervisor import MissionGateFirstWorkerSupervisor
+from automation.gate_first_mission_composition import build_gate_first_mission_supervisor
 from automation.gate_first_coding_worker import (ExecutionEvidenceRecovery, GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister)
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.execution_evidence_stager import ExecutionEvidenceStager
@@ -242,16 +243,11 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(mismatched["counts"]["rejected"], 1)
         self.assertEqual(self.store.get(task.task_id).state, "queued")
 
-        reconciler = MissionExecutionReconciler(
-            missions, self.runtime,
-            authorize_reconciliation=lambda owner, mission: owner == "alice",
-            resolve_task_actor=lambda owner, mission, subtask, task_id, specialist: (
-                "gate-worker" if specialist == "coder" else ""
-            ),
-        )
-        supervisor = MissionGateFirstWorkerSupervisor(
-            missions, {"coder": worker}, reconciler,
+        supervisor = build_gate_first_mission_supervisor(
+            missions=missions, workers={"coder": worker},
+            evidence_stager=self.evidence_stager,
             authorize_supervision=lambda owner, mission: owner == "alice",
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
         )
         report = supervisor.run_cycle(
             owner_id="alice", mission_id="supervised-gate-first", max_tasks=1,
