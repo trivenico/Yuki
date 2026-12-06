@@ -99,6 +99,13 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_claim_paginates_past_first_hundred_unapproved_tasks(self):
         queued = [self.create(key=f"starvation-{index}") for index in range(105)]
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with self.store._connect() as db:
+            for index, run in enumerate(queued):
+                db.execute(
+                    "UPDATE workflow_runs SET created_at=? WHERE run_id=?",
+                    ((base + timedelta(seconds=index)).isoformat(), run.run_id),
+                )
         eligible = self.store.approve(
             queued[-1].run_id, actor_id="reviewer-1", session_id="session-1",
             expected_version=queued[-1].version,
