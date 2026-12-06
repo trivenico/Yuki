@@ -34,7 +34,7 @@ review evidence vault.
 The factory requires application-owned callbacks for principal-to-owner
 resolution, staging authorization and task-state lookup, evidence-vault
 authorization and task-state lookup, approved-review membership, and audit.
-Those callbacks are security-critical adapters, not defaults. The factory does
+Those callbacks are security-critical adapters, not defaults. Recovery-cycle observability also requires a separate `recovery_observe_authorize` adapter; it is not inferred from evidence-staging permissions. The factory does
 not create a web endpoint, background thread, cron job, queue consumer, or
 scheduler identity. The host application must provide and operate those pieces.
 
@@ -45,8 +45,8 @@ Each finite cycle writes an owner-scoped summary containing its cycle ID,
 timestamp, attempted/recovered/failed counts, and a coarse failure category.
 It deliberately omits task IDs, staged bytes, exception messages, and stack
 traces. Reading and writing summaries requires the explicit
-`agent:recovery:observe` authorization action through the configured
-authorization adapter.
+`agent:recovery:observe` authorization action through the dedicated
+`recovery_observe_authorize` adapter.
 
 The cycle report exposes the persisted cycle ID. A ledger write failure is
 surfaced to the scheduler caller rather than silently claiming the cycle was
