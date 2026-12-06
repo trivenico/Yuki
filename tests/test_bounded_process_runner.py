@@ -42,6 +42,17 @@ def spawn_descendant_and_return_handler(payload):
     return {"child_pid": child.pid}
 
 
+def spawn_stubborn_descendant_and_wait_handler(payload):
+    child = subprocess.Popen([
+        sys.executable, "-c",
+        "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+    ])
+    with open(payload["pid_file"], "w", encoding="ascii") as stream:
+        stream.write(str(child.pid))
+    time.sleep(60)
+    return {"child_pid": child.pid}
+
+
 def spawn_descendant_and_wait_handler(payload):
     child = subprocess.Popen([
         sys.executable, "-c", "import time; time.sleep(60)"
@@ -61,6 +72,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         "tests.test_bounded_process_runner:crashing_handler",
         "tests.test_bounded_process_runner:non_json_handler",
         "tests.test_bounded_process_runner:spawn_descendant_and_wait_handler",
+        "tests.test_bounded_process_runner:spawn_stubborn_descendant_and_wait_handler",
         "tests.test_bounded_process_runner:spawn_descendant_and_return_handler",
     })
 
@@ -120,6 +132,34 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 time.sleep(0.02)
             else:
                 self.fail("subprocess descendant survived process-group termination")
+
+    def test_timeout_force_kills_descendant_that_ignores_sigterm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = os.path.join(directory, "stubborn-descendant.pid")
+            runner = BoundedProcessRunner(
+                timeout_seconds=1,
+                allowed_handlers=self.ALLOWED_HANDLERS,
+                termination_grace_seconds=0.1,
+            )
+            with self.assertRaises(BoundedProcessTimedOut):
+                runner.run(
+                    handler_path="tests.test_bounded_process_runner:spawn_stubborn_descendant_and_wait_handler",
+                    payload={"pid_file": pid_file},
+                )
+            with open(pid_file, encoding="ascii") as stream:
+                descendant_pid = int(stream.read())
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                try:
+                    with open(f"/proc/{descendant_pid}/stat", encoding="ascii") as stream:
+                        state = stream.read().split()[2]
+                    if state == "Z":
+                        break
+                except FileNotFoundError:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("SIGTERM-resistant subprocess survived SIGKILL escalation")
 
     def test_successful_return_also_cleans_up_subprocess_descendants(self):
         runner = BoundedProcessRunner(
