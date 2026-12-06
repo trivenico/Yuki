@@ -90,3 +90,17 @@ A recurring automation is production-ready only when it has durable schedule sta
 
 The store deliberately does not start a scheduler, create threads, invoke task handlers, or expose an HTTP endpoint. A host-managed scheduler must supply an authenticated scheduler principal and call `claim_due`; a separate fixed task registry/runner will validate and execute the returned task type. The SQLite ledger is a single-database coordination primitive, not a multi-region distributed scheduler. Calendar/cron schedules, timezone/DST policy, schedule editing, run-now, skip-next, approval workflows and authenticated management routes remain future milestones.
 
+## Implemented dispatcher foundation
+
+`automation/recurring_task_dispatcher.py` connects claimed occurrences to a host-composed, fixed task-type-to-handler mapping.
+
+- Requires a separate trusted authorization callback before claiming work.
+- Requires the task handler mapping to be a subset of the store's host-configured task-type allowlist.
+- Delegates handler execution to a mandatory host-provided bounded executor callback. The executor receives the trusted handler, canonical input object, deterministic occurrence ID (for downstream idempotency), and timeout budget.
+- Persists only a SHA-256 digest for successful output; handler output bytes are not stored.
+- Sanitizes handler failures and timeout outcomes to fixed categories.
+- Uses the occurrence lease token for heartbeat and terminal completion; stale workers cannot commit a result.
+- Supports bounded cycles and cooperative stop checks between occurrences.
+
+This is a dispatcher primitive, not a complete deployed scheduler. The host must provide a bounded executor that actually enforces deadlines, resource limits and process isolation; the dispatcher does not pretend that measuring elapsed time or calling a synchronous function is a timeout. Host composition must also re-check task-specific consent/capabilities and pass occurrence IDs to external systems as idempotency keys. A crash after an external side effect but before the durable success commit can cause at-least-once re-execution; downstream idempotency is therefore mandatory for non-read-only work.
+
