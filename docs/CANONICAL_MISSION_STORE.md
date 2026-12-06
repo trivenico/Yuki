@@ -566,3 +566,25 @@ explicit capability requirements are labelled
 route, enable, disable, reassign, or dispatch specialists and does not change
 permissions or policy. Capability coverage must be interpreted alongside the
 separate authoritative execution report and human-reviewed evidence.
+
+
+## Capability preflight before task materialization
+
+When a mission plan explicitly declares `required_capabilities`, the
+`MissionExecutionCoordinator` requires an injected
+`SpecialistAgentCoordinator` registry. Immediately before each task
+materialization it refreshes the registry under the caller's `agent:read`
+authorization and checks that the assigned specialist is enabled and declares
+every required capability.
+
+If the specialist is unavailable or a requirement is missing, the subtask is
+reported in `skipped` and no workflow task is created or linked. If the
+registry is absent, unreadable, or unauthorized, preparation fails closed.
+Plans without explicit capability requirements retain their prior behavior.
+
+This is a preparation-time metadata gate, not a proof of skill, execution
+authorization, or a substitute for the independent task policy check. The
+registry can change after the read; deployments requiring stronger
+concurrency guarantees should serialize registry changes with mission
+preparation or introduce a versioned registry snapshot contract. No automatic
+rerouting, reassignment, approval, or execution occurs.
