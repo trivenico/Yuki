@@ -141,6 +141,9 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
         self.store.add_member(
             self.global_admin.user_id, self.workspace_a, self.member.user_id,
         )
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+        )
         self.assertTrue(self.policy.authorize_user(
             self.member, "integrations:read", self.workspace_a,
         ))
