@@ -128,9 +128,6 @@ class MissionRecoveryOutcomeStore:
 
     @staticmethod
     def _compare(before: dict[str, Any], after: dict[str, Any]) -> tuple[str, list[str]]:
-        reasons = []
-        if before["evidence_status"] != "complete" or after["evidence_status"] != "complete":
-            return "insufficient_data", ["both_snapshots_must_have_complete_evidence"]
         before_issues = len(before["incomplete_subtasks"]) + len(before["failed_subtasks"])
         after_issues = len(after["incomplete_subtasks"]) + len(after["failed_subtasks"])
         before_reviews = min(before["review_count"], before["required_reviews"])
@@ -138,22 +135,38 @@ class MissionRecoveryOutcomeStore:
         before_gate = before_reviews >= before["required_reviews"] and before["quality_gate_status"] in _TERMINAL_GOOD
         after_gate = after_reviews >= after["required_reviews"] and after["quality_gate_status"] in _TERMINAL_GOOD
 
-        # A clear increase in unresolved work or loss of previously satisfied
-        # independent-review coverage is a regression even when the new gate
-        # is not yet complete. Do not hide negative observations as "insufficient".
-        if after_issues > before_issues or after_reviews < before_reviews or (before_gate and not after_gate):
-            reasons.append("after_snapshot_has_more_unresolved_work_or_weaker_review_coverage")
-            return "observed_regression", reasons
-        if after_issues < before_issues or after_reviews > before_reviews or (not before_gate and after_gate):
-            reasons.append("after_snapshot_has_fewer_unresolved_items_or_stronger_review_coverage")
-            return "observed_improvement", reasons
+        # Detect clear negative movement before applying the completeness gate:
+        # a newly failed/incomplete task or lost review coverage is itself
+        # useful regression evidence, even though the after snapshot is partial.
+        if (
+            after_issues > before_issues
+            or after_reviews < before_reviews
+            or (before["evidence_status"] == "complete" and after["evidence_status"] != "complete")
+            or (before_gate and not after_gate)
+        ):
+            return "observed_regression", [
+                "after_snapshot_has_more_unresolved_work_or_weaker_review_coverage"
+            ]
+
+        # Positive/no-change classifications require complete evidence on both
+        # sides; otherwise absence of a detected regression is not proof of gain.
+        if before["evidence_status"] != "complete" or after["evidence_status"] != "complete":
+            return "insufficient_data", ["both_snapshots_must_have_complete_evidence"]
+        if (
+            after_issues < before_issues
+            or after_reviews > before_reviews
+            or (not before_gate and after_gate)
+        ):
+            return "observed_improvement", [
+                "after_snapshot_has_fewer_unresolved_items_or_stronger_review_coverage"
+            ]
         if not after_gate:
             return "insufficient_data", ["after_snapshot_lacks_complete_independent_review_gate"]
         if before["review_status"] != after["review_status"]:
-            reasons.append("review_state_changed_without_established_directional_improvement")
-        else:
-            reasons.append("no_measured_change_in_evidence_or_review_state")
-        return "no_observed_change", reasons
+            return "no_observed_change", [
+                "review_state_changed_without_established_directional_improvement"
+            ]
+        return "no_observed_change", ["no_measured_change_in_evidence_or_review_state"]
 
     def record(
         self, *, actor_id: str, before_snapshot_id: str, after_snapshot_id: str,
