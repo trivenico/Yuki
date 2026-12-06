@@ -155,7 +155,7 @@ class SQLiteWorkspaceMembershipStore:
                 )
             else:
                 db.execute(
-                    "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,?,NULL)",
+                    "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,NULL)",
                     (workspace_id, user_id, membership_role, "active", actor_id, now),
                 )
 
