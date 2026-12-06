@@ -25,7 +25,7 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
         self.scope = {
             "owner_id": "owner-1", "review_id": "review-new",
             "reviewer_agent_id": "reviewer", "reviewer_task_id": "task-review",
-            "plan_id": "plan-1", "subtask_id": "build",
+            "plan_id": "plan-1", "mission_id": "mission-1", "subtask_id": "build",
             "executor_agent_id": "builder", "supersedes_review_id": "review-old",
             "supersedes_decision_digest": "a" * 64,
             "predecessor_decision_digest": "a" * 64,
@@ -51,6 +51,7 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                 supersedes_decision_digest=self.scope["supersedes_decision_digest"],
                 source_task_id=self.scope["source_task_id"],
                 mission_version=self.scope["mission_version"],
+                mission_id=self.scope["mission_id"],
             ),
             manifest=self.scope["evidence_manifest"],
         )
