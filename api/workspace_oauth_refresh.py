@@ -44,7 +44,13 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-schedules/({_PROVIDER})/({_PROVIDER})/reauthorize",
             path,
         )
-        if stale is None and reauth is None and schedule is None:
+        dashboard = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-dashboard", path,
+        )
+        audit = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-audit", path,
+        )
+        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -55,6 +61,18 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
             if actor is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "").upper()
+            if dashboard is not None and method == "GET":
+                workspace_id = dashboard.group(1)
+                result = await asyncio.to_thread(
+                    self.ledger.dashboard, actor=actor, workspace_id=workspace_id,
+                )
+                return await self._respond(send, 200, result)
+            if audit is not None and method == "GET":
+                workspace_id = audit.group(1)
+                events = await asyncio.to_thread(
+                    self.ledger.audit_events, actor=actor, workspace_id=workspace_id,
+                )
+                return await self._respond(send, 200, {"events": events})
             if schedule is not None and method == "GET":
                 workspace_id, provider_id, account_id = schedule.groups()
                 result = await asyncio.to_thread(
