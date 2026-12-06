@@ -11,6 +11,8 @@ from api.workspace_oauth import AuthenticatedWorkspaceOAuthAPI
 from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthorizationAPI
 from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
+from api.recurring_automation import AuthenticatedRecurringAutomationAPI
+from automation.recurring_job_store import RecurringJobStore
 from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
@@ -113,6 +115,7 @@ def build_conversation_runtime(
     workspace_oauth_provider_rate_limiter: ProviderRateLimitLedger | None = None,
     workspace_oauth_refresh_alerts: WorkspaceOAuthRefreshAlertService | None = None,
     workspace_oauth_notification_outbox: WorkspaceOAuthNotificationOutbox | None = None,
+    recurring_job_store: RecurringJobStore | None = None,
     webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
     webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
     webhook_secret_delete: Callable[[str], Any] | None = None,
@@ -160,6 +163,12 @@ def build_conversation_runtime(
         raise TypeError("recovery_scheduler must be a GateFirstAuthenticatedRecoveryScheduler")
     if recovery_authorize is not None and not callable(recovery_authorize):
         raise TypeError("recovery_authorize must be callable")
+    if recurring_job_store is not None and not isinstance(recurring_job_store, RecurringJobStore):
+        raise TypeError("recurring_job_store must be a RecurringJobStore")
+    if recurring_job_store is not None and workspace_policy is None:
+        raise ValueError("recurring automation API requires the central workspace_policy")
+    if recurring_job_store is not None and recurring_job_store._authorize != workspace_policy.authorize_user:
+        raise ValueError("recurring_job_store must use the configured central workspace policy")
     if workspace_memberships is not None and not isinstance(workspace_memberships, SQLiteWorkspaceMembershipStore):
         raise TypeError("workspace_memberships must be a SQLiteWorkspaceMembershipStore")
     if workspace_memberships is None and (
@@ -293,6 +302,8 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
         )
+        if recurring_job_store is not None:
+            app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_job_store)
         if workspace_memberships is not None:
             app = AuthenticatedWorkspaceAPI(
                 app, auth_service, workspace_memberships, workspace_authorize,
