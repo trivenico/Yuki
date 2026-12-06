@@ -130,3 +130,12 @@ worker lifecycle remains a separate boundary. The orchestration projection
 distinguishes queued tasks awaiting approval from actively running tasks and
 succeeded tasks awaiting mission reconciliation. No HTTP endpoint or scheduler
 is created here; the authenticated host must decide when to invoke the service.
+
+Specialist task definitions are additionally constrained to a workflow name
+prefixed with the exact assigned `agent-{specialist-id}-` identity and exactly
+one `emit` step with `requires_approval=True`. This matches the existing
+text-only `SpecialistTaskWorker` dispatch contract and prevents a trusted
+resolver mistake from routing one specialist's task to another handler or
+creating an unapproved specialist task. Gate-first coding tasks remain a
+separate worker path and are not implicitly routed through this text-only
+coordinator.
