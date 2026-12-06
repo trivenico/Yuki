@@ -170,7 +170,7 @@ class BoundedProcessRunner:
                 raise BoundedProcessError("child process-group isolation could not be established")
             if on_process_started is not None:
                 from automation.process_identity import capture_process_identity
-                identity = capture_process_identity(host_id, process.pid)
+                identity = capture_process_identity(host_id=host_id, pid=process.pid)
                 on_process_started(identity)
             start_event.set()
             while True:
