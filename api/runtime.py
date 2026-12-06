@@ -150,6 +150,11 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
         )
+        app = AuthenticatedRecoveryAPI(
+            app, auth_service, recovery_scheduler,
+            max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
+            should_stop=recovery_shutdown_event.is_set,
+        )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
@@ -171,11 +176,6 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        app = AuthenticatedRecoveryAPI(
-            app, auth_service, recovery_scheduler,
-            max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
-            should_stop=recovery_shutdown_event.is_set,
-        )
         return ConversationRuntime(app, application, recovery_shutdown_event)
     except Exception:
         application.close()
