@@ -109,6 +109,68 @@ class MissionStoreTests(unittest.TestCase):
                 mission_id="mission-1", owner_id="bob", subtask_id="review", task_id=task.run_id,
             )
 
+    def test_recovers_task_success_after_mission_update_crash_idempotently(self):
+        task = self.create_task()
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+
+        # Simulate a process crash after the workflow transaction committed,
+        # but before the mission aggregate reflected the terminal task state.
+        self.complete_task(task)
+        lagging = self.missions.get(mission_id="mission-1", owner_id="alice")
+        self.assertEqual(lagging.version, 2)
+
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
+        recovered = self.missions.get(mission_id="mission-1", owner_id="alice")
+        self.assertEqual(recovered.version, 3)
+
+        # Recovery retries must be safe after a lost response or worker restart.
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
+        replayed = self.missions.get(mission_id="mission-1", owner_id="alice")
+        self.assertEqual(replayed.version, 3)
+
+    def test_task_success_recovery_rejects_unauthorized_wrong_and_unlinked_tasks(self):
+        linked = self.create_task("linked")
+        unlinked = self.create_task("unlinked")
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=linked.run_id,
+        )
+        self.complete_task(linked, "linked")
+        self.complete_task(unlinked, "unlinked")
+
+        with self.assertRaises(PermissionError):
+            self.missions.mark_source_task_succeeded(
+                owner_id="bob", mission_id="mission-1", subtask_id="build", task_id=linked.run_id,
+            )
+        with self.assertRaises(PermissionError):
+            self.missions.mark_source_task_succeeded(
+                owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=unlinked.run_id,
+            )
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 2)
+
+    def test_task_success_recovery_rejects_running_workflow_task(self):
+        task = self.create_task()
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        approved = self.workflow.approve(
+            task.run_id, actor_id="alice", session_id="session-running",
+            expected_version=task.version,
+        )
+        claimed = self.workflow.claim_next(worker_id="alice", lease_seconds=60)
+        self.assertEqual(claimed.run_id, approved.run_id)
+
+        with self.assertRaises(MissionConflict):
+            self.missions.mark_source_task_succeeded(
+                owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+            )
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 2)
+
     def test_successor_reconciliation_is_versioned_and_idempotent(self):
         task = self.create_task()
         self.missions.link_task(
