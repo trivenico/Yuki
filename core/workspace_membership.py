@@ -201,6 +201,11 @@ class SQLiteWorkspaceMembershipStore:
             raise WorkspaceMembershipDenied("workspace disable is not authorized")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            if actor is None:
+                raise WorkspaceMembershipDenied("active actor account required")
             result = db.execute(
                 "UPDATE workspaces SET status='disabled' WHERE workspace_id=? AND status='active'",
                 (workspace_id,),
