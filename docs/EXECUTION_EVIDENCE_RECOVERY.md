@@ -296,3 +296,22 @@ Until these prerequisites are supplied by the host deployment, keep recovery
 as an explicitly invoked bounded library operation. Do not add a placeholder
 background task, infer tenant ownership from user_id, or claim that ASGI
 startup/shutdown integration is complete.
+
+## Worker actor labels are not workload credentials
+
+The existing GateFirstWorkerAuthorizer and local worker runtime use configured
+service actor IDs to separate internal worker actions from operator actions.
+These IDs are authorization labels inside a trusted process; they are not
+bearer credentials, proof of process identity, or a deployable workload
+identity protocol. In particular, the local runtime explicitly documents its
+operator identity as local-only, and its static worker actor name must not be
+reused as a hosted scheduler secret.
+
+The recovery scheduler already accepts an opaque principal through a trusted
+resolver, so a future deployment can integrate its actual workload identity
+provider without changing the scheduler's tenant boundary. The resolver must
+validate the provider's credential or workload attestation, enforce the
+dedicated recovery permission set, and map the authenticated workload to an
+explicit tenant scope. Until a real provider and membership source are
+selected by the host deployment, do not mint a home-grown token or treat a
+static actor string as authentication.
