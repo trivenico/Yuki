@@ -150,6 +150,39 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
             )
             denied.specialist_activity_report(actor_id="alice", mission_id="review-mission")
 
+    def test_specialist_execution_report_uses_authoritative_assignment_and_task_state(self):
+        report = self.outcomes.specialist_execution_report(
+            actor_id="alice", mission_id="review-mission", min_sample=3,
+        )
+        by_id = {item["specialist_id"]: item for item in report["participants"]}
+        researcher = by_id["researcher"]
+        self.assertEqual(researcher["assigned_subtasks"], 1)
+        self.assertEqual(researcher["completed_subtasks"], 1)
+        self.assertEqual(researcher["linked_task_attempts"], 1)
+        self.assertEqual(researcher["succeeded_task_attempts"], 1)
+        self.assertEqual(researcher["failed_task_attempts"], 0)
+        self.assertEqual(report["terminal_task_attempt_count"], 1)
+        self.assertEqual(report["confidence"], "insufficient_sample")
+        self.assertEqual(
+            report["interpretation"],
+            "authoritative_assignment_and_workflow_state_counts_not_quality_scores",
+        )
+        self.assertFalse(report["ranking"])
+        self.assertFalse(report["automatic_reassignment"])
+        self.assertEqual(report["policy_updates"], 0)
+
+        denied = MissionRecoveryOutcomeStore(
+            self.evidence, self.gate, authorize=lambda *args: False,
+        )
+        with self.assertRaises(PermissionError):
+            denied.specialist_execution_report(
+                actor_id="alice", mission_id="review-mission",
+            )
+        with self.assertRaises(ValueError):
+            self.outcomes.specialist_execution_report(
+                actor_id="alice", mission_id="review-mission", min_sample=2,
+            )
+
     def test_same_or_older_snapshot_is_rejected(self):
         with self.assertRaises(ValueError):
             self.outcomes.record(
