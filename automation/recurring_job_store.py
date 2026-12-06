@@ -605,6 +605,51 @@ class RecurringJobStore:
                 (workspace_id, schedule, limit)).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def dashboard(self, *, actor: Any, workspace_id: str) -> dict[str, Any]:
+        """Return workspace-level operational counts without task inputs or identifiers."""
+        self._allowed(actor, workspace_id, "automation:read")
+        now = self._now()
+        since = max(0, now - 86400)
+        with self._connect() as db:
+            schedule_rows = db.execute("""SELECT status,COUNT(*) AS total
+                FROM recurring_schedules WHERE workspace_id=?
+                GROUP BY status""", (workspace_id,)).fetchall()
+            occurrence_rows = db.execute("""SELECT status,COUNT(*) AS total
+                FROM recurring_occurrences WHERE workspace_id=?
+                GROUP BY status""", (workspace_id,)).fetchall()
+            health = db.execute("""SELECT
+                SUM(CASE WHEN status='active' AND next_run_at<=? THEN 1 ELSE 0 END) AS due_schedules
+                FROM recurring_schedules WHERE workspace_id=?""",
+                (now, workspace_id)).fetchone()
+            recent = db.execute("""SELECT
+                SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) AS succeeded,
+                SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed,
+                SUM(CASE WHEN outcome_category='policy_denied' THEN 1 ELSE 0 END) AS policy_denied
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND finished_at>=?""",
+                (workspace_id, since)).fetchone()
+            stale = db.execute("""SELECT COUNT(*) AS total FROM recurring_occurrences
+                WHERE workspace_id=? AND status='running' AND lease_until<=?""",
+                (workspace_id, now)).fetchone()["total"]
+        schedules = {key: 0 for key in ("active", "paused", "deleted")}
+        schedules.update({row["status"]: row["total"] for row in schedule_rows
+                          if row["status"] in schedules})
+        occurrences = {key: 0 for key in ("queued", "running", "succeeded", "failed", "cancelled")}
+        occurrences.update({row["status"]: row["total"] for row in occurrence_rows
+                            if row["status"] in occurrences})
+        return {
+            "generated_at": now,
+            "schedules": schedules,
+            "occurrences": occurrences,
+            "due_schedules": int(health["due_schedules"] or 0),
+            "stale_running": int(stale or 0),
+            "last_24_hours": {
+                "succeeded": int(recent["succeeded"] or 0),
+                "failed": int(recent["failed"] or 0),
+                "policy_denied": int(recent["policy_denied"] or 0),
+            },
+        }
+
     def list_audit(self, *, actor: Any, workspace_id: str,
                    limit: int = 100) -> tuple[dict[str, Any], ...]:
         self._allowed(actor, workspace_id, "workspace:audit:read")
