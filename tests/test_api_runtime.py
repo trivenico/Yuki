@@ -4,6 +4,8 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
+from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
+from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
@@ -311,6 +313,63 @@ class ConversationRuntimeTests(unittest.TestCase):
                 build_conversation_runtime(
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=object(), agent_loop=_loop(),
+                )
+
+    def test_runtime_mounts_webhook_destination_api_with_host_secret_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            memberships, policy = build_workspace_authorization(
+                auth,
+                authorize_global=lambda user, action, workspace_id: (
+                    user.role == "admin" and action == "workspace:create" and workspace_id is None
+                ),
+            )
+            registry = SQLiteWebhookDestinationRegistry(
+                str(root / "webhook-destinations.sqlite"),
+                authorize=policy.authorize_user,
+                verify_endpoint=lambda url, challenge, secret_ref: True,
+                allowed_hosts={"hooks.example.test"},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                workspace_memberships=memberships, workspace_policy=policy,
+                webhook_destinations=registry,
+                webhook_secret_store=lambda actor, workspace, destination, secret: "host-secret-ref",
+                webhook_secret_delete=lambda secret_ref: None,
+            )
+            try:
+                current = runtime.app
+                mounted = False
+                while current is not None:
+                    if isinstance(current, AuthenticatedWebhookDestinationAPI):
+                        mounted = True
+                        break
+                    current = getattr(current, "app", None)
+                self.assertTrue(mounted)
+            finally:
+                runtime.close()
+
+    def test_runtime_rejects_webhook_destination_without_secret_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            memberships, policy = build_workspace_authorization(
+                auth, authorize_global=lambda user, action, workspace_id: False,
+            )
+            registry = SQLiteWebhookDestinationRegistry(
+                str(root / "webhook-destinations.sqlite"),
+                authorize=policy.authorize_user,
+                verify_endpoint=lambda url, challenge, secret_ref: True,
+                allowed_hosts={"hooks.example.test"},
+            )
+            with self.assertRaisesRegex(ValueError, "host secret-store callbacks"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    workspace_memberships=memberships, workspace_policy=policy,
+                    webhook_destinations=registry,
                 )
 
 
