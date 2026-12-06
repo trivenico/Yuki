@@ -1,0 +1,212 @@
+"""Durable workspace-scoped OAuth refresh scheduling and cycle fencing."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import re
+import sqlite3
+import uuid
+from typing import Any, Callable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_WORKSPACE = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
+_PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
+_ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}$")
+_CATEGORIES = {"none", "not_due", "transient_pre_exchange", "uncertain", "permanent", "interrupted"}
+
+
+class WorkspaceOAuthRefreshLedgerError(RuntimeError):
+    pass
+
+
+class WorkspaceOAuthRefreshDenied(PermissionError):
+    pass
+
+
+class WorkspaceOAuthRefreshAlreadyActive(WorkspaceOAuthRefreshLedgerError):
+    pass
+
+
+class WorkspaceOAuthRefreshLedger:
+    """Persist schedule and one active fenced cycle per workspace/provider/account.
+
+    The ledger stores identifiers, timestamps, counts and outcome categories only.
+    It never stores tokens, provider responses, URLs, or exception messages.
+    """
+
+    def __init__(self, database_path: str, *, authorize: Callable,
+                 clock: Callable[[], float]):
+        if not callable(authorize) or not callable(clock):
+            raise TypeError("trusted authorization and clock callbacks are required")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self._authorize = authorize
+        self._clock = clock
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS workspace_oauth_refresh_schedule (
+                workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                next_run_at INTEGER NOT NULL, consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                last_status TEXT NOT NULL DEFAULT 'never', updated_at INTEGER NOT NULL,
+                PRIMARY KEY(workspace_id,provider_id,account_id)
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS workspace_oauth_refresh_cycles (
+                cycle_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL,
+                heartbeat_at INTEGER NOT NULL, finished_at INTEGER,
+                outcome_category TEXT NOT NULL DEFAULT 'none',
+                UNIQUE(workspace_id,provider_id,account_id,status)
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_oauth_refresh_due
+                ON workspace_oauth_refresh_schedule(next_run_at,workspace_id)""")
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA synchronous=FULL")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def _allowed(self, actor: Any, workspace_id: str, action: str) -> None:
+        if not isinstance(workspace_id, str) or not _WORKSPACE.fullmatch(workspace_id):
+            raise ValueError("invalid_workspace_id")
+        try:
+            allowed = self._authorize(actor, action, workspace_id) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise WorkspaceOAuthRefreshDenied("workspace OAuth refresh action denied")
+
+    @staticmethod
+    def _provider_account(provider_id: str, account_id: str) -> tuple[str, str]:
+        if not isinstance(provider_id, str) or not _PROVIDER.fullmatch(provider_id):
+            raise ValueError("invalid_provider_id")
+        if not isinstance(account_id, str) or not _ACCOUNT.fullmatch(account_id):
+            raise ValueError("invalid_account_id")
+        return provider_id, account_id
+
+    def configure(self, *, actor: Any, workspace_id: str, provider_id: str,
+                  account_id: str, next_run_at: int) -> None:
+        self._allowed(actor, workspace_id, "integrations:manage")
+        provider, account = self._provider_account(provider_id, account_id)
+        if type(next_run_at) is not int or next_run_at < 0:
+            raise ValueError("invalid_next_run_at")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""INSERT INTO workspace_oauth_refresh_schedule
+                (workspace_id,provider_id,account_id,next_run_at,updated_at)
+                VALUES(?,?,?,?,?) ON CONFLICT(workspace_id,provider_id,account_id)
+                DO UPDATE SET next_run_at=excluded.next_run_at,updated_at=excluded.updated_at""",
+                (workspace_id, provider, account, next_run_at, now))
+            db.execute("COMMIT")
+
+    def due(self, *, actor: Any, workspace_id: str, limit: int = 20) -> tuple[tuple[str, str, int], ...]:
+        self._allowed(actor, workspace_id, "integrations:read")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        with self._connect() as db:
+            rows = db.execute("""SELECT provider_id,account_id,next_run_at
+                FROM workspace_oauth_refresh_schedule
+                WHERE workspace_id=? AND next_run_at<=?
+                ORDER BY next_run_at,provider_id,account_id LIMIT ?""",
+                (workspace_id, int(self._clock()), limit)).fetchall()
+        return tuple((row[0], row[1], row[2]) for row in rows)
+
+    def start(self, *, actor: Any, workspace_id: str,
+              provider_id: str, account_id: str) -> str:
+        self._allowed(actor, workspace_id, "integrations:manage")
+        provider, account = self._provider_account(provider_id, account_id)
+        now = int(self._clock())
+        cycle_id = uuid.uuid4().hex
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                schedule = db.execute("""SELECT next_run_at FROM workspace_oauth_refresh_schedule
+                    WHERE workspace_id=? AND provider_id=? AND account_id=?""",
+                    (workspace_id, provider, account)).fetchone()
+                if schedule is None or schedule[0] > now:
+                    raise WorkspaceOAuthRefreshLedgerError("refresh is not due")
+                db.execute("""INSERT INTO workspace_oauth_refresh_cycles
+                    (cycle_id,workspace_id,provider_id,account_id,status,started_at,heartbeat_at)
+                    VALUES(?,?,?,?, 'active',?,?)""",
+                    (cycle_id, workspace_id, provider, account, now, now))
+                db.execute("COMMIT")
+            return cycle_id
+        except sqlite3.IntegrityError:
+            raise WorkspaceOAuthRefreshAlreadyActive("refresh cycle already active") from None
+        except Exception:
+            raise
+
+    def heartbeat(self, *, actor: Any, workspace_id: str, cycle_id: str) -> bool:
+        self._allowed(actor, workspace_id, "integrations:manage")
+        if not isinstance(cycle_id, str) or not re.fullmatch(r"[0-9a-f]{32}", cycle_id):
+            raise ValueError("invalid_cycle_id")
+        with self._connect() as db:
+            cursor = db.execute("""UPDATE workspace_oauth_refresh_cycles SET heartbeat_at=?
+                WHERE cycle_id=? AND workspace_id=? AND status='active'""",
+                (int(self._clock()), cycle_id, workspace_id))
+            return cursor.rowcount == 1
+
+    def finish(self, *, actor: Any, workspace_id: str, cycle_id: str,
+               outcome_category: str, next_run_at: int) -> None:
+        self._allowed(actor, workspace_id, "integrations:manage")
+        if outcome_category not in _CATEGORIES - {"none"}:
+            raise ValueError("invalid_outcome_category")
+        if type(next_run_at) is not int or next_run_at < 0:
+            raise ValueError("invalid_next_run_at")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT provider_id,account_id FROM workspace_oauth_refresh_cycles
+                WHERE cycle_id=? AND workspace_id=? AND status='active'""",
+                (cycle_id, workspace_id)).fetchone()
+            if row is None:
+                raise WorkspaceOAuthRefreshLedgerError("active refresh cycle not found")
+            db.execute("""UPDATE workspace_oauth_refresh_cycles
+                SET status='completed',finished_at=?,outcome_category=?
+                WHERE cycle_id=? AND workspace_id=? AND status='active'""",
+                (now, outcome_category, cycle_id, workspace_id))
+            failures = 0 if outcome_category in {"not_due"} else 1 if outcome_category != "none" else 0
+            db.execute("""UPDATE workspace_oauth_refresh_schedule SET next_run_at=?,
+                consecutive_failures=CASE WHEN ?=0 THEN 0 ELSE consecutive_failures+1 END,
+                last_status=?,updated_at=?
+                WHERE workspace_id=? AND provider_id=? AND account_id=?""",
+                (next_run_at, failures, outcome_category, now, workspace_id, row[0], row[1]))
+            db.execute("COMMIT")
+
+    def mark_stale(self, *, actor: Any, workspace_id: str, older_than_seconds: int) -> int:
+        self._allowed(actor, workspace_id, "integrations:manage")
+        if type(older_than_seconds) is not int or not 30 <= older_than_seconds <= 86400:
+            raise ValueError("older_than_seconds must be from 30 to 86400")
+        cutoff = int(self._clock()) - older_than_seconds
+        with self._connect() as db:
+            cursor = db.execute("""UPDATE workspace_oauth_refresh_cycles
+                SET status='stale',finished_at=?,outcome_category='interrupted'
+                WHERE workspace_id=? AND status='active' AND heartbeat_at<?""",
+                (int(self._clock()), workspace_id, cutoff))
+            return cursor.rowcount
+
+    def resolve_stale(self, *, actor: Any, workspace_id: str, cycle_id: str,
+                      next_run_at: int) -> None:
+        self._allowed(actor, workspace_id, "workspace:audit:read")
+        if type(next_run_at) is not int or next_run_at < 0:
+            raise ValueError("invalid_next_run_at")
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT provider_id,account_id FROM workspace_oauth_refresh_cycles
+                WHERE cycle_id=? AND workspace_id=? AND status='stale'""",
+                (cycle_id, workspace_id)).fetchone()
+            if row is None:
+                raise WorkspaceOAuthRefreshLedgerError("stale refresh cycle not found")
+            db.execute("""UPDATE workspace_oauth_refresh_cycles SET status='resolved'
+                WHERE cycle_id=? AND workspace_id=? AND status='stale'""",
+                (cycle_id, workspace_id))
+            db.execute("""UPDATE workspace_oauth_refresh_schedule SET next_run_at=?,
+                last_status='stale_resolved',updated_at=?
+                WHERE workspace_id=? AND provider_id=? AND account_id=?""",
+                (next_run_at, now, workspace_id, row[0], row[1]))
+            db.execute("COMMIT")
