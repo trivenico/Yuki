@@ -195,6 +195,25 @@ restart reconciliation. The process-group implementation remains Linux/POSIX
 specific and is not a substitute for cgroup/container isolation or crash-safe
 host supervision.
 
+## Authenticated user-to-owner resolution
+
+`AuthenticatedUserRecoveryOwnerResolver` provides a narrow adapter for the
+built-in authentication service. It accepts a short-lived principal envelope
+containing the resolved user and session token, revalidates the token against
+the auth store at cycle invocation, verifies that the session still resolves
+to the same user, and permits only configured account roles (admin/operator
+by default). It then calls an application-owned `owner_for_user(user_id)`
+mapping. The mapping must consult the authoritative tenant/workspace
+membership source; it must not infer owner IDs from request data, usernames,
+or model output.
+
+The adapter fails closed on revoked/expired sessions, user mismatch,
+unauthorized roles, mapping errors, or malformed owner IDs. It does not create
+a tenant-membership database, grant the recovery role, or expose a public API.
+The host application must explicitly provision the appropriate account role
+and supply the real membership resolver. Tests cover session revocation,
+principal mismatch, role denial, and mapping failures.
+
 ## Integration requirements and limitations
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
