@@ -172,6 +172,14 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["delivered"], 1)
 
+        status, deliveries = self.request(
+            f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-notifications",
+            token=self.token, method="GET",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(deliveries["deliveries"][0]["status"], "delivered")
+        self.assertNotIn("payload_json", deliveries["deliveries"][0])
+
     def test_alert_evaluation_is_deduplicated_and_readable(self):
         cycle = self.ledger.start(
             actor=self.actor, workspace_id=self.workspace,
