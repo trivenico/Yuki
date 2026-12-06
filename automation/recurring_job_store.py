@@ -114,6 +114,7 @@ class RecurringJobStore:
                     outcome_category TEXT NOT NULL DEFAULT 'none',
                     result_sha256 TEXT,
                     trigger_kind TEXT NOT NULL DEFAULT 'scheduled',
+                    retry_of TEXT,
                     UNIQUE(schedule_id,scheduled_for)
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_recurring_one_active_per_schedule
@@ -129,6 +130,14 @@ class RecurringJobStore:
                     request_sha256 TEXT NOT NULL,
                     occurrence_id TEXT NOT NULL UNIQUE,
                     PRIMARY KEY(workspace_id,schedule_id,idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS recurring_retry_idempotency (
+                    workspace_id TEXT NOT NULL,
+                    source_occurrence_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    occurrence_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY(workspace_id,source_occurrence_id,idempotency_key)
                 );
                 CREATE TABLE IF NOT EXISTS recurring_schedule_audit (
                     event_id TEXT PRIMARY KEY,
@@ -150,6 +159,8 @@ class RecurringJobStore:
             occurrence_columns = {row["name"] for row in db.execute("PRAGMA table_info(recurring_occurrences)")}
             if "trigger_kind" not in occurrence_columns:
                 db.execute("ALTER TABLE recurring_occurrences ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'scheduled'")
+            if "retry_of" not in occurrence_columns:
+                db.execute("ALTER TABLE recurring_occurrences ADD COLUMN retry_of TEXT")
 
     @property
     def allowed_task_types(self) -> frozenset[str]:
@@ -413,6 +424,77 @@ class RecurringJobStore:
                 "started_at": now, "finished_at": None, "outcome_category": "none",
                 "result_sha256": None, "trigger_kind": "manual"}
 
+    def request_retry(
+        self, *, actor: Any, workspace_id: str, occurrence_id: str,
+        idempotency_key: str, max_retries: int = 3,
+    ) -> dict[str, Any]:
+        """Queue a fresh, policy-gated retry of an eligible failed occurrence."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"[0-9a-f]{32}", occurrence_id):
+            raise ValueError("invalid_occurrence_id")
+        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY.fullmatch(idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        if type(max_retries) is not int or not 1 <= max_retries <= 5:
+            raise ValueError("max_retries must be from 1 to 5")
+        request_digest = hashlib.sha256(
+            json.dumps({"source_occurrence_id": occurrence_id},
+                       sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("""SELECT request_sha256,occurrence_id
+                FROM recurring_retry_idempotency
+                WHERE workspace_id=? AND source_occurrence_id=? AND idempotency_key=?""",
+                (workspace_id, occurrence_id, idempotency_key)).fetchone()
+            if prior:
+                if prior["request_sha256"] != request_digest:
+                    raise RecurringJobConflict("retry idempotency conflict")
+                saved = db.execute("""SELECT occurrence_id,status,attempt,started_at,
+                    finished_at,outcome_category,result_sha256,trigger_kind,retry_of
+                    FROM recurring_occurrences WHERE workspace_id=? AND occurrence_id=?""",
+                    (workspace_id, prior["occurrence_id"])).fetchone()
+                if saved is None:
+                    raise RecurringJobError("retry occurrence record is missing")
+                db.execute("COMMIT")
+                return dict(saved)
+            source = db.execute("""SELECT o.schedule_id,o.status,o.outcome_category,
+                s.status AS schedule_status
+                FROM recurring_occurrences o JOIN recurring_schedules s
+                  ON s.schedule_id=o.schedule_id
+                WHERE o.workspace_id=? AND o.occurrence_id=?""",
+                (workspace_id, occurrence_id)).fetchone()
+            if source is None or source["status"] != "failed":
+                raise RecurringJobConflict("source occurrence is not retryable")
+            if source["outcome_category"] not in {"handler_failed", "deadline_exceeded", "lease_expired"}:
+                raise RecurringJobConflict("source outcome is not eligible for retry")
+            if source["schedule_status"] != "active":
+                raise RecurringJobConflict("schedule is not active")
+            count = db.execute("""SELECT COUNT(*) FROM recurring_occurrences
+                WHERE workspace_id=? AND retry_of=?""", (workspace_id, occurrence_id)).fetchone()[0]
+            if count >= max_retries:
+                raise RecurringJobConflict("retry limit reached")
+            retry_id = hashlib.sha256(
+                f"retry:{workspace_id}:{occurrence_id}:{idempotency_key}".encode()
+            ).hexdigest()[:32]
+            scheduled_for = -int(retry_id[:15], 16) - 1
+            db.execute("""INSERT INTO recurring_occurrences
+                (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                 started_at,heartbeat_at,trigger_kind,retry_of)
+                VALUES(?,?,?,?,'queued',0,?,?, 'retry',?)""",
+                (retry_id, source["schedule_id"], workspace_id, scheduled_for,
+                 now, now, occurrence_id))
+            db.execute("""INSERT INTO recurring_retry_idempotency
+                (workspace_id,source_occurrence_id,idempotency_key,request_sha256,occurrence_id)
+                VALUES(?,?,?,?,?)""",
+                (workspace_id, occurrence_id, idempotency_key, request_digest, retry_id))
+            self._audit(db, workspace_id, source["schedule_id"], actor_id,
+                        "occurrence.retry_requested", now)
+            db.execute("COMMIT")
+        return {"occurrence_id": retry_id, "status": "queued", "attempt": 0,
+                "started_at": now, "finished_at": None, "outcome_category": "none",
+                "result_sha256": None, "trigger_kind": "retry", "retry_of": occurrence_id}
+
     def claim_due(
         self, *, actor: Any, workspace_id: str, limit: int = 20,
         lease_seconds: int = 120, max_attempts: int = 3,
@@ -599,7 +681,7 @@ class RecurringJobStore:
             raise ValueError("limit must be from 1 to 200")
         with self._connect() as db:
             rows = db.execute("""SELECT occurrence_id,scheduled_for,status,attempt,
-                started_at,heartbeat_at,finished_at,outcome_category,result_sha256,trigger_kind
+                started_at,heartbeat_at,finished_at,outcome_category,result_sha256,trigger_kind,retry_of
                 FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
                 ORDER BY started_at DESC,occurrence_id DESC LIMIT ?""",
                 (workspace_id, schedule, limit)).fetchall()
