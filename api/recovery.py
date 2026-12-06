@@ -139,5 +139,13 @@ class AuthenticatedRecoveryAPI:
         return value
 
     def __getattr__(self, name):
-        """Preserve access to the wrapped API's established runtime surface."""
-        return getattr(self.app, name)
+        """Preserve access to attributes exposed by any wrapped API layer."""
+        current = self.app
+        seen = set()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            try:
+                return getattr(current, name)
+            except AttributeError:
+                current = getattr(current, "app", None)
+        raise AttributeError(name)
