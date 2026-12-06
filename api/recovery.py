@@ -137,3 +137,7 @@ class AuthenticatedRecoveryAPI:
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")
         return value
+
+    def __getattr__(self, name):
+        """Preserve access to the wrapped API's established runtime surface."""
+        return getattr(self.app, name)
