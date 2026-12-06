@@ -37,7 +37,7 @@ class MissionOrchestrationService:
         rows: list[dict[str, Any]] = []
         counts = {
             "ready": 0, "blocked": 0, "running": 0, "succeeded": 0,
-            "needs_work": 0, "cancelled": 0, "execution_failed": 0,
+            "needs_work": 0, "cancelled": 0, "awaiting_approval": 0,\n            "awaiting_mission_reconciliation": 0, "execution_failed": 0,
             "execution_unavailable": 0,
         }
         for item in subtasks:
@@ -68,6 +68,12 @@ class MissionOrchestrationService:
             elif mission_state == "running":
                 if task_state == "failed":
                     status = "execution_failed"
+                elif task_state == "queued":
+                    status = "awaiting_approval"
+                elif task_state == "succeeded":
+                    status = "awaiting_mission_reconciliation"
+                elif task_state == "cancelled":
+                    status = "cancelled"
                 elif execution_status == "unavailable":
                     status = "execution_unavailable"
                 else:
