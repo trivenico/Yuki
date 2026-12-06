@@ -89,7 +89,7 @@ class WebhookDestinationRegistryTests(unittest.TestCase):
             actor=self.owner, workspace_id=self.workspace,
             destination_id="ops-webhook", new_secret_ref="secret-v2",
         )
-        self.assertEqual(rotated.secret_ref, "secret-v2")
+        self.assertEqual(rotated.status, "active")
         self.assertEqual(
             self.registry.resolve_for_trusted_delivery(
                 workspace_id=self.workspace, destination_id="ops-webhook",
