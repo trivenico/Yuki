@@ -6,7 +6,9 @@ selected agent advertises at least one stable catalog capability ID.
 """
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Callable, Mapping
+
+from automation.signed_delegation import DelegationExecutionReceiptStore
 
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.capability_catalog import CAPABILITIES
@@ -30,6 +32,9 @@ def build_registered_specialist_worker(
     agent_roles: Mapping[str, str],
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
+    verify_delegation: Callable[[object, str], tuple[str, str]] | None = None,
+    require_signed_delegation: bool = False,
+    execution_receipts: DelegationExecutionReceiptStore | None = None,
 ) -> SpecialistTaskWorker:
     """Create a worker from enabled registry entries and explicit role mappings.
 
@@ -42,6 +47,14 @@ def build_registered_specialist_worker(
         raise TypeError("runtime must be a TaskRuntime.")
     if coordinator.runtime is not runtime:
         raise ValueError("coordinator and worker factory must share the same task runtime.")
+    if type(require_signed_delegation) is not bool:
+        raise TypeError("require_signed_delegation must be a bool.")
+    if coordinator.require_signed_delegation and not require_signed_delegation:
+        raise ValueError("coordinator_requires_signed_worker_execution")
+    if require_signed_delegation and not coordinator.require_signed_delegation:
+        raise ValueError("coordinator_signed_delegation_issuance_required")
+    if require_signed_delegation and (verify_delegation is None or execution_receipts is None):
+        raise ValueError("signed_worker_verifier_and_receipts_required")
     if not isinstance(agent_roles, Mapping) or not agent_roles or len(agent_roles) > 32:
         raise ValueError("agent_roles must be a non-empty bounded mapping.")
 
@@ -69,4 +82,7 @@ def build_registered_specialist_worker(
         worker_id=worker_id,
         service_actor_id=service_actor_id,
         handlers=handlers,
+        verify_delegation=verify_delegation,
+        require_signed_delegation=require_signed_delegation,
+        execution_receipts=execution_receipts,
     )
