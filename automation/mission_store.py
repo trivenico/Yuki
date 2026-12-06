@@ -351,7 +351,7 @@ class MissionStore:
                 raise MissionConflict("mission status or version changed")
             if mission["active_decision_digest"] != predecessor:
                 raise MissionConflict("predecessor decision is no longer the active mission decision")
-            if subtask["state"] not in ("running", "needs_work") or not subtask["source_task_id"]:
+            if subtask["state"] not in ("succeeded", "needs_work") or not subtask["source_task_id"]:
                 raise MissionConflict("subtask has no eligible source execution")
             source_task = db.execute(
                 "SELECT owner_id, state FROM workflow_runs WHERE run_id=?",
