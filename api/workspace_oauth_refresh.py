@@ -81,7 +81,10 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
         notification_dispatch = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-notifications/dispatch", path,
         )
-        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None and alert_events is None and notification_dispatch is None:
+        notification_status = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-notifications", path,
+        )
+        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None and alert_events is None and notification_dispatch is None and notification_status is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -154,6 +157,14 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                     workspace_id=evaluate_alerts.group(1),
                 )
                 return await self._respond(send, 200, result)
+            if notification_status is not None and method == "GET":
+                if self.notification_outbox is None:
+                    return await self._respond(send, 503, {"error": "notification_delivery_unavailable"})
+                rows = await asyncio.to_thread(
+                    self.notification_outbox.list_deliveries, actor=actor,
+                    workspace_id=notification_status.group(1),
+                )
+                return await self._respond(send, 200, {"deliveries": rows})
             if notification_dispatch is not None and method == "POST":
                 if self.notification_outbox is None:
                     return await self._respond(send, 503, {"error": "notification_delivery_unavailable"})
