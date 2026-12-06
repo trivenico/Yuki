@@ -234,6 +234,42 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
             self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
         )
 
+
+    def test_reconciliation_candidate_batch_is_bounded(self):
+        for index in range(3):
+            execution_id = f"exec-batch-{index}"
+            self.ledger.reserve(
+                owner_id="tenant-a", execution_id=execution_id,
+                handler_id="recovery-v1", input_bytes=b"payload",
+            )
+            self.ledger.mark_running(owner_id="tenant-a", execution_id=execution_id)
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a", older_than=cutoff, limit=2
+            ),
+            2,
+        )
+        remaining = [
+            row for row in self.ledger.list_for_owner(actor_id="tenant-a")
+            if row["status"] == "running"
+        ]
+        self.assertEqual(len(remaining), 1)
+
+    def test_reconciliation_limit_must_be_bounded_integer(self):
+        with self.assertRaises(ValueError):
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a",
+                older_than=datetime.now(timezone.utc).isoformat(),
+                limit=0,
+            )
+        with self.assertRaises(ValueError):
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a",
+                older_than=datetime.now(timezone.utc).isoformat(),
+                limit=True,
+            )
+
     def test_terminal_outcome_requires_result_or_failure_category(self):
         self.ledger.reserve(
             owner_id="tenant-a", execution_id="exec-4",
