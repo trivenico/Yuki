@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core.oauth_credential_vault import SQLiteOAuthCredentialVault
+from core.workspace_oauth_registry import WorkspaceOAuthConsentRequired
 from core.workspace_oauth_credentials import (
     WorkspaceOAuthCredentialAccessDenied, WorkspaceOAuthCredentialService,
 )
@@ -38,9 +39,10 @@ class WorkspaceOAuthCredentialTests(unittest.TestCase):
         self.admin = SimpleNamespace(user_id="admin", role="user")
         self.member = SimpleNamespace(user_id="member", role="user")
         self.allowed = {("owner", "integrations:manage"), ("admin", "integrations:manage")}
+        self.consent_active = True
         self.service = WorkspaceOAuthCredentialService(
             vault,
-            consent_check=lambda actor, workspace, provider, account, scopes: True,
+            consent_check=lambda actor, workspace, provider, account, scopes: self.consent_active,
             authorize=lambda actor, action, workspace: (
                 (actor.user_id, action) in self.allowed
                 and workspace == "ws-" + "a" * 24
@@ -90,6 +92,22 @@ class WorkspaceOAuthCredentialTests(unittest.TestCase):
             owner_id="workspace:" + self.workspace,
             provider_id="provider", account_id="account",
         ))
+
+
+    def test_revoked_consent_blocks_secret_retrieval_and_new_storage(self):
+        self.store(self.owner)
+        self.consent_active = False
+        with self.assertRaises(WorkspaceOAuthConsentRequired):
+            self.service.get_for_trusted_execution(
+                actor=self.owner, workspace_id=self.workspace,
+                provider_id="provider", account_id="account",
+            )
+        with self.assertRaises(WorkspaceOAuthConsentRequired):
+            self.service.store(
+                actor=self.owner, workspace_id=self.workspace, provider_id="provider",
+                account_id="new-account", access_token="access.token",
+                refresh_token=None, expires_at=2000, scopes=["read"],
+            )
 
     def test_authorization_callback_failure_fails_closed(self):
         denied = WorkspaceOAuthCredentialService(
