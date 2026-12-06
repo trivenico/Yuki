@@ -7,6 +7,7 @@ from pathlib import Path
 from api.income import AuthenticatedIncomeOpportunityAPI
 from core.auth import BuiltInAuthService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
+from core.workspace_authorization import build_workspace_authorization
 
 
 class _Downstream:
@@ -115,6 +116,76 @@ class AuthenticatedIncomeOpportunityAPITests(unittest.TestCase):
             "DELETE", f"/v1/income/opportunities/{opportunity_id}", token=self.owner_one.token
         )
         self.assertEqual((status, body["deleted"]), (200, True))
+
+
+    def test_workspace_income_sharing_obeys_read_write_membership_policy(self):
+        memberships, policy = build_workspace_authorization(
+            self.auth,
+            authorize_global=lambda user, action, workspace_id: (
+                action == "workspace:create" and workspace_id is None
+            ),
+        )
+        workspace_id = memberships.create_workspace(
+            self.owner_one.user.user_id, "Shared income workspace",
+        )
+        memberships.add_member(
+            self.owner_one.user.user_id, workspace_id,
+            self.owner_two.user.user_id, "member",
+        )
+        api = AuthenticatedIncomeOpportunityAPI(
+            _Downstream(), self.auth, self.store,
+            authorize_workspace=policy.authorize_user,
+        )
+        original = self.app
+        self.app = api
+        try:
+            status, body = self.request(
+                "POST", "/v1/income/opportunities",
+                dict(self.create_payload(), workspace_id=workspace_id),
+                self.owner_one.token,
+            )
+            self.assertEqual(status, 201)
+            item_id = body["opportunity"]["opportunity_id"]
+            self.assertNotIn("owner_id", body["opportunity"])
+
+            status, body = self.request(
+                "GET", "/v1/income/opportunities",
+                token=self.owner_two.token, query=("workspace_id=" + workspace_id).encode(),
+            )
+            self.assertEqual((status, len(body["opportunities"])), (200, 1))
+
+            status, body = self.request(
+                "POST", f"/v1/income/opportunities/{item_id}/status",
+                {"new_status": "researching", "workspace_id": workspace_id},
+                self.owner_two.token,
+            )
+            self.assertEqual((status, body["error"]), (404, "not_found"))
+
+            status, body = self.request(
+                "GET", f"/v1/income/opportunities/{item_id}",
+                token=self.owner_two.token,
+                query=("workspace_id=" + workspace_id).encode(),
+            )
+            self.assertEqual((status, body["opportunity"]["opportunity_id"]), (200, item_id))
+
+            other_workspace = memberships.create_workspace(
+                self.owner_two.user.user_id, "Private workspace",
+            )
+            status, body = self.request(
+                "GET", "/v1/income/opportunities",
+                token=self.owner_one.token,
+                query=("workspace_id=" + other_workspace).encode(),
+            )
+            self.assertEqual((status, body["error"]), (404, "not_found"))
+        finally:
+            self.app = original
+
+    def test_workspace_scope_is_denied_without_policy_callback(self):
+        payload = dict(self.create_payload(), workspace_id="ws-" + "a" * 24)
+        status, body = self.request(
+            "POST", "/v1/income/opportunities", payload, self.owner_one.token,
+        )
+        self.assertEqual((status, body["error"]), (403, "workspace_access_denied"))
 
     def test_unknown_fields_duplicate_query_and_invalid_transition_rejected(self):
         payload = self.create_payload()
