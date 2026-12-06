@@ -118,6 +118,34 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
             self.global_admin, "workspace:disable", self.workspace_a,
         ))
 
+    def test_recurring_automation_permissions_are_workspace_scoped(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+        )
+        for user in (self.global_admin, self.other_admin, self.member):
+            self.assertTrue(self.policy.authorize_user(
+                user, "automation:read", self.workspace_a,
+            ))
+        for user in (self.global_admin, self.other_admin):
+            self.assertTrue(self.policy.authorize_user(
+                user, "automation:manage", self.workspace_a,
+            ))
+            self.assertTrue(self.policy.authorize_user(
+                user, "automation:run", self.workspace_a,
+            ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "automation:manage", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "automation:run", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "automation:read", self.workspace_b,
+        ))
+
     def test_workspace_membership_does_not_grant_oauth_or_mcp_credential_access(self):
         self.store.add_member(
             self.global_admin.user_id, self.workspace_a, self.member.user_id,
