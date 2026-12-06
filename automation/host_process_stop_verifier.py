@@ -60,3 +60,25 @@ def build_host_verified_process_ledger(
     )
     holder["verifier"] = HostProcessStopVerifier(ledger=ledger, host_id=host_id)
     return ledger
+
+
+def build_host_verified_process_execution_service(
+    database_path: str, *, authorize, runner, host_id: str, handler_registry: dict
+):
+    """Compose runner and host-verified ledger under one operator host identity."""
+    from automation.bounded_process_execution_service import (
+        BoundedProcessExecutionService,
+    )
+    from automation.bounded_process_runner import BoundedProcessRunner
+
+    if not isinstance(runner, BoundedProcessRunner):
+        raise TypeError("runner must be a BoundedProcessRunner")
+    ledger = build_host_verified_process_ledger(
+        database_path, authorize=authorize, host_id=host_id
+    )
+    return BoundedProcessExecutionService(
+        runner=runner,
+        ledger=ledger,
+        host_id=host_id,
+        handler_registry=handler_registry,
+    )
