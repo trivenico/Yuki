@@ -107,6 +107,7 @@ class WorkspaceOAuthRefreshLedgerTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
             cycle_id=cycle, next_run_at=self.now[0] + 1,
         )
+        self.now[0] += 1
         self.assertEqual(self.ledger.due(
             actor=self.actor, workspace_id=self.workspace,
         ), (("provider", "account", self.now[0] + 1),))
