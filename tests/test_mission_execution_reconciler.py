@@ -92,13 +92,13 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: True,
-            resolve_task_actor=lambda owner, mission: "alice",
+            resolve_task_actor=lambda owner, mission: "gate-worker",
         )
         report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
         self.assertEqual(report["counts"]["pending_evidence"], 1)
         self.assertEqual(report["dispatches"], 0)
         self.assertEqual(self.runtime.get(
-            actor_id="alice", task_id=self.task.run_id,
+            actor_id="gate-worker", task_id=self.task.run_id,
         ).state, "succeeded")
         self.assertEqual(self.missions.list_subtasks(
             mission_id="mission-1", owner_id="alice",
