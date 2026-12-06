@@ -36,7 +36,6 @@ class WebhookDestination:
     workspace_id: str
     destination_id: str
     host: str
-    secret_ref: str
     status: str
     created_at: int
     updated_at: int
@@ -180,7 +179,7 @@ class SQLiteWebhookDestinationRegistry:
             ))
             self._audit(db, actor_id, workspace_id, destination_id, "destination.verified", now)
             db.execute("COMMIT")
-        return WebhookDestination(workspace_id, destination_id, host, secret_ref, "active", now, now)
+        return WebhookDestination(workspace_id, destination_id, host, "active", now, now)
 
     def rotate_secret(self, *, actor, workspace_id: str,
                       destination_id: str, new_secret_ref: str) -> WebhookDestination:
@@ -215,7 +214,7 @@ class SQLiteWebhookDestinationRegistry:
                 (new_secret_ref, now, workspace_id, destination_id))
             self._audit(db, actor_id, workspace_id, destination_id, "destination.secret_rotated", now)
             db.execute("COMMIT")
-        return WebhookDestination(workspace_id, destination_id, row["host"], new_secret_ref, "active", row["created_at"], now)
+        return WebhookDestination(workspace_id, destination_id, row["host"], "active", row["created_at"], now)
 
     def disable(self, *, actor, workspace_id: str, destination_id: str) -> bool:
         self._require(actor, "integrations:manage", workspace_id)
@@ -241,7 +240,7 @@ class SQLiteWebhookDestinationRegistry:
         self._require(actor, "integrations:read", workspace_id)
         destination_id = self._validate_identity(destination_id, _ID, "destination_id")
         with self._connect() as db:
-            row = db.execute("""SELECT workspace_id,destination_id,host,secret_ref,
+            row = db.execute("""SELECT workspace_id,destination_id,host,
                 status,created_at,updated_at FROM webhook_destinations
                 WHERE workspace_id=? AND destination_id=? AND status='active'""",
                 (workspace_id, destination_id)).fetchone()
