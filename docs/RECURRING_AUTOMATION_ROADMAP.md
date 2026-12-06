@@ -104,3 +104,18 @@ The store deliberately does not start a scheduler, create threads, invoke task h
 
 This is a dispatcher primitive, not a complete deployed scheduler. The host must provide a bounded executor that actually enforces deadlines, resource limits and process isolation; the dispatcher does not pretend that measuring elapsed time or calling a synchronous function is a timeout. Host composition must also re-check task-specific consent/capabilities and pass occurrence IDs to external systems as idempotency keys. A crash after an external side effect but before the durable success commit can cause at-least-once re-execution; downstream idempotency is therefore mandatory for non-read-only work.
 
+
+
+## Implemented authenticated schedule-management API
+
+`api/recurring_automation.py` exposes workspace-scoped schedule management over the existing durable store:
+
+- Authenticated bearer sessions are resolved on every request; caller-supplied actor or owner IDs are never accepted.
+- Create uses a strict JSON schema and mandatory `Idempotency-Key` header. Task types remain constrained by the store's host-configured allowlist.
+- List/get, pause, resume and soft-delete operations are workspace-authorized. Mutations require an `expected_version` compare-and-swap value to prevent stale clients overwriting newer state.
+- Occurrence history exposes status, timestamps, attempt count and result digest only; result bytes and handler exceptions are never returned.
+- Audit reads use the store's separate `workspace:audit:read` permission. Responses are no-store and nosniff, with bounded request bodies and pagination limits.
+- Runtime mounting requires a `RecurringJobStore` configured with the exact central `WorkspaceAuthorizationPolicy.authorize_user` callback. The recurring API is mounted outside the generic workspace route handler so its routes are not shadowed.
+- The API does not run work, start threads, or create a scheduler. A host-managed scheduler and bounded dispatcher remain explicit deployment responsibilities.
+
+Routes: `POST/GET /v1/workspaces/{workspace_id}/automation/recurring`, `GET/DELETE /.../{schedule_id}`, `POST /.../{schedule_id}/pause|resume`, `GET /.../{schedule_id}/occurrences`, and `GET /v1/workspaces/{workspace_id}/automation/recurring-audit`.
