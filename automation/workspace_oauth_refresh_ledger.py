@@ -126,6 +126,13 @@ class WorkspaceOAuthRefreshLedger:
             rows = db.execute("""SELECT provider_id,account_id,next_run_at
                 FROM workspace_oauth_refresh_schedule
                 WHERE workspace_id=? AND next_run_at<=?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM workspace_oauth_refresh_cycles c
+                    WHERE c.workspace_id=workspace_oauth_refresh_schedule.workspace_id
+                      AND c.provider_id=workspace_oauth_refresh_schedule.provider_id
+                      AND c.account_id=workspace_oauth_refresh_schedule.account_id
+                      AND c.status IN ('active','stale')
+                  )
                 ORDER BY next_run_at,provider_id,account_id LIMIT ?""",
                 (workspace_id, int(self._clock()), limit)).fetchall()
         return tuple((row[0], row[1], row[2]) for row in rows)
