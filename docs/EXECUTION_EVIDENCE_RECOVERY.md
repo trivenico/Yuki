@@ -444,3 +444,30 @@ cooperatively and records an interrupted outcome. This does not forcibly
 terminate a task already being recovered; host shutdown must still allow the
 bounded in-flight operation to finish. Until the host supplies a genuine
 owner mapping and all recovery adapters, the endpoint remains unavailable.
+
+
+## Durable workspace membership authority
+
+`core/workspace_membership.py` adds `SQLiteWorkspaceMembershipStore` to the
+same SQLite database used by `BuiltInAuthService`. It is the durable source
+for user-to-workspace membership; `core/local_owner_identity.py` remains a
+local CLI conversation scope and is not reused as tenant identity.
+
+The store supports explicit workspace creation (creator becomes owner),
+member/admin assignment, membership revocation, workspace disablement, and
+owner-scoped membership listing. Every mutation requires a trusted
+authorization callback and an active account in the auth database. Member
+assignment also requires an existing active target account. The final active
+workspace owner cannot be revoked.
+
+For the current single-workspace MVP, configure
+`AuthenticatedUserRecoveryOwnerResolver(owner_for_user=membership_store.resolve_unique_workspace_for_user, ...)`.
+The resolver returns a workspace ID only when the user has exactly one active
+membership in an active workspace. Zero or multiple active memberships fail
+closed; multi-workspace selection needs an explicit, separately authorized
+workspace-selection flow and is intentionally not inferred from request data.
+
+This is a persistence primitive, not a complete workspace administration API.
+The host must still supply trustworthy authorization policy for workspace
+creation and membership administration, and should audit those administrative
+actions before enabling them for end users.
