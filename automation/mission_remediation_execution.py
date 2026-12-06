@@ -95,15 +95,28 @@ class MissionRemediationExecutionCoordinator:
         if snapshot_record["snapshot_sha256"] != proposal["snapshot_sha256"]:
             raise MissionRemediationExecutionError("proposal evidence digest mismatch")
         mission = self.missions.get(mission_id=mission_id, owner_id=actor_id)
-        if mission.version != proposal["mission_version"] or mission.status != "active":
-            raise MissionRemediationExecutionError("approved proposal is stale")
+        if mission.status != "active":
+            raise MissionRemediationExecutionError("mission is not active")
         subtasks = self.missions.list_subtasks(mission_id=mission_id, owner_id=actor_id)
         target = next((x for x in subtasks if x["subtask_id"] == subtask_id), None)
         if target is None or target["executor_agent_id"] != proposal["assigned_specialist"]:
             raise MissionRemediationExecutionError("mission specialist assignment changed")
-        # Existing mission linkage only accepts pending/needs_work. Failed
-        # running subtasks need a separately audited state transition first.
-        if target["state"] not in {"pending", "needs_work"}:
+        # A lost response after task linkage is safely replayable only when
+        # the exact proposal-derived task is still the current subtask link.
+        links = self.missions.list_task_links(mission_id=mission_id, owner_id=actor_id)
+        existing_link = next((x for x in links if x["subtask_id"] == subtask_id), None)
+        linked_replay = (
+            target["state"] == "running" and existing_link is not None
+            and target["source_task_id"] == existing_link["task_id"]
+            and mission.version == proposal["mission_version"] + 1
+        )
+        if mission.version != proposal["mission_version"] and not linked_replay:
+            raise MissionRemediationExecutionError("approved proposal is stale")
+        # Failed running subtasks need a separately audited state transition
+        # before a replacement task can be linked.
+        if target["state"] not in {"pending", "needs_work", "running"} or (
+            target["state"] == "running" and not linked_replay
+        ):
             raise MissionRemediationExecutionError("subtask is not in a remediable linkage state")
         if any(
             next((x["state"] for x in subtasks if x["subtask_id"] == dep), None) != "succeeded"
@@ -138,10 +151,14 @@ class MissionRemediationExecutionCoordinator:
         )
         if task.owner_id != actor_id or task.state != "queued":
             raise MissionRemediationExecutionError("materialized task is not owner-scoped and queued")
-        self.missions.link_task(
-            mission_id=mission_id, owner_id=actor_id,
-            subtask_id=subtask_id, task_id=task.task_id,
-        )
+        if linked_replay:
+            if existing_link["task_id"] != task.task_id:
+                raise MissionRemediationExecutionError("existing task link does not match proposal idempotency")
+        else:
+            self.missions.link_task(
+                mission_id=mission_id, owner_id=actor_id,
+                subtask_id=subtask_id, task_id=task.task_id,
+            )
         latest = self.missions.get(mission_id=mission_id, owner_id=actor_id)
         return {
             "proposal_id": proposal_id, "decision_id": decision["decision_id"],
