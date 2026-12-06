@@ -256,6 +256,8 @@ class AuthenticatedMissionRecoveryOutcomeAPI:
             return await AuthenticatedMissionRecoveryAPI._respond(send, 403, {"error": "mission_action_denied"})
         except KeyError:
             return await AuthenticatedMissionRecoveryAPI._respond(send, 404, {"error": "not_found"})
+        except (ValueError, TypeError, UnicodeDecodeError):
+            return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
         except Exception as exc:
             from automation.mission_recovery_outcomes import MissionRecoveryOutcomeConflict
             if isinstance(exc, MissionRecoveryOutcomeConflict):
