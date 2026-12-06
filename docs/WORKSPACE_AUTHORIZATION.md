@@ -194,3 +194,14 @@ The snapshot is a point-in-time operational view, not a durable metrics exporter
 A stale refresh cycle is treated as an ambiguous provider exchange, not as a safe retry. Operator stale resolution requires `integrations:manage` and only clears the stale-cycle lock; it moves the schedule to `stale_resolved_reauthorization_required` with automatic execution quarantined. The stale-resolution operation does not accept a retry time.
 
 To release quarantine, the host must construct `WorkspaceOAuthRefreshLedger` with a trusted `reauthorization_check(actor, workspace_id, provider_id, account_id)` callback. The callback must verify that a fresh, successfully authorized credential generation is present for that exact workspace/provider/account after the ambiguous cycle. `reschedule_after_reauthorization` requires `integrations:manage`, exact callback result `True`, and an expected schedule `updated_at` value; the update is compare-and-set and fails on stale operator state. Without the callback, recovery remains denied. This confirmation must inspect the credential vault/authorization state, not merely the consent registry or operator assertion.
+
+
+### Authenticated OAuth refresh operator API
+
+When a host supplies `workspace_oauth_refresh_ledger` to `build_conversation_runtime`, the runtime mounts authenticated operator routes under the existing workspace OAuth API:
+
+- `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-schedules/{provider_id}/{account_id}` returns that schedule's next-run time, failure count, safe status, and `updated_at` CAS version. Requires the ledger's `integrations:read` authorization.
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-cycles/{cycle_id}/resolve` resolves a stale cycle into reauthorization quarantine. Requires `integrations:manage`; request body must be empty.
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-schedules/{provider_id}/{account_id}/reauthorize` accepts only `expected_updated_at` and `next_run_at`. It succeeds only when the ledger's trusted reauthorization callback confirms a fresh credential generation and the schedule version still matches.
+
+All routes derive the actor from a live bearer session. Responses are no-store, contain no credentials or provider payloads, and return sanitized errors. The ledger's authorization callback remains the enforcement point for workspace membership and operator permissions; the host must configure it to use the same central workspace policy. Runtime wiring does not create a scheduler or grant credential access.
