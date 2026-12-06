@@ -96,41 +96,47 @@ class MissionStoreTests(unittest.TestCase):
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
         first = self.missions.reconcile_successor(
             owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
-            expected_version=2, predecessor_decision_digest="a" * 64,
+            expected_version=3, predecessor_decision_digest="a" * 64,
             successor_decision_digest="b" * 64, idempotency_key="decision-b", outcome="verified",
         )
         self.assertTrue(first.applied)
-        self.assertEqual(first.new_version, 3)
+        self.assertEqual(first.new_version, 4)
         replay = self.missions.reconcile_successor(
             owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
-            expected_version=2, predecessor_decision_digest="a" * 64,
+            expected_version=3, predecessor_decision_digest="a" * 64,
             successor_decision_digest="b" * 64, idempotency_key="decision-b", outcome="verified",
         )
         self.assertFalse(replay.applied)
-        self.assertEqual(replay.new_version, 3)
+        self.assertEqual(replay.new_version, 4)
         with self.assertRaises(MissionConflict):
             self.missions.reconcile_successor(
                 owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
                 expected_version=2, predecessor_decision_digest="a" * 64,
                 successor_decision_digest="c" * 64, idempotency_key="decision-b", outcome="verified",
             )
-        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 3)
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 4)
 
     def test_reconciliation_rejects_stale_version_and_wrong_predecessor(self):
         task = self.create_succeeded_task()
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
         args = dict(
             owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
-            expected_version=1, predecessor_decision_digest="a" * 64,
+            expected_version=2, predecessor_decision_digest="a" * 64,
             successor_decision_digest="b" * 64, idempotency_key="stale", outcome="verified",
         )
         with self.assertRaises(MissionConflict):
             self.missions.reconcile_successor(**args)
-        args["expected_version"] = 2
+        args["expected_version"] = 3
         args["predecessor_decision_digest"] = "c" * 64
         with self.assertRaises(MissionConflict):
             self.missions.reconcile_successor(**args)
