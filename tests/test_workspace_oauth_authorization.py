@@ -38,6 +38,8 @@ class Transactions:
     def create(self, **kwargs):
         self.created.append(kwargs)
         return 123456
+    def consume(self, **kwargs):
+        raise AssertionError("callback consumption is not part of this fixture")
 
 
 class Transport:
