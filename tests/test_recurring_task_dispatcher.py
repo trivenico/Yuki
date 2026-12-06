@@ -171,7 +171,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         report = dispatcher.run_cycle(actor=self.actor, workspace_id=self.workspace)
         self.assertEqual((report.claimed, report.succeeded, report.failed), (1, 1, 0))
         self.assertEqual(handler_calls, [retry["occurrence_id"]])
-        self.assertEqual(policy_calls, [retry["occurrence_id"]])
+        self.assertEqual([item.occurrence_id for item in policy_calls], [retry["occurrence_id"]])
 
     def test_policy_denial_prevents_handler_execution(self):
         called = []
