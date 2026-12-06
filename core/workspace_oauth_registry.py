@@ -209,6 +209,23 @@ class SQLiteWorkspaceOAuthRegistry:
             db.execute("COMMIT")
         return WorkspaceOAuthConnection(workspace_id, provider, account, normalized, now)
 
+
+    def has_active_consent(self, *, actor: Any, workspace_id: str,
+                           provider_id: str, account_id: str, scopes) -> bool:
+        """Return whether exact workspace/provider/account scope set is consented."""
+        self._require(actor, "integrations:manage", workspace_id)
+        provider = self._identity(provider_id, _ID, "provider_id")
+        account = self._identity(account_id, _ID, "account_id")
+        requested = set(self._scopes(scopes))
+        with self._connect() as db:
+            row = db.execute("""SELECT scopes_json,revoked_at FROM workspace_oauth_consents
+                WHERE workspace_id=? AND provider_id=? AND account_id=?""",
+                (workspace_id, provider, account)).fetchone()
+        return bool(
+            row is not None and row["revoked_at"] is None
+            and requested.issubset(set(json.loads(row["scopes_json"])))
+        )
+
     def list_for_member(self, *, actor: Any, workspace_id: str):
         self._require(actor, "integrations:read", workspace_id)
         with self._connect() as db:
