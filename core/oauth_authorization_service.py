@@ -75,6 +75,53 @@ class OAuthAuthorizationService:
         self._authorization_scopes = tuple(dict.fromkeys((*self._scopes, *(("openid",) if oidc_verifier is not None else ()))))
         self._require_response_issuer = authorization_response_iss_parameter_supported
 
+    @property
+    def provider_id(self) -> str:
+        return self._provider_id
+
+    @property
+    def account_id(self) -> str:
+        return self._account_id
+
+    @property
+    def authorization_scopes(self) -> tuple[str, ...]:
+        return self._authorization_scopes
+
+    def exchange_refresh_token(self, *, refresh_token: str) -> dict:
+        """Exchange one refresh token using this provider's pinned transport/config.
+
+        This method never retries. Callers must durably fence the attempt before
+        invoking it and quarantine ambiguous transport or persistence outcomes.
+        """
+        if not isinstance(refresh_token, str) or not 1 <= len(refresh_token) <= 8192:
+            raise OAuthAuthorizationServiceError("invalid_refresh_token")
+        try:
+            document = self._transport.request_form(
+                self._token_endpoint,
+                fields={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": self._client_id,
+                },
+            )
+            grant = validate_oauth_token_response(
+                document,
+                requested_scopes=self._authorization_scopes,
+                expected_issuer=self._issuer,
+                expected_resource=self._resource,
+            )
+            if grant.id_token is not None:
+                raise OAuthAuthorizationServiceError("unexpected_oidc_identity_token")
+            self._identity_verifier.verify(access_token=grant.access_token)
+            return {
+                "access_token": grant.access_token,
+                "refresh_token": grant.refresh_token,
+                "expires_at": grant.expires_at,
+                "scopes": grant.granted_scopes,
+            }
+        except Exception:
+            raise OAuthAuthorizationServiceError("refresh_exchange_failed") from None
+
     def begin(self, *, owner_id: str, session_id: str) -> dict:
         """Create an owner/session-bound, short-lived S256 authorization request."""
         oidc_nonce = secrets.token_urlsafe(32) if self._oidc_verifier is not None else None
