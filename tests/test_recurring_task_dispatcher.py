@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from automation.recurring_job_store import RecurringJobStore
 from automation.recurring_task_dispatcher import RecurringTaskDispatcher
+from automation.recurring_execution_policy import RecurringExecutionDecision
 
 
 class RecurringTaskDispatcherTests(unittest.TestCase):
@@ -42,6 +43,9 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
                 actor is self.actor and workspace == self.workspace and action == "automation:run"
             )),
             execute=bounded,
+            policy_check=lambda actor, workspace, occurrence: RecurringExecutionDecision(
+                True, "allowed", "read_only", "test-v1",
+            ),
             max_handler_seconds=30,
             max_batch=5,
         )
@@ -135,6 +139,39 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         )
         self.assertEqual(history[0]["trigger_kind"], "manual")
         self.assertEqual(history[0]["status"], "succeeded")
+
+    def test_policy_denial_prevents_handler_execution(self):
+        called = []
+        dispatcher = RecurringTaskDispatcher(
+            store=self.store,
+            handlers={"research.brief": lambda *_: called.append(True) or b"brief"},
+            authorize=lambda *_: True,
+            execute=lambda handler, payload, occurrence_id, timeout: handler(payload, occurrence_id),
+            policy_check=lambda *_: RecurringExecutionDecision(
+                False, "consent_missing_or_revoked", "external_write", "v1",
+            ),
+        )
+        report = dispatcher.run_cycle(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(report.failed, 1)
+        self.assertEqual(called, [])
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.store.list_schedules(
+                actor=self.actor, workspace_id=self.workspace,
+            )[0]["schedule_id"],
+        )
+        self.assertEqual(history[0]["outcome_category"], "policy_denied")
+
+    def test_policy_callback_exception_fails_closed(self):
+        dispatcher = RecurringTaskDispatcher(
+            store=self.store,
+            handlers={"research.brief": lambda *_: b"must not run"},
+            authorize=lambda *_: True,
+            execute=lambda handler, payload, occurrence_id, timeout: handler(payload, occurrence_id),
+            policy_check=lambda *_: (_ for _ in ()).throw(RuntimeError("private detail")),
+        )
+        report = dispatcher.run_cycle(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(report.failed, 1)
 
     def test_cooperative_stop_does_not_claim_unprocessed_occurrences(self):
         self.store.create_schedule(
