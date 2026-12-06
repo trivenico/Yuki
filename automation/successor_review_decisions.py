@@ -49,6 +49,7 @@ class SuccessorReviewDecision:
     reviewer_agent_id: str
     reviewer_task_id: str
     plan_id: str
+    mission_id: str
     subtask_id: str
     executor_agent_id: str
     supersedes_review_id: str
@@ -91,6 +92,7 @@ class SuccessorReviewDecisionStore:
                     reviewer_agent_id TEXT NOT NULL,
                     reviewer_task_id TEXT NOT NULL UNIQUE,
                     plan_id TEXT NOT NULL,
+                    mission_id TEXT,
                     subtask_id TEXT NOT NULL,
                     executor_agent_id TEXT NOT NULL,
                     supersedes_review_id TEXT NOT NULL,
@@ -104,6 +106,9 @@ class SuccessorReviewDecisionStore:
                     created_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(successor_review_decisions)")}
+            if "mission_id" not in columns:
+                db.execute("ALTER TABLE successor_review_decisions ADD COLUMN mission_id TEXT")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS successor_review_audit_outbox (
                     event_id TEXT PRIMARY KEY,
@@ -250,7 +255,7 @@ class SuccessorReviewDecisionStore:
         return SuccessorReviewDecision(
             row["decision_id"], row["owner_id"], row["review_id"],
             row["reviewer_agent_id"], row["reviewer_task_id"], row["plan_id"],
-            row["subtask_id"], row["executor_agent_id"], row["supersedes_review_id"],
+            row["mission_id"], row["subtask_id"], row["executor_agent_id"], row["supersedes_review_id"],
             row["supersedes_decision_digest"], row["manifest_digest"],
             row["outcome"], assessments, row["decision_digest"], row["created_at"],
         )
@@ -279,6 +284,7 @@ class SuccessorReviewDecisionStore:
         fields = {
             "reviewer_agent_id": reviewer,
             "plan_id": self._id(scope.get("plan_id"), "plan_id"),
+            "mission_id": self._id(scope.get("mission_id"), "mission_id"),
             "subtask_id": self._id(scope.get("subtask_id"), "subtask_id"),
             "executor_agent_id": self._id(scope.get("executor_agent_id"), "executor_agent_id"),
             "supersedes_review_id": self._id(scope.get("supersedes_review_id"), "supersedes_review_id"),
@@ -319,6 +325,7 @@ class SuccessorReviewDecisionStore:
             supersedes_decision_digest=fields["supersedes_decision_digest"],
             source_task_id=source_task_id,
             mission_version=mission_version,
+            mission_id=fields["mission_id"],
         )
         if canonical_manifest_digest(binding=binding, manifest=manifest) != fields["manifest_digest"]:
             raise SuccessorDecisionDenied(
@@ -383,12 +390,12 @@ class SuccessorReviewDecisionStore:
                     db.execute("""
                         INSERT INTO successor_review_decisions(
                             owner_id, review_id, reviewer_agent_id, reviewer_task_id,
-                            plan_id, subtask_id, executor_agent_id, supersedes_review_id,
+                            plan_id, mission_id, subtask_id, executor_agent_id, supersedes_review_id,
                             supersedes_decision_digest, manifest_digest, outcome,
                             assessments_json, decision_digest, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
-                        owner, review, reviewer, task_id, fields["plan_id"], fields["subtask_id"],
+                        owner, review, reviewer, task_id, fields["plan_id"], fields["mission_id"], fields["subtask_id"],
                         fields["executor_agent_id"], fields["supersedes_review_id"],
                         fields["supersedes_decision_digest"], fields["manifest_digest"],
                         outcome, json.dumps(payload, sort_keys=True, separators=(",", ":")),
