@@ -108,6 +108,7 @@ class IndependentReviewDecisionStore:
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
         try:
+            db.row_factory = sqlite3.Row
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
