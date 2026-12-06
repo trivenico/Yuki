@@ -13,6 +13,7 @@ from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
 from api.recurring_automation import AuthenticatedRecurringAutomationAPI
 from automation.recurring_job_store import RecurringJobStore
+from automation.recurring_alerts import RecurringAlertService
 from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
@@ -116,6 +117,7 @@ def build_conversation_runtime(
     workspace_oauth_refresh_alerts: WorkspaceOAuthRefreshAlertService | None = None,
     workspace_oauth_notification_outbox: WorkspaceOAuthNotificationOutbox | None = None,
     recurring_job_store: RecurringJobStore | None = None,
+    recurring_alert_service: RecurringAlertService | None = None,
     webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
     webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
     webhook_secret_delete: Callable[[str], Any] | None = None,
@@ -307,7 +309,9 @@ def build_conversation_runtime(
                 app, auth_service, workspace_memberships, workspace_authorize,
             )
         if recurring_job_store is not None:
-            app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_job_store)
+            app = AuthenticatedRecurringAutomationAPI(
+                app, auth_service, recurring_job_store, alert_service=recurring_alert_service,
+            )
         if webhook_destinations is not None:
             app = AuthenticatedWebhookDestinationAPI(
                 app, auth_service, webhook_destinations,
