@@ -634,3 +634,10 @@ registry declaration remains metadata, not proof of competence or a grant of
 runtime permissions. Actual tool and resource authorization remains enforced
 by the execution environment and its trusted policy adapters.
 
+
+
+### Capability-constrained execution boundary
+
+Mission task preparation validates explicit capability requirements against the enabled specialist registry and the trusted execution specification. The registry revision is rechecked immediately before task enqueue; this is an optimistic concurrency guard, not a transaction spanning registry mutation and workflow task creation. A residual time-of-check/time-of-use window remains.
+
+The legacy `MissionSpecialistWorker` is text-only and is not a gate-first executable worker. It now refuses to claim mission subtasks that declare `required_capabilities`, even when the task is otherwise linked and approved. Such tasks remain queued until a gate-first mission worker path can independently validate mission assignment, the current capability contract, and the trusted execution-spec digest at claim time. No automatic fallback or approval is performed.
