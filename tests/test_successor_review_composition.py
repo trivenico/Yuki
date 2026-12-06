@@ -368,6 +368,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 "review_id": None,
                 "evidence_membership": set(),
                 "reviewer_task_id": None,
+                "evidence_ref": None,
                 "manifest": None,
             }
             scope = {
@@ -416,7 +417,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                     "predecessor_decision_digest": "a" * 64,
                     "predecessor_outcome": "failed",
                     "predecessor_evidence_refs": ("old-evidence",),
-                    "successor_evidence_refs": ("fresh-evidence",),
+                    "successor_evidence_refs": (state["evidence_ref"],),
                     "source_task_id": scope["source_task_id"],
                     "mission_version": scope["mission_version"],
                     "manifest_digest": state["manifest_digest"],
@@ -486,6 +487,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 actor_id="alice", source_task_id=source.run_id,
                 content=evidence_bytes, media_type="text/plain",
             )
+            state["evidence_ref"] = evidence.evidence_ref
             state["manifest"] = ((
                 "criterion-1", evidence.evidence_ref, evidence.sha256,
                 "The delivered artifact satisfies the approved acceptance criterion.",
