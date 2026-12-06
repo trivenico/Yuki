@@ -339,6 +339,7 @@ class SpecialistTaskWorker:
         claimed = self.runtime.claim_next(
             actor_id=self.service_actor_id, worker_id=self.worker_id,
             workflow_names=self.allowed_workflow_names,
+            require_signed_delegation=self.require_signed_delegation,
         )
         if claimed is None:
             return None
