@@ -84,10 +84,14 @@ class WorkspaceOAuthLifecycleTests(unittest.TestCase):
             owner_id="workspace:" + self.workspace,
             provider_id="provider", account_id="account",
         ))
-        # Audit reads are newest-first (created_at DESC, event_id DESC).
-        self.assertEqual(self.registry.list_audit(
-            actor=self.actor, workspace_id=self.workspace,
-        )[0].action, "consent.revoked")
+        # Both events can share a frozen timestamp; random event IDs do not
+        # establish semantic ordering for the audit assertion.
+        self.assertCountEqual(
+            [event.action for event in self.registry.list_audit(
+                actor=self.actor, workspace_id=self.workspace,
+            )],
+            ["consent.granted", "connection.registered", "consent.revoked"],
+        )
 
     def test_remote_revocation_failure_does_not_preserve_local_credentials(self):
         service = WorkspaceOAuthLifecycleService(
