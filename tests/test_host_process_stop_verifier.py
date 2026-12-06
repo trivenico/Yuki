@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 
 from automation.bounded_process_execution_ledger import BoundedProcessExecutionLedger
-from automation.host_process_stop_verifier import (\n    HostProcessStopVerifier, build_host_verified_process_ledger,\n)
+from automation.host_process_stop_verifier import (
+    HostProcessStopVerifier,
+    build_host_verified_process_ledger,
+)
 from automation.process_identity import capture_process_identity
 
 
