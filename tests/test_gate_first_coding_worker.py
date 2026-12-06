@@ -204,6 +204,50 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         events = self.store.list_task_events(self.task.task_id)
         self.assertNotIn("task.evidence.registered", [event.kind for event in events])
 
+    def test_recovery_rejects_conflicting_attachment_before_vault_write(self):
+        stager = ExecutionEvidenceStager(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and task == self.task.task_id
+                and action in {"agent:evidence:stage", "agent:evidence:recover"}
+            ),
+            task_state=lambda actor, task: (
+                self.store.get(task).state
+                if actor == "alice" and self.store.get(task).owner_id == actor
+                else "unavailable"
+            ),
+        )
+
+        def unavailable_persister(task, result):
+            raise RuntimeError("simulated evidence vault outage")
+
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=unavailable_persister,
+            evidence_stager=stager,
+        )
+        with self.assertRaises(GateFirstCodingWorkerError):
+            worker.run_once()
+        completed = self.store.get(self.task.task_id)
+        self.runtime.record_completed_evidence(
+            actor_id="gate-worker", task_id=self.task.task_id,
+            expected_version=completed.version, reference="x" * 48,
+            sha256="f" * 64, media_type="text/plain", size_bytes=10,
+        )
+        recovery = ExecutionEvidenceRecovery(
+            runtime=self.runtime, actor_id="gate-worker",
+            evidence_stager=stager, evidence_persister=self.evidence_persister,
+        )
+        with self.assertRaises(GateFirstCodingWorkerError):
+            recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        evidence_events = [
+            event for event in self.runtime.events(
+                actor_id="gate-worker", task_id=self.task.task_id,
+            ) if event.kind == "task.evidence.registered"
+        ]
+        self.assertEqual(len(evidence_events), 1)
+        self.assertEqual(evidence_events[0].payload["reference"], "x" * 48)
+
     def test_profile_mismatch_fails_task_closed(self):
         def bad_profile(spec, digest):
             profile = self._profile(spec, digest)
