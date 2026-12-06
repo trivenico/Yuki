@@ -3,6 +3,7 @@ import unittest
 
 from automation.mission_conflict_resolution import MissionConflictResolutionStore
 from automation.mission_quality_gate import MissionQualityGateService
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.mission_recovery_outcomes import (
     MissionRecoveryOutcomeConflict, MissionRecoveryOutcomeStore,
 )
@@ -181,6 +182,68 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             self.outcomes.specialist_execution_report(
                 actor_id="alice", mission_id="review-mission", min_sample=2,
+            )
+
+    def test_specialist_capability_coverage_uses_explicit_requirements_and_registry(self):
+        self.missions.create(
+            mission_id="capability-mission", plan_id="capability-plan",
+            owner_id="alice", plan={"subtasks": [
+                {
+                    "subtask_id": "research-task", "executor_agent_id": "researcher",
+                    "dependencies": [], "acceptance_criteria": ["research accurately"],
+                    "required_capabilities": ["research", "citation-management"],
+                },
+                {
+                    "subtask_id": "review-task", "executor_agent_id": "missing-agent",
+                    "dependencies": [], "acceptance_criteria": ["review securely"],
+                    "required_capabilities": ["security-review"],
+                },
+            ]},
+        )
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, str(self.tmp.name) + "/agents.sqlite3",
+            [SpecialistAgent(
+                agent_id="researcher", name="Researcher",
+                capabilities=frozenset({"research", "web-search"}),
+                action="emit", enabled=True,
+            )],
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action in {"agent:read"}
+            ),
+        )
+        outcomes = MissionRecoveryOutcomeStore(
+            self.evidence, self.gate,
+            authorize=lambda actor, action, mission: (
+                actor == "alice" and action == "mission:recovery:outcome:read"
+            ),
+            specialist_coordinator=coordinator,
+        )
+        report = outcomes.specialist_capability_coverage_report(
+            actor_id="alice", mission_id="capability-mission",
+        )
+        self.assertEqual(report["required_capability_count"], 3)
+        self.assertEqual(report["covered_capability_count"], 1)
+        self.assertEqual(report["missing_capability_count"], 2)
+        self.assertAlmostEqual(report["coverage_ratio"], 1 / 3)
+        rows = {item["subtask_id"]: item for item in report["subtasks"]}
+        self.assertEqual(rows["research-task"]["status"], "capability_gap")
+        self.assertEqual(
+            rows["research-task"]["missing_capabilities"], ("citation-management",),
+        )
+        self.assertEqual(rows["missing-agent-task"]["status"], "specialist_unavailable") if "missing-agent-task" in rows else self.assertEqual(
+            rows["review-task"]["status"], "specialist_unavailable",
+        )
+        self.assertFalse(rows["research-task"]["declaration_is_verified_competence"])
+        self.assertFalse(report["automatic_rerouting"])
+        self.assertFalse(report["automatic_reassignment"])
+
+        denied = MissionRecoveryOutcomeStore(
+            self.evidence, self.gate, authorize=lambda *args: False,
+            specialist_coordinator=coordinator,
+        )
+        with self.assertRaises(PermissionError):
+            denied.specialist_capability_coverage_report(
+                actor_id="alice", mission_id="capability-mission",
             )
 
     def test_same_or_older_snapshot_is_rejected(self):
