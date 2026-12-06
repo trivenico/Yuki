@@ -1034,7 +1034,7 @@ class RecurringJobStore:
         now = self._now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("""SELECT event_id,request_sha256,pattern_id
+            existing = db.execute("""SELECT event_id,request_sha256,pattern_id,verified_at
                 FROM recurring_remediation_evidence WHERE workspace_id=? AND idempotency_key=?""",
                 (workspace_id, idempotency_key)).fetchone()
             if existing is not None:
@@ -1043,7 +1043,7 @@ class RecurringJobStore:
                     raise RecurringJobConflict("idempotency key reused with different remediation")
                 db.execute("COMMIT")
                 return {"event_id": existing["event_id"], "pattern_id": existing["pattern_id"],
-                        "verified_at": now, "replayed": True}
+                        "verified_at": int(existing["verified_at"]), "replayed": True}
             count = db.execute("""SELECT COUNT(*) AS count FROM recurring_occurrences
                 WHERE workspace_id=? AND schedule_id=? AND outcome_category=?
                   AND status IN ('failed','cancelled') AND finished_at>=? AND finished_at<=?""",
