@@ -67,7 +67,7 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             database_path=str(root / "refresh.db"),
             authorize=lambda actor, action, workspace: (
                 actor.user_id == self.actor.user_id and workspace == self.workspace
-                and action == "integrations:manage"
+                and action in {"integrations:manage", "integrations:read"}
             ),
             destinations_for_workspace=lambda actor, workspace: [
                 {"destination_id": "ops", "channel": "slack"},
