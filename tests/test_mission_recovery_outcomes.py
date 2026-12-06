@@ -110,6 +110,29 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
                 actor_id="alice", mission_id="review-mission", min_sample=2,
             )
 
+    def test_specialist_activity_reports_contributions_and_reviews_without_ranking(self):
+        report = self.outcomes.specialist_activity_report(
+            actor_id="alice", mission_id="review-mission", min_sample=3,
+        )
+        by_id = {item["specialist_id"]: item for item in report["participants"]}
+        self.assertIn("researcher", by_id)
+        self.assertEqual(by_id["researcher"]["evidence_contributions"], 1)
+        self.assertEqual(by_id["researcher"]["distinct_snapshots"], 1)
+        self.assertEqual(report["independent_review_submission_count"], 2)
+        self.assertEqual(report["interpretation"],
+                         "recorded_participation_counts_not_quality_or_performance_scores")
+        self.assertFalse(report["ranking"])
+        self.assertEqual(report["automatic_assignment_changes"], 0)
+        with self.assertRaises(ValueError):
+            self.outcomes.specialist_activity_report(
+                actor_id="alice", mission_id="review-mission", min_sample=2,
+            )
+        with self.assertRaises(PermissionError):
+            denied = MissionRecoveryOutcomeStore(
+                self.evidence, self.gate, authorize=lambda *args: False,
+            )
+            denied.specialist_activity_report(actor_id="alice", mission_id="review-mission")
+
     def test_same_or_older_snapshot_is_rejected(self):
         with self.assertRaises(ValueError):
             self.outcomes.record(
