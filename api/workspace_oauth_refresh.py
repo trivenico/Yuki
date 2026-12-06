@@ -66,7 +66,10 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
         evaluate_alerts = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-alerts/evaluate", path,
         )
-        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None:
+        alert_events = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-alert-events", path,
+        )
+        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None and alert_events is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -121,6 +124,13 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                     self.alert_service.list_alerts, actor=actor, workspace_id=alerts.group(1),
                 )
                 return await self._respond(send, 200, {"alerts": events})
+            if alert_events is not None and method == "GET":
+                if self.alert_service is None:
+                    return await self._respond(send, 503, {"error": "alerting_unavailable"})
+                events = await asyncio.to_thread(
+                    self.alert_service.list_events, actor=actor, workspace_id=alert_events.group(1),
+                )
+                return await self._respond(send, 200, {"events": events})
             if evaluate_alerts is not None and method == "POST":
                 if self.alert_service is None:
                     return await self._respond(send, 503, {"error": "alerting_unavailable"})
