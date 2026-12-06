@@ -62,6 +62,13 @@ class ExecutionEvidenceStager:
                     PRIMARY KEY(owner_id, task_id)
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS execution_evidence_recovery_cursors (
+                    owner_id TEXT PRIMARY KEY,
+                    last_created_at TEXT NOT NULL,
+                    last_task_id TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def _connect(self):
@@ -123,11 +130,10 @@ class ExecutionEvidenceStager:
 
     def list_recoverable_tasks(self, *, actor_id: str, limit: int = 50,
                                scan_limit: int = 1000) -> tuple[str, ...]:
-        """List this owner's succeeded staged tasks for a bounded recovery cycle.
+        """List succeeded staged tasks using a durable per-owner rotating scan.
 
-        The caller must hold the dedicated list capability. Candidate scanning is
-        bounded independently from the returned batch so abandoned/failed staged
-        records cannot cause an unbounded database walk.
+        The cursor advances across non-recoverable rows, preventing a bounded
+        scan from starving newer tasks behind old failed or abandoned records.
         """
         actor = self._identity(actor_id, "actor_id")
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -136,40 +142,57 @@ class ExecutionEvidenceStager:
             raise ValueError("scan_limit must be an integer from 1 to 5000")
         if not self._allowed(actor, "agent:evidence:recover:list", ""):
             raise StagedEvidenceDenied("staged execution evidence listing is not authorized")
-        candidates: list[tuple[str, str]] = []
-        with self._connect() as db:
-            cursor = None
-            while len(candidates) < scan_limit:
-                page_size = min(100, scan_limit - len(candidates))
-                if cursor is None:
-                    rows = db.execute(
-                        "SELECT task_id, created_at FROM execution_evidence_staging "
-                        "WHERE owner_id=? ORDER BY created_at, task_id LIMIT ?",
-                        (actor, page_size),
-                    ).fetchall()
-                else:
-                    rows = db.execute(
-                        "SELECT task_id, created_at FROM execution_evidence_staging "
-                        "WHERE owner_id=? AND (created_at, task_id) > (?, ?) "
-                        "ORDER BY created_at, task_id LIMIT ?",
-                        (actor, cursor[0], cursor[1], page_size),
-                    ).fetchall()
-                if not rows:
-                    break
-                candidates.extend((row[0], row[1]) for row in rows)
-                cursor = (rows[-1][1], rows[-1][0])
-                if len(rows) < page_size:
-                    break
+
         recoverable: list[str] = []
-        for task_id, _created_at in candidates:
-            try:
-                state = self._task_state(actor, task_id)
-            except Exception:
-                state = "unavailable"
-            if state == "succeeded":
-                recoverable.append(task_id)
-                if len(recoverable) >= limit:
-                    break
+        with self._connect() as db:
+            # Serialize cursor read/advance so overlapping scheduler cycles for
+            # the same owner cannot continually reset or skip the scan position.
+            db.execute("BEGIN IMMEDIATE")
+            cursor_row = db.execute(
+                "SELECT last_created_at, last_task_id "
+                "FROM execution_evidence_recovery_cursors WHERE owner_id=?",
+                (actor,),
+            ).fetchone()
+            cursor = (cursor_row[0], cursor_row[1]) if cursor_row else None
+            rows = []
+            if cursor is not None:
+                rows = db.execute(
+                    "SELECT task_id, created_at FROM execution_evidence_staging "
+                    "WHERE owner_id=? AND (created_at, task_id) > (?, ?) "
+                    "ORDER BY created_at, task_id LIMIT ?",
+                    (actor, cursor[0], cursor[1], scan_limit),
+                ).fetchall()
+            if len(rows) < scan_limit:
+                remaining = scan_limit - len(rows)
+                wrapped = db.execute(
+                    "SELECT task_id, created_at FROM execution_evidence_staging "
+                    "WHERE owner_id=? ORDER BY created_at, task_id LIMIT ?",
+                    (actor, remaining),
+                ).fetchall()
+                rows.extend(wrapped)
+
+            last_scanned = None
+            for row in rows:
+                task_id, created_at = row[0], row[1]
+                last_scanned = (created_at, task_id)
+                try:
+                    state = self._task_state(actor, task_id)
+                except Exception:
+                    state = "unavailable"
+                if state == "succeeded":
+                    recoverable.append(task_id)
+                    if len(recoverable) >= limit:
+                        break
+
+            if last_scanned is not None:
+                db.execute(
+                    "INSERT INTO execution_evidence_recovery_cursors "
+                    "(owner_id, last_created_at, last_task_id) VALUES (?, ?, ?) "
+                    "ON CONFLICT(owner_id) DO UPDATE SET "
+                    "last_created_at=excluded.last_created_at, "
+                    "last_task_id=excluded.last_task_id",
+                    (actor, last_scanned[0], last_scanned[1]),
+                )
         return tuple(recoverable)
 
     def get_for_succeeded_task(self, *, actor_id: str, task_id: str) -> StagedExecutionEvidence:
