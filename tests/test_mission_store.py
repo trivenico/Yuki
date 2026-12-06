@@ -171,6 +171,31 @@ class MissionStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 2)
 
+
+    def test_task_success_recovery_rejects_failed_workflow_task(self):
+        task = self.create_task("failed-task")
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        approved = self.workflow.approve(
+            task.run_id, actor_id="alice", session_id="session-failed-task",
+            expected_version=task.version,
+        )
+        claimed = self.workflow.claim_next(worker_id="alice", lease_seconds=60)
+        self.assertEqual(claimed.run_id, approved.run_id)
+        self.workflow.transition_with_event(
+            claimed.run_id, expected_version=claimed.version, to_state="failed",
+            event_kind="task.failed", actor_id="alice",
+            event_payload={"reason": "execution failed"}, error_code="execution_failed",
+            expected_lease_owner="alice",
+        )
+
+        with self.assertRaises(MissionConflict):
+            self.missions.mark_source_task_succeeded(
+                owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+            )
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 2)
+
     def test_successor_reconciliation_is_versioned_and_idempotent(self):
         task = self.create_task()
         self.missions.link_task(
