@@ -33,7 +33,7 @@ class BoundedProcessExecutionLedger:
         if not callable(authorize):
             raise TypeError("trusted authorize callback is required")
         self.database_path = prepare_private_sqlite_path(database_path)
-        self._authorize = authorize
+        self._authorize_callback = authorize
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS bounded_process_executions (
@@ -81,21 +81,13 @@ class BoundedProcessExecutionLedger:
             raise ValueError(f"{name} must be canonical bounded text")
         return value
 
-    def _authorize(self, actor: str, action: str) -> None:
+    def _require_authorized(self, actor: str, action: str) -> None:
         try:
-            allowed = self.__authorize_callback(actor, action, "")
+            allowed = self._authorize_callback(actor, action, "")
         except Exception:
             allowed = False
         if allowed is not True:
             raise ProcessExecutionDenied("process execution access is not authorized")
-
-    @property
-    def __authorize_callback(self):
-        return self._authorize_callback
-
-    @_authorize.setter
-    def _authorize(self, callback):
-        self._authorize_callback = callback
 
     @staticmethod
     def _now() -> str:
@@ -115,7 +107,7 @@ class BoundedProcessExecutionLedger:
         if len(execution) > 128 or len(handler) > 128:
             raise ValueError("execution and handler identifiers must be bounded")
         digest = self._digest(input_bytes, "input_bytes")
-        self._authorize(owner, "agent:process:execute")
+        self._require_authorized(owner, "agent:process:execute")
         now = self._now()
         try:
             with self._connect() as db:
