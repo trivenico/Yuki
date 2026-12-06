@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from api.recovery import AuthenticatedRecoveryAPI
 from core.auth import BuiltInAuthService
+from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 
 
 class _Downstream:
@@ -77,6 +78,31 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(body, {"error": "empty_request_required"})
+
+    def test_invokes_scheduler_with_authenticated_principal_and_fixed_limits(self):
+        scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
+        captured = {}
+        def run_cycle(**kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                cycle_id="cycle-123", status="completed",
+                attempted_count=2, recovered_count=1, failed_count=1, idle=False,
+            )
+        scheduler.run_cycle = run_cycle
+        api = AuthenticatedRecoveryAPI(
+            _Downstream(), self.auth, scheduler, max_tasks=7, scan_limit=31,
+        )
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {
+            "cycle_id": "cycle-123", "status": "completed",
+            "attempted": 2, "recovered": 1, "failed": 1, "idle": False,
+        })
+        self.assertEqual(captured["max_tasks"], 7)
+        self.assertEqual(captured["scan_limit"], 31)
+        self.assertEqual(captured["principal"].user.user_id, self.admin.user.user_id)
+        self.assertEqual(captured["principal"].session_token, self.admin.token)
+        self.assertNotIn("owner_id", captured)
 
     def test_revoked_session_is_rejected(self):
         self.auth.revoke_session(self.admin.token)
