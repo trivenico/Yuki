@@ -833,3 +833,14 @@ authenticated API.
 `MissionCycleNotificationOutbox` provides a durable, owner-scoped outbox for persisted mission-cycle alert transitions. A trusted host supplies destination resolution and delivery callbacks; destinations are represented only by opaque IDs and channels, never by tenant-supplied URLs or credentials. Enqueue validates each event against the immutable `mission_cycle_alert_events` ledger and deduplicates by owner, mission, event, and destination. Payloads contain only alert identity/type, transition, observed value, threshold, and event timestamp; cycle reports and exception text are excluded.
 
 Dispatch is an explicit bounded call. Claims use expiring leases and fencing tokens, retries use bounded exponential backoff, and exhausted deliveries become dead-letter records. The stable downstream idempotency key is event ID plus destination ID. External delivery is at-least-once: a receiver must honor that key to suppress duplicates. The host must ensure destination consent/verification and secure transport; this module does not validate or fetch destination URLs. No scheduler, automatic notification dispatch, or exactly-once guarantee is provided. Delivery history is owner-authorized and omits payloads and secrets.
+
+
+### Authenticated notification API
+
+When the host configures `mission_cycle_notification_outbox` alongside the mission-cycle ledger in `build_conversation_runtime`, the authenticated mission-cycle API exposes:
+
+- `POST /v1/missions/{mission_id}/cycles/alerts/notifications/enqueue` with `{"event_ids":[...]}` to enqueue persisted alert transitions for the host's currently trusted destinations.
+- `GET /v1/missions/{mission_id}/cycles/alerts/notifications?limit=...` to read bounded owner-scoped delivery metadata.
+- `POST /v1/missions/{mission_id}/cycles/alerts/notifications/dispatch` with optional `{"limit":N}` to explicitly invoke bounded delivery.
+
+The API resolves owner identity from the authenticated session and the trusted host resolver. The outbox independently enforces mission read/write authorization. If no outbox is configured, these routes fail closed with a service-unavailable response. Enqueue is separate from alert evaluation and acknowledgement; the host may explicitly enqueue the resulting event IDs. Dispatch is never triggered by a read or enqueue request.
