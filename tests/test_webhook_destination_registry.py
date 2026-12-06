@@ -48,6 +48,11 @@ class WebhookDestinationRegistryTests(unittest.TestCase):
         record = self.register()
         self.assertEqual(record.status, "active")
         self.assertEqual(record.host, "hooks.example.test")
+        self.assertFalse(hasattr(record, "secret_ref"))
+        visible = self.registry.get_active(
+            actor=self.owner, workspace_id=self.workspace, destination_id="ops-webhook",
+        )
+        self.assertFalse(hasattr(visible, "secret_ref"))
         self.assertEqual(self.verifications[0][2], "secret-v1")
         binding = self.registry.resolve_for_trusted_delivery(
             workspace_id=self.workspace, destination_id="ops-webhook",
