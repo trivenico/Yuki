@@ -15,7 +15,12 @@ from typing import Any, Callable
 from automation.agent_execution_spec import AgentExecutionSpec
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
 
-_EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
+_EVENT_KINDS = frozenset({
+    "task.created", "task.approved", "task.progress", "task.artifact",
+    "task.completed", "task.failed", "task.cancelled", "task.interrupted",
+    "task.sandbox.started", "task.sandbox.completed",
+    "task.sandbox.failed", "task.sandbox.cancelled",
+})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 
@@ -353,6 +358,45 @@ class TaskRuntime:
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version)
+        return self._record(self.store.get(task_id))
+
+    def record_sandbox_lifecycle(
+        self, *, actor_id: str, task_id: str, worker_id: str,
+        expected_version: int, kind: str, payload: dict[str, Any],
+    ) -> TaskRecord:
+        """Journal a gate-first sandbox lifecycle event for the current leased worker."""
+        actor = self._actor(actor_id)
+        allowed_kinds = {
+            "task.sandbox.started", "task.sandbox.completed",
+            "task.sandbox.failed", "task.sandbox.cancelled",
+        }
+        if kind not in allowed_kinds:
+            raise ValueError("unsupported sandbox lifecycle event.")
+        if not self._allowed(actor, "task:sandbox:event", task_id):
+            raise PermissionError("sandbox lifecycle journaling is not authorized.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not isinstance(payload, dict):
+            raise ValueError("sandbox lifecycle payload must be an object.")
+        # Keep the journal free of raw command output, workspace paths, and secrets.
+        allowed_payload = {"container_id", "exit_code", "duration_seconds",
+                           "timed_out", "output_truncated", "cancelled",
+                           "stdout_sha256", "stderr_sha256"}
+        if set(payload) - allowed_payload:
+            raise ValueError("sandbox lifecycle payload contains unsupported fields.")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        if (
+            run.state != "running" or run.lease_owner != worker_id.strip()
+            or not run.owner_id or not run.agent_execution_spec_id
+            or not run.agent_execution_spec_sha256
+        ):
+            raise WorkflowTransitionError("sandbox events require the current executable task lease.")
+        self.store.append_task_event(
+            task_id, kind=kind, actor_id=actor,
+            payload=payload, expected_version=expected_version,
+        )
         return self._record(self.store.get(task_id))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
