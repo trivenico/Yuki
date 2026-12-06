@@ -80,7 +80,7 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
             self.outbox.enqueue_events(
                 actor=self.actor, workspace_id=self.workspace, events=[forged],
             )
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PermissionError):
             self.outbox.enqueue_events(
                 actor=self.actor, workspace_id="ws-" + "c" * 24, events=[self.event()],
             )
