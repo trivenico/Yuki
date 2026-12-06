@@ -214,6 +214,8 @@ class MissionReviewStore:
             status = "conflicting_assessments"
         elif "needs_more_evidence" in dispositions:
             status = "additional_evidence_requested"
+        elif len(reviews) == 1:
+            status = "single_independent_review_no_approval_granted"
         else:
             status = "reviewers_agree_no_approval_granted"
         return {
