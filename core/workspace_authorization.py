@@ -69,6 +69,9 @@ class WorkspaceAuthorizationPolicy:
                 "evaluations:manage",
                 "integrations:read",
                 "integrations:manage",
+                "automation:read",
+                "automation:manage",
+                "automation:run",
             }:
                 return False
             if not isinstance(workspace_id, str):
@@ -96,6 +99,10 @@ class WorkspaceAuthorizationPolicy:
             if action == "integrations:read":
                 return role in {"owner", "admin", "member"}
             if action == "integrations:manage":
+                return role in {"owner", "admin"}
+            if action == "automation:read":
+                return role in {"owner", "admin", "member"}
+            if action in {"automation:manage", "automation:run"}:
                 return role in {"owner", "admin"}
             if action in {"workspace:members:manage", "workspace:audit:read"}:
                 return role in {"owner", "admin"}
