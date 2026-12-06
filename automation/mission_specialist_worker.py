@@ -67,9 +67,23 @@ class MissionSpecialistWorker:
         if allowed is not True:
             raise PermissionError("mission worker assignment is not authorized")
 
+        mission = self.missions.get(mission_id=mission_id, owner_id=owner_id)
+        if mission.status != "active":
+            return None
+        subtasks = self.missions.list_subtasks(mission_id=mission_id, owner_id=owner_id)
+        subtask_by_id = {item["subtask_id"]: item for item in subtasks}
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
         for link in links:
             if link["executor_agent_id"] != self.specialist_id:
+                continue
+            assigned = subtask_by_id.get(link["subtask_id"])
+            if (
+                assigned is None or assigned["state"] != "running"
+                or any(
+                    subtask_by_id.get(dependency, {}).get("state") != "succeeded"
+                    for dependency in assigned["dependencies"]
+                )
+            ):
                 continue
             task_id = link["task_id"]
             try:
