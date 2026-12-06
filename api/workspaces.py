@@ -79,6 +79,21 @@ class AuthenticatedWorkspaceAPI:
                     self.memberships.list_audit_events, user.user_id, workspace_id
                 )
                 return await self._respond(send, 200, {"events": list(events)})
+            owner_match = re.fullmatch(re.escape(_PREFIX) + r"/(ws-[A-Za-z0-9_-]{20,80})/owner", path)
+            if owner_match is not None and method == "POST":
+                workspace_id = owner_match.group(1)
+                payload = await self._body(receive)
+                if set(payload) != {"user_id"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                target = payload["user_id"]
+                if not isinstance(target, str) or not _USER_ID.fullmatch(target):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if not await self._authorized(user, "workspace:owner:transfer", workspace_id):
+                    return await self._respond(send, 403, {"error": "workspace_action_denied"})
+                await asyncio.to_thread(
+                    self.memberships.transfer_ownership, user.user_id, workspace_id, target
+                )
+                return await self._respond(send, 200, {"ownership_transferred": True})
             disable_match = re.fullmatch(re.escape(_PREFIX) + r"/(ws-[A-Za-z0-9_-]{20,80})", path)
             if disable_match is not None and method == "DELETE":
                 workspace_id = disable_match.group(1)
