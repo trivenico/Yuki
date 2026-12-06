@@ -119,6 +119,24 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(evidence_event.payload["size_bytes"], len(evidence_bytes))
         self.assertIsNone(worker.run_once())
 
+    def test_evidence_receipt_must_bind_to_exact_source_task(self):
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile,
+            evidence_persister=lambda task, result: {
+                "reference": "a" * 48, "source_task_id": "another-owner-task",
+                "sha256": "b" * 64, "media_type": "text/plain",
+                "size_bytes": 10,
+            },
+        )
+        with self.assertRaises(GateFirstCodingWorkerError):
+            worker.run_once()
+        # Execution itself succeeded; invalid evidence binding is surfaced as
+        # a reconciliation gap, never attached to this task.
+        self.assertEqual(self.store.get(self.task.task_id).state, "succeeded")
+        events = self.store.list_task_events(self.task.task_id)
+        self.assertNotIn("task.evidence.registered", [event.kind for event in events])
+
     def test_profile_mismatch_fails_task_closed(self):
         def bad_profile(spec, digest):
             profile = self._profile(spec, digest)
