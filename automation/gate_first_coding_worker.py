@@ -73,17 +73,14 @@ class ExecutionEvidenceRecovery:
 
     @staticmethod
     def _matches_event(events, receipt: Mapping[str, str | int]) -> bool:
-        for event in events:
-            if event.kind != "task.evidence.registered":
-                continue
-            payload = event.payload
-            return (
-                payload.get("reference") == receipt.get("reference")
-                and payload.get("sha256") == receipt.get("sha256")
-                and payload.get("media_type") == receipt.get("media_type")
-                and payload.get("size_bytes") == receipt.get("size_bytes")
-            )
-        return False
+        return any(
+            event.kind == "task.evidence.registered"
+            and event.payload.get("reference") == receipt.get("reference")
+            and event.payload.get("sha256") == receipt.get("sha256")
+            and event.payload.get("media_type") == receipt.get("media_type")
+            and event.payload.get("size_bytes") == receipt.get("size_bytes")
+            for event in events
+        )
 
     def recover(self, *, owner_id: str, task_id: str) -> TaskRecord:
         task = self.runtime.get(actor_id=self.actor_id, task_id=task_id)
@@ -92,6 +89,26 @@ class ExecutionEvidenceRecovery:
         staged = self.evidence_stager.get_for_succeeded_task(
             actor_id=owner_id, task_id=task_id,
         )
+        # Reject a conflicting attachment before writing another immutable
+        # vault object. A matching digest/size/media type is eligible for
+        # deterministic re-promotion and is checked against the full receipt
+        # reference below.
+        prior_events = self.runtime.events(actor_id=self.actor_id, task_id=task_id)
+        prior_evidence = [
+            event for event in prior_events
+            if event.kind == "task.evidence.registered"
+        ]
+        if prior_evidence:
+            expected_media_type = self.evidence_persister.media_type
+            if any(
+                event.payload.get("sha256") != staged.sha256
+                or event.payload.get("size_bytes") != staged.size_bytes
+                or event.payload.get("media_type") != expected_media_type
+                for event in prior_evidence
+            ):
+                raise GateFirstCodingWorkerError(
+                    "task already has a conflicting evidence attachment"
+                )
         receipt = self.evidence_persister.persist_content(task, staged.content)
         reference = receipt.get("reference")
         digest = receipt.get("sha256")
