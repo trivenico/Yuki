@@ -7,6 +7,7 @@ No model-controlled value is treated as authority.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from typing import Callable, Mapping
 
@@ -36,6 +37,7 @@ class ReviewEvidencePersister:
         )
         return {
             "reference": evidence.evidence_ref,
+            "source_task_id": evidence.source_task_id,
             "sha256": evidence.sha256,
             "media_type": evidence.media_type,
             "size_bytes": evidence.size_bytes,
@@ -163,11 +165,13 @@ class GateFirstCodingWorker:
             if not isinstance(evidence, Mapping):
                 raise GateFirstCodingWorkerError("evidence persister returned an invalid receipt")
             reference = evidence.get("reference")
+            source_task_id = evidence.get("source_task_id")
             evidence_sha256 = evidence.get("sha256")
             media_type = evidence.get("media_type")
             size_bytes = evidence.get("size_bytes")
             if (
-                not isinstance(reference, str) or not reference.strip() or len(reference) > 2000
+                not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", reference)
+                or source_task_id != task.task_id
                 or not isinstance(evidence_sha256, str)
                 or len(evidence_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in evidence_sha256)
