@@ -69,6 +69,8 @@ class MissionCycleLedger:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_cycle_events_scope ON mission_execution_cycle_events(owner_id, mission_id, cycle_id, event_id)")
+            db.execute("CREATE TRIGGER IF NOT EXISTS trg_cycle_events_no_update BEFORE UPDATE ON mission_execution_cycle_events BEGIN SELECT RAISE(ABORT, 'immutable'); END")
+            db.execute("CREATE TRIGGER IF NOT EXISTS trg_cycle_events_no_delete BEFORE DELETE ON mission_execution_cycle_events BEGIN SELECT RAISE(ABORT, 'immutable'); END")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_mission_cycles_owner_mission
                 ON mission_execution_cycles(owner_id, mission_id, started_at DESC)
