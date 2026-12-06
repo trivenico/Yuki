@@ -34,6 +34,7 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
             service_actor_id="alice",
             handlers={"researcher": handler or (lambda value: "completed: " + value)},
             authorize_assignment=authorize or (lambda *args: True),
+            execute_bounded=lambda handler, argument, timeout: handler(argument),
         )
 
     def test_executes_only_exact_approved_task_linked_to_mission(self):
