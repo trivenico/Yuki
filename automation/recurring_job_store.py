@@ -1084,13 +1084,18 @@ class RecurringJobStore:
                 "verified_at": now, "replayed": False}
 
     def remediation_effectiveness_report(
-        self, *, actor: Any, workspace_id: str, min_sample: int = 5, limit: int = 50,
+        self, *, actor: Any, workspace_id: str, min_sample: int = 5,
+        window_days: int = 7, limit: int = 50,
     ) -> dict[str, Any]:
         self._allowed(actor, workspace_id, "automation:read")
         if type(min_sample) is not int or not 3 <= min_sample <= 100:
             raise ValueError("min_sample must be from 3 to 100")
+        if type(window_days) is not int or not 1 <= window_days <= 30:
+            raise ValueError("window_days must be from 1 to 30")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 to 100")
+        window_seconds = window_days * 86400
+        now = self._now()
         with self._connect() as db:
             evidence = db.execute("""SELECT schedule_id,pattern_id,outcome_category,verified_at
                 FROM recurring_remediation_evidence WHERE workspace_id=?
@@ -1098,33 +1103,37 @@ class RecurringJobStore:
                 (workspace_id, limit)).fetchall()
             reports = []
             for item in evidence:
+                marker = int(item["verified_at"])
+                before_start = max(0, marker - window_seconds)
+                after_end = marker + window_seconds
                 rows = db.execute("""SELECT
-                    SUM(CASE WHEN finished_at<? AND status='succeeded' THEN 1 ELSE 0 END) AS before_ok,
-                    SUM(CASE WHEN finished_at<? AND status='failed' THEN 1 ELSE 0 END) AS before_fail,
-                    SUM(CASE WHEN finished_at>=? AND status='succeeded' THEN 1 ELSE 0 END) AS after_ok,
-                    SUM(CASE WHEN finished_at>=? AND status='failed' THEN 1 ELSE 0 END) AS after_fail
+                    SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='succeeded' THEN 1 ELSE 0 END) AS before_ok,
+                    SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='failed' THEN 1 ELSE 0 END) AS before_fail,
+                    SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='succeeded' THEN 1 ELSE 0 END) AS after_ok,
+                    SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='failed' THEN 1 ELSE 0 END) AS after_fail
                     FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
                       AND finished_at IS NOT NULL AND finished_at<=?""",
-                    (item["verified_at"], item["verified_at"], item["verified_at"],
-                     item["verified_at"], workspace_id, item["schedule_id"], self._now())).fetchone()
+                    (before_start, marker, before_start, marker, marker, after_end,
+                     marker, after_end, workspace_id, item["schedule_id"], now)).fetchone()
                 before_n = int(rows["before_ok"] or 0) + int(rows["before_fail"] or 0)
                 after_n = int(rows["after_ok"] or 0) + int(rows["after_fail"] or 0)
                 before_rate = int(rows["before_ok"] or 0) / before_n if before_n else None
                 after_rate = int(rows["after_ok"] or 0) / after_n if after_n else None
                 reports.append({
                     "pattern_id": item["pattern_id"], "outcome_category": item["outcome_category"],
-                    "verified_at": int(item["verified_at"]),
+                    "verified_at": marker, "window_days": window_days,
                     "before": {"attempted": before_n, "success_rate_percent":
                                round(before_rate * 100, 2) if before_rate is not None else None},
                     "after": {"attempted": after_n, "success_rate_percent":
                               round(after_rate * 100, 2) if after_rate is not None else None},
-                    "assessment": ("insufficient_data" if before_n < min_sample or after_n < min_sample
+                    "assessment": ("insufficient_data" if before_n < min_sample or after_n < min_sample or now < after_end
                                    else "observed_improvement" if after_rate > before_rate
                                    else "no_observed_improvement"),
                     "causal_claim": False,
                 })
         return {"remediations": tuple(reports),
                 "interpretation": "observational_before_after_not_causal",
+                "window_days": window_days,
                 "automatic_actions_taken": 0}
 
     def recommendation_feedback_report(
