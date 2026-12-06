@@ -77,6 +77,19 @@ class WorkspaceOAuthRefreshLedger:
                 WHERE status IN ('active','stale')""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_oauth_refresh_due
                 ON workspace_oauth_refresh_schedule(next_run_at,workspace_id)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS workspace_oauth_refresh_audit (
+                event_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+                action TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                cycle_id TEXT, created_at INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_oauth_refresh_audit
+                ON workspace_oauth_refresh_audit(workspace_id,created_at DESC,event_id DESC)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS workspace_oauth_refresh_audit_no_update
+                BEFORE UPDATE ON workspace_oauth_refresh_audit BEGIN
+                SELECT RAISE(ABORT,'refresh audit is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS workspace_oauth_refresh_audit_no_delete
+                BEFORE DELETE ON workspace_oauth_refresh_audit BEGIN
+                SELECT RAISE(ABORT,'refresh audit is append-only'); END""")
 
     @contextmanager
     def _connect(self):
@@ -253,6 +266,11 @@ class WorkspaceOAuthRefreshLedger:
                 consecutive_failures=consecutive_failures+1
                 WHERE workspace_id=? AND provider_id=? AND account_id=?""",
                 (9223372036854775807, now, workspace_id, row[0], row[1]))
+            db.execute("""INSERT INTO workspace_oauth_refresh_audit
+                (event_id,workspace_id,actor_id,action,provider_id,account_id,cycle_id,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, workspace_id, self._actor_id(actor),
+                 "stale_cycle.quarantined", row[0], row[1], cycle_id, now))
             db.execute("COMMIT")
 
     def reschedule_after_reauthorization(
@@ -288,4 +306,62 @@ class WorkspaceOAuthRefreshLedger:
             if cursor.rowcount != 1:
                 db.execute("ROLLBACK")
                 raise WorkspaceOAuthRefreshLedgerError("schedule changed or is not quarantined")
+            db.execute("""INSERT INTO workspace_oauth_refresh_audit
+                (event_id,workspace_id,actor_id,action,provider_id,account_id,cycle_id,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, workspace_id, self._actor_id(actor),
+                 "schedule.reauthorized", provider, account, None, now))
             db.execute("COMMIT")
+
+    @staticmethod
+    def _actor_id(actor: Any) -> str:
+        value = getattr(actor, "user_id", None)
+        if not isinstance(value, str) or not value or len(value) > 200:
+            raise WorkspaceOAuthRefreshDenied("authenticated actor identity unavailable")
+        return value
+
+    def dashboard(self, *, actor: Any, workspace_id: str, limit: int = 100) -> dict[str, Any]:
+        self._allowed(actor, workspace_id, "integrations:read")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        now = int(self._clock())
+        with self._connect() as db:
+            rows = db.execute("""SELECT provider_id,account_id,next_run_at,
+                consecutive_failures,last_status,updated_at
+                FROM workspace_oauth_refresh_schedule WHERE workspace_id=?
+                ORDER BY next_run_at,provider_id,account_id LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+            counts = db.execute("""SELECT
+                SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='stale' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='completed' AND finished_at>=? THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='completed' AND outcome_category NOT IN ('none','not_due')
+                    AND finished_at>=? THEN 1 ELSE 0 END)
+                FROM workspace_oauth_refresh_cycles WHERE workspace_id=?""",
+                (now-86400, now-86400, workspace_id)).fetchone()
+        schedules = [{
+            "provider_id": row[0], "account_id": row[1], "next_run_at": row[2],
+            "consecutive_failures": row[3], "last_status": row[4], "updated_at": row[5],
+            "quarantined": row[2] == 9223372036854775807,
+        } for row in rows]
+        return {
+            "schedules": schedules, "active_cycles": int(counts[0] or 0),
+            "stale_cycles": int(counts[1] or 0),
+            "completed_24h": int(counts[2] or 0), "failed_24h": int(counts[3] or 0),
+            "schedule_limit": limit, "generated_at": now,
+        }
+
+    def audit_events(self, *, actor: Any, workspace_id: str, limit: int = 100) -> tuple[dict[str, Any], ...]:
+        self._allowed(actor, workspace_id, "workspace:audit:read")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        with self._connect() as db:
+            rows = db.execute("""SELECT event_id,actor_id,action,provider_id,
+                account_id,cycle_id,created_at FROM workspace_oauth_refresh_audit
+                WHERE workspace_id=? ORDER BY created_at DESC,event_id DESC LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+        return tuple({
+            "event_id": row[0], "actor_id": row[1], "action": row[2],
+            "provider_id": row[3], "account_id": row[4], "cycle_id": row[5],
+            "created_at": row[6],
+        } for row in rows)
