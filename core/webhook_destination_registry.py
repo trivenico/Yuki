@@ -249,6 +249,13 @@ class SQLiteWebhookDestinationRegistry:
             return None
         return WebhookDestination(**dict(row))
 
+    def trusted_resolver_for_workspace(self, workspace_id: str) -> Callable[[str], dict[str, str] | None]:
+        """Bind an adapter resolver to one workspace; host code only."""
+        self._validate_identity(workspace_id, _WORKSPACE, "workspace_id")
+        return lambda destination_id: self.resolve_for_trusted_delivery(
+            workspace_id=workspace_id, destination_id=destination_id,
+        )
+
     def resolve_for_trusted_delivery(self, *, workspace_id: str, destination_id: str) -> dict[str, str] | None:
         """Host-only resolver for the delivery adapter; never expose as an API/tool."""
         self._validate_identity(workspace_id, _WORKSPACE, "workspace_id")
