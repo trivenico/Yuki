@@ -1,0 +1,245 @@
+"""Immutable observations of before/after mission recovery outcomes.
+
+This module records measured evidence and review-state changes. It makes no
+causal claim, does not learn executable policy, and never mutates mission work.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Any, Callable
+from uuid import uuid4
+
+from automation.mission_evidence_store import MissionEvidenceStore
+from automation.mission_quality_gate import MissionQualityGateService
+
+_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
+_RECORD = re.compile(r"^[0-9a-f]{32}$")
+_TERMINAL_GOOD = {"awaiting_human_acceptance", "assessment_selected_pending_acceptance"}
+
+
+class MissionRecoveryOutcomeConflict(RuntimeError):
+    """A before/after outcome observation conflicts with durable mission state."""
+
+
+class MissionRecoveryOutcomeStore:
+    """Persist owner-scoped, non-causal before/after recovery observations."""
+
+    def __init__(
+        self, evidence: MissionEvidenceStore, quality_gate: MissionQualityGateService, *,
+        authorize: Callable[[str, str, str], bool],
+    ):
+        if not isinstance(evidence, MissionEvidenceStore):
+            raise TypeError("a concrete MissionEvidenceStore is required")
+        if not isinstance(quality_gate, MissionQualityGateService) or quality_gate.evidence is not evidence:
+            raise TypeError("quality gate must use the exact configured evidence store")
+        if quality_gate.database_path != evidence.database_path or not callable(authorize):
+            raise ValueError("outcome dependencies must share a database and trusted authorization")
+        self.evidence, self.quality_gate = evidence, quality_gate
+        self.database_path, self._authorize = evidence.database_path, authorize
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_recovery_outcomes (
+                    outcome_id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    plan_id TEXT,
+                    before_snapshot_id TEXT NOT NULL,
+                    before_snapshot_sha256 TEXT NOT NULL,
+                    after_snapshot_id TEXT NOT NULL,
+                    after_snapshot_sha256 TEXT NOT NULL,
+                    before_report_json TEXT NOT NULL,
+                    after_report_json TEXT NOT NULL,
+                    outcome_category TEXT NOT NULL CHECK(outcome_category IN
+                        ('observed_improvement','observed_regression','no_observed_change','insufficient_data')),
+                    outcome_json TEXT NOT NULL,
+                    outcome_sha256 TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(mission_id,owner_id,idempotency_key),
+                    CHECK(before_snapshot_id != after_snapshot_id)
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS mission_recovery_outcomes_no_update
+                BEFORE UPDATE ON mission_recovery_outcomes BEGIN
+                    SELECT RAISE(ABORT, 'mission recovery outcomes are append-only');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS mission_recovery_outcomes_no_delete
+                BEFORE DELETE ON mission_recovery_outcomes BEGIN
+                    SELECT RAISE(ABORT, 'mission recovery outcomes are append-only');
+                END
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _require(self, actor: str, action: str, mission: str) -> None:
+        try:
+            allowed = self._authorize(actor, action, mission)
+        except Exception as exc:
+            raise PermissionError("mission recovery outcome authorization is unavailable") from exc
+        if allowed is not True:
+            raise PermissionError("mission recovery outcome action is not authorized")
+
+    @staticmethod
+    def _summary(report: dict[str, Any]) -> dict[str, Any]:
+        status = report["quality_gate_status"]
+        return {
+            "evidence_status": report["evidence_status"],
+            "finding_count": report["finding_count"],
+            "incomplete_subtasks": sorted(report["incomplete_subtasks"]),
+            "failed_subtasks": sorted(report["failed_subtasks"]),
+            "review_count": report["independent_review_count"],
+            "required_reviews": report["required_independent_reviews"],
+            "review_status": report["review_status"],
+            "quality_gate_status": status,
+            "dissent_preserved": report["dissent_preserved"],
+            "approval_granted": False,
+            "mission_accepted": False,
+            "externally_verified": False,
+        }
+
+    @staticmethod
+    def _compare(before: dict[str, Any], after: dict[str, Any]) -> tuple[str, list[str]]:
+        reasons = []
+        if before["evidence_status"] != "complete" or after["evidence_status"] != "complete":
+            return "insufficient_data", ["both_snapshots_must_have_complete_evidence"]
+        if after["review_count"] < after["required_reviews"]:
+            return "insufficient_data", ["after_snapshot_lacks_required_independent_reviews"]
+        if after["quality_gate_status"] not in _TERMINAL_GOOD:
+            return "insufficient_data", ["after_snapshot_has_unresolved_review_or_acceptance_gate"]
+        before_score = (
+            before["review_count"] >= before["required_reviews"]
+            and before["quality_gate_status"] in _TERMINAL_GOOD
+        )
+        after_score = True
+        before_issues = len(before["incomplete_subtasks"]) + len(before["failed_subtasks"])
+        after_issues = len(after["incomplete_subtasks"]) + len(after["failed_subtasks"])
+        if after_issues < before_issues or (not before_score and after_score):
+            reasons.append("after_snapshot_has_stronger_observed_evidence_or_review_completeness")
+            return "observed_improvement", reasons
+        if after_issues > before_issues or (before_score and not after_score):
+            reasons.append("after_snapshot_has_weaker_observed_evidence_or_review_completeness")
+            return "observed_regression", reasons
+        if before["review_status"] != after["review_status"]:
+            reasons.append("review_state_changed_without_established_directional_improvement")
+        else:
+            reasons.append("no_measured_change_in_evidence_or_review_state")
+        return "no_observed_change", reasons
+
+    def record(
+        self, *, actor_id: str, before_snapshot_id: str, after_snapshot_id: str,
+        idempotency_key: str, plan_id: str | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(before_snapshot_id, str) or not _RECORD.fullmatch(before_snapshot_id):
+            raise ValueError("before_snapshot_id is invalid")
+        if not isinstance(after_snapshot_id, str) or not _RECORD.fullmatch(after_snapshot_id):
+            raise ValueError("after_snapshot_id is invalid")
+        if before_snapshot_id == after_snapshot_id:
+            raise ValueError("before and after snapshots must differ")
+        if not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key):
+            raise ValueError("idempotency_key is invalid")
+        if plan_id is not None and (not isinstance(plan_id, str) or not _RECORD.fullmatch(plan_id)):
+            raise ValueError("plan_id is invalid")
+        before_record = self.evidence.get(actor_id=actor_id, snapshot_id=before_snapshot_id)
+        after_record = self.evidence.get(actor_id=actor_id, snapshot_id=after_snapshot_id)
+        before_snapshot, after_snapshot = before_record["snapshot"], after_record["snapshot"]
+        mission_id = before_snapshot["mission_id"]
+        if after_snapshot["mission_id"] != mission_id:
+            raise MissionRecoveryOutcomeConflict("snapshots must belong to the same mission")
+        if after_snapshot["mission_version"] <= before_snapshot["mission_version"]:
+            raise MissionRecoveryOutcomeConflict("after snapshot must reflect a later mission version")
+        self._require(actor_id, "mission:recovery:outcome:record", mission_id)
+        before_report = self._summary(self.quality_gate.report(
+            actor_id=actor_id, snapshot_id=before_snapshot_id,
+        ))
+        after_report = self._summary(self.quality_gate.report(
+            actor_id=actor_id, snapshot_id=after_snapshot_id,
+        ))
+        category, reasons = self._compare(before_report, after_report)
+        outcome = {
+            "schema_version": 1,
+            "mission_id": mission_id,
+            "plan_id": plan_id,
+            "before_snapshot_id": before_snapshot_id,
+            "before_snapshot_sha256": before_record["snapshot_sha256"],
+            "after_snapshot_id": after_snapshot_id,
+            "after_snapshot_sha256": after_record["snapshot_sha256"],
+            "before": before_report,
+            "after": after_report,
+            "category": category,
+            "interpretation": "observational_not_causal",
+            "reasons": reasons,
+            "automatic_actions_taken": 0,
+            "approval_granted": False,
+            "mission_accepted": False,
+            "externally_verified": False,
+        }
+        encoded = json.dumps(outcome, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""
+                SELECT outcome_id,outcome_json,outcome_sha256 FROM mission_recovery_outcomes
+                WHERE mission_id=? AND owner_id=? AND idempotency_key=?
+            """, (mission_id, actor_id, idempotency_key)).fetchone()
+            if existing:
+                if existing["outcome_sha256"] != digest:
+                    raise MissionRecoveryOutcomeConflict("outcome idempotency key conflicts with another observation")
+                return {"outcome_id": existing["outcome_id"], "outcome": json.loads(existing["outcome_json"]),
+                        "outcome_sha256": digest, "replayed": True}
+            outcome_id = uuid4().hex
+            db.execute("""
+                INSERT INTO mission_recovery_outcomes
+                (outcome_id,mission_id,owner_id,plan_id,before_snapshot_id,before_snapshot_sha256,
+                 after_snapshot_id,after_snapshot_sha256,before_report_json,after_report_json,
+                 outcome_category,outcome_json,outcome_sha256,idempotency_key)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (outcome_id, mission_id, actor_id, plan_id, before_snapshot_id,
+                  before_record["snapshot_sha256"], after_snapshot_id,
+                  after_record["snapshot_sha256"],
+                  json.dumps(before_report, sort_keys=True),
+                  json.dumps(after_report, sort_keys=True), category, encoded, digest, idempotency_key))
+            return {"outcome_id": outcome_id, "outcome": outcome,
+                    "outcome_sha256": digest, "replayed": False}
+
+    def get(self, *, actor_id: str, outcome_id: str) -> dict[str, Any]:
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(outcome_id, str) or not _RECORD.fullmatch(outcome_id):
+            raise ValueError("outcome_id is invalid")
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT mission_id,outcome_json,outcome_sha256,created_at
+                FROM mission_recovery_outcomes WHERE outcome_id=? AND owner_id=?
+            """, (outcome_id, actor_id)).fetchone()
+        if row is None:
+            raise KeyError("mission recovery outcome not found")
+        self._require(actor_id, "mission:recovery:outcome:read", row["mission_id"])
+        encoded = row["outcome_json"]
+        if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != row["outcome_sha256"]:
+            raise ValueError("mission recovery outcome integrity check failed")
+        return {"outcome_id": outcome_id, "outcome": json.loads(encoded),
+                "outcome_sha256": row["outcome_sha256"], "created_at": row["created_at"]}
