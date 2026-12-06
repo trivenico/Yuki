@@ -127,6 +127,14 @@ class SQLiteWorkspaceOAuthRegistry:
         if not allowed:
             raise WorkspaceOAuthRegistryDenied("workspace OAuth action denied")
 
+    @classmethod
+    def _actor_identity(cls, actor, actor_id):
+        trusted_id = getattr(actor, "user_id", None)
+        cls._identity(trusted_id, _ID, "actor_id")
+        if actor_id != trusted_id:
+            raise WorkspaceOAuthRegistryDenied("actor identity mismatch")
+        return trusted_id
+
     def _audit(self, db, actor_id, workspace_id, action, provider_id, account_id, now):
         db.execute("INSERT INTO workspace_oauth_audit VALUES(?,?,?,?,?,?,?)", (
             secrets.token_urlsafe(18), actor_id, workspace_id, action,
@@ -136,7 +144,8 @@ class SQLiteWorkspaceOAuthRegistry:
     def grant_consent(self, *, actor: Any, actor_id: str, workspace_id: str,
                       provider_id: str, account_id: str, scopes) -> None:
         self._require(actor, "integrations:manage", workspace_id)
-        self._identity(actor_id, _ID, "actor_id")
+        actor_id = self._actor_identity(actor, actor_id)
+        actor_id = self._actor_identity(actor, actor_id)
         provider = self._identity(provider_id, _ID, "provider_id")
         account = self._identity(account_id, _ID, "account_id")
         normalized = self._scopes(scopes)
@@ -155,6 +164,7 @@ class SQLiteWorkspaceOAuthRegistry:
     def revoke_consent(self, *, actor: Any, actor_id: str, workspace_id: str,
                        provider_id: str, account_id: str) -> bool:
         self._require(actor, "integrations:manage", workspace_id)
+        actor_id = self._actor_identity(actor, actor_id)
         provider = self._identity(provider_id, _ID, "provider_id")
         account = self._identity(account_id, _ID, "account_id")
         now = int(self._clock())
