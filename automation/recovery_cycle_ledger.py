@@ -201,6 +201,11 @@ class RecoveryCycleLedger:
     def record(self, *, owner_id: str, attempted_count: int,
                recovered_count: int, failed_count: int) -> str:
         """Compatibility helper for callers recording an already-finished cycle."""
+        counts = (attempted_count, recovered_count, failed_count)
+        if any(type(value) is not int or value < 0 for value in counts):
+            raise ValueError("cycle counts must be non-negative integers")
+        if recovered_count + failed_count != attempted_count:
+            raise ValueError("recovered and failed counts must equal attempted count")
         cycle_id = self.start_cycle(owner_id=owner_id)
         self.finish_cycle(
             owner_id=owner_id, cycle_id=cycle_id,
