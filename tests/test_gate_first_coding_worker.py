@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_execution_spec import AgentExecutionSpec
-from automation.gate_first_coding_worker import GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister
+from automation.gate_first_coding_worker import (ExecutionEvidenceRecovery, GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister)
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.execution_evidence_stager import ExecutionEvidenceStager
 from automation.gate_first_worker_authorization import GateFirstWorkerAuthorizer
@@ -155,6 +155,33 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         expected = b"stdout:" + bytes([10]) + b"created patch" + bytes([10]) + b"stderr:" + bytes([10])
         self.assertEqual(staged.content, expected)
         self.assertEqual(staged.sha256, hashlib.sha256(expected).hexdigest())
+
+        recovery = ExecutionEvidenceRecovery(
+            runtime=self.runtime, actor_id="gate-worker",
+            evidence_stager=stager, evidence_persister=self.evidence_persister,
+        )
+        recovered_task = recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        self.assertEqual(recovered_task.state, "succeeded")
+        evidence_events = [
+            event for event in self.runtime.events(
+                actor_id="gate-worker", task_id=self.task.task_id,
+            ) if event.kind == "task.evidence.registered"
+        ]
+        self.assertEqual(len(evidence_events), 1)
+        receipt = evidence_events[0].payload
+        resolved = self.evidence_store.resolve_for_review(
+            actor_id="alice", review_id="approved-review-1",
+            evidence_ref=receipt["reference"], expected_sha256=receipt["sha256"],
+        )
+        self.assertEqual(resolved.content, expected)
+        replayed = recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        self.assertEqual(replayed.version, recovered_task.version)
+        self.assertEqual(
+            len([event for event in self.runtime.events(
+                actor_id="gate-worker", task_id=self.task.task_id,
+            ) if event.kind == "task.evidence.registered"]),
+            1,
+        )
 
     def test_evidence_receipt_must_bind_to_exact_source_task(self):
         worker = GateFirstCodingWorker(
