@@ -63,11 +63,11 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
         self.assertEqual(first, {"queued": 2, "destinations": 2})
         self.assertEqual(second, {"queued": 0, "destinations": 2})
         report = self.outbox.dispatch_due(actor=self.actor, workspace_id=self.workspace)
-        self.assertEqual(report, {"claimed": 2, "delivered": 1, "retried": 1, "dead": 0})
+        self.assertEqual(report, {"claimed": 2, "delivered": 1, "retried": 1, "dead": 0, "lease_lost": 0})
         self.assertNotEqual(self.calls[0][3], self.calls[1][3])
         self.now[0] += 10
         report = self.outbox.dispatch_due(actor=self.actor, workspace_id=self.workspace)
-        self.assertEqual(report, {"claimed": 1, "delivered": 1, "retried": 0, "dead": 0})
+        self.assertEqual(report, {"claimed": 1, "delivered": 1, "retried": 0, "dead": 0, "lease_lost": 0})
         with sqlite3.connect(self.path) as db:
             statuses = [r[0] for r in db.execute(
                 "SELECT status FROM workspace_oauth_notification_outbox ORDER BY destination_id"
