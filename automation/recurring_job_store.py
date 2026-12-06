@@ -751,6 +751,82 @@ class RecurringJobStore:
             "retry_of": row["retry_of"],
         } for row in rows)
 
+    def reliability_report(
+        self, *, actor: Any, workspace_id: str, window_days: int = 7,
+        min_sample: int = 5, limit: int = 100,
+    ) -> dict[str, Any]:
+        """Return rolling execution reliability with a conservative Wilson score."""
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(window_days) is not int or not 1 <= window_days <= 30:
+            raise ValueError("window_days must be from 1 to 30")
+        if type(min_sample) is not int or not 3 <= min_sample <= 100:
+            raise ValueError("min_sample must be from 3 to 100")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        now = self._now()
+        since = max(0, now - window_days * 86400)
+
+        def summarize(row):
+            succeeded = int(row["succeeded"] or 0)
+            failed = int(row["failed"] or 0)
+            attempted = succeeded + failed
+            rate = succeeded / attempted if attempted else None
+            if attempted:
+                # 95% Wilson lower confidence bound; avoids overrating tiny samples.
+                z = 1.96
+                denominator = 1 + z * z / attempted
+                center = rate + z * z / (2 * attempted)
+                margin = z * ((rate * (1 - rate) / attempted
+                               + z * z / (4 * attempted * attempted)) ** 0.5)
+                score = max(0.0, (center - margin) / denominator) * 100
+            else:
+                score = None
+            return {
+                "succeeded": succeeded, "failed": failed,
+                "policy_denied": int(row["policy_denied"] or 0),
+                "attempted": attempted,
+                "success_rate_percent": round(rate * 100, 2) if rate is not None else None,
+                "reliability_score": round(score, 2) if score is not None else None,
+                "confidence": "insufficient_data" if attempted < min_sample else "usable",
+                "average_duration_seconds": (
+                    round(float(row["average_duration"]), 2)
+                    if row["average_duration"] is not None else None
+                ),
+            }
+
+        with self._connect() as db:
+            overall = db.execute("""SELECT
+                SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) AS succeeded,
+                SUM(CASE WHEN status='failed' AND outcome_category!='policy_denied'
+                    THEN 1 ELSE 0 END) AS failed,
+                SUM(CASE WHEN outcome_category='policy_denied' THEN 1 ELSE 0 END) AS policy_denied,
+                AVG(CASE WHEN status IN ('succeeded','failed')
+                    AND outcome_category!='policy_denied'
+                    THEN finished_at-started_at END) AS average_duration
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND finished_at>=?""",
+                (workspace_id, since)).fetchone()
+            rows = db.execute("""SELECT o.schedule_id,
+                SUM(CASE WHEN o.status='succeeded' THEN 1 ELSE 0 END) AS succeeded,
+                SUM(CASE WHEN o.status='failed' AND o.outcome_category!='policy_denied'
+                    THEN 1 ELSE 0 END) AS failed,
+                SUM(CASE WHEN o.outcome_category='policy_denied' THEN 1 ELSE 0 END) AS policy_denied,
+                AVG(CASE WHEN o.status IN ('succeeded','failed')
+                    AND o.outcome_category!='policy_denied'
+                    THEN o.finished_at-o.started_at END) AS average_duration
+                FROM recurring_occurrences o
+                WHERE o.workspace_id=? AND o.finished_at>=?
+                GROUP BY o.schedule_id ORDER BY COUNT(*) DESC,o.schedule_id LIMIT ?""",
+                (workspace_id, since, limit)).fetchall()
+        overall_metrics = summarize(overall)
+        return {
+            "generated_at": now, "window_days": window_days,
+            "minimum_sample": min_sample, "overall": overall_metrics,
+            "schedules": tuple({
+                "schedule_id": row["schedule_id"], **summarize(row),
+            } for row in rows),
+        }
+
     def dashboard(self, *, actor: Any, workspace_id: str) -> dict[str, Any]:
         """Return workspace-level operational counts without task inputs or identifiers."""
         self._allowed(actor, workspace_id, "automation:read")
