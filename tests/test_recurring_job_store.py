@@ -167,6 +167,36 @@ class RecurringJobStoreTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
         )), 1)
 
+    def test_skip_next_advances_one_future_slot_and_uses_version_cas(self):
+        schedule = self.create(first=10_060, interval=60)
+        skipped = self.store.skip_next(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], expected_version=schedule["version"],
+        )
+        self.assertEqual(skipped["next_run_at"], 10_120)
+        self.assertEqual(skipped["version"], schedule["version"] + 1)
+        with self.assertRaises(RecurringJobConflict):
+            self.store.skip_next(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=schedule["schedule_id"], expected_version=schedule["version"],
+            )
+        self.now[0] = 10_120
+        claim = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(len(claim), 1)
+        self.assertEqual(claim[0].scheduled_for, 10_120)
+
+    def test_skip_next_on_overdue_schedule_skips_to_first_future_slot(self):
+        schedule = self.create(first=10_060, interval=60)
+        self.now[0] = 10_300
+        skipped = self.store.skip_next(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], expected_version=schedule["version"],
+        )
+        self.assertEqual(skipped["next_run_at"], 10_360)
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), ())
+
     def test_allowlist_payload_and_authorization_fail_closed(self):
         with self.assertRaises(ValueError):
             self.store.create_schedule(
