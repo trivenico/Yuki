@@ -45,13 +45,14 @@ class AuthenticatedMissionCycleAPI:
         summary = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/summary", path)
         recover = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/recover", path)
         read = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/({_CYCLE})", path)
-        if not any((create, summary, recover, read)):
+        events = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/({_CYCLE})/events", path)
+        if not any((create, summary, recover, read, events)):
             await self.app(scope, receive, send)
             return
         user = await self._user(scope)
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
-        mission_id = (create or summary or recover or read).group(1)
+        mission_id = (create or summary or recover or read or events).group(1)
         try:
             owner_id = await asyncio.to_thread(self._resolve_owner, user, mission_id)
             if not isinstance(owner_id, str) or not owner_id.strip():
@@ -69,6 +70,19 @@ class AuthenticatedMissionCycleAPI:
                     before_cycle_id=query.get("before_cycle_id", [None])[0],
                 )
                 return await self._respond(send, 200, result)
+            if events and method == "GET":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                if set(query) - {"limit", "before_event_id"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                limit = int(query.get("limit", ["50"])[0])
+                cursor = query.get("before_event_id", [None])[0]
+                result = await asyncio.to_thread(
+                    self.ledger.list_events, owner_id=owner_id, mission_id=mission_id,
+                    cycle_id=events.group(2), limit=limit,
+                    before_event_id=(int(cursor) if cursor is not None else None),
+                )
+                return await self._respond(send, 200, result)
+
             if summary and method == "GET":
                 if scope.get("query_string", b""):
                     return await self._respond(send, 400, {"error": "invalid_request"})
