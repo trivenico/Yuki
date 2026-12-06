@@ -299,9 +299,13 @@ class BoundedProcessExecutionLedger:
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("process execution outcome could not be recorded") from exc
 
-    def reconcile_abandoned(self, *, actor_id: str, older_than: str) -> int:
-        """Mark all old running attempts interrupted; never infer success."""
+    def reconcile_abandoned(
+        self, *, actor_id: str, older_than: str, limit: int = 100
+    ) -> int:
+        """Mark a bounded batch of old attempts interrupted; never infer success."""
         owner = self._identity(actor_id, "actor_id")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be from 1 to 500")
         if not isinstance(older_than, str) or not older_than:
             raise ValueError("older_than must be an ISO timestamp")
         try:
@@ -322,8 +326,8 @@ class BoundedProcessExecutionLedger:
                     """SELECT execution_id, status FROM bounded_process_executions
                     WHERE owner_id=? AND status IN ('reserved', 'running')
                     AND COALESCE(heartbeat_at, created_at) < ?
-                    ORDER BY created_at, execution_id""",
-                    (owner, cutoff_text),
+                    ORDER BY created_at, execution_id LIMIT ?""",
+                    (owner, cutoff_text, limit),
                 ).fetchall()
             reconciled = 0
             for execution_id, prior_status in candidates:
