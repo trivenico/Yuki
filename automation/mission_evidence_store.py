@@ -89,6 +89,7 @@ class MissionEvidenceStore:
         }
         findings = []
         incomplete = []
+        failed = []
         linked_subtasks = {link["subtask_id"] for link in links}
         for subtask_id in assignments:
             if subtask_id not in linked_subtasks:
@@ -98,7 +99,10 @@ class MissionEvidenceStore:
             if task.owner_id != actor_id:
                 raise PermissionError("mission task is not owned by mission principal")
             if task.state != "succeeded":
-                incomplete.append(link["subtask_id"])
+                if task.state in {"failed", "cancelled", "interrupted"}:
+                    failed.append(link["subtask_id"])
+                else:
+                    incomplete.append(link["subtask_id"])
                 continue
             payload = task.result
             if not isinstance(payload, dict) or not isinstance(payload.get("provenance"), dict):
@@ -133,7 +137,8 @@ class MissionEvidenceStore:
             "mission_version": mission.version,
             "findings": findings,
             "incomplete_subtasks": incomplete,
-            "status": "complete" if not incomplete else "incomplete",
+            "failed_subtasks": failed,
+            "status": "complete" if not incomplete and not failed else "incomplete",
             "requires_human_review": True,
             "conflict_review": "not_performed",
             "execution": "read_only_evidence_capture",
