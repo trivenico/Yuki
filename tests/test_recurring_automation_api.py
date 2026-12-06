@@ -6,6 +6,7 @@ from pathlib import Path
 
 from api.recurring_automation import AuthenticatedRecurringAutomationAPI
 from automation.recurring_job_store import RecurringJobStore
+from automation.recurring_alerts import RecurringAlertService, RecurringAlertThresholds
 from core.auth import BuiltInAuthService
 
 
@@ -36,7 +37,15 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
             str(root / "recurring.db"), authorize=self.authorize,
             allowed_task_types={"research.brief"}, clock=lambda: self.now[0],
         )
-        self.api = AuthenticatedRecurringAutomationAPI(Downstream(), self.auth, self.store)
+        self.alerts = RecurringAlertService(
+            store=self.store, database_path=str(root / "recurring.db"),
+            authorize=self.authorize,
+            thresholds=RecurringAlertThresholds(stale_running=1, failed_24h=1, due_schedules=10),
+            clock=lambda: self.now[0],
+        )
+        self.api = AuthenticatedRecurringAutomationAPI(
+            Downstream(), self.auth, self.store, alert_service=self.alerts,
+        )
 
     def request(self, method, path, token=None, payload=None, headers=(), query=b""):
         async def run():
@@ -70,6 +79,39 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
              "interval_seconds": 3600, "first_run_at": self.now[0] + 60},
             headers=[(b"idempotency-key", key.encode())],
         )
+
+    def test_alert_evaluation_and_history_endpoints(self):
+        status, evaluated = self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/evaluate",
+            self.session.token, {},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(evaluated["evaluation"]["opened"], 0)
+        status, active = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/active",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(active["alerts"], [])
+        status, events = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/events",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(events["events"], [])
+
+    def test_alert_endpoints_require_workspace_authorization(self):
+        self.allowed = False
+        status, response = self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/evaluate",
+            self.session.token, {},
+        )
+        self.assertEqual(status, 403)
+        status, response = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/active",
+            self.session.token,
+        )
+        self.assertEqual(status, 403)
 
     def test_create_idempotently_list_and_get_schedule(self):
         status, body = self.create()
