@@ -131,23 +131,24 @@ class MissionRecoveryOutcomeStore:
         reasons = []
         if before["evidence_status"] != "complete" or after["evidence_status"] != "complete":
             return "insufficient_data", ["both_snapshots_must_have_complete_evidence"]
-        if after["review_count"] < after["required_reviews"]:
-            return "insufficient_data", ["after_snapshot_lacks_required_independent_reviews"]
-        if after["quality_gate_status"] not in _TERMINAL_GOOD:
-            return "insufficient_data", ["after_snapshot_has_unresolved_review_or_acceptance_gate"]
-        before_score = (
-            before["review_count"] >= before["required_reviews"]
-            and before["quality_gate_status"] in _TERMINAL_GOOD
-        )
-        after_score = True
         before_issues = len(before["incomplete_subtasks"]) + len(before["failed_subtasks"])
         after_issues = len(after["incomplete_subtasks"]) + len(after["failed_subtasks"])
-        if after_issues < before_issues or (not before_score and after_score):
-            reasons.append("after_snapshot_has_stronger_observed_evidence_or_review_completeness")
-            return "observed_improvement", reasons
-        if after_issues > before_issues or (before_score and not after_score):
-            reasons.append("after_snapshot_has_weaker_observed_evidence_or_review_completeness")
+        before_reviews = min(before["review_count"], before["required_reviews"])
+        after_reviews = min(after["review_count"], after["required_reviews"])
+        before_gate = before_reviews >= before["required_reviews"] and before["quality_gate_status"] in _TERMINAL_GOOD
+        after_gate = after_reviews >= after["required_reviews"] and after["quality_gate_status"] in _TERMINAL_GOOD
+
+        # A clear increase in unresolved work or loss of previously satisfied
+        # independent-review coverage is a regression even when the new gate
+        # is not yet complete. Do not hide negative observations as "insufficient".
+        if after_issues > before_issues or after_reviews < before_reviews or (before_gate and not after_gate):
+            reasons.append("after_snapshot_has_more_unresolved_work_or_weaker_review_coverage")
             return "observed_regression", reasons
+        if after_issues < before_issues or after_reviews > before_reviews or (not before_gate and after_gate):
+            reasons.append("after_snapshot_has_fewer_unresolved_items_or_stronger_review_coverage")
+            return "observed_improvement", reasons
+        if not after_gate:
+            return "insufficient_data", ["after_snapshot_lacks_complete_independent_review_gate"]
         if before["review_status"] != after["review_status"]:
             reasons.append("review_state_changed_without_established_directional_improvement")
         else:
