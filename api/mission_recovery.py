@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from urllib.parse import parse_qs
 from typing import Any
 
 from automation.mission_recovery_intelligence import (
@@ -191,7 +192,8 @@ class AuthenticatedMissionRecoveryOutcomeAPI:
         path = scope.get("path", "/")
         create = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-outcomes", path)
         read = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-outcomes/({_RECORD})", path)
-        if not create and not read:
+        learning = re.fullmatch(rf"/v1/missions/({_MISSION})/recovery-learning", path)
+        if not create and not read and not learning:
             await self.app(scope, receive, send)
             return
         user = await AuthenticatedMissionRecoveryAPI._user(self, scope)
@@ -232,6 +234,22 @@ class AuthenticatedMissionRecoveryOutcomeAPI:
                 )
                 if result["outcome"]["mission_id"] != read.group(1):
                     return await AuthenticatedMissionRecoveryAPI._respond(send, 404, {"error": "not_found"})
+                return await AuthenticatedMissionRecoveryAPI._respond(send, 200, result)
+            if learning and method == "GET":
+                raw_query = scope.get("query_string", b"")
+                query = parse_qs(raw_query.decode("ascii"), strict_parsing=True) if raw_query else {}
+                if set(query) - {"min_sample"} or any(len(values) != 1 for values in query.values()):
+                    return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                min_sample = 3
+                if "min_sample" in query:
+                    value = query["min_sample"][0]
+                    if not value.isascii() or not value.isdigit():
+                        return await AuthenticatedMissionRecoveryAPI._respond(send, 400, {"error": "invalid_request"})
+                    min_sample = int(value)
+                result = await asyncio.to_thread(
+                    self.outcomes.learning_report, actor_id=user.user_id,
+                    mission_id=learning.group(1), min_sample=min_sample,
+                )
                 return await AuthenticatedMissionRecoveryAPI._respond(send, 200, result)
             return await AuthenticatedMissionRecoveryAPI._respond(send, 405, {"error": "method_not_allowed"})
         except PermissionError:
