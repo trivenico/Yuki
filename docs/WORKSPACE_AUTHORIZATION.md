@@ -250,3 +250,14 @@ The destination resolver returns only bounded destination IDs and one of `email`
 Delivery is at-least-once: a process can fail after the remote provider accepts a message but before the local acknowledgement commits. The callback must honor the supplied idempotency key (event ID plus destination ID). Retry delays use bounded exponential backoff; attempts eventually move to a terminal `dead` state for operator review. Expired delivery leases can be reclaimed. Configure the host delivery timeout below the outbox lease duration; the SQLite lease is not a substitute for a distributed queue or network-level cancellation.
 
 The outbox stores only a sanitized alert payload, destination identifier, channel, status, attempt count, timestamps, and a generic failure category. It never stores provider response bodies or exception text. The runtime does not create a scheduler or send notifications until the host explicitly invokes delivery.
+
+
+#### Slack delivery adapter
+
+`automation.slack_notification_adapter.SlackNotificationAdapter` is a concrete Slack Web API adapter and can be passed directly as the outbox `deliver` callback. It uses the fixed HTTPS origin `slack.com` and fixed `/api/chat.postMessage` path; destination configuration supplies only a validated Slack channel ID and opaque secret reference. The secret resolver must read a bot token from the host secret manager. Tokens are not persisted or included in errors.
+
+The adapter uses TLS certificate validation, a bounded connection timeout and response size, no redirect-following HTTP client, sanitized alert text, and a deterministic UUIDv5 `client_msg_id` derived from the outbox idempotency key. It treats non-success Slack responses as delivery failures and raises sanitized exceptions so the outbox can retry without recording provider response text.
+
+Host configuration must grant only the Slack `chat:write` scope to the bot and restrict destination IDs/channels to approved workspace-owned configuration. Slack's client message identifier is a deduplication hint; delivery remains at-least-once and must not be described as exactly-once.
+
+Email and arbitrary webhook adapters are not enabled by this implementation. Do not route those channels to the Slack adapter; it returns `False` for non-Slack channels. SMTP/email and outbound webhook transports require separate reviewed adapters with TLS, destination allowlists, and SSRF protections.
