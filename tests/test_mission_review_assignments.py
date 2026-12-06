@@ -153,6 +153,12 @@ class MissionReviewAssignmentTests(MissionReviewStoreFixture, unittest.TestCase)
         )
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(calls), 1)
+        from automation.mission_review_assignments import MissionReviewAssignmentConflict
+        with self.assertRaises(MissionReviewAssignmentConflict):
+            coordinator.assign_independent_reviewers(
+                actor_id="alice", snapshot_id=self.snapshot_id,
+                required_count=1, idempotency_key="mission-review-coordinator-01",
+            )
 
 
 if __name__ == "__main__":
