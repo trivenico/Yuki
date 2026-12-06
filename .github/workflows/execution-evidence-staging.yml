@@ -29,3 +29,4 @@ jobs:
           python -m unittest discover -s tests -p "test_gate_first_recovery_scheduler.py" -v
           python -m unittest discover -s tests -p "test_gate_first_recovery_composition.py" -v
           python -m unittest discover -s tests -p "test_recovery_cycle_ledger.py" -v
+          python -m unittest discover -s tests -p "test_bounded_process_runner.py" -v
