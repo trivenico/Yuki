@@ -289,6 +289,31 @@ class MissionStore:
             "task_id": row["task_id"],
         } for row in rows)
 
+    def list_subtasks(self, *, mission_id: str, owner_id: str) -> tuple[dict[str, Any], ...]:
+        """Return bounded dependency and assignment state after mission-read authorization."""
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        self._require(owner, "mission:read", mid)
+        with self._connect() as db:
+            mission = db.execute(
+                "SELECT owner_id FROM missions WHERE mission_id=?", (mid,)
+            ).fetchone()
+            if mission is None or mission["owner_id"] != owner:
+                raise KeyError("mission not found")
+            rows = db.execute("""
+                SELECT subtask_id,executor_agent_id,dependencies_json,
+                       acceptance_json,state,source_task_id
+                FROM mission_subtasks
+                WHERE mission_id=? ORDER BY subtask_id LIMIT 200
+            """, (mid,)).fetchall()
+        return tuple({
+            "subtask_id": row["subtask_id"],
+            "executor_agent_id": row["executor_agent_id"],
+            "dependencies": json.loads(row["dependencies_json"]),
+            "acceptance_criteria": json.loads(row["acceptance_json"]),
+            "state": row["state"],
+            "source_task_id": row["source_task_id"],
+        } for row in rows)
+
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
         sid = self._id(subtask_id, "subtask_id")
