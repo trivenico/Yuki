@@ -57,8 +57,9 @@ class RecoveryCycleLedger:
                 CREATE INDEX IF NOT EXISTS idx_gate_first_recovery_cycles_owner_time
                 ON gate_first_recovery_cycles(owner_id, created_at DESC, cycle_id DESC)
             """)
+            db.execute("DROP INDEX IF EXISTS idx_gate_first_recovery_active_owner")
             db.execute("""
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_gate_first_recovery_active_owner
+                CREATE UNIQUE INDEX idx_gate_first_recovery_active_owner
                 ON gate_first_recovery_cycles(owner_id) WHERE status IN ('active', 'stale')
             """)
 
