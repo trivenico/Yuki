@@ -720,6 +720,37 @@ class RecurringJobStore:
                 (workspace_id, schedule, limit)).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def list_stale_occurrences(
+        self, *, actor: Any, workspace_id: str, limit: int = 50,
+    ) -> tuple[dict[str, Any], ...]:
+        """Inspect expired running leases without exposing payloads or lease credentials."""
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        now = self._now()
+        with self._connect() as db:
+            rows = db.execute("""SELECT o.occurrence_id,o.schedule_id,o.status,
+                o.attempt,o.started_at,o.heartbeat_at,o.lease_until,o.trigger_kind,
+                o.retry_of,s.status AS schedule_status
+                FROM recurring_occurrences o
+                JOIN recurring_schedules s ON s.schedule_id=o.schedule_id
+                WHERE o.workspace_id=? AND o.status='running' AND o.lease_until<=?
+                ORDER BY o.lease_until,o.occurrence_id LIMIT ?""",
+                (workspace_id, now, limit)).fetchall()
+        return tuple({
+            "occurrence_id": row["occurrence_id"],
+            "schedule_id": row["schedule_id"],
+            "status": row["status"],
+            "attempt": row["attempt"],
+            "started_at": row["started_at"],
+            "heartbeat_at": row["heartbeat_at"],
+            "lease_until": row["lease_until"],
+            "stale_seconds": max(0, now - row["lease_until"]),
+            "schedule_status": row["schedule_status"],
+            "trigger_kind": row["trigger_kind"],
+            "retry_of": row["retry_of"],
+        } for row in rows)
+
     def dashboard(self, *, actor: Any, workspace_id: str) -> dict[str, Any]:
         """Return workspace-level operational counts without task inputs or identifiers."""
         self._allowed(actor, workspace_id, "automation:read")
