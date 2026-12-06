@@ -60,6 +60,8 @@ class SuccessorReviewPipeline:
             getattr(proposal, "owner_id", None) != owner_id
             or getattr(proposal, "successor_review_id", None) != review_id
             or getattr(proposal, "status", None) != "approved_pending_task"
+            or not isinstance(getattr(proposal, "mission_id", None), str)
+            or not proposal.mission_id.strip()
         ):
             raise SuccessorReviewPipelineError("proposal is not bound to this owner and approved review")
         try:
