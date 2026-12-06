@@ -256,6 +256,36 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         ]
         self.assertEqual(len(remaining), 1)
 
+
+    def test_reconciliation_cursor_rotates_past_unverifiable_candidates(self):
+        execution_ids = ("exec-rotate-a", "exec-rotate-b", "exec-rotate-c")
+        for execution_id in execution_ids:
+            self.ledger.reserve(
+                owner_id="tenant-a", execution_id=execution_id,
+                handler_id="recovery-v1", input_bytes=b"payload",
+            )
+            self.ledger.mark_running(owner_id="tenant-a", execution_id=execution_id)
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        inspected = []
+        self.ledger._confirm_process_stopped = (
+            lambda owner, execution_id: inspected.append(execution_id) and False
+        )
+        self.assertEqual(
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a", older_than=cutoff, limit=2
+            ), 0
+        )
+        self.assertEqual(len(inspected), 2)
+        inspected.clear()
+        self.assertEqual(
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a", older_than=cutoff, limit=2
+            ), 0
+        )
+        self.assertEqual(len(inspected), 2)
+        self.assertNotEqual(set(inspected), set(execution_ids[:2]))
+        self.assertIn(execution_ids[2], inspected)
+
     def test_reconciliation_limit_must_be_bounded_integer(self):
         with self.assertRaises(ValueError):
             self.ledger.reconcile_abandoned(
