@@ -84,6 +84,13 @@ class RecoveryCycleLedger:
         finally:
             db.close()
 
+    @staticmethod
+    def _callback_allowed(callback, actor_id: str, action: str) -> bool:
+        try:
+            return callback is not None and callback(actor_id, action, "") is True
+        except Exception:
+            return False
+
     def _allowed(self, actor_id: str, action: str) -> bool:
         try:
             return self._authorize(actor_id, action, "") is True
@@ -190,8 +197,8 @@ class RecoveryCycleLedger:
 
     def mark_stale(self, *, actor_id: str, older_than_seconds: int) -> int:
         owner = self._owner(actor_id)
-        if (self._interrupt_authorize is None
-                or self._interrupt_authorize(owner, "agent:recovery:cycle:interrupt", "") is not True):
+        if not self._callback_allowed(
+                self._interrupt_authorize, owner, "agent:recovery:cycle:interrupt"):
             raise RecoveryCycleLedgerDenied("recovery cycle interruption is not authorized")
         if type(older_than_seconds) is not int or not 1 <= older_than_seconds <= 86400:
             raise ValueError("older_than_seconds must be from 1 to 86400")
@@ -211,8 +218,8 @@ class RecoveryCycleLedger:
     def resolve_stale(self, *, actor_id: str, cycle_id: str) -> None:
         """Release a stale-cycle lock only after an explicit operator decision."""
         owner = self._owner(actor_id)
-        if (self._resolve_authorize is None
-                or self._resolve_authorize(owner, "agent:recovery:cycle:resolve", "") is not True):
+        if not self._callback_allowed(
+                self._resolve_authorize, owner, "agent:recovery:cycle:resolve"):
             raise RecoveryCycleLedgerDenied("stale recovery cycle resolution is not authorized")
         if not isinstance(cycle_id, str) or not cycle_id or len(cycle_id) > 64:
             raise ValueError("cycle_id must be bounded text")
