@@ -164,13 +164,14 @@ application authentication, host identity provisioning, service lifecycle,
 and process-stop verification remain host-application responsibilities.
 
 
-This ledger is not yet wired into `BoundedProcessRunner` or recovery
-composition. The application must supply distinct execute, observe, and
-reconcile permissions and a host supervisor that can verify the exact child
-and its process group are gone before restart reconciliation. The runner does
-not yet persist this identity before handler execution; production integration
-still requires a two-phase start handshake and an operator-owned durable host
-registry.
+The execution service composes the runner and ledger as a library
+boundary, but is not yet wired into the gate-first recovery scheduler or a
+deployed application service. The host must still provide distinct execute,
+observe, and reconcile permissions, operator-owned host identity provisioning,
+and a supervisor that verifies the exact child process group is gone before
+restart reconciliation. The process-group implementation remains Linux/POSIX
+specific and is not a substitute for cgroup/container isolation or crash-safe
+host supervision.
 
 ## Integration requirements and limitations
 
