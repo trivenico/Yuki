@@ -248,6 +248,7 @@ class SQLiteOAuthCredentialVault:
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int, expected_refresh_token: str,
         access_token: str, refresh_token: str | None, expires_at: int, scopes,
+        refresh_attempt_id: str | None = None,
     ) -> int:
         """Atomically replace a grant only if the refresh-token generation is current."""
         owner = self._identifier(owner_id, "owner_id")
