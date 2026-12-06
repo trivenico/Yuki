@@ -81,6 +81,38 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ProcessExecutionLedgerError):
             self.ledger.heartbeat(owner_id="tenant-a", execution_id="exec-3")
 
+    def test_exact_terminal_replay_is_idempotent_but_conflict_is_rejected(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-replay",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-replay")
+        outcome = dict(
+            owner_id="tenant-a", execution_id="exec-replay",
+            status="succeeded", result_bytes=b'{"ok":true}',
+        )
+        self.ledger.finish(**outcome)
+        self.ledger.finish(**outcome)
+        with self.assertRaises(ProcessExecutionLedgerError):
+            self.ledger.finish(**{**outcome, "result_bytes": b'{"ok":false}'})
+
+    def test_reconcile_includes_old_reserved_attempt_and_requires_timezone(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-reserved",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        with self.assertRaises(ValueError):
+            self.ledger.reconcile_abandoned(
+                actor_id="tenant-a", older_than="2000-01-01T00:00:00"
+            )
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            self.ledger.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 1
+        )
+        self.assertEqual(
+            self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
+        )
+
     def test_terminal_outcome_requires_result_or_failure_category(self):
         self.ledger.reserve(
             owner_id="tenant-a", execution_id="exec-4",
