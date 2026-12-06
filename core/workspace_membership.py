@@ -268,3 +268,24 @@ class SQLiteWorkspaceMembershipStore:
                 (user_id,),
             ).fetchall()
         return tuple(row["workspace_id"] for row in rows)
+
+    def list_audit_events(self, actor_id: str, workspace_id: str, limit: int = 100) -> tuple[dict, ...]:
+        self._identity(actor_id, _USER, "actor")
+        self._identity(workspace_id, _WORKSPACE, "workspace")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        if not self._allowed(actor_id, "workspace:audit:read", workspace_id):
+            raise WorkspaceMembershipDenied("workspace audit is not authorized")
+        with self._connect() as db:
+            actor = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0", (actor_id,)
+            ).fetchone()
+            if actor is None:
+                raise WorkspaceMembershipDenied("active actor account required")
+            rows = db.execute(
+                """SELECT event_id,actor_id,action,workspace_id,target_user_id,created_at
+                   FROM workspace_membership_audit
+                   WHERE workspace_id=? ORDER BY created_at DESC,event_id DESC LIMIT ?""",
+                (workspace_id, limit),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
