@@ -1,0 +1,92 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
+from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
+from core.auth import BuiltInAuthService
+
+
+class Downstream:
+    async def __call__(self, scope, receive, send):
+        await send({"type": "http.response.start", "status": 404, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+
+class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(str(root / "auth.db"), password_iterations=100_000)
+        self.auth.bootstrap_admin("operator", "a secure operator password")
+        session = self.auth.authenticate("operator", "a secure operator password")
+        self.token = session.token
+        self.actor = self.auth.resolve_session(self.token)
+        self.workspace = "ws-" + "d" * 24
+        self.now = [1000]
+        self.ledger = WorkspaceOAuthRefreshLedger(
+            str(root / "refresh.db"),
+            authorize=lambda actor, action, workspace: (
+                actor.user_id == self.actor.user_id
+                and workspace == self.workspace
+                and action in {"integrations:manage", "integrations:read"}
+            ),
+            clock=lambda: self.now[0],
+            reauthorization_check=lambda actor, workspace, provider, account: (
+                actor.user_id == self.actor.user_id
+                and workspace == self.workspace
+                and provider == "sample" and account == "acct-1"
+            ),
+        )
+        self.ledger.configure(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="sample", account_id="acct-1", next_run_at=1000,
+        )
+        self.api = AuthenticatedWorkspaceOAuthRefreshAPI(Downstream(), self.auth, self.ledger)
+
+    def request(self, path, payload=None, token=None):
+        async def run():
+            sent, consumed = [], False
+            body = json.dumps(payload).encode() if payload is not None else b""
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            headers = [] if token is None else [(b"authorization", ("Bearer " + token).encode())]
+            await self.api({"type": "http", "method": "POST", "path": path, "headers": headers}, receive, send)
+            return sent[0]["status"], json.loads(sent[1]["body"])
+        return asyncio.run(run())
+
+    def test_stale_resolution_never_retries_and_requires_fresh_authorization(self):
+        cycle = self.ledger.start(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="sample", account_id="acct-1",
+        )
+        self.now[0] += 60
+        self.ledger.mark_stale(
+            actor=self.actor, workspace_id=self.workspace, older_than_seconds=30,
+        )
+        path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-cycles/{cycle}/resolve"
+        status, body = self.request(path, token=self.token)
+        self.assertEqual(status, 200)
+        self.assertFalse(body["automatic_retry"])
+        self.assertTrue(body["reauthorization_required"])
+        self.assertEqual(self.ledger.due(actor=self.actor, workspace_id=self.workspace), ())
+
+    def test_requires_live_session_and_strict_payload(self):
+        path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-schedules/sample/acct-1/reauthorize"
+        status, body = self.request(path, {"expected_updated_at": 1000, "next_run_at": 1100})
+        self.assertEqual(status, 401)
+        status, body = self.request(path, {"expected_updated_at": True, "next_run_at": 1100}, self.token)
+        self.assertEqual(status, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
