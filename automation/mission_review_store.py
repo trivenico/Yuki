@@ -115,7 +115,9 @@ class MissionReviewStore:
         disposition: str, rationale: str, evidence_refs: tuple[str, ...] | list[str],
         idempotency_key: str,
     ) -> dict[str, Any]:
-        actor = self._identity(actor_id, "actor_id", re.compile(r"^[^\x00-\x20\x7f]{1,200}$"))
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in actor_id):
+            raise ValueError("actor_id must be bounded non-empty text")
+        actor = actor_id.strip()
         reviewer = self._identity(reviewer_agent_id, "reviewer_agent_id", _REVIEWER)
         key = self._identity(idempotency_key, "idempotency_key", _KEY)
         if disposition not in _DISPOSITIONS:
@@ -183,7 +185,9 @@ class MissionReviewStore:
             return {"review_id": review_id, "replayed": False}
 
     def report(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
-        actor = self._identity(actor_id, "actor_id", re.compile(r"^[^\x00-\x20\x7f]{1,200}$"))
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in actor_id):
+            raise ValueError("actor_id must be bounded non-empty text")
+        actor = actor_id.strip()
         snapshot_record = self.evidence.get(actor_id=actor, snapshot_id=snapshot_id)
         mission_id = snapshot_record["snapshot"]["mission_id"]
         self._require(actor, "mission:review:read", mission_id)
