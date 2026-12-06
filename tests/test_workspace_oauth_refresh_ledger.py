@@ -114,7 +114,7 @@ class WorkspaceOAuthRefreshLedgerTests(unittest.TestCase):
             self.ledger.reschedule_after_reauthorization(
                 actor=self.actor, workspace_id=self.workspace,
                 provider_id="provider", account_id="account",
-                expected_updated_at=self.now[0], next_run_at=self.now[0],
+                expected_updated_at=self.now[0] - 1, next_run_at=self.now[0],
             )
         self.now[0] += 1
         self.ledger.reschedule_after_reauthorization(
