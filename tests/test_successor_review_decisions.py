@@ -115,6 +115,14 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                 assessments=self.assessments,
             )
 
+    def test_rejects_mission_identity_change_against_approved_manifest(self):
+        self.scope["mission_id"] = "mission-2"
+        with self.assertRaisesRegex(SuccessorDecisionDenied, "owner-approved proposal digest"):
+            self.store.record(
+                reviewer_agent_id="reviewer", review_id="review-new",
+                assessments=self.assessments,
+            )
+
     def test_requires_authoritatively_succeeded_reviewer_task(self):
         self.task = "running"
         with self.assertRaises(SuccessorDecisionDenied):
