@@ -10,6 +10,7 @@ from core.auth import BuiltInAuthService
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 from automation.workspace_oauth_refresh_alerts import WorkspaceOAuthRefreshAlertService
+from automation.workspace_oauth_notification_outbox import WorkspaceOAuthNotificationOutbox
 
 _WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
 _PROVIDER = r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}"
@@ -21,7 +22,8 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
     def __init__(self, app: Any, auth_service: BuiltInAuthService,
                  ledger: WorkspaceOAuthRefreshLedger,
                  rate_limiter: ProviderRateLimitLedger | None = None,
-                 alert_service: WorkspaceOAuthRefreshAlertService | None = None):
+                 alert_service: WorkspaceOAuthRefreshAlertService | None = None,
+                 notification_outbox: WorkspaceOAuthNotificationOutbox | None = None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(ledger, WorkspaceOAuthRefreshLedger):
@@ -30,9 +32,16 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
             raise TypeError("rate_limiter must be a ProviderRateLimitLedger")
         if alert_service is not None and not isinstance(alert_service, WorkspaceOAuthRefreshAlertService):
             raise TypeError('alert_service must be a WorkspaceOAuthRefreshAlertService')
+        if notification_outbox is not None and not isinstance(
+            notification_outbox, WorkspaceOAuthNotificationOutbox
+        ):
+            raise TypeError("notification_outbox must be a WorkspaceOAuthNotificationOutbox")
+        if notification_outbox is not None and notification_outbox._path != ledger.database_path:
+            raise ValueError("notification outbox must share the refresh ledger database")
         self.app, self.auth, self.ledger = app, auth_service, ledger
         self.rate_limiter = rate_limiter
         self.alert_service = alert_service
+        self.notification_outbox = notification_outbox
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -69,7 +78,10 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
         alert_events = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-alert-events", path,
         )
-        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None and alert_events is None:
+        notification_dispatch = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-notifications/dispatch", path,
+        )
+        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None and alert_events is None and notification_dispatch is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -140,6 +152,17 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                 result = await asyncio.to_thread(
                     self.alert_service.evaluate, actor=actor,
                     workspace_id=evaluate_alerts.group(1),
+                )
+                return await self._respond(send, 200, result)
+            if notification_dispatch is not None and method == "POST":
+                if self.notification_outbox is None:
+                    return await self._respond(send, 503, {"error": "notification_delivery_unavailable"})
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.notification_outbox.dispatch_due, actor=actor,
+                    workspace_id=notification_dispatch.group(1),
                 )
                 return await self._respond(send, 200, result)
             if schedule is not None and method == "GET":
