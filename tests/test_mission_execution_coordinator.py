@@ -116,6 +116,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
             "subtask_id": "research",
             "reason": "capability_requirements_not_met",
             "missing_capabilities": ["citation-management"],
+            "registry_revision": registry.registry_revision(actor_id="alice"),
         }])
         self.assertEqual(
             MissionOrchestrationService(self.missions, self.runtime).report(
