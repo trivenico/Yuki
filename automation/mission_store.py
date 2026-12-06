@@ -374,6 +374,15 @@ class MissionStore:
                     raise MissionConflict("idempotency key was replayed with a different reconciliation payload")
                 return MissionReconciliationReceipt(mid, sid, expected_version, replay["new_version"],
                     predecessor, successor, idempotency_key, outcome, False)
+            # Keys are globally unique. Do not let an owner-scoped replay lookup
+            # fall through to a raw UNIQUE constraint error when another owner
+            # already used the key; expose only a generic conflict.
+            key_exists = db.execute(
+                "SELECT 1 FROM mission_reconciliations WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if key_exists is not None:
+                raise MissionConflict("idempotency key is unavailable")
             mission = db.execute("SELECT * FROM missions WHERE mission_id=? AND owner_id=?", (mid, owner)).fetchone()
             subtask = db.execute("SELECT * FROM mission_subtasks WHERE mission_id=? AND subtask_id=?", (mid, sid)).fetchone()
             if mission is None or subtask is None:
