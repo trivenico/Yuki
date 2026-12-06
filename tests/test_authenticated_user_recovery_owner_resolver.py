@@ -117,6 +117,7 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         resolver = AuthenticatedUserRecoveryOwnerResolver(
             auth_service=self.auth,
             owner_for_user=membership.resolve_unique_workspace_for_user,
+            workspace_for_user=membership.resolve_workspace_for_user,
             allowed_roles=frozenset({"admin", "user"}),
         )
         self.assertEqual(resolver(member_principal), workspace_id)
@@ -124,6 +125,27 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
             membership.revoke_member(self.user.user_id, workspace_id, member.user_id)
         )
         self.assertIsNone(resolver(member_principal))
+
+    def test_explicit_workspace_selection_is_membership_scoped(self):
+        member = self.auth.create_account("multi-workspace-user", "another secure password")
+        session = self.auth.authenticate("multi-workspace-user", "another secure password")
+        membership = SQLiteWorkspaceMembershipStore(
+            self.auth.database_path,
+            authorize=lambda actor, action, workspace: actor == self.user.user_id,
+        )
+        first = membership.create_workspace(self.user.user_id, "First")
+        second = membership.create_workspace(self.user.user_id, "Second")
+        membership.add_member(self.user.user_id, first, member.user_id)
+        membership.add_member(self.user.user_id, second, member.user_id)
+        resolver = AuthenticatedUserRecoveryOwnerResolver(
+            auth_service=self.auth,
+            owner_for_user=membership.resolve_unique_workspace_for_user,
+            workspace_for_user=membership.resolve_workspace_for_user,
+            allowed_roles=frozenset({"user"}),
+        )
+        self.assertEqual(resolver(AuthenticatedRecoveryPrincipal(member, session.token, first)), first)
+        self.assertIsNone(resolver(AuthenticatedRecoveryPrincipal(member, session.token, "ws-" + "z" * 24)))
+        self.assertIsNone(resolver(AuthenticatedRecoveryPrincipal(member, session.token)))
 
     def test_mapping_exception_fails_closed(self):
         def fail(user_id):
