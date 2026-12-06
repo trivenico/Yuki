@@ -6,6 +6,7 @@ from pathlib import Path
 
 from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
+from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 from core.auth import BuiltInAuthService
 
 
@@ -45,7 +46,13 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
             provider_id="sample", account_id="acct-1", next_run_at=1000,
         )
-        self.api = AuthenticatedWorkspaceOAuthRefreshAPI(Downstream(), self.auth, self.ledger)
+        self.rate_limiter = ProviderRateLimitLedger(
+            str(root / "provider-limits.db"), policies={"sample": (5, 0.5)},
+            clock=lambda: self.now[0],
+        )
+        self.api = AuthenticatedWorkspaceOAuthRefreshAPI(
+            Downstream(), self.auth, self.ledger, rate_limiter=self.rate_limiter,
+        )
 
     def request(self, path, payload=None, token=None, method='POST'):
         async def run():
@@ -88,6 +95,8 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["schedules"][0]["provider_id"], "sample")
         self.assertNotIn("access_token", body)
+        self.assertEqual(body["provider_quotas"]["sample"]["capacity"], 5)
+        self.assertEqual(body["provider_quotas"]["sample"]["available_tokens"], 5.0)
         cycle = self.ledger.start(
             actor=self.actor, workspace_id=self.workspace,
             provider_id="sample", account_id="acct-1",
