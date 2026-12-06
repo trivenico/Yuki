@@ -71,7 +71,19 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                 result = await asyncio.to_thread(
                     self.ledger.dashboard, actor=actor, workspace_id=workspace_id,
                 )
+                # Quota buckets are provider-wide across tenants. Expose their
+                # global capacity/consumption only to workspace managers, never
+                # to ordinary members who can read their own schedules.
+                show_global_quota = False
                 if self.rate_limiter is not None:
+                    try:
+                        await asyncio.to_thread(
+                            self.ledger._allowed, actor, workspace_id, "integrations:manage",
+                        )
+                        show_global_quota = True
+                    except PermissionError:
+                        pass
+                if show_global_quota:
                     providers = sorted({row["provider_id"] for row in result["schedules"]})
                     quotas = {}
                     for provider_id in providers:
