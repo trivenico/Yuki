@@ -123,6 +123,16 @@ class SuccessorReviewDecisionTests(unittest.TestCase):
                 assessments=self.assessments,
             )
 
+    def test_accepts_url_safe_workflow_task_ids(self):
+        for review_id, task_id in (("review-hyphen", "-task-review"), ("review-underscore", "_task-review")):
+            with self.subTest(task_id=task_id):
+                self.scope["review_id"] = review_id
+                self.scope["reviewer_task_id"] = task_id
+                decision = self.store.record(
+                    reviewer_agent_id="reviewer", review_id=review_id,
+                    assessments=self.assessments,
+                )
+                self.assertEqual(decision.reviewer_task_id, task_id)
     def test_requires_authoritatively_succeeded_reviewer_task(self):
         self.task = "running"
         with self.assertRaises(SuccessorDecisionDenied):
