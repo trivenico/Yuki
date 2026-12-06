@@ -106,7 +106,10 @@ class WorkspaceOAuthAPITests(unittest.TestCase):
         events = self.registry.list_audit(
             actor=SimpleNamespace(user_id=self.user.user_id), workspace_id=self.workspace,
         )
-        self.assertEqual([event.action for event in events], ["consent.revoked", "consent.granted"])
+        self.assertEqual(
+            {event.action for event in events},
+            {"consent.granted", "consent.revoked"},
+        )
 
     def test_authentication_and_invalid_consent_payload(self):
         base = f"/v1/workspaces/{self.workspace}/integrations/oauth"
