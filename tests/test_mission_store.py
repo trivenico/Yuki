@@ -56,6 +56,11 @@ class MissionStoreTests(unittest.TestCase):
         self.assertEqual(again.plan_id, "plan-1")
         with self.assertRaises(MissionConflict):
             self.missions.create(
+                mission_id="mission-1", plan_id="plan-1", owner_id="alice", plan=self.plan,
+                initial_decision_digest="b" * 64,
+            )
+        with self.assertRaises(MissionConflict):
+            self.missions.create(
                 mission_id="mission-1", plan_id="plan-other", owner_id="alice", plan=self.plan,
                 initial_decision_digest="a" * 64,
             )
