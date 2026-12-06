@@ -66,6 +66,23 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(body, {"error": "operator_required"})
 
+    def test_scheduler_without_explicit_action_authorizer_is_unavailable(self):
+        scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth, scheduler)
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 503)
+        self.assertEqual(body, {"error": "recovery_unavailable"})
+
+    def test_explicit_action_authorization_denies_operator(self):
+        scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
+        api = AuthenticatedRecoveryAPI(
+            _Downstream(), self.auth, scheduler,
+            authorize_recovery=lambda user: False,
+        )
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(body, {"error": "recovery_not_authorized"})
+
     def test_unconfigured_scheduler_is_unavailable(self):
         api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
         status, body = self.request(api, self.admin.token)
@@ -93,7 +110,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         stop_event = threading.Event()
         api = AuthenticatedRecoveryAPI(
             _Downstream(), self.auth, scheduler, max_tasks=7, scan_limit=31,
-            should_stop=stop_event.is_set,
+            should_stop=stop_event.is_set, authorize_recovery=lambda user: user.role == "admin",
         )
         status, body = self.request(api, self.admin.token)
         self.assertEqual(status, 200)
