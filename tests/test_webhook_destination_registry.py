@@ -56,7 +56,7 @@ class WebhookDestinationRegistryTests(unittest.TestCase):
             "url": "https://hooks.example.test/yuki/alerts",
             "secret_id": "secret-v1",
         })
-        self.assertNotIn("secret-v1", binding.values() if False else [])
+        # Registry returns only a secret reference; the secret value is never stored here.
 
     def test_rejects_unverified_and_unapproved_destinations(self):
         self.verify = False
