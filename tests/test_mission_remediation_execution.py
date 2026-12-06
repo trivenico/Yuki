@@ -135,6 +135,24 @@ class MissionRemediationExecutionTests(unittest.TestCase):
         self.assertEqual(first["task_id"], second["task_id"])
         self.assertEqual(len(self.workflow.list_runs(limit=10)), 1)
 
+    def test_materialization_replay_after_worker_claim_returns_same_task(self):
+        self.approve()
+        first = self.coordinator.prepare_approved(
+            actor_id="alice", proposal_id=self.proposal["proposal_id"],
+        )
+        run = self.workflow.get(first["task_id"])
+        self.workflow.approve(
+            first["task_id"], actor_id="alice", session_id="remediation-worker-session",
+            expected_version=run.version,
+        )
+        self.workflow.claim_next(worker_id="alice", lease_seconds=60)
+        replay = self.coordinator.prepare_approved(
+            actor_id="alice", proposal_id=self.proposal["proposal_id"],
+        )
+        self.assertEqual(replay["task_id"], first["task_id"])
+        self.assertEqual(replay["task_state"], "running")
+        self.assertEqual(len(self.workflow.list_runs(limit=10)), 1)
+
     def test_fresh_policy_denial_prevents_task_creation(self):
         self.approve()
         denied = MissionRemediationExecutionCoordinator(
