@@ -281,6 +281,20 @@ class TaskRuntime:
         run = self.store.claim_next(worker_id=worker_id.strip(), lease_seconds=lease_seconds)
         return None if run is None else self._record(run)
 
+    def claim_task(
+        self, *, actor_id: str, task_id: str, worker_id: str, lease_seconds: int = 60,
+    ) -> TaskRecord:
+        """Authorize and claim one exact ordinary task after external scope validation."""
+        actor = self._actor(actor_id)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not self._allowed(actor, "task:claim", task_id):
+            raise PermissionError("task claim is not authorized.")
+        run = self.store.claim_task(
+            task_id, worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+        )
+        return self._record(run)
+
     def claim_next_executable(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
         """Authorize a worker claim and select only identity-bound executable tasks."""
         actor = self._actor(actor_id)
