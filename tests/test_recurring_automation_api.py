@@ -219,6 +219,48 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("schedule.created", {row["action"] for row in audit["events"]})
 
+    def test_retry_endpoint_queues_idempotent_failed_occurrence(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        self.now[0] = schedule["next_run_at"]
+        original = self.store.claim_due(actor=self.admin, workspace_id=self.workspace)[0]
+        self.store.finish(
+            actor=self.admin, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, lease_token=original.lease_token,
+            status="failed", outcome_category="handler_failed",
+        )
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"occurrences/{original.occurrence_id}/retry")
+        headers = [(b"idempotency-key", b"api-retry-1")]
+        status, response = self.request("POST", path, self.session.token, {}, headers=headers)
+        self.assertEqual(status, 202)
+        self.assertEqual(response["occurrence"]["trigger_kind"], "retry")
+        self.assertEqual(response["occurrence"]["retry_of"], original.occurrence_id)
+        status, replay = self.request("POST", path, self.session.token, {}, headers=headers)
+        self.assertEqual(status, 202)
+        self.assertEqual(replay["occurrence"]["occurrence_id"],
+                         response["occurrence"]["occurrence_id"])
+
+    def test_retry_endpoint_requires_manager_and_idempotency_key(self):
+        _, body = self.create()
+        self.now[0] = body["schedule"]["next_run_at"]
+        original = self.store.claim_due(actor=self.admin, workspace_id=self.workspace)[0]
+        self.store.finish(
+            actor=self.admin, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, lease_token=original.lease_token,
+            status="failed", outcome_category="handler_failed",
+        )
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"occurrences/{original.occurrence_id}/retry")
+        status, response = self.request("POST", path, self.session.token, {})
+        self.assertEqual(status, 400)
+        self.allowed = False
+        status, response = self.request(
+            "POST", path, self.session.token, {},
+            headers=[(b"idempotency-key", b"api-retry-denied")],
+        )
+        self.assertEqual(status, 403)
+
     def test_dashboard_returns_safe_workspace_aggregates(self):
         _, body = self.create()
         schedule = body["schedule"]
