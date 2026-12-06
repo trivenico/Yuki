@@ -168,7 +168,7 @@ class WorkspaceOAuthRefreshLedger:
     def finish(self, *, actor: Any, workspace_id: str, cycle_id: str,
                outcome_category: str, next_run_at: int) -> None:
         self._allowed(actor, workspace_id, "integrations:manage")
-        if outcome_category not in _CATEGORIES - {"none"}:
+        if outcome_category not in _CATEGORIES:
             raise ValueError("invalid_outcome_category")
         if type(next_run_at) is not int or next_run_at < 0:
             raise ValueError("invalid_next_run_at")
