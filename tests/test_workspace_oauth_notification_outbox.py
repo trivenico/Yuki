@@ -31,7 +31,7 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
             database_path=self.path,
             authorize=lambda actor, action, workspace: (
                 actor is self.actor and workspace == self.workspace
-                and action == "integrations:manage"
+                and action in {"integrations:manage", "integrations:read"}
             ),
             destinations_for_workspace=lambda actor, workspace: [
                 {"destination_id": "ops-email", "channel": "email"},
