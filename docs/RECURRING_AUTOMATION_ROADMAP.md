@@ -163,3 +163,14 @@ Cancellation deliberately does not terminate running handlers or revoke their le
 Workspace readers can inspect expired running leases through `GET /v1/workspaces/{workspace_id}/automation/recurring-stale?limit=50`. The bounded result contains occurrence and schedule references, attempt count, start/heartbeat/lease timestamps, elapsed time since lease expiry, schedule lifecycle state, and trigger provenance. It deliberately excludes task input, result bytes/digests, lease tokens and worker credentials.
 
 An expired lease is an investigation signal, not proof that a worker is dead. The existing claim path performs fenced lease reclamation and re-evaluates the recurring execution policy before a reclaimed occurrence invokes its handler. This read API does not mutate state, terminate a process, or mark an execution failed. Stale-worker resolution and host process liveness verification remain separate host responsibilities.
+
+
+## Durable recurring execution alerts
+
+`automation/recurring_alerts.py` adds a threshold evaluator backed by the same private SQLite database as `RecurringJobStore`. Host configuration supplies bounded positive thresholds for stale running leases, failed occurrences in the trailing 24 hours, and due schedules. Defaults are 1, 3, and 10 respectively. The evaluator reads the store's persisted dashboard aggregates; it does not use process-local counters.
+
+Workspace managers can explicitly evaluate alerts with `POST /v1/workspaces/{workspace_id}/automation/recurring-alerts/evaluate` (empty body). Readers can inspect current and resolved alert records with `GET /v1/workspaces/{workspace_id}/automation/recurring-alerts/active` and append-only transition history with `GET /v1/workspaces/{workspace_id}/automation/recurring-alerts/events`. All results are bounded and workspace-scoped. The runtime requires the alert service to use the same recurring store and central workspace authorization policy.
+
+One active alert is maintained per workspace and rule. Repeated evaluations update the active observation without duplicating events; a threshold clearing resolves the alert and records a transition. Event updates and deletes are rejected by SQLite triggers (application-level append-only protection, not tamper-proof against a database administrator). Evaluation is explicit: the host must schedule it or an authorized operator must invoke it. No polling thread, notification sender, worker termination, or automatic retry is started by this service. Notification delivery can be connected through the existing trusted notification outbox in a later integration step.
+
+A stale-lease alert is an investigation signal, not proof that a worker has stopped. It never marks an occurrence failed or cancels running work.
