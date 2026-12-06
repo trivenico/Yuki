@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,7 +25,7 @@ class MissionEvidenceStoreTests(unittest.TestCase):
         self.missions = MissionStore(
             self.workflow,
             authorize=lambda actor, action, resource: actor == "alice" and action in {
-                "mission:create", "mission:read", "mission:task:link",
+                "mission:create", "mission:read", "mission:task:link", "mission:task:complete",
             },
         )
         self.missions.create(
@@ -120,23 +121,31 @@ class MissionEvidenceStoreTests(unittest.TestCase):
         loaded = self.evidence.get(actor_id="alice", snapshot_id=result["snapshot_id"])
         self.assertEqual(loaded["snapshot_sha256"], result["snapshot_sha256"])
 
-    def test_snapshot_idempotency_conflict(self):
+    def test_snapshot_is_append_only_and_idempotency_conflicts_on_changed_mission(self):
         self.complete()
-        self.evidence.capture(
+        first = self.evidence.capture(
             actor_id="alice", mission_id="mission-evidence",
             idempotency_key="capture-conflict-01",
         )
-        # A different key is a new immutable snapshot; the original key is not
-        # repurposed even if later mission evidence changes.
-        with self.assertRaises(MissionEvidenceConflict):
-            db = self.evidence._connect()
-            try:
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.evidence._connect() as db:
                 db.execute("""UPDATE mission_evidence_snapshots
                     SET snapshot_sha256=? WHERE mission_id=? AND idempotency_key=?""",
                     ("0" * 64, "mission-evidence", "capture-conflict-01"))
-                db.commit()
-            finally:
-                db.close()
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-evidence",
+            subtask_id="research", task_id=self.task.run_id,
+        )
+        with self.assertRaises(MissionEvidenceConflict):
+            self.evidence.capture(
+                actor_id="alice", mission_id="mission-evidence",
+                idempotency_key="capture-conflict-01",
+            )
+        replay = self.evidence.capture(
+            actor_id="alice", mission_id="mission-evidence",
+            idempotency_key="capture-conflict-02",
+        )
+        self.assertNotEqual(first["snapshot_sha256"], replay["snapshot_sha256"])
 
 
 if __name__ == "__main__":
