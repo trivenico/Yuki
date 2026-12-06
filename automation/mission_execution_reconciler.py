@@ -22,8 +22,8 @@ class MissionExecutionReconciler:
         runtime: TaskRuntime,
         *,
         authorize_reconciliation: Callable[[str, str], bool],
-        resolve_task_actor: Callable[[str, str], str],
-        recover_evidence: Callable[[str, str], Any] | None = None,
+        resolve_task_actor: Callable[[str, str, str, str, str], str],
+        recover_evidence: Callable[[str, str, str], Any] | None = None,
     ) -> None:
         if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
             raise TypeError("concrete mission and task runtime stores are required")
@@ -51,13 +51,6 @@ class MissionExecutionReconciler:
         if authorized is not True:
             raise PermissionError("mission reconciliation is not authorized")
 
-        try:
-            task_actor = self._resolve_task_actor(owner_id, mission_id)
-        except Exception as exc:
-            raise PermissionError("trusted task actor resolution is unavailable") from exc
-        if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
-            raise PermissionError("trusted task actor resolution returned an invalid principal")
-
         # These owner-scoped reads independently enforce mission authorization.
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
         subtasks = self.missions.list_subtasks(mission_id=mission_id, owner_id=owner_id)
@@ -78,6 +71,17 @@ class MissionExecutionReconciler:
             if subtask["state"] != "running":
                 continue
             counts["examined"] += 1
+            try:
+                task_actor = self._resolve_task_actor(
+                    owner_id, mission_id, link["subtask_id"],
+                    link["task_id"], link["executor_agent_id"],
+                )
+            except Exception:
+                counts["rejected"] += 1
+                continue
+            if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
+                counts["rejected"] += 1
+                continue
             try:
                 task = self.runtime.get(actor_id=task_actor, task_id=link["task_id"])
             except Exception:
@@ -101,8 +105,7 @@ class MissionExecutionReconciler:
                 if not registered and self._recover_evidence is not None:
                     # The callback can only recover staged output for this exact
                     # succeeded task. Re-read durable state after it returns.
-                    self._recover_evidence(owner_id, link["task_id"])
-                    counts["evidence_recovered"] += 1
+                    self._recover_evidence(owner_id, task_actor, link["task_id"])
                     events = self.runtime.events(actor_id=task_actor, task_id=link["task_id"])
                     registered = any(
                         event.kind == "task.evidence.registered" for event in events
