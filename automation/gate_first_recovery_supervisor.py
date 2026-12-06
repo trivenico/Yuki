@@ -16,6 +16,7 @@ class GateFirstRecoveryCycleReport:
     attempted_task_ids: tuple[str, ...]
     recovered_task_ids: tuple[str, ...]
     failed_task_ids: tuple[str, ...]
+    cycle_id: str | None = None
 
     @property
     def attempted_count(self) -> int:
@@ -37,15 +38,18 @@ class GateFirstRecoveryCycleReport:
 class GateFirstCodingRecoverySupervisor:
     """Run one finite recovery batch for one explicitly supplied task owner."""
 
-    def __init__(self, *, evidence_stager: ExecutionEvidenceStager, recovery) -> None:
+    def __init__(self, *, evidence_stager: ExecutionEvidenceStager, recovery, cycle_ledger=None) -> None:
         if not isinstance(evidence_stager, ExecutionEvidenceStager):
             raise TypeError("evidence_stager must be an ExecutionEvidenceStager")
         if getattr(recovery, "evidence_stager", None) is not evidence_stager:
             raise ValueError("recovery and supervisor must share the exact evidence stager")
         if not callable(getattr(recovery, "recover", None)):
             raise TypeError("recovery must provide a callable recover() method")
+        if cycle_ledger is not None and not callable(getattr(cycle_ledger, "record", None)):
+            raise TypeError("cycle_ledger must provide a callable record() method")
         self.evidence_stager = evidence_stager
         self.recovery = recovery
+        self.cycle_ledger = cycle_ledger
 
     def run_cycle(self, *, owner_id: str, max_tasks: int = 20,
                   scan_limit: int = 1000) -> GateFirstRecoveryCycleReport:
@@ -74,9 +78,18 @@ class GateFirstCodingRecoverySupervisor:
                 # Do not leak exception details across the scheduler boundary.
                 # The immutable staged record remains available for a later cycle.
                 failed.append(task_id)
+        cycle_id = None
+        if self.cycle_ledger is not None:
+            cycle_id = self.cycle_ledger.record(
+                owner_id=owner,
+                attempted_count=len(task_ids),
+                recovered_count=len(recovered),
+                failed_count=len(failed),
+            )
         return GateFirstRecoveryCycleReport(
             owner_id=owner,
             attempted_task_ids=task_ids,
             recovered_task_ids=tuple(recovered),
             failed_task_ids=tuple(failed),
+            cycle_id=cycle_id,
         )
