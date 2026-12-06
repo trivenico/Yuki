@@ -265,10 +265,10 @@ class ApprovedTestRunnerTests(unittest.TestCase):
 
     def test_runner_executes_from_private_approved_snapshot(self):
         (self.root / "test_sample.py").write_text(
-            "import pathlib, unittest\\n"
-            "class T(unittest.TestCase):\\n"
-            " def test_snapshot(self):\\n"
-            "  self.assertEqual(pathlib.Path.cwd(), pathlib.Path(__file__).resolve().parent)\\n",
+            "import pathlib, unittest\n"
+            "class T(unittest.TestCase):\n"
+            " def test_snapshot(self):\n"
+            "  self.assertEqual(pathlib.Path.cwd(), pathlib.Path(__file__).resolve().parent)\n",
             encoding="utf-8",
         )
         result = self.runner().run(principal=self.principal, test_module="test_sample")
