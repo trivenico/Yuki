@@ -93,6 +93,7 @@ def proposal_manifest_binding(
     evidence_refs: Iterable[str], supersedes_review_id: str,
     supersedes_decision_digest: str, source_task_id: str,
     mission_version: int,
+    mission_id: str,
 ) -> dict:
     """Build the single canonical metadata envelope used by proposal stages."""
     refs = tuple(sorted(evidence_refs))
@@ -107,4 +108,5 @@ def proposal_manifest_binding(
         "supersedes_decision_digest": supersedes_decision_digest,
         "source_task_id": source_task_id,
         "mission_version": mission_version,
+        "mission_id": mission_id,
     }
