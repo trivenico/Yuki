@@ -118,6 +118,28 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
         self.assertEqual(row["status"], "running")
 
+    def test_concurrent_heartbeat_wins_over_stale_reconciliation_candidate(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-heartbeat-race",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-heartbeat-race")
+        def verify_after_heartbeat(owner, execution_id):
+            self.ledger.heartbeat(owner_id=owner, execution_id=execution_id)
+            return True
+        verifier = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "workflow.sqlite3"),
+            authorize=lambda actor, action, resource: True,
+            confirm_process_stopped=verify_after_heartbeat,
+        )
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            verifier.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 0
+        )
+        self.assertEqual(
+            self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "running"
+        )
+
     def test_reconcile_fails_closed_when_host_supervisor_cannot_verify(self):
         self.ledger.reserve(
             owner_id="tenant-a", execution_id="exec-unknown",
