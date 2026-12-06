@@ -136,7 +136,7 @@ class BoundedProcessExecutionLedger:
     def mark_running(self, *, owner_id: str, execution_id: str) -> None:
         owner = self._identity(owner_id, "owner_id")
         execution = self._identity(execution_id, "execution_id")
-        self._authorize(owner, "agent:process:execute")
+        self._require_authorized(owner, "agent:process:execute")
         now = self._now()
         try:
             with self._connect() as db:
@@ -161,7 +161,7 @@ class BoundedProcessExecutionLedger:
     def heartbeat(self, *, owner_id: str, execution_id: str) -> None:
         owner = self._identity(owner_id, "owner_id")
         execution = self._identity(execution_id, "execution_id")
-        self._authorize(owner, "agent:process:execute")
+        self._require_authorized(owner, "agent:process:execute")
         try:
             with self._connect() as db:
                 cursor = db.execute(
@@ -170,7 +170,17 @@ class BoundedProcessExecutionLedger:
                     (self._now(), execution, owner),
                 )
                 if cursor.rowcount != 1:
-                    raise ProcessExecutionLedgerError("running process execution was not found")
+                    existing = db.execute(
+                        """SELECT status, result_sha256, failure_category
+                        FROM bounded_process_executions
+                        WHERE execution_id=? AND owner_id=?""",
+                        (execution, owner),
+                    ).fetchone()
+                    if existing == (status, result_digest, failure_category):
+                        return
+                    raise ProcessExecutionLedgerError(
+                        "running process execution was not found or outcome conflicts"
+                    )
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("process execution heartbeat failed") from exc
 
@@ -193,7 +203,7 @@ class BoundedProcessExecutionLedger:
             if failure_category == "none":
                 raise ValueError("failed execution requires a failure category")
             result_digest = None
-        self._authorize(owner, "agent:process:execute")
+        self._require_authorized(owner, "agent:process:execute")
         try:
             with self._connect() as db:
                 cursor = db.execute(
@@ -212,14 +222,22 @@ class BoundedProcessExecutionLedger:
         owner = self._identity(actor_id, "actor_id")
         if not isinstance(older_than, str) or not older_than:
             raise ValueError("older_than must be an ISO timestamp")
-        self._authorize(owner, "agent:process:reconcile")
+        try:
+            cutoff = datetime.fromisoformat(older_than)
+        except ValueError as exc:
+            raise ValueError("older_than must be an ISO timestamp") from exc
+        if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+            raise ValueError("older_than must include a timezone")
+        cutoff_text = cutoff.astimezone(timezone.utc).isoformat()
+        self._require_authorized(owner, "agent:process:reconcile")
         try:
             with self._connect() as db:
                 cursor = db.execute(
                     """UPDATE bounded_process_executions
                     SET status='interrupted', finished_at=?, failure_category='parent_interrupted'
-                    WHERE owner_id=? AND status='running' AND heartbeat_at < ?""",
-                    (self._now(), owner, older_than),
+                    WHERE owner_id=? AND status IN ('reserved', 'running')
+                    AND COALESCE(heartbeat_at, created_at) < ?""",
+                    (self._now(), owner, cutoff_text),
                 )
                 return cursor.rowcount
         except sqlite3.Error as exc:
@@ -229,7 +247,7 @@ class BoundedProcessExecutionLedger:
         owner = self._identity(actor_id, "actor_id")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be from 1 to 200")
-        self._authorize(owner, "agent:process:observe")
+        self._require_authorized(owner, "agent:process:observe")
         try:
             with self._connect() as db:
                 rows = db.execute(
