@@ -129,6 +129,47 @@ class RecurringFailurePatternTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 db.execute("DELETE FROM recurring_recommendation_feedback")
 
+    def test_verified_remediation_requires_host_evidence_and_reports_observational_change(self):
+        for index in (1, 2):
+            self._record(index, "handler_failed")
+        for index in (50, 51, 52):
+            self._record(index, "none", status="succeeded")
+        with self.assertRaises(PermissionError):
+            self.store.record_verified_remediation(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+                evidence_reference="change-12345678", idempotency_key="remediate-0001",
+            )
+        seen = []
+        self.store._verify_remediation = lambda *args: seen.append(args) or True
+        result = self.store.record_verified_remediation(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            evidence_reference="change-12345678", idempotency_key="remediate-0001",
+        )
+        self.assertFalse(result["replayed"])
+        self.assertEqual(len(seen), 1)
+        self.now[0] += 100
+        for index in (60, 61, 62):
+            self._record(index, "none", status="succeeded", finished=self.now[0] - (index - 59))
+        report = self.store.remediation_effectiveness_report(
+            actor=self.actor, workspace_id=self.workspace, min_sample=3,
+        )
+        self.assertEqual(len(report["remediations"]), 1)
+        row = report["remediations"][0]
+        self.assertEqual(row["before"]["attempted"], 5)
+        self.assertEqual(row["after"]["attempted"], 3)
+        self.assertEqual(row["assessment"], "observed_improvement")
+        self.assertFalse(row["causal_claim"])
+        self.assertEqual(report["automatic_actions_taken"], 0)
+        replay = self.store.record_verified_remediation(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            evidence_reference="change-12345678", idempotency_key="remediate-0001",
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["event_id"], result["event_id"])
+
     def test_authorization_fails_closed(self):
         self.allowed = False
         with self.assertRaises(PermissionError):
