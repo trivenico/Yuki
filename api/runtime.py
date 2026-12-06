@@ -302,12 +302,12 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
         )
-        if recurring_job_store is not None:
-            app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_job_store)
         if workspace_memberships is not None:
             app = AuthenticatedWorkspaceAPI(
                 app, auth_service, workspace_memberships, workspace_authorize,
             )
+        if recurring_job_store is not None:
+            app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_job_store)
         if webhook_destinations is not None:
             app = AuthenticatedWebhookDestinationAPI(
                 app, auth_service, webhook_destinations,
