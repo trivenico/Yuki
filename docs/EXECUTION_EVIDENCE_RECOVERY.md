@@ -164,6 +164,14 @@ application authentication, host identity provisioning, service lifecycle,
 and process-stop verification remain host-application responsibilities.
 
 
+The execution ledger now exposes a narrowly scoped internal process-identity
+lookup requiring `agent:process:reconcile`. Ordinary owner listings do not
+include PID, boot, or host identity. `HostProcessStopVerifier` binds that
+lookup to an operator-configured host ID and uses Linux procfs plus process
+group inspection; missing identity, host/boot mismatch, PID reuse, permission
+errors, and inspection failures all fail closed. Its regression tests are
+included in the execution-evidence workflow.
+
 The execution service composes the runner and ledger as a library
 boundary, but is not yet wired into the gate-first recovery scheduler or a
 deployed application service. The host must still provide distinct execute,
