@@ -51,6 +51,16 @@ class ProviderRateLimitLedgerTests(unittest.TestCase):
             results = list(pool.map(lambda ledger: ledger.acquire("provider").allowed, ledgers))
         self.assertEqual(sum(results), 2)
 
+    def test_snapshot_is_non_consuming_and_reports_refill(self):
+        before = self.ledger.snapshot("provider")
+        self.assertEqual(before["available_tokens"], 2.0)
+        self.assertTrue(self.ledger.acquire("provider").allowed)
+        after = self.ledger.snapshot("provider")
+        self.assertEqual(after["available_tokens"], 1.0)
+        self.assertEqual(after["retry_after_seconds"], 0.0)
+        self.now[0] += 2
+        self.assertEqual(self.ledger.snapshot("provider")["available_tokens"], 2.0)
+
     def test_unknown_provider_and_invalid_policy_fail_closed(self):
         with self.assertRaises(ValueError):
             self.ledger.acquire("unconfigured")
