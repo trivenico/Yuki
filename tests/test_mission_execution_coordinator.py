@@ -193,6 +193,14 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
                 actor == "alice" and action in {"agent:read", "agent:manage"}
             ),
         )
+        revision_spec = AgentExecutionSpec(
+            spec_id="revision-research-spec", role="researcher",
+            instructions="Produce a bounded research artifact.",
+            capabilities=("research",),
+        )
+        self.runtime.execution_spec_resolver = (
+            lambda spec_id: revision_spec if spec_id == revision_spec.spec_id else None
+        )
         def resolve(specialist, criteria):
             registry.set_agent_enabled(
                 actor_id="alice", agent_id="researcher", enabled=False,
@@ -201,6 +209,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
                 "name": "agent-researcher-revision-check",
                 "steps": [{"name": "work", "action": "emit",
                            "argument": criteria[0], "requires_approval": True}],
+                "agent_execution_spec_id": "revision-research-spec",
             }
         coordinator = MissionExecutionCoordinator(
             self.missions, self.runtime,
