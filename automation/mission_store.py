@@ -416,6 +416,119 @@ class MissionStore:
             ).fetchone()
             return self._workflow_store._row(claimed)
 
+    def _claim_assigned_executable_task(
+        self, *, mission_id: str, owner_id: str, subtask_id: str,
+        specialist_id: str, task_id: str, worker_id: str,
+        spec_validator: Callable[[str, str, tuple[str, ...]], tuple[bool, bool]],
+        lease_seconds: int = 90,
+    ):
+        """Atomically validate a mission-bound executable task and grant its lease.
+
+        The trusted validator checks the current registry object and canonical
+        digest while this database's write transaction is held. Registry state
+        is external to SQLite, so this is a point-in-time check, not a distributed
+        transaction with the specialist registry.
+        """
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        sid = self._id(subtask_id, "subtask_id")
+        specialist = self._id(specialist_id, "specialist_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a workflow run identifier")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text")
+        if not callable(spec_validator):
+            raise ValueError("trusted execution spec validator is required")
+        if type(lease_seconds) is not int or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 30 and 3600")
+        self._require(owner, "mission:task:claim", mid)
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT m.owner_id AS mission_owner,m.status AS mission_status,
+                       m.plan_json,s.executor_agent_id,s.state AS subtask_state,
+                       s.source_task_id,s.dependencies_json,l.task_id,w.*
+                FROM missions m
+                JOIN mission_subtasks s
+                  ON s.mission_id=m.mission_id AND s.subtask_id=?
+                JOIN mission_task_links l
+                  ON l.mission_id=m.mission_id AND l.subtask_id=s.subtask_id
+                JOIN workflow_runs w ON w.run_id=l.task_id
+                WHERE m.mission_id=? AND l.task_id=?
+            """, (sid, mid, task_id)).fetchone()
+            if (
+                row is None or row["mission_owner"] != owner
+                or row["mission_status"] != "active"
+                or row["executor_agent_id"] != specialist
+                or row["subtask_state"] != "running"
+                or row["source_task_id"] != task_id
+                or row["task_id"] != task_id
+                or row["owner_id"] != owner
+            ):
+                raise MissionConflict("task is not the current owner-scoped executable specialist assignment")
+            for dependency_id in json.loads(row["dependencies_json"]):
+                dependency = db.execute(
+                    "SELECT state FROM mission_subtasks WHERE mission_id=? AND subtask_id=?",
+                    (mid, dependency_id),
+                ).fetchone()
+                if dependency is None or dependency["state"] != "succeeded":
+                    raise MissionConflict("mission dependencies are no longer satisfied")
+            if (
+                row["state"] != "queued"
+                or not row["agent_execution_spec_id"]
+                or not row["agent_execution_spec_sha256"]
+                or not row["workflow_name"].startswith(f"agent-{specialist}-")
+            ):
+                raise MissionConflict("task is not an eligible mission-bound executable task")
+            plan = json.loads(row["plan_json"])
+            plan_item = next(
+                (item for item in plan["subtasks"] if item["subtask_id"] == sid), None
+            )
+            if plan_item is None:
+                raise MissionConflict("canonical mission subtask is unavailable")
+            required = tuple(plan_item.get("required_capabilities", ()))
+            try:
+                validation = spec_validator(
+                    row["agent_execution_spec_id"],
+                    row["agent_execution_spec_sha256"],
+                    required,
+                )
+            except Exception as exc:
+                raise MissionConflict("trusted execution specification validation failed") from exc
+            if (
+                type(validation) is not tuple or len(validation) != 2
+                or validation[0] is not True or type(validation[1]) is not bool
+            ):
+                raise MissionConflict("trusted execution specification is stale or lacks required capabilities")
+            definition = json.loads(row["definition_json"])
+            approval_required = validation[1] or self._workflow_store._requires_approval(definition)
+            if approval_required and not (
+                row["approved_by"] and row["approved_at"]
+                and row["approved_session_hash"]
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                raise MissionConflict("executable task approval is missing or stale")
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running',updated_at=?,
+                    version=version+1,attempts=attempts+1,lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND owner_id=? AND agent_execution_spec_id=?
+                  AND agent_execution_spec_sha256=?
+            """, (
+                now, worker_id.strip(), lease_expires, task_id, row["version"],
+                owner, row["agent_execution_spec_id"],
+                row["agent_execution_spec_sha256"],
+            ))
+            if updated.rowcount != 1:
+                raise MissionConflict("executable mission task was claimed concurrently")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (task_id,),
+            ).fetchone()
+            return self._workflow_store._row(claimed)
+
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
         sid = self._id(subtask_id, "subtask_id")
