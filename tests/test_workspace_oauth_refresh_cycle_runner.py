@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from automation.workspace_oauth_refresh_cycle_runner import WorkspaceOAuthRefreshCycleRunner
+from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.workspace_oauth_refresh_supervisor import WorkspaceOAuthRefreshBinding
 from core.workspace_oauth_refresh import WorkspaceOAuthRefreshError
@@ -106,6 +107,26 @@ class WorkspaceOAuthRefreshCycleRunnerTests(unittest.TestCase):
         )
         self.assertTrue(report.interrupted)
         self.assertEqual(report.attempted, 0)
+        self.assertEqual(service.calls, 0)
+
+    def test_provider_quota_denial_skips_exchange_and_reschedules(self):
+        service = FakeRefreshService()
+        limiter = ProviderRateLimitLedger(
+            self.ledger.database_path,
+            policies={"provider": (1, 0.1)},
+            clock=lambda: self.now[0],
+        )
+        self.assertTrue(limiter.acquire("provider").allowed)
+        runner = WorkspaceOAuthRefreshCycleRunner(
+            ledger=self.ledger,
+            resolve_binding=lambda *_: WorkspaceOAuthRefreshBinding("provider", "account", service),
+            authorize=lambda actor, workspace: actor is self.actor and workspace == self.workspace,
+            next_run_at=lambda outcome, now: now + 30,
+            clock=lambda: self.now[0],
+            provider_rate_limiter=limiter,
+        )
+        report = runner.run_cycle(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(report.retry_scheduled, 1)
         self.assertEqual(service.calls, 0)
 
     def test_authorization_denial_precedes_due_item_access(self):
