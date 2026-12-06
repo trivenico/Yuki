@@ -131,13 +131,21 @@ proof that an operating-system process died. This adapter must verify the
 execution's host-owned process identity and containment boundary, not trust a
 tenant/model assertion or the ledger's age alone.
 
+The new `automation/process_identity.py` module provides Linux-only
+identity capture and conservative liveness verification using an operator
+host ID, kernel boot ID, PID, `/proc/<pid>/stat` start ticks, process-group ID,
+and session ID. It requires the child to own its dedicated session. A live or
+reused PID, a surviving process group, a host/boot mismatch, or unavailable
+inspection fails closed. It does not kill processes and is not yet wired into
+the runner or ledger.
+
 This ledger is not yet wired into `BoundedProcessRunner` or recovery
 composition. The application must supply distinct execute, observe, and
 reconcile permissions and a host supervisor that can verify the exact child
-and its process group are gone before restart reconciliation. The current
-runner does not yet persist process identity, so a production adapter cannot
-be implemented safely until that identity registration and host-owned
-supervisor registry are composed.
+and its process group are gone before restart reconciliation. The runner does
+not yet persist this identity before handler execution; production integration
+still requires a two-phase start handshake and an operator-owned durable host
+registry.
 
 ## Integration requirements and limitations
 
