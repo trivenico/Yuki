@@ -22,7 +22,7 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         self.calls = []
         self.outbox = MissionCycleNotificationOutbox(
             database_path=self.path,
-            authorize=lambda owner, action, mission: owner == "alice" and mission == "mission-1" and action in {"mission:cycle:read", "mission:cycle:write"},
+            authorize=lambda owner, action, mission: owner == "alice" and action in {"mission:cycle:read", "mission:cycle:write"},
             destinations_for_mission=lambda owner, mission: [
                 {"destination_id": "ops-email", "channel": "email"},
                 {"destination_id": "ops-hook", "channel": "webhook"},
@@ -56,6 +56,25 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         second = self.outbox.dispatch_due(owner_id="alice", mission_id="mission-1")
         self.assertEqual(second["dead"], 1)
         self.assertEqual(next(call[3] for call in self.calls if call[0] == "ops-hook"), failed_key)
+
+    def test_alert_transition_atomically_creates_outbox_rows(self):
+        cycle = self.ledger.start(
+            owner_id="alice", mission_id="mission-auto",
+            idempotency_key="alert-cycle-auto", max_tasks=1,
+        )
+        self.ledger.finish(
+            owner_id="alice", mission_id="mission-auto", cycle_id=cycle["cycle_id"],
+            status="failed", report={"private": "excluded"}, error_code="secret_failure_detail",
+        )
+        self.outbox.prepare_mission(owner_id="alice", mission_id="mission-auto")
+        result = self.ledger.evaluate_alerts(
+            owner_id="alice", mission_id="mission-auto", failure_threshold=1,
+        )
+        self.assertEqual(result["opened"], 1)
+        rows = self.outbox.list_deliveries(owner_id="alice", mission_id="mission-auto")
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["status"] == "pending" for row in rows))
+        self.assertNotIn("secret_failure_detail", str(rows))
 
     def test_rejects_unknown_events_and_unauthorized_access(self):
         with self.assertRaises(ValueError):
