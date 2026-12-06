@@ -52,7 +52,7 @@ class AuthenticatedRecurringAutomationAPI:
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
         stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
-        alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|active|events)", path)
+        alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
         if not any((base, item, action, audit, dashboard, stale, alert_action, retry_action, cancel_action)):
@@ -92,7 +92,7 @@ class AuthenticatedRecurringAutomationAPI:
                         self.alerts.evaluate, actor=user, workspace_id=workspace_id,
                     )
                     return await self._respond(send, 200, {"evaluation": result})
-                if operation == "active" and method == "GET":
+                if operation == "alerts" and method == "GET":
                     limit = self._query_int(scope, "limit", 100, 1, 200)
                     rows = await asyncio.to_thread(
                         self.alerts.list_alerts, actor=user, workspace_id=workspace_id, limit=limit,
