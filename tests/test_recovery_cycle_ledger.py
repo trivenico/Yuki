@@ -20,7 +20,10 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
             authorize=lambda actor, action, resource: (
                 actor in self.allowed
                 and (action == "agent:recovery:observe"
-                     or (actor == "tenant-a" and action == "agent:recovery:cycle:interrupt"))
+                     or (actor == "tenant-a" and action in {
+                         "agent:recovery:cycle:interrupt",
+                         "agent:recovery:cycle:resolve",
+                     }))
             ),
         )
 
@@ -99,6 +102,13 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         with self.assertRaises(RecoveryCycleLedgerDenied):
             self.ledger.mark_stale(actor_id="tenant-b", older_than_seconds=60)
         self.assertEqual(self.ledger.mark_stale(actor_id="tenant-a", older_than_seconds=60), 1)
+        with self.assertRaises(RecoveryCycleAlreadyActive):
+            self.ledger.start_cycle(owner_id="tenant-a")
+        with self.assertRaises(RecoveryCycleLedgerDenied):
+            self.ledger.resolve_stale(actor_id="tenant-b", cycle_id=cycle_id)
+        self.ledger.resolve_stale(actor_id="tenant-a", cycle_id=cycle_id)
+        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted")
+        self.assertTrue(self.ledger.start_cycle(owner_id="tenant-a"))
 
     def test_interruption_preserves_cycle_counts(self):
         cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
