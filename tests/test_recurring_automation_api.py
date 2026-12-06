@@ -280,6 +280,31 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
 
+    def test_stale_occurrence_endpoint_exposes_only_safe_lifecycle_metadata(self):
+        _, body = self.create()
+        self.now[0] = body["schedule"]["next_run_at"]
+        occurrence = self.store.claim_due(
+            actor=self.admin, workspace_id=self.workspace, lease_seconds=10,
+        )[0]
+        self.now[0] += 11
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-stale"
+        status, response = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(response["stale_occurrences"]), 1)
+        row = response["stale_occurrences"][0]
+        self.assertEqual(row["occurrence_id"], occurrence.occurrence_id)
+        self.assertEqual(row["stale_seconds"], 1)
+        self.assertNotIn("lease_token", row)
+        self.assertNotIn("input_data", row)
+
+    def test_stale_occurrence_endpoint_requires_workspace_read_permission(self):
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-stale"
+        status, response = self.request("GET", path)
+        self.assertEqual(status, 401)
+        self.allowed = False
+        status, response = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 403)
+
     def test_dashboard_returns_safe_workspace_aggregates(self):
         _, body = self.create()
         schedule = body["schedule"]
