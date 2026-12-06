@@ -110,7 +110,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
         )[0].attempt, 1)
 
-    def test_cooperative_stop_leaves_unprocessed_claims_for_lease_recovery(self):
+    def test_cooperative_stop_does_not_claim_unprocessed_occurrences(self):
         self.store.create_schedule(
             actor=self.actor, workspace_id=self.workspace,
             task_type="research.brief", input_data={"query": "second"},
@@ -128,6 +128,28 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self.assertTrue(report.interrupted)
         self.assertEqual(report.succeeded, 1)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(report.claimed, 1)
+
+    def test_long_first_handler_does_not_age_second_claim(self):
+        self.store.create_schedule(
+            actor=self.actor, workspace_id=self.workspace,
+            task_type="research.brief", input_data={"query": "second"},
+            interval_seconds=60, first_run_at=20_000,
+            idempotency_key="dispatch-2",
+        )
+        seen = []
+        def execute(handler, payload, occurrence_id, timeout):
+            seen.append(payload["query"])
+            self.now[0] += 200
+            return handler(payload, occurrence_id)
+        dispatcher = self.dispatcher(
+            lambda payload, occurrence_id: b"brief", execute=execute,
+        )
+        report = dispatcher.run_cycle(
+            actor=self.actor, workspace_id=self.workspace, limit=2,
+        )
+        self.assertEqual(seen, ["Yuki", "second"])
+        self.assertEqual((report.claimed, report.succeeded, report.lease_lost), (2, 2, 0))
 
 
 if __name__ == "__main__":
