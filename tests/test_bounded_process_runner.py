@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from automation.bounded_process_runner import (
     BoundedProcessCancelled,
@@ -92,6 +93,23 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertEqual(result.value["echo"], {"message": "hello"})
         self.assertNotEqual(result.value["pid"], __import__("os").getpid())
         self.assertGreaterEqual(result.duration_seconds, 0)
+
+    def test_durable_identity_registration_fails_fast_without_linux_procfs(self):
+        runner = BoundedProcessRunner(
+            timeout_seconds=2,
+            allowed_handlers=self.ALLOWED_HANDLERS,
+            termination_grace_seconds=0.1,
+        )
+        with patch("automation.bounded_process_runner.sys.platform", "darwin"):
+            with self.assertRaisesRegex(
+                NotImplementedError, "requires Linux procfs"
+            ):
+                runner.run(
+                    handler_path="tests.test_bounded_process_runner:echo_handler",
+                    payload={},
+                    host_id="worker-host-a",
+                    on_process_started=lambda identity: None,
+                )
 
     def test_handler_waits_until_parent_registers_process_identity(self):
         runner = BoundedProcessRunner(
