@@ -71,6 +71,10 @@ class WorkspaceOAuthAuthorizationService:
     def account_id(self):
         return self.vault.account_id
 
+    @property
+    def scopes(self):
+        return tuple(self.service._authorization_scopes)
+
     def begin(self, *, session_id: str):
         return self.service.begin(owner_id=self.vault.owner_id, session_id=session_id)
 
