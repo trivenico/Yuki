@@ -7,6 +7,7 @@ from automation.authenticated_user_recovery_owner_resolver import (
     AuthenticatedUserRecoveryOwnerResolver,
 )
 from core.auth import BuiltInAuthService
+from core.workspace_membership import SQLiteWorkspaceMembershipStore
 
 
 class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
@@ -96,6 +97,24 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
                     owner_for_user=lambda user_id, value=owner: value,
                 )
                 self.assertIsNone(resolver(self.principal))
+
+    def test_durable_membership_store_is_the_owner_authority(self):
+        membership = SQLiteWorkspaceMembershipStore(
+            self.auth.database_path,
+            authorize=lambda actor, action, workspace: actor == self.user.user_id,
+        )
+        workspace_id = membership.create_workspace(self.user.user_id, "Primary")
+        resolver = AuthenticatedUserRecoveryOwnerResolver(
+            auth_service=self.auth,
+            owner_for_user=membership.resolve_unique_workspace_for_user,
+        )
+        self.assertEqual(resolver(self.principal), workspace_id)
+        self.assertTrue(
+            membership.revoke_member(
+                self.user.user_id, workspace_id, self.user.user_id
+            ) is False
+        )
+        self.assertEqual(resolver(self.principal), workspace_id)
 
     def test_mapping_exception_fails_closed(self):
         def fail(user_id):
