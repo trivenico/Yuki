@@ -236,8 +236,10 @@ class MissionStore:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM missions WHERE mission_id=?", (mid,)).fetchone()
             if existing:
-                if existing["owner_id"] != owner or existing["plan_id"] != pid or existing["plan_json"] != encoded:
-                    raise MissionConflict("mission ID already belongs to a different owner or plan")
+                if (existing["owner_id"] != owner or existing["plan_id"] != pid
+                        or existing["plan_json"] != encoded
+                        or existing["active_decision_digest"] != initial_decision_digest):
+                    raise MissionConflict("mission ID already belongs to a different owner, plan, or initial decision")
                 return self._record(existing)
             db.execute(
                 "INSERT INTO missions VALUES (?, ?, ?, ?, 1, ?, 'active', ?, ?)",
