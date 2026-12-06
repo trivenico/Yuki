@@ -74,7 +74,9 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
                 if actor == "alice" and self.store.get(task_id).owner_id == actor
                 else "unavailable"
             ),
-            review_allows_evidence=lambda actor, review, ref, digest: False,
+            review_allows_evidence=lambda actor, review, ref, digest: (
+                actor == "alice" and review == "approved-review-1"
+            ),
             audit=lambda event: None,
         )
         self.evidence_persister = ReviewEvidencePersister(self.evidence_store)
@@ -106,15 +108,15 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertIn("task.sandbox.completed", kinds)
         self.assertIn("task.evidence.registered", kinds)
         evidence_event = next(event for event in events if event.kind == "task.evidence.registered")
+        evidence_bytes = b"stdout:" + bytes([10]) + b"created patch" + bytes([10]) + b"stderr:" + bytes([10])
         resolved = self.evidence_store.resolve_for_review(
             actor_id="alice", review_id="approved-review-1",
             evidence_ref=evidence_event.payload["reference"],
             expected_sha256=evidence_event.payload["sha256"],
-        ) if False else None
-        self.assertEqual(evidence_event.payload["sha256"], hashlib.sha256(
-            b"stdout:\\ncreated patch\\nstderr:\\n"
-        ).hexdigest())
-        self.assertEqual(evidence_event.payload["size_bytes"], len(b"stdout:\\ncreated patch\\nstderr:\\n"))
+        )
+        self.assertEqual(resolved.content, evidence_bytes)
+        self.assertEqual(evidence_event.payload["sha256"], hashlib.sha256(evidence_bytes).hexdigest())
+        self.assertEqual(evidence_event.payload["size_bytes"], len(evidence_bytes))
         self.assertIsNone(worker.run_once())
 
     def test_profile_mismatch_fails_task_closed(self):
