@@ -181,6 +181,25 @@ class OAuthAuthorizationAPITests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(self.registry.records, [])
 
+    def test_callback_rejects_workspace_owner_override(self):
+        status, _ = self.request(
+            "POST", "/v1/integrations/oauth/providers/provider/callback",
+            "valid-session-token-1234567890",
+            {"callback_url": "https://app.example/callback", "workspace_id": "ws-" + "x" * 24},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(self.registry.records, [])
+        self.assertEqual(self.service.complete_calls, [])
+
+    def test_authorization_start_rejects_workspace_selector(self):
+        status, _ = self.request(
+            "POST", "/v1/integrations/oauth/providers/provider/authorize",
+            "valid-session-token-1234567890",
+            {"workspace_id": "ws-" + "x" * 24},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(self.service.begin_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
