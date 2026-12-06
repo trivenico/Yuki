@@ -221,3 +221,25 @@ that acquires the workflow lease. This closes the race where a predecessor
 could be invalidated by review after an earlier readiness read but before a
 dependent specialist task was claimed. The host mission authorization adapter
 must allow `mission:task:claim` for the trusted mission owner.
+
+
+## Mission evidence and review quality gate
+
+`MissionQualityGateService` combines the immutable evidence snapshot, independent
+review ledger, and human conflict-resolution ledger into one read-only,
+owner-scoped quality projection. By default it requires two independent
+reviewers. An incomplete snapshot blocks progression; no reviews requests
+independent review; one review requests another reviewer; unresolved
+disagreement or a request for more evidence routes to human conflict
+resolution. A human-selected assessment remains pending separate mission
+acceptance, and a request for more evidence requires a new snapshot.
+
+The projection reports its next required action and preserves reviewer
+dispositions, human resolutions, evidence digest, and outstanding subtasks.
+Agreement is not proof of truth. A human resolution is not general mission
+approval. Every report explicitly states `externally_verified=false`,
+`approval_granted=false`, and `mission_accepted=false`; no state is mutated
+and no agents are dispatched. The service requires the exact same evidence,
+review, and resolution store instances and shared SQLite database. The host
+still owns reviewer scheduling, new-evidence preparation, and the separate
+authorized mission-acceptance workflow.
