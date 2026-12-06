@@ -58,6 +58,7 @@ class RecurringJobStore:
         allowed_task_types: set[str] | frozenset[str],
         clock: Callable[[], float],
         max_input_bytes: int = 65536,
+        verify_remediation: Callable | None = None,
     ) -> None:
         if not callable(authorize) or not callable(clock):
             raise TypeError("trusted authorization and clock callbacks are required")
@@ -72,6 +73,9 @@ class RecurringJobStore:
         self._allowed_task_types = frozenset(allowed_task_types)
         self._clock = clock
         self._max_input_bytes = max_input_bytes
+        if verify_remediation is not None and not callable(verify_remediation):
+            raise TypeError("trusted remediation verifier must be callable")
+        self._verify_remediation = verify_remediation
         with self._connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS recurring_schedules (
@@ -161,6 +165,27 @@ class RecurringJobStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_recurring_recommendation_feedback
                     ON recurring_recommendation_feedback(workspace_id,pattern_id,created_at DESC);
+                CREATE TABLE IF NOT EXISTS recurring_remediation_evidence (
+                    event_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    pattern_id TEXT NOT NULL,
+                    outcome_category TEXT NOT NULL,
+                    evidence_reference TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    verified_at INTEGER NOT NULL,
+                    UNIQUE(workspace_id,idempotency_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_recurring_remediation_evidence
+                    ON recurring_remediation_evidence(workspace_id,verified_at DESC);
+                CREATE TRIGGER IF NOT EXISTS recurring_remediation_evidence_no_update
+                    BEFORE UPDATE ON recurring_remediation_evidence BEGIN
+                    SELECT RAISE(ABORT,'remediation evidence is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS recurring_remediation_evidence_no_delete
+                    BEFORE DELETE ON recurring_remediation_evidence BEGIN
+                    SELECT RAISE(ABORT,'remediation evidence is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS recurring_recommendation_feedback_no_update
                     BEFORE UPDATE ON recurring_recommendation_feedback BEGIN
                     SELECT RAISE(ABORT,'recommendation feedback is append-only'); END;
@@ -982,6 +1007,125 @@ class RecurringJobStore:
                  actor_id, idempotency_key, digest, now))
             db.execute("COMMIT")
         return {"event_id": event_id, "pattern_id": pattern_id, "outcome": outcome, "replayed": False}
+
+    def record_verified_remediation(
+        self, *, actor: Any, workspace_id: str, schedule_id: str,
+        outcome_category: str, evidence_reference: str, idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Record remediation only when a trusted host verifier confirms external evidence."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        schedule = self._schedule_id(schedule_id)
+        categories = {"handler_failed", "deadline_exceeded", "lease_expired",
+                      "policy_denied", "schedule_inactive", "cancelled"}
+        if outcome_category not in categories:
+            raise ValueError("invalid_outcome_category")
+        if not isinstance(evidence_reference, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,160}", evidence_reference):
+            raise ValueError("invalid_evidence_reference")
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        if self._verify_remediation is None:
+            raise PermissionError("trusted_remediation_verifier_unavailable")
+        pattern_id = hashlib.sha256(
+            f"{workspace_id}|{schedule}|{outcome_category}".encode("utf-8")
+        ).hexdigest()
+        digest = hashlib.sha256(
+            f"{schedule}|{outcome_category}|{evidence_reference}".encode("utf-8")
+        ).hexdigest()
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""SELECT event_id,request_sha256,pattern_id
+                FROM recurring_remediation_evidence WHERE workspace_id=? AND idempotency_key=?""",
+                (workspace_id, idempotency_key)).fetchone()
+            if existing is not None:
+                if existing["request_sha256"] != digest:
+                    db.execute("ROLLBACK")
+                    raise RecurringJobConflict("idempotency key reused with different remediation")
+                db.execute("COMMIT")
+                return {"event_id": existing["event_id"], "pattern_id": existing["pattern_id"],
+                        "verified_at": now, "replayed": True}
+            count = db.execute("""SELECT COUNT(*) AS count FROM recurring_occurrences
+                WHERE workspace_id=? AND schedule_id=? AND outcome_category=?
+                  AND status IN ('failed','cancelled') AND finished_at>=? AND finished_at<=?""",
+                (workspace_id, schedule, outcome_category, max(0, now - 30 * 86400), now)).fetchone()
+            if int(count["count"]) < 2:
+                db.execute("ROLLBACK")
+                raise RecurringJobConflict("failure pattern is no longer evidenced")
+            db.execute("COMMIT")
+        try:
+            verified = self._verify_remediation(
+                actor, workspace_id, schedule, outcome_category, evidence_reference,
+            )
+        except Exception:
+            raise PermissionError("remediation_evidence_verification_failed") from None
+        if verified is not True:
+            raise PermissionError("remediation_evidence_verification_failed")
+        event_id = uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""SELECT event_id,request_sha256,pattern_id
+                FROM recurring_remediation_evidence WHERE workspace_id=? AND idempotency_key=?""",
+                (workspace_id, idempotency_key)).fetchone()
+            if existing is not None:
+                if existing["request_sha256"] != digest:
+                    db.execute("ROLLBACK")
+                    raise RecurringJobConflict("idempotency key reused with different remediation")
+                db.execute("COMMIT")
+                return {"event_id": existing["event_id"], "pattern_id": existing["pattern_id"],
+                        "verified_at": now, "replayed": True}
+            db.execute("""INSERT INTO recurring_remediation_evidence
+                (event_id,workspace_id,schedule_id,pattern_id,outcome_category,
+                 evidence_reference,actor_id,idempotency_key,request_sha256,verified_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (event_id, workspace_id, schedule, pattern_id, outcome_category,
+                 evidence_reference, actor_id, idempotency_key, digest, now))
+            db.execute("COMMIT")
+        return {"event_id": event_id, "pattern_id": pattern_id,
+                "verified_at": now, "replayed": False}
+
+    def remediation_effectiveness_report(
+        self, *, actor: Any, workspace_id: str, min_sample: int = 5, limit: int = 50,
+    ) -> dict[str, Any]:
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(min_sample) is not int or not 3 <= min_sample <= 100:
+            raise ValueError("min_sample must be from 3 to 100")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        with self._connect() as db:
+            evidence = db.execute("""SELECT schedule_id,pattern_id,outcome_category,verified_at
+                FROM recurring_remediation_evidence WHERE workspace_id=?
+                ORDER BY verified_at DESC,event_id DESC LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+            reports = []
+            for item in evidence:
+                rows = db.execute("""SELECT
+                    SUM(CASE WHEN finished_at<? AND status='succeeded' THEN 1 ELSE 0 END) AS before_ok,
+                    SUM(CASE WHEN finished_at<? AND status='failed' THEN 1 ELSE 0 END) AS before_fail,
+                    SUM(CASE WHEN finished_at>=? AND status='succeeded' THEN 1 ELSE 0 END) AS after_ok,
+                    SUM(CASE WHEN finished_at>=? AND status='failed' THEN 1 ELSE 0 END) AS after_fail
+                    FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
+                      AND finished_at IS NOT NULL AND finished_at<=?""",
+                    (item["verified_at"], item["verified_at"], item["verified_at"],
+                     item["verified_at"], workspace_id, item["schedule_id"], self._now())).fetchone()
+                before_n = int(rows["before_ok"] or 0) + int(rows["before_fail"] or 0)
+                after_n = int(rows["after_ok"] or 0) + int(rows["after_fail"] or 0)
+                before_rate = int(rows["before_ok"] or 0) / before_n if before_n else None
+                after_rate = int(rows["after_ok"] or 0) / after_n if after_n else None
+                reports.append({
+                    "pattern_id": item["pattern_id"], "outcome_category": item["outcome_category"],
+                    "verified_at": int(item["verified_at"]),
+                    "before": {"attempted": before_n, "success_rate_percent":
+                               round(before_rate * 100, 2) if before_rate is not None else None},
+                    "after": {"attempted": after_n, "success_rate_percent":
+                              round(after_rate * 100, 2) if after_rate is not None else None},
+                    "assessment": ("insufficient_data" if before_n < min_sample or after_n < min_sample
+                                   else "observed_improvement" if after_rate > before_rate
+                                   else "no_observed_improvement"),
+                    "causal_claim": False,
+                })
+        return {"remediations": tuple(reports),
+                "interpretation": "observational_before_after_not_causal",
+                "automatic_actions_taken": 0}
 
     def recommendation_feedback_report(
         self, *, actor: Any, workspace_id: str, limit: int = 100,
