@@ -7,7 +7,7 @@ from automation.webhook_notification_adapter import (
 
 
 class FakeSocket:
-    def __init__(self, response=b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\n\\r\\n"):
+    def __init__(self, response=b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"):
         self.response = response
         self.sent = b""
         self.closed = False
@@ -66,9 +66,9 @@ class WebhookNotificationAdapterTests(unittest.TestCase):
         self.assertEqual(self.connects, [(("93.184.216.34", 443), 5.0)])
         self.assertEqual(self.tls.hostnames, ["hooks.example.test"])
         request = self.socket.sent.decode("utf-8")
-        self.assertTrue(request.startswith("POST /yuki/alerts HTTP/1.1\\r\\n"))
-        self.assertIn("Host: hooks.example.test\\r\\n", request)
-        self.assertIn("Idempotency-Key: " + self.key + "\\r\\n", request)
+        self.assertTrue(request.startswith("POST /yuki/alerts HTTP/1.1\r\n"))
+        self.assertIn("Host: hooks.example.test\r\n", request)
+        self.assertIn("Idempotency-Key: " + self.key + "\r\n", request)
         self.assertIn("X-Yuki-Signature: sha256=", request)
         self.assertEqual(self.secrets, ["webhook-prod"])
         self.assertTrue(self.socket.closed)
@@ -109,7 +109,7 @@ class WebhookNotificationAdapterTests(unittest.TestCase):
                 adapter("ops-webhook", "webhook", self.payload, self.key)
 
     def test_redirect_is_rejected_and_never_followed(self):
-        socket = FakeSocket(b"HTTP/1.1 302 Found\\r\\nLocation: https://attacker.example/\\r\\nContent-Length: 0\\r\\n\\r\\n")
+        socket = FakeSocket(b"HTTP/1.1 302 Found\r\nLocation: https://attacker.example/\r\nContent-Length: 0\r\n\r\n")
         adapter = WebhookNotificationAdapter(
             resolve_destination=lambda _: {
                 "url": "https://hooks.example.test/notify", "secret_id": "webhook-prod",
