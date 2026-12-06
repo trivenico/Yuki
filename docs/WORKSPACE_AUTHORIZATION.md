@@ -89,3 +89,12 @@ This is the credential access primitive, not a complete shared-integration produ
 Consent revocation marks the consent revoked and removes the visible connection metadata in one SQLite transaction. Audit rows record consent grants/revocations and connection registration; database triggers reject ordinary UPDATE/DELETE attempts. This is application-level append-only protection, not tamper-proof storage against a database administrator.
 
 Important integration boundary: this registry does not itself delete encrypted vault credentials or perform provider-side token revocation. The host OAuth lifecycle must coordinate consent revocation with local credential deletion and, where supported, a single-attempt provider revocation. Until that orchestration is wired and tested, do not expose consent revocation as a complete credential-revocation guarantee.
+
+
+## Workspace OAuth disconnect lifecycle
+
+`core.workspace_oauth_lifecycle.WorkspaceOAuthLifecycleService` coordinates local credential deletion and consent revocation. It is an idempotent saga across the encrypted vault, consent registry, and optional provider revocation callback—not a distributed transaction.
+
+The service first obtains the credential inside the trusted owner/admin boundary, optionally attempts provider-side revocation, deletes local encrypted credentials, and then revokes consent/removes connection metadata. Provider errors are contained and do not prevent local credential deletion. If metadata revocation fails after local deletion, a retry can complete the consent/metadata step; provider revocation is not retried once the local credential has been deleted because the refresh token is no longer available.
+
+The result distinguishes local deletion, consent revocation, whether remote revocation was attempted, and whether the provider confirmed it. A false remote result means only that remote revocation was not confirmed; it must not be represented as a guarantee that the provider token remains valid or invalid. The host must supply a provider-specific revoker with correct provider semantics and should surface remote status accurately to administrators.
