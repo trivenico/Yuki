@@ -102,6 +102,7 @@ class MissionExecutionReconciler:
             try:
                 events = self.runtime.events(actor_id=task_actor, task_id=link["task_id"])
                 registered = any(event.kind == "task.evidence.registered" for event in events)
+                recovered = False
                 if not registered and self._recover_evidence is not None:
                     # The callback can only recover staged output for this exact
                     # succeeded task. Re-read durable state after it returns.
@@ -110,9 +111,12 @@ class MissionExecutionReconciler:
                     registered = any(
                         event.kind == "task.evidence.registered" for event in events
                     )
+                    recovered = registered
                 if not registered:
                     counts["pending_evidence"] += 1
                     continue
+                if recovered:
+                    counts["evidence_recovered"] += 1
                 self.missions.mark_source_task_succeeded(
                     owner_id=owner_id, mission_id=mission_id,
                     subtask_id=link["subtask_id"], task_id=link["task_id"],
