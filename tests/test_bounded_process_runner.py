@@ -17,6 +17,12 @@ def echo_handler(payload):
     return {"echo": payload, "pid": __import__("os").getpid()}
 
 
+def write_marker_handler(payload):
+    with open(payload["marker"], "w", encoding="ascii") as stream:
+        stream.write("started")
+    return {"started": True}
+
+
 def slow_handler(payload):
     time.sleep(payload["seconds"])
     return {"finished": True}
@@ -67,6 +73,7 @@ def spawn_descendant_and_wait_handler(payload):
 class BoundedProcessRunnerTests(unittest.TestCase):
     ALLOWED_HANDLERS = frozenset({
         "tests.test_bounded_process_runner:echo_handler",
+        "tests.test_bounded_process_runner:write_marker_handler",
         "tests.test_bounded_process_runner:slow_handler",
         "tests.test_bounded_process_runner:failing_handler",
         "tests.test_bounded_process_runner:crashing_handler",
@@ -85,6 +92,40 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertEqual(result.value["echo"], {"message": "hello"})
         self.assertNotEqual(result.value["pid"], __import__("os").getpid())
         self.assertGreaterEqual(result.duration_seconds, 0)
+
+    def test_handler_waits_until_parent_registers_process_identity(self):
+        runner = BoundedProcessRunner(
+            timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS
+        )
+        captured = []
+        result = runner.run(
+            handler_path="tests.test_bounded_process_runner:echo_handler",
+            payload={"registered": True},
+            host_id="ci-worker-a",
+            on_process_started=lambda identity: captured.append(identity),
+        )
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].pid, result.value["pid"])
+        self.assertEqual(captured[0].process_group_id, captured[0].pid)
+        self.assertEqual(captured[0].session_id, captured[0].pid)
+
+    def test_registration_failure_prevents_handler_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = os.path.join(directory, "handler-started")
+            runner = BoundedProcessRunner(
+                timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS,
+                termination_grace_seconds=0.1,
+            )
+            def reject_registration(identity):
+                raise RuntimeError("registration denied")
+            with self.assertRaisesRegex(RuntimeError, "registration denied"):
+                runner.run(
+                    handler_path="tests.test_bounded_process_runner:write_marker_handler",
+                    payload={"marker": marker},
+                    host_id="ci-worker-a",
+                    on_process_started=reject_registration,
+                )
+            self.assertFalse(os.path.exists(marker))
 
     def test_rejects_handler_outside_trusted_allowlist(self):
         runner = BoundedProcessRunner(
