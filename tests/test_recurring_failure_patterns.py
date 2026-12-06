@@ -174,6 +174,33 @@ class RecurringFailurePatternTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["event_id"], result["event_id"])
 
+    def test_recommendation_lifecycle_joins_feedback_verified_remediation_and_outcome(self):
+        for index in (1, 2):
+            self._record(index, "handler_failed")
+        feedback = self.store.record_recommendation_feedback(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            outcome="accepted", idempotency_key="lifecycle-feedback-01",
+        )
+        report = self.store.recommendation_lifecycle_report(
+            actor=self.actor, workspace_id=self.workspace, window_days=1,
+        )
+        row = next(item for item in report["patterns"] if item["pattern_id"] == feedback["pattern_id"])
+        self.assertEqual(row["lifecycle_stage"], "operator_accepted_awaiting_verified_remediation")
+        self.store._verify_remediation = lambda *args: True
+        remediation = self.store.record_verified_remediation(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            evidence_reference="change-87654321", idempotency_key="lifecycle-remediate-01",
+        )
+        report = self.store.recommendation_lifecycle_report(
+            actor=self.actor, workspace_id=self.workspace, window_days=1, min_sample=3,
+        )
+        row = next(item for item in report["patterns"] if item["pattern_id"] == remediation["pattern_id"])
+        self.assertTrue(row["verified_remediation"])
+        self.assertEqual(row["lifecycle_stage"], "verified_remediation_outcome_pending")
+        self.assertEqual(report["automatic_actions_taken"], 0)
+
     def test_authorization_fails_closed(self):
         self.allowed = False
         with self.assertRaises(PermissionError):
