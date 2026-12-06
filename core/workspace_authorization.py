@@ -107,3 +107,32 @@ class WorkspaceAuthorizationPolicy:
             return self.authorize_user(user, action, workspace_id)
         except Exception:
             return False
+
+
+
+def build_workspace_authorization(
+    auth_service: BuiltInAuthService,
+    *,
+    authorize_global: Callable[[AuthenticatedUser, str, str | None], bool],
+) -> tuple[SQLiteWorkspaceMembershipStore, WorkspaceAuthorizationPolicy]:
+    """Build a membership store and policy with the policy enforced at the store boundary.
+
+    The temporary closure denies every mutation until the policy has been fully
+    constructed. The returned store therefore cannot accidentally start with a
+    permissive placeholder authorizer.
+    """
+    if not isinstance(auth_service, BuiltInAuthService):
+        raise TypeError("auth_service must be a BuiltInAuthService")
+    policy_ref: dict[str, WorkspaceAuthorizationPolicy] = {}
+    store = SQLiteWorkspaceMembershipStore(
+        auth_service.database_path,
+        authorize=lambda actor, action, workspace_id: (
+            policy_ref["policy"].authorize_actor(actor, action, workspace_id)
+            if "policy" in policy_ref else False
+        ),
+    )
+    policy = WorkspaceAuthorizationPolicy(
+        auth_service, store, authorize_global=authorize_global,
+    )
+    policy_ref["policy"] = policy
+    return store, policy
