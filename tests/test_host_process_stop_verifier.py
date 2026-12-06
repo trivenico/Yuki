@@ -1,0 +1,72 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.bounded_process_execution_ledger import BoundedProcessExecutionLedger
+from automation.host_process_stop_verifier import HostProcessStopVerifier
+from automation.process_identity import capture_process_identity
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs is required")
+class HostProcessStopVerifierTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ledger = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "processes.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action in {
+                    "agent:process:execute", "agent:process:reconcile"
+                }
+            ),
+            confirm_process_stopped=lambda owner, execution: False,
+        )
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-1",
+            handler_id="handler-v1", input_bytes=b"{}",
+        )
+
+    def _register(self, child):
+        identity = capture_process_identity(host_id="worker-host-a", pid=child.pid)
+        self.ledger.register_process_identity(
+            owner_id="tenant-a", execution_id="exec-1", identity=identity
+        )
+        return identity
+
+    def test_verifier_requires_exact_persisted_host_identity(self):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            start_new_session=True,
+        )
+        try:
+            self._register(child)
+            verifier = HostProcessStopVerifier(
+                ledger=self.ledger, host_id="worker-host-a"
+            )
+            self.assertFalse(verifier("tenant-a", "exec-1"))
+            wrong_host = HostProcessStopVerifier(
+                ledger=self.ledger, host_id="other-host"
+            )
+            self.assertFalse(wrong_host("tenant-a", "exec-1"))
+        finally:
+            child.kill()
+            child.wait()
+        self.assertTrue(verifier("tenant-a", "exec-1"))
+
+    def test_missing_identity_and_cross_owner_lookup_fail_closed(self):
+        verifier = HostProcessStopVerifier(
+            ledger=self.ledger, host_id="worker-host-a"
+        )
+        self.assertFalse(verifier("tenant-a", "exec-1"))
+        self.assertFalse(verifier("tenant-b", "exec-1"))
+
+    def test_invalid_host_configuration_rejected(self):
+        with self.assertRaises(ValueError):
+            HostProcessStopVerifier(ledger=self.ledger, host_id=" worker-host-a")
+
+
+if __name__ == "__main__":
+    unittest.main()
