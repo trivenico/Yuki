@@ -405,7 +405,9 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                         evidence_ref=ref, expected_sha256=digest,
                     )
                 ),
-                decision_authorize=lambda actor, action, resource: (\n                    actor == "reviewer" or (actor == "alice" and action == "agent:review:read")\n                ),
+                decision_authorize=lambda actor, action, resource: (
+                    actor == "reviewer" or (actor == "alice" and action == "agent:review:read")
+                ),
                 decision_review_scope=lambda reviewer, review: {
                     "owner_id": "alice", "review_id": review,
                     "reviewer_agent_id": reviewer,
