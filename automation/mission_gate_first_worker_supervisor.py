@@ -94,6 +94,7 @@ class MissionGateFirstWorkerSupervisor:
             specialist_id = link["executor_agent_id"]
             if (
                 subtask is None or subtask["state"] != "running"
+                or subtask["assigned_specialist"] != specialist_id
                 or any(by_id.get(dep, {}).get("state") != "succeeded"
                        for dep in subtask["dependencies"])
             ):
