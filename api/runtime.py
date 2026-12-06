@@ -89,7 +89,7 @@ def build_conversation_runtime(
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
     recovery_scheduler: GateFirstAuthenticatedRecoveryScheduler | None = None,
-    recovery_authorize: Callable[[Any], bool] | None = None,
+    recovery_authorize: Callable[[Any, str], bool] | None = None,
     recovery_max_tasks: int = 20,
     recovery_scan_limit: int = 1000,
     workspace_memberships: SQLiteWorkspaceMembershipStore | None = None,
