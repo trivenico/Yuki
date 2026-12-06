@@ -13,6 +13,7 @@ from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
+from automation.workspace_oauth_refresh_alerts import WorkspaceOAuthRefreshAlertService
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -107,6 +108,7 @@ def build_conversation_runtime(
     workspace_oauth_lifecycle: WorkspaceOAuthLifecycleService | None = None,
     workspace_oauth_refresh_ledger: WorkspaceOAuthRefreshLedger | None = None,
     workspace_oauth_provider_rate_limiter: ProviderRateLimitLedger | None = None,
+    workspace_oauth_refresh_alerts: WorkspaceOAuthRefreshAlertService | None = None,
     workspace_oauth_authorization_service_for_provider: Callable[[Any, str, str, str], Any] | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
     evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
@@ -183,6 +185,15 @@ def build_conversation_runtime(
         raise TypeError("workspace_oauth_provider_rate_limiter must be a ProviderRateLimitLedger")
     if workspace_oauth_provider_rate_limiter is not None and workspace_oauth_refresh_ledger is None:
         raise ValueError("provider quota dashboard requires workspace OAuth refresh controls")
+    if workspace_oauth_refresh_alerts is not None and not isinstance(
+        workspace_oauth_refresh_alerts, WorkspaceOAuthRefreshAlertService
+    ):
+        raise TypeError("workspace_oauth_refresh_alerts must be a WorkspaceOAuthRefreshAlertService")
+    if workspace_oauth_refresh_alerts is not None and (
+        workspace_oauth_refresh_ledger is None
+        or workspace_oauth_refresh_alerts._observability._ledger is not workspace_oauth_refresh_ledger
+    ):
+        raise ValueError("refresh alert service must use the configured refresh ledger")
     if workspace_oauth_refresh_ledger is not None and (workspace_oauth_registry is None or workspace_policy is None):
         raise ValueError("workspace OAuth refresh controls require workspace OAuth and workspace policy")
     if workspace_oauth_lifecycle is not None and workspace_oauth_lifecycle.registry is not workspace_oauth_registry:
@@ -264,6 +275,7 @@ def build_conversation_runtime(
                 app = AuthenticatedWorkspaceOAuthRefreshAPI(
                     app, auth_service, workspace_oauth_refresh_ledger,
                     rate_limiter=workspace_oauth_provider_rate_limiter,
+                    alert_service=workspace_oauth_refresh_alerts,
                 )
             if workspace_oauth_authorization_service_for_provider is not None:
                 app = AuthenticatedWorkspaceOAuthAuthorizationAPI(
