@@ -155,7 +155,12 @@ class ReviewSuccessorProposalStore:
 
                 CREATE TRIGGER IF NOT EXISTS trg_review_successor_status_transition
                 BEFORE UPDATE ON independent_review_successors
-                WHEN NOT (
+                WHEN (
+                    NEW.status IS NOT OLD.status OR
+                    NEW.version IS NOT OLD.version OR
+                    NEW.approved_by IS NOT OLD.approved_by OR
+                    NEW.approved_at IS NOT OLD.approved_at
+                ) AND NOT (
                     OLD.status = 'pending_approval' AND
                     NEW.status = 'approved_pending_task' AND
                     NEW.version = OLD.version + 1 AND
