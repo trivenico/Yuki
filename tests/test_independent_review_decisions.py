@@ -1,8 +1,11 @@
 """Tests for immutable, task-bound independent-review decisions."""
 import hashlib
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+
+from core.cryptographic_audit import HMACSQLiteAuditLedger
 
 from automation.independent_review_decisions import (
     IndependentReviewDecisionConflict, IndependentReviewDecisionDenied,
@@ -130,6 +133,30 @@ class IndependentReviewDecisionStoreTests(unittest.TestCase):
         self.assertEqual(first.decision_digest, again.decision_digest)
         self.assertTrue(all("rationale" not in event and "evidence_refs" not in event for event in self.events))
         self.assertTrue(all(event.get("event_id") for event in self.events))
+
+    def test_outbox_retry_is_idempotent_with_cryptographic_audit_sink(self):
+        class Keys:
+            def current_integrity_key(self):
+                return "audit-v1", b"k" * 32
+            def get_integrity_key(self, key_id):
+                return b"k" * 32
+
+        ledger = HMACSQLiteAuditLedger(self.store.database_path, key_provider=Keys())
+        self.store._audit = ledger.append
+        self.store.record(
+            reviewer_agent_id="reviewer-1", review_id="review-ledger-outbox",
+            assessments=self._assessments(),
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE independent_review_decision_audit_outbox "
+                "SET delivered_at=NULL WHERE resource='review-ledger-outbox' AND outcome='recorded'"
+            )
+        self.assertEqual(self.store.flush_audit_outbox(), 1)
+        with sqlite3.connect(self.store.database_path) as db:
+            count = db.execute("SELECT COUNT(*) FROM cryptographic_audit_events").fetchone()[0]
+        self.assertEqual(count, 1)
+        self.assertTrue(ledger.verify())
 
     def test_audit_never_contains_assessment_rationale(self):
         self.store.record(reviewer_agent_id="reviewer-1", review_id="review-1", assessments=self._assessments())
