@@ -354,6 +354,58 @@ class RecurringJobStore:
             db.execute("COMMIT")
         return self._schedule_dict(updated)
 
+    def request_run_now(
+        self, *, actor: Any, workspace_id: str, schedule_id: str,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Queue an independently idempotent manual run without shifting cadence."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        schedule = self._schedule_id(schedule_id)
+        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY.fullmatch(idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        request_digest = hashlib.sha256(json.dumps(
+            {"schedule_id": schedule}, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        now = self._now()
+        occurrence_id = hashlib.sha256(
+            f"manual:{workspace_id}:{schedule}:{idempotency_key}".encode()
+        ).hexdigest()[:32]
+        scheduled_for = -int(occurrence_id[:15], 16) - 1
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT status FROM recurring_schedules
+                WHERE workspace_id=? AND schedule_id=?""", (workspace_id, schedule)).fetchone()
+            if row is None or row["status"] != "active":
+                raise RecurringJobConflict("schedule is unavailable for manual execution")
+            prior = db.execute("""SELECT request_sha256,occurrence_id FROM recurring_manual_idempotency
+                WHERE workspace_id=? AND schedule_id=? AND idempotency_key=?""",
+                (workspace_id, schedule, idempotency_key)).fetchone()
+            if prior:
+                if prior["request_sha256"] != request_digest:
+                    raise RecurringJobConflict("manual trigger idempotency conflict")
+                occurrence = db.execute("""SELECT occurrence_id,status,attempt,started_at,
+                    finished_at,outcome_category,result_sha256,trigger_kind
+                    FROM recurring_occurrences WHERE occurrence_id=? AND workspace_id=?""",
+                    (prior["occurrence_id"], workspace_id)).fetchone()
+                if occurrence is None:
+                    raise RecurringJobError("manual trigger record is missing")
+                db.execute("COMMIT")
+                return dict(occurrence)
+            db.execute("""INSERT INTO recurring_occurrences
+                (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                 started_at,heartbeat_at,trigger_kind)
+                VALUES(?,?,?,?,'queued',0,?,?, 'manual')""",
+                (occurrence_id, schedule, workspace_id, scheduled_for, now, now))
+            db.execute("""INSERT INTO recurring_manual_idempotency
+                (workspace_id,schedule_id,idempotency_key,request_sha256,occurrence_id)
+                VALUES(?,?,?,?,?)""",
+                (workspace_id, schedule, idempotency_key, request_digest, occurrence_id))
+            self._audit(db, workspace_id, schedule, actor_id, "schedule.run_now_requested", now)
+            db.execute("COMMIT")
+        return {"occurrence_id": occurrence_id, "status": "queued", "attempt": 0,
+                "started_at": now, "finished_at": None, "outcome_category": "none",
+                "result_sha256": None, "trigger_kind": "manual"}
+
     def claim_due(
         self, *, actor: Any, workspace_id: str, limit: int = 20,
         lease_seconds: int = 120, max_attempts: int = 3,
@@ -403,6 +455,26 @@ class RecurringJobStore:
                     (token, until, now, now, item["occurrence_id"], now))
                 if cursor.rowcount == 1:
                     claimed.append(self._occurrence(db, item["occurrence_id"], token))
+            manual_rows = db.execute("""SELECT o.occurrence_id,o.schedule_id,s.status AS schedule_status
+                FROM recurring_occurrences o JOIN recurring_schedules s
+                  ON s.schedule_id=o.schedule_id
+                WHERE o.workspace_id=? AND o.status='queued' AND o.trigger_kind='manual'
+                ORDER BY o.started_at,o.occurrence_id LIMIT ?""",
+                (workspace_id, limit - len(claimed))).fetchall()
+            for item in manual_rows:
+                if item["schedule_status"] != "active":
+                    db.execute("""UPDATE recurring_occurrences SET status='cancelled',finished_at=?,
+                        outcome_category='schedule_inactive' WHERE occurrence_id=? AND status='queued'""",
+                        (now, item["occurrence_id"]))
+                    continue
+                token = uuid.uuid4().hex
+                until = now + lease_seconds
+                cursor = db.execute("""UPDATE recurring_occurrences SET status='running',attempt=1,
+                    lease_token=?,lease_until=?,heartbeat_at=?,started_at=?
+                    WHERE occurrence_id=? AND status='queued'""",
+                    (token, until, now, now, item["occurrence_id"]))
+                if cursor.rowcount == 1:
+                    claimed.append(self._occurrence(db, item["occurrence_id"], token))
             remaining = limit - len(claimed)
             if remaining > 0:
                 schedules = db.execute("""SELECT schedule_id,task_type,input_json,next_run_at,
@@ -441,7 +513,7 @@ class RecurringJobStore:
 
     def _occurrence(self, db, occurrence_id: str, token: str) -> RecurringOccurrence:
         row = db.execute("""SELECT o.occurrence_id,o.schedule_id,o.workspace_id,
-            o.scheduled_for,o.attempt,o.lease_until,s.task_type,s.input_json
+            o.scheduled_for,o.attempt,o.lease_until,o.trigger_kind,s.task_type,s.input_json
             FROM recurring_occurrences o JOIN recurring_schedules s
               ON s.schedule_id=o.schedule_id
             WHERE o.occurrence_id=? AND o.lease_token=? AND o.status='running'""",
@@ -453,6 +525,7 @@ class RecurringJobStore:
             workspace_id=row["workspace_id"], task_type=row["task_type"],
             input_data=json.loads(row["input_json"]), scheduled_for=row["scheduled_for"],
             attempt=row["attempt"], lease_token=token, lease_until=row["lease_until"],
+            trigger_kind=row["trigger_kind"],
         )
 
     def heartbeat(self, *, actor: Any, workspace_id: str, occurrence_id: str,
@@ -519,7 +592,7 @@ class RecurringJobStore:
             raise ValueError("limit must be from 1 to 200")
         with self._connect() as db:
             rows = db.execute("""SELECT occurrence_id,scheduled_for,status,attempt,
-                started_at,heartbeat_at,finished_at,outcome_category,result_sha256
+                started_at,heartbeat_at,finished_at,outcome_category,result_sha256,trigger_kind
                 FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
                 ORDER BY scheduled_for DESC LIMIT ?""",
                 (workspace_id, schedule, limit)).fetchall()
