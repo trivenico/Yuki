@@ -26,13 +26,15 @@ class WorkspaceOAuthCredentialService:
         vault: SQLiteOAuthCredentialVault,
         *,
         authorize: Callable[[Any, str, str], bool],
+        consent_check: Callable[[Any, str, str, str, tuple[str, ...]], bool],
     ):
         if not isinstance(vault, SQLiteOAuthCredentialVault):
             raise TypeError("vault must be a SQLiteOAuthCredentialVault")
-        if not callable(authorize):
-            raise TypeError("trusted workspace authorization callback is required")
+        if not callable(authorize) or not callable(consent_check):
+            raise TypeError("trusted workspace authorization and consent callbacks are required")
         self.vault = vault
         self._authorize = authorize
+        self._consent_check = consent_check
 
     @staticmethod
     def _owner(workspace_id: str) -> str:
@@ -52,10 +54,23 @@ class WorkspaceOAuthCredentialService:
             raise WorkspaceOAuthCredentialAccessDenied("workspace integration access denied")
         return owner
 
+    def _require_consent(self, actor: Any, workspace_id: str, provider_id: str,
+                         account_id: str, scopes) -> None:
+        try:
+            allowed = self._consent_check(
+                actor, workspace_id, provider_id, account_id, tuple(scopes),
+            ) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            from core.workspace_oauth_registry import WorkspaceOAuthConsentRequired
+            raise WorkspaceOAuthConsentRequired("active workspace OAuth consent is required")
+
     def store(self, *, actor: Any, workspace_id: str, provider_id: str,
               account_id: str, access_token: str, refresh_token: str | None,
               expires_at: int, scopes) -> int:
         owner = self._require(actor, workspace_id)
+        self._require_consent(actor, workspace_id, provider_id, account_id, scopes)
         return self.vault.store(
             owner_id=owner, provider_id=provider_id, account_id=account_id,
             access_token=access_token, refresh_token=refresh_token,
@@ -66,15 +81,19 @@ class WorkspaceOAuthCredentialService:
                                   provider_id: str, account_id: str):
         """Return secrets only after the same owner/admin manage authorization."""
         owner = self._require(actor, workspace_id)
-        return self.vault.get(
+        credential = self.vault.get(
             owner_id=owner, provider_id=provider_id, account_id=account_id,
         )
+        if credential is not None:
+            self._require_consent(actor, workspace_id, provider_id, account_id, credential.scopes)
+        return credential
 
     def rotate(self, *, actor: Any, workspace_id: str, provider_id: str,
                account_id: str, expected_version: int,
                expected_refresh_token: str, access_token: str,
                refresh_token: str | None, expires_at: int, scopes) -> int:
         owner = self._require(actor, workspace_id)
+        self._require_consent(actor, workspace_id, provider_id, account_id, scopes)
         return self.vault.rotate(
             owner_id=owner, provider_id=provider_id, account_id=account_id,
             expected_version=expected_version,
