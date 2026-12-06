@@ -217,6 +217,17 @@ class RecurringJobStoreTests(unittest.TestCase):
         claim = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
         self.assertEqual(claim.occurrence_id, first["occurrence_id"])
         self.assertEqual(claim.trigger_kind, "manual")
+        self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="paused",
+            expected_version=current["version"],
+        )
+        replay_after_pause = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="manual-1",
+        )
+        self.assertEqual(replay_after_pause["occurrence_id"], first["occurrence_id"])
+        self.assertEqual(replay_after_pause["status"], "running")
         self.assertTrue(self.store.finish(
             actor=self.actor, workspace_id=self.workspace,
             occurrence_id=claim.occurrence_id, lease_token=claim.lease_token,
