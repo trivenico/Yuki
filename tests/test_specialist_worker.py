@@ -158,8 +158,9 @@ class SpecialistWorkerTests(unittest.TestCase):
             actor_id="alice", confirm=True,
         )
         envelope_store = SignedDelegationStore(db)
+        coordinator_db = str(Path(self.tmp.name) / "signed-coordinator.sqlite3")
         coordinator = SpecialistAgentCoordinator(
-            self.runtime, db,
+            self.runtime, coordinator_db,
             [SpecialistAgent(
                 "code-review", "Code review", frozenset({"coding"}), "emit",
                 permissions=frozenset({"agent:review:execute"}),
