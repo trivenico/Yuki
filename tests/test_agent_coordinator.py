@@ -83,6 +83,28 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(subtask.status, "failed")
         self.assertIsNone(subtask.task_id)
 
+    def test_capability_snapshot_is_versioned_and_registry_mutations_advance_revision(self):
+        with self.coordinator.capability_snapshot(actor_id="alice") as first:
+            self.assertGreaterEqual(first["revision"], 1)
+            self.assertIn("research", {item["agent_id"] for item in first["agents"]})
+        self.coordinator.register_agent(
+            actor_id="alice",
+            agent=SpecialistAgent("translator", "Translator", frozenset({"translate"}), "emit"),
+        )
+        with self.coordinator.capability_snapshot(actor_id="alice") as second:
+            self.assertEqual(second["revision"], first["revision"] + 1)
+            self.assertIn("translator", {item["agent_id"] for item in second["agents"]})
+        self.coordinator.set_agent_enabled(
+            actor_id="alice", agent_id="translator", enabled=False,
+        )
+        with self.coordinator.capability_snapshot(actor_id="alice") as third:
+            self.assertEqual(third["revision"], second["revision"] + 1)
+            translator = next(item for item in third["agents"] if item["agent_id"] == "translator")
+            self.assertFalse(translator["enabled"])
+        with self.assertRaises(PermissionError):
+            with self.coordinator.capability_snapshot(actor_id="mallory"):
+                self.fail("unauthorized actor must not receive a snapshot")
+
     def test_registry_listing_is_authorized_and_sanitized(self):
         with self.assertRaises(PermissionError):
             self.coordinator.list_agents(actor_id="mallory")
