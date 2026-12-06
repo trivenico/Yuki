@@ -252,6 +252,28 @@ class RecurringJobStoreTests(unittest.TestCase):
                 schedule_id=schedule["schedule_id"], idempotency_key="manual-other",
             )
 
+    def test_queued_manual_run_is_cancelled_when_schedule_is_paused(self):
+        schedule = self.create(first=50_000)
+        queued = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="manual-cancel",
+        )
+        self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="paused",
+            expected_version=schedule["version"],
+        )
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), ())
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        manual = next(row for row in history if row["occurrence_id"] == queued["occurrence_id"])
+        self.assertEqual(manual["status"], "cancelled")
+        self.assertEqual(manual["outcome_category"], "schedule_inactive")
+
     def test_allowlist_payload_and_authorization_fail_closed(self):
         with self.assertRaises(ValueError):
             self.store.create_schedule(
