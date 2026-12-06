@@ -128,7 +128,7 @@ class MissionReviewStore:
         if not isinstance(evidence_refs, (tuple, list)) or len(evidence_refs) > _MAX_REFERENCES:
             raise ValueError("evidence_refs must contain at most 20 references")
         refs = tuple(sorted(set(
-            self._identity(ref, "evidence reference", re.compile(r"^[A-Za-z0-9_-]{1,100}$"))
+            self._identity(ref, "evidence reference", re.compile(r"^[A-Za-z0-9_.:-]{1,100}$"))
             for ref in evidence_refs
         )))
         snapshot_record = self.evidence.get(actor_id=actor, snapshot_id=snapshot_id)
