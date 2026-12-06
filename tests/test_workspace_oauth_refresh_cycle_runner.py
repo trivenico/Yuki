@@ -61,10 +61,14 @@ class WorkspaceOAuthRefreshCycleRunnerTests(unittest.TestCase):
         )
         self.assertEqual((report.due, report.attempted, report.refreshed), (1, 1, 1))
         self.assertEqual(service.calls, 1)
-        self.now[0] += 61
+        self.now[0] += 59
         self.assertEqual(self.ledger.due(
             actor=self.actor, workspace_id=self.workspace,
         ), ())
+        self.now[0] += 1
+        self.assertEqual(self.ledger.due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), (("provider", "account", 1060),))
 
     def test_known_pre_exchange_failure_is_rescheduled(self):
         service = FakeRefreshService(error=WorkspaceOAuthRefreshError("refresh_not_started"))
@@ -73,10 +77,14 @@ class WorkspaceOAuthRefreshCycleRunnerTests(unittest.TestCase):
         )
         self.assertEqual(report.retry_scheduled, 1)
         self.assertEqual(report.reauthorization_required, 0)
-        self.now[0] += 61
+        self.now[0] += 59
         self.assertEqual(self.ledger.due(
             actor=self.actor, workspace_id=self.workspace,
         ), ())
+        self.now[0] += 1
+        self.assertEqual(self.ledger.due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), (("provider", "account", 1060),))
 
     def test_uncertain_exchange_is_never_automatically_retried(self):
         service = FakeRefreshService(
