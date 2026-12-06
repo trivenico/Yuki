@@ -89,6 +89,11 @@ class AuthenticatedMissionCycleAPI:
                 allowed = {"stale_after_seconds", "failure_threshold", "prolonged_after_seconds"}
                 if set(payload) - allowed:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                if self.notification_outbox is not None:
+                    await asyncio.to_thread(
+                        self.notification_outbox.prepare_mission,
+                        owner_id=owner_id, mission_id=mission_id,
+                    )
                 result = await asyncio.to_thread(self.ledger.evaluate_alerts, owner_id=owner_id, mission_id=mission_id, **payload)
                 return await self._respond(send, 200, result)
             if alerts and method == "GET":
@@ -101,6 +106,11 @@ class AuthenticatedMissionCycleAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                if self.notification_outbox is not None:
+                    await asyncio.to_thread(
+                        self.notification_outbox.prepare_mission,
+                        owner_id=owner_id, mission_id=mission_id,
+                    )
                 result = await asyncio.to_thread(self.ledger.acknowledge_alert, owner_id=owner_id, mission_id=mission_id, alert_id=alert_ack.group(2))
                 return await self._respond(send, 200, {"alert": result})
             if notification_enqueue and method == "POST":
