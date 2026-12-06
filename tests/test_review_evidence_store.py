@@ -71,6 +71,34 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
         )
         self.assertEqual(evidence.source_task_id, task_id)
 
+    def test_rejects_cross_owner_registration_and_review_reads(self):
+        with self.assertRaises(ReviewEvidenceDenied):
+            self.store.register(
+                actor_id="owner-2", source_task_id="task-1",
+                content=b"approved bytes", media_type="text/plain",
+            )
+
+        evidence = self._register()
+        self.allowed_reviews.add((
+            "owner-1", "review-1", evidence.evidence_ref, evidence.sha256,
+        ))
+        with self.assertRaises(ReviewEvidenceDenied):
+            self.store.resolve_for_review(
+                actor_id="owner-2", review_id="review-1",
+                evidence_ref=evidence.evidence_ref,
+                expected_sha256=evidence.sha256,
+            )
+
+    def test_task_state_lookup_is_owner_scoped(self):
+        # A task ID existing for another owner must not make it readable as
+        # owner-1 merely because the identifier is known.
+        self.task_states[("owner-2", "shared-task-id")] = "succeeded"
+        with self.assertRaises(ReviewEvidenceDenied):
+            self.store.register(
+                actor_id="owner-1", source_task_id="shared-task-id",
+                content=b"cross-tenant bytes", media_type="text/plain",
+            )
+
     def test_rejects_registration_from_non_succeeded_task(self):
         self.task_states[("owner-1", "task-1")] = "running"
         with self.assertRaises(ReviewEvidenceDenied):
