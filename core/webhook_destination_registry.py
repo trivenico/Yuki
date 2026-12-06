@@ -115,6 +115,14 @@ class SQLiteWebhookDestinationRegistry:
             raise ValueError("invalid_" + label)
         return value
 
+    def authorize_action(self, actor, action: str, workspace_id: str) -> bool:
+        """Expose the registry's fail-closed policy check to its API boundary."""
+        try:
+            self._require(actor, action, workspace_id)
+            return True
+        except (PermissionError, ValueError):
+            return False
+
     def _require(self, actor, action, workspace_id):
         self._validate_identity(workspace_id, _WORKSPACE, "workspace_id")
         try:
@@ -247,6 +255,18 @@ class SQLiteWebhookDestinationRegistry:
         if row is None:
             return None
         return WebhookDestination(**dict(row))
+
+    def list_active(self, *, actor, workspace_id: str, limit: int = 100):
+        self._require(actor, "integrations:read", workspace_id)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("invalid_limit")
+        with self._connect() as db:
+            rows = db.execute("""SELECT workspace_id,destination_id,host,status,
+                created_at,updated_at FROM webhook_destinations
+                WHERE workspace_id=? AND status='active'
+                ORDER BY created_at DESC,destination_id LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+        return [WebhookDestination(**dict(row)) for row in rows]
 
     def trusted_resolver_for_workspace(self, workspace_id: str) -> Callable[[str], dict[str, str] | None]:
         """Bind an adapter resolver to one workspace; host code only."""
