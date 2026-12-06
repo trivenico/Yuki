@@ -104,3 +104,29 @@ bounded to the canonical 200-subtask mission limit and exposes no task output,
 credentials, or exception details. It requires mission and task stores to share
 the same SQLite database. No HTTP endpoint or background scheduler is created
 by this module.
+
+
+## Bounded mission task preparation
+
+`MissionExecutionCoordinator` materializes currently ready mission subtasks as
+durable, owner-scoped queued workflow tasks. The host must provide a trusted
+specialist-to-task-definition resolver, a mission coordination authorization
+callback, and a fresh per-subtask policy callback. Every callback must return
+exact `True`; exceptions and denials fail closed. The resolver returns only a
+bounded workflow name, allowlisted workflow step definitions, and optional
+registered execution-spec identity. It cannot supply an import path or process
+handler.
+
+Task creation uses a deterministic idempotency key bound to owner, mission and
+subtask. If the process stops after task creation but before mission linkage,
+a retry reuses the same workflow task and completes the link rather than
+creating duplicate work. Mission readiness and dependencies are re-read before
+each task is prepared. Batches are limited to 20.
+
+This is task preparation, not execution. Newly prepared tasks remain queued and
+unapproved. The coordinator never calls task approval, claim, worker execution,
+retry, or completion APIs. The existing authenticated approval and gate-first
+worker lifecycle remains a separate boundary. The orchestration projection
+distinguishes queued tasks awaiting approval from actively running tasks and
+succeeded tasks awaiting mission reconciliation. No HTTP endpoint or scheduler
+is created here; the authenticated host must decide when to invoke the service.
