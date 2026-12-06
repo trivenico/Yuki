@@ -25,6 +25,12 @@ class GateFirstRecoveryCompositionTests(unittest.TestCase):
             "recovery_observe_authorize": lambda actor, action, resource: (
                 actor == "tenant-a" and action == "agent:recovery:observe"
             ),
+            "recovery_cycle_interrupt_authorize": lambda actor, action, resource: (
+                actor == "tenant-a" and action == "agent:recovery:cycle:interrupt"
+            ),
+            "recovery_cycle_resolve_authorize": lambda actor, action, resource: (
+                actor == "tenant-a" and action == "agent:recovery:cycle:resolve"
+            ),
         }
 
     def build(self, **overrides):
@@ -73,6 +79,10 @@ class GateFirstRecoveryCompositionTests(unittest.TestCase):
             self.build(staging_authorize=None)
         with self.assertRaisesRegex(TypeError, "trusted callback"):
             self.build(recovery_observe_authorize=None)
+        with self.assertRaisesRegex(TypeError, "trusted callback"):
+            self.build(recovery_cycle_interrupt_authorize=None)
+        with self.assertRaisesRegex(TypeError, "trusted callback"):
+            self.build(recovery_cycle_resolve_authorize=None)
 
 
 if __name__ == "__main__":
