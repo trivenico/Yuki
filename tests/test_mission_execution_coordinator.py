@@ -66,7 +66,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
         task_id = result["prepared"][0]["task_id"]
         task = self.runtime.get(actor_id="alice", task_id=task_id)
         self.assertEqual(task.state, "queued")
-        self.assertIsNone(task.approved_by)
+        self.assertIsNone(self.workflow.get(task_id).approved_by)
         subtask = self.missions.list_subtasks(
             mission_id="coordination-mission", owner_id="alice"
         )[0]
