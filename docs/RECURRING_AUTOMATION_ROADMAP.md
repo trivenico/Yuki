@@ -1,0 +1,76 @@
+# Yuki recurring automation and proactive intelligence roadmap
+
+## Product direction
+
+Yuki should become a proactive assistant that can remember user-approved goals, notice useful changes, and perform bounded work on a recurring or event-driven basis. Recurrence is a first-class workflow capability, not a collection of untracked cron jobs. The platform's specialist-agent catalog should grow toward 100 distinct capabilities, but agents are task-scoped workers selected by an orchestrator rather than 100 permanently running autonomous processes.
+
+## Architecture principles
+
+1. **Durable intent:** every recurring automation has an owner/workspace, explicit purpose, enabled state, schedule, timezone policy, bounded input, and audit history.
+2. **Scheduler is a dispatcher:** a managed host scheduler wakes the due-work scanner. The application does not start hidden background threads or assume a particular cloud provider.
+3. **At-least-once delivery, idempotent effects:** claims use leases and fencing tokens; every occurrence has a deterministic run key; downstream side effects receive that key.
+4. **Bounded execution:** fixed allowlisted task types, bounded batches, deadlines, retry budgets, payload/output limits, and cooperative cancellation. Tenant or model input never supplies a Python import path or executable callback.
+5. **Tenant isolation:** authenticated principals resolve through the central workspace policy. A workspace ID or owner ID supplied by a model, queue message, or request body is never treated as authority.
+6. **Least privilege:** each recurring task declares required capabilities. Read-only work can run automatically after opt-in; external writes, purchases, messages, publishing, destructive changes, and sensitive data exports require explicit policy and, where configured, fresh human approval.
+7. **User control:** pause, resume, edit, run-now, skip-next, and delete are explicit operations. Show next run, last outcome, retry state, and the permissions granted.
+8. **Privacy by default:** schedule and run telemetry contains safe status metadata, not secrets, full provider payloads, or unbounded model traces.
+9. **No surprise autonomy:** a recurring schedule is not blanket permission for every future action. Capability scope and consent are checked again at execution time.
+
+## Delivery phases
+
+### Phase 1 — durable recurring-job foundation
+
+- SQLite-backed schedule and occurrence ledger, designed so a later database backend can preserve the same state machine.
+- Interval schedules first; calendar/cron expressions only after timezone and daylight-saving behavior is specified.
+- Atomic due-claim with lease token, lease expiry, heartbeat, and stale-claim recovery.
+- Deterministic occurrence IDs and idempotent create/update operations.
+- Bounded due scans, per-workspace fairness, and explicit scheduler invocation by the host.
+- Fixed task-type registry with versioned input schemas; no arbitrary code execution.
+- Tests for concurrency, duplicate dispatch, lease fencing, cancellation, schedule edits, clock jumps, and tenant isolation.
+
+### Phase 2 — authenticated schedule management
+
+- Workspace API to create, inspect, pause, resume, edit, run-now, skip-next, and delete schedules.
+- Central workspace authorization and immutable audit events.
+- Explicit consent and capability review at creation and again before every run.
+- Safe status dashboard with next-run time, recent outcomes, retry/quarantine state, and owner-visible history.
+
+### Phase 3 — recurring specialist workflows
+
+Start with useful low-risk workflows:
+- Daily or weekly research briefs from user-selected sources.
+- Scheduled project/repository health checks and dependency/security summaries.
+- Recurring evaluation and regression reports.
+- Inbox/calendar/task summaries through explicitly connected integrations.
+- Follow-up reminders and goal check-ins.
+- Periodic workspace automation and integration health monitoring.
+
+Each workflow is a versioned specialist task definition with a bounded result contract, not a free-form agent with unrestricted tools.
+
+### Phase 4 — proactive intelligence
+
+- User-approved event subscriptions and change detection.
+- Contextual recommendations based on explicit goals, connected data and prior user feedback.
+- Deduplication, relevance thresholds, quiet hours, notification preferences and digesting.
+- Explain why Yuki surfaced an insight, what evidence supports it, and what action would follow.
+- Feedback controls to tune or disable a recurring recommendation.
+
+### Phase 5 — specialist catalog and orchestration
+
+- Expand toward 100 named specialist capabilities across research, planning, coding, testing, operations, analytics, writing, integrations and personal productivity.
+- Maintain a capability manifest: purpose, input/output schema, tool permissions, risk class, cost limits, timeout, owner, version and test suite.
+- Orchestrator selects the smallest suitable set of specialists for a task; specialists do not self-assign work or grant each other permissions.
+- Independent review for high-impact outputs and explicit approval gates for consequential changes.
+- Track quality, latency, cost, failure rates and user acceptance per capability.
+
+## Initial non-goals
+
+- No always-on swarm of 100 agents.
+- No hidden recurring jobs or schedules created without user consent.
+- No arbitrary cron expressions or shell/Python snippets supplied by users or models.
+- No automatic sending, publishing, purchasing, deleting, or production deployment without an explicit capability policy and approval gate.
+- No claim of continuous monitoring until a host-managed scheduler and operational monitoring are actually deployed.
+
+## Acceptance bar
+
+A recurring automation is production-ready only when it has durable schedule state, owner/workspace authorization, idempotent occurrence identity, lease fencing, bounded execution and retries, pause/revoke semantics, auditable lifecycle events, operational visibility, and tests proving that retries, concurrency, stale workers and cross-tenant access cannot create duplicate or unauthorized effects.
