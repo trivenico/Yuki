@@ -11,7 +11,9 @@ from core.workspace_oauth_authorization import (
     WorkspaceOAuthAuthorizationService, WorkspaceOAuthVaultAdapter,
 )
 from core.workspace_oauth_credentials import WorkspaceOAuthCredentialService
-from core.workspace_oauth_registry import SQLiteWorkspaceOAuthRegistry
+from core.workspace_oauth_registry import (
+    SQLiteWorkspaceOAuthRegistry, WorkspaceOAuthConsentRequired,
+)
 
 
 class Cipher:
@@ -125,7 +127,7 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
             actor=self.actor, actor_id="owner", workspace_id=self.workspace,
             provider_id="provider", account_id="account",
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(WorkspaceOAuthConsentRequired):
             self.adapter.store(
                 owner_id="workspace:" + self.workspace, provider_id="provider",
                 account_id="account", access_token="access-token-123",
