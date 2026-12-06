@@ -11,7 +11,8 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
 
-class MissionReviewStoreTests(unittest.TestCase):
+class MissionReviewStoreFixture:
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -151,6 +152,10 @@ class MissionReviewStoreTests(unittest.TestCase):
     def test_cross_owner_read_is_not_found(self):
         with self.assertRaises(KeyError):
             self.store.report(actor_id="bob", snapshot_id=self.snapshot_id)
+
+
+class MissionReviewStoreTests(MissionReviewStoreFixture, unittest.TestCase):
+    pass
 
 
 if __name__ == "__main__":
