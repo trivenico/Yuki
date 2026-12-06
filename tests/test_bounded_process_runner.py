@@ -22,6 +22,15 @@ def failing_handler(payload):
     raise RuntimeError("secret detail must not cross process boundary")
 
 
+def crashing_handler(payload):
+    import os
+    os._exit(17)
+
+
+def non_json_handler(payload):
+    return {"not_serializable": object()}
+
+
 class BoundedProcessRunnerTests(unittest.TestCase):
     def test_spawned_handler_returns_json_value_from_child_process(self):
         runner = BoundedProcessRunner(timeout_seconds=5)
@@ -58,6 +67,23 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 payload={},
             )
         self.assertNotIn("secret detail", str(caught.exception))
+
+    def test_child_crash_without_result_is_reported(self):
+        runner = BoundedProcessRunner(timeout_seconds=5)
+        with self.assertRaisesRegex(BoundedProcessError, "without a result"):
+            runner.run(
+                handler_path="tests.test_bounded_process_runner:crashing_handler",
+                payload={},
+            )
+
+    def test_non_json_result_is_sanitized_as_handler_failure(self):
+        runner = BoundedProcessRunner(timeout_seconds=5)
+        with self.assertRaises(BoundedProcessError) as caught:
+            runner.run(
+                handler_path="tests.test_bounded_process_runner:non_json_handler",
+                payload={},
+            )
+        self.assertNotIn("object", str(caught.exception))
 
     def test_rejects_oversized_payload_and_non_boolean_cancellation(self):
         runner = BoundedProcessRunner(timeout_seconds=5, max_payload_bytes=8)
