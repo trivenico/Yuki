@@ -5,6 +5,8 @@ from pathlib import Path
 
 from automation.agent_execution_spec import AgentExecutionSpec
 from automation.mission_store import MissionStore
+from automation.mission_execution_reconciler import MissionExecutionReconciler
+from automation.mission_gate_first_worker_supervisor import MissionGateFirstWorkerSupervisor
 from automation.gate_first_coding_worker import (ExecutionEvidenceRecovery, GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister)
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.execution_evidence_stager import ExecutionEvidenceStager
@@ -189,6 +191,68 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(completed.state, "succeeded")
         events = self.runtime.events(actor_id="gate-worker", task_id=mission_task.task_id)
         self.assertIn("task.evidence.registered", [event.kind for event in events])
+
+    def test_gate_first_mission_supervisor_executes_and_reconciles_exact_assignment(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice", idempotency_key="supervised-gate-first-task",
+            name="agent-coder-implement",
+            steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        task = self.owner_runtime.approve(
+            actor_id="alice", task_id=task.task_id,
+            session_id="supervised-gate-first-session", expected_version=task.version,
+        )
+        self.mission_task_id = task.task_id
+        missions = MissionStore(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "alice" and action in {
+                "mission:create", "mission:read", "mission:task:link",
+                "mission:task:claim", "mission:task:complete",
+            },
+        )
+        missions.create(
+            mission_id="supervised-gate-first", plan_id="supervised-gate-first-plan",
+            owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "implement", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": ["patch is produced"],
+                "required_capabilities": ["sandbox.execute"],
+            }]},
+        )
+        missions.link_task(
+            mission_id="supervised-gate-first", owner_id="alice",
+            subtask_id="implement", task_id=task.task_id,
+        )
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=self.evidence_persister,
+            evidence_stager=self.evidence_stager,
+        )
+        reconciler = MissionExecutionReconciler(
+            missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
+            resolve_task_actor=lambda owner, mission, subtask, task_id, specialist: (
+                "gate-worker" if specialist == "coder" else ""
+            ),
+        )
+        supervisor = MissionGateFirstWorkerSupervisor(
+            missions, {"coder": worker}, reconciler,
+            authorize_supervision=lambda owner, mission: owner == "alice",
+        )
+        report = supervisor.run_cycle(
+            owner_id="alice", mission_id="supervised-gate-first", max_tasks=1,
+        )
+        self.assertEqual(report["counts"]["attempted"], 1)
+        self.assertEqual(report["counts"]["succeeded"], 1)
+        self.assertEqual(report["counts"]["reconciled"], 1)
+        self.assertEqual(report["dispatches"], 0)
+        self.assertEqual(
+            missions.list_subtasks(
+                mission_id="supervised-gate-first", owner_id="alice",
+            )[0]["state"],
+            "succeeded",
+        )
 
     def test_staged_output_survives_evidence_persistence_failure(self):
         stager = ExecutionEvidenceStager(
