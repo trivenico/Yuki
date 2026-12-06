@@ -111,5 +111,75 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
         )
 
 
+    def test_atomic_claim_rechecks_dependencies_after_assignment_changes(self):
+        self.missions.create(
+            mission_id="dependency-recheck-mission", plan_id="dependency-recheck-plan",
+            owner_id="alice",
+            plan={"subtasks": [
+                {
+                    "subtask_id": "prep", "executor_agent_id": "researcher",
+                    "dependencies": [], "acceptance_criteria": ["prepare"],
+                },
+                {
+                    "subtask_id": "research", "executor_agent_id": "researcher",
+                    "dependencies": ["prep"], "acceptance_criteria": ["analyze"],
+                },
+            ]},
+        )
+        predecessor = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="dependency-prep-task",
+            name="agent-researcher-prep",
+            steps=[{"name": "work", "action": "emit", "argument": "prepare", "requires_approval": True}],
+        )
+        self.missions.link_task(
+            mission_id="dependency-recheck-mission", owner_id="alice",
+            subtask_id="prep", task_id=predecessor.task_id,
+        )
+        self.workflow.approve(
+            predecessor.task_id, actor_id="alice", session_id="human-session",
+            expected_version=predecessor.version,
+        )
+        claimed = self.runtime.claim_task(
+            actor_id="alice", task_id=predecessor.task_id, worker_id="seed-worker",
+        )
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=predecessor.task_id,
+            expected_version=claimed.version, worker_id="seed-worker",
+            result={"seed": "completed"},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="dependency-recheck-mission",
+            subtask_id="prep", task_id=predecessor.task_id,
+        )
+        dependent = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="dependency-research-task",
+            name="agent-researcher-dependent",
+            steps=[{"name": "work", "action": "emit", "argument": "analyze", "requires_approval": True}],
+        )
+        self.missions.link_task(
+            mission_id="dependency-recheck-mission", owner_id="alice",
+            subtask_id="research", task_id=dependent.task_id,
+        )
+        self.workflow.approve(
+            dependent.task_id, actor_id="alice", session_id="human-session",
+            expected_version=dependent.version,
+        )
+        # Simulate a later review reconciliation invalidating the predecessor.
+        with self.missions._connect() as db:
+            db.execute(
+                "UPDATE mission_subtasks SET state='needs_work' "
+                "WHERE mission_id=? AND subtask_id='prep'",
+                ("dependency-recheck-mission",),
+            )
+        self.assertIsNone(self._worker().run_once(
+            owner_id="alice", mission_id="dependency-recheck-mission",
+        ))
+        self.assertEqual(
+            self.runtime.get(actor_id="alice", task_id=dependent.task_id).state,
+            "queued",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
