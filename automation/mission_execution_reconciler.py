@@ -83,7 +83,12 @@ class MissionExecutionReconciler:
             except Exception:
                 counts["rejected"] += 1
                 continue
-            if task.owner_id != owner_id or task.agent_execution_spec_id is None:
+            expected_prefix = f"agent-{link['executor_agent_id']}-"
+            if (
+                task.owner_id != owner_id
+                or task.agent_execution_spec_id is None
+                or not task.name.startswith(expected_prefix)
+            ):
                 counts["rejected"] += 1
                 continue
             if task.state != "succeeded":
