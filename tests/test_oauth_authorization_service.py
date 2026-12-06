@@ -107,6 +107,19 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
         })
         self.assertEqual(self.identity.calls, ["access-token-123"])
 
+
+    def test_refresh_exchange_uses_exact_credential_scope_ceiling(self):
+        original = self.transport.request_form
+        def without_scope(endpoint, *, fields):
+            result = original(endpoint, fields=fields)
+            result.pop("scope", None)
+            return result
+        self.transport.request_form = without_scope
+        result = self.service.exchange_refresh_token(
+            refresh_token="refresh-token-456", requested_scopes=("read",),
+        )
+        self.assertEqual(result["scopes"], ("read",))
+
     def test_refresh_exchange_rejects_scope_expansion_and_bad_identity(self):
         original = self.transport.request_form
         def widened(endpoint, *, fields):
