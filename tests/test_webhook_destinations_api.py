@@ -77,7 +77,7 @@ class WebhookDestinationAPITests(unittest.TestCase):
             "endpoint_url": "https://hooks.example.test/yuki/alerts",
             "secret": "s" * 40,
         }, self.session.token)
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 201, body)
         self.assertEqual(body["destination"]["status"], "active")
         self.assertNotIn("secret", json.dumps(body))
         self.assertNotIn("secret_id", json.dumps(body))
