@@ -96,12 +96,13 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
         with self.assertRaises(SuccessorReviewEvidenceVerificationError):
             verifier("owner-1", self.proposal, self.decision)
 
-    def test_accepts_fresh_evidence_from_another_succeeded_task(self):
+    def test_rejects_evidence_from_a_different_succeeded_task(self):
         verifier = SuccessorReviewEvidenceVerifier(
             FakeEvidenceStore(self.content, source_task_id="fresh-evidence-task"),
             live_scope=lambda owner, proposal: self.scope,
         )
-        self.assertTrue(verifier("owner-1", self.proposal, self.decision))
+        with self.assertRaises(SuccessorReviewEvidenceVerificationError):
+            verifier("owner-1", self.proposal, self.decision)
 
     def test_rejects_cross_mission_proposal_decision_or_live_scope(self):
         wrong_decision = SimpleNamespace(**{**self.decision.__dict__, "mission_id": "mission-2"})
