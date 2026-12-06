@@ -165,6 +165,31 @@ class MissionReviewAssignmentStore:
                 assignments.append({"assignment_id": assignment_id, "reviewer_agent_id": reviewer})
             return {"assignments": assignments, "replayed": False}
 
+    def get_idempotent_replay(
+        self, *, actor_id: str, snapshot_id: str, idempotency_key: str,
+    ) -> dict | None:
+        if not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key):
+            raise ValueError("idempotency_key is invalid")
+        snapshot = self.evidence.get(actor_id=actor_id, snapshot_id=snapshot_id)["snapshot"]
+        self._require(actor_id, snapshot["mission_id"])
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT assignment_id,reviewer_agent_id,idempotency_key
+                FROM mission_review_assignments
+                WHERE mission_id=? AND owner_id=? AND snapshot_id=?
+                  AND idempotency_key=?
+                ORDER BY reviewer_agent_id LIMIT 10
+            """, (snapshot["mission_id"], actor_id, snapshot_id, idempotency_key)).fetchall()
+        if not rows:
+            return None
+        return {
+            "assignments": [
+                {"assignment_id": row["assignment_id"], "reviewer_agent_id": row["reviewer_agent_id"]}
+                for row in rows
+            ],
+            "replayed": True,
+        }
+
     def is_assigned(self, *, actor_id: str, snapshot_id: str, reviewer_agent_id: str) -> bool:
         snapshot = self.evidence.get(actor_id=actor_id, snapshot_id=snapshot_id)["snapshot"]
         with self._connect() as db:
@@ -213,6 +238,12 @@ class MissionReviewAssignmentCoordinator:
         snapshot = snapshot_record["snapshot"]
         mission_id = snapshot["mission_id"]
         self.assignments._require(actor_id, mission_id)
+        replay = self.assignments.get_idempotent_replay(
+            actor_id=actor_id, snapshot_id=snapshot_id,
+            idempotency_key=idempotency_key,
+        )
+        if replay is not None:
+            return replay
         contributors = {item["specialist"] for item in snapshot["findings"]}
         assigned = {
             item["reviewer_agent_id"]
