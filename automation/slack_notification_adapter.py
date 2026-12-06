@@ -9,6 +9,7 @@ import http.client
 import json
 import re
 import ssl
+import uuid
 from typing import Any, Callable
 
 
@@ -86,7 +87,7 @@ class SlackNotificationAdapter:
         body = json.dumps({
             "channel": channel,
             "text": self._message(payload),
-            "client_msg_id": idempotency_key,
+            "client_msg_id": str(uuid.uuid5(uuid.NAMESPACE_URL, "yuki-slack:" + idempotency_key)),
             "unfurl_links": False,
             "unfurl_media": False,
         }, separators=(",", ":"), allow_nan=False).encode("utf-8")
