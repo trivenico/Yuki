@@ -94,7 +94,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
 
     def test_claim_execute_persist_evidence_and_complete(self):
         executor = FakeGateExecutor()
-                worker = GateFirstCodingWorker(
+        worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=executor,
             profile_resolver=self._profile, evidence_persister=self.evidence_persister,
             lease_seconds=90, renew_before_seconds=30,
