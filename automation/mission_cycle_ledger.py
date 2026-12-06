@@ -61,6 +61,15 @@ class MissionCycleLedger:
             if "execution_claimed" not in columns:
                 db.execute("ALTER TABLE mission_execution_cycles ADD COLUMN execution_claimed INTEGER NOT NULL DEFAULT 0")
             db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_execution_cycle_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    cycle_id TEXT NOT NULL, owner_id TEXT NOT NULL, mission_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL, occurred_at TEXT NOT NULL,
+                    status TEXT NOT NULL, details_json TEXT NOT NULL
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_cycle_events_scope ON mission_execution_cycle_events(owner_id, mission_id, cycle_id, event_id)")
+            db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_mission_cycles_owner_mission
                 ON mission_execution_cycles(owner_id, mission_id, started_at DESC)
             """)
@@ -270,6 +279,40 @@ class MissionCycleLedger:
                 ids,
             ).fetchall()
             return tuple(self._record(row) for row in records)
+
+    @staticmethod
+    def _append_event(db: sqlite3.Connection, row: sqlite3.Row, event_type: str, occurred_at: str, details: dict[str, Any] | None = None) -> None:
+        encoded = json.dumps(details or {}, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        db.execute(
+            "INSERT INTO mission_execution_cycle_events(cycle_id, owner_id, mission_id, event_type, occurred_at, status, details_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (row["cycle_id"], row["owner_id"], row["mission_id"], event_type, occurred_at, row["status"], encoded),
+        )
+
+    def list_events(self, *, owner_id: str, mission_id: str, cycle_id: str, limit: int = 50, before_event_id: int | None = None) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        cid = self._id(cycle_id, "cycle_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        if before_event_id is not None and (type(before_event_id) is not int or before_event_id < 1):
+            raise ValueError("before_event_id must be a positive integer")
+        self._require(owner, "mission:cycle:read", mission)
+        with self._connect() as db:
+            exists = db.execute("SELECT 1 FROM mission_execution_cycles WHERE cycle_id=? AND owner_id=? AND mission_id=?", (cid, owner, mission)).fetchone()
+            if exists is None:
+                raise KeyError("mission cycle not found")
+            sql = "SELECT * FROM mission_execution_cycle_events WHERE cycle_id=? AND owner_id=? AND mission_id=?"
+            params: list[Any] = [cid, owner, mission]
+            if before_event_id is not None:
+                sql += " AND event_id < ?"
+                params.append(before_event_id)
+            rows = db.execute(sql + " ORDER BY event_id DESC LIMIT ?", (*params, limit + 1)).fetchall()
+        more = len(rows) > limit
+        page = rows[:limit]
+        return {
+            "items": [{"event_id": r["event_id"], "event_type": r["event_type"], "occurred_at": r["occurred_at"], "status": r["status"], "details": json.loads(r["details_json"])} for r in page],
+            "has_more": more, "next_cursor": (page[-1]["event_id"] if more and page else None),
+        }
 
     def list_cycles(
         self, *, owner_id: str, mission_id: str, limit: int = 25,
