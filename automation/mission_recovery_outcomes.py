@@ -323,6 +323,89 @@ class MissionRecoveryOutcomeStore:
             "truncated": truncated,
         }
 
+
+    def specialist_activity_report(
+        self, *, actor_id: str, mission_id: str, min_sample: int = 3,
+    ) -> dict[str, Any]:
+        """Summarize recorded participation without scoring or ranking specialists."""
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(mission_id, str) or not _ID.fullmatch(mission_id):
+            raise ValueError("mission_id is invalid")
+        if type(min_sample) is not int or not 3 <= min_sample <= 100:
+            raise ValueError("min_sample must be between 3 and 100")
+        self._require(actor_id, "mission:recovery:outcome:read", mission_id)
+        with self._connect() as db:
+            snapshots = db.execute("""
+                SELECT snapshot_id,snapshot_json,snapshot_sha256
+                FROM mission_evidence_snapshots
+                WHERE mission_id=? AND owner_id=?
+                ORDER BY created_at,snapshot_id LIMIT 1001
+            """, (mission_id, actor_id)).fetchall()
+        truncated = len(snapshots) > 1000
+        snapshots = snapshots[:1000]
+        activity: dict[str, dict[str, Any]] = {}
+        snapshot_ids = []
+        for row in snapshots:
+            encoded = row["snapshot_json"]
+            if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != row["snapshot_sha256"]:
+                raise ValueError("mission evidence snapshot integrity check failed")
+            snapshot = json.loads(encoded)
+            if snapshot.get("mission_id") != mission_id:
+                raise ValueError("stored snapshot mission binding is invalid")
+            snapshot_ids.append(row["snapshot_id"])
+            for finding in snapshot.get("findings", []):
+                specialist = finding.get("specialist")
+                if not isinstance(specialist, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}", specialist):
+                    raise ValueError("stored specialist identity is invalid")
+                item = activity.setdefault(specialist, {
+                    "specialist_id": specialist, "evidence_contributions": 0,
+                    "distinct_snapshots": 0, "review_submissions": 0,
+                    "review_dispositions": {"agree": 0, "disagree": 0, "needs_more_evidence": 0},
+                })
+                item["evidence_contributions"] += 1
+                item["distinct_snapshots"] += 1
+        review_total = 0
+        if snapshot_ids:
+            with self._connect() as db:
+                for offset in range(0, len(snapshot_ids), 400):
+                    batch = snapshot_ids[offset:offset + 400]
+                    placeholders = ",".join("?" for _ in batch)
+                    reviews = db.execute(
+                        f"""SELECT reviewer_agent_id,disposition FROM mission_specialist_reviews
+                            WHERE owner_id=? AND snapshot_id IN ({placeholders})""",
+                        (actor_id, *batch),
+                    ).fetchall()
+                    for review in reviews:
+                        reviewer = review["reviewer_agent_id"]
+                        item = activity.setdefault(reviewer, {
+                            "specialist_id": reviewer, "evidence_contributions": 0,
+                            "distinct_snapshots": 0, "review_submissions": 0,
+                            "review_dispositions": {"agree": 0, "disagree": 0, "needs_more_evidence": 0},
+                        })
+                        item["review_submissions"] += 1
+                        item["review_dispositions"][review["disposition"]] += 1
+                        review_total += 1
+        participants = sorted(activity.values(), key=lambda item: item["specialist_id"])
+        total_contributions = sum(item["evidence_contributions"] for item in participants)
+        total_participations = total_contributions + review_total
+        return {
+            "mission_id": mission_id,
+            "snapshot_count": len(snapshots),
+            "participant_count": len(participants),
+            "evidence_contribution_count": total_contributions,
+            "independent_review_submission_count": review_total,
+            "minimum_sample": min_sample,
+            "confidence": "insufficient_sample" if total_participations < min_sample else "descriptive_activity_available",
+            "participants": participants,
+            "interpretation": "recorded_participation_counts_not_quality_or_performance_scores",
+            "ranking": False,
+            "automatic_assignment_changes": 0,
+            "policy_updates": 0,
+            "truncated": truncated,
+        }
+
+
     def get(self, *, actor_id: str, outcome_id: str) -> dict[str, Any]:
         if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
             raise ValueError("actor_id is invalid")
