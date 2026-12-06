@@ -6,6 +6,7 @@ from pathlib import Path
 
 from api.mission_cycles import AuthenticatedMissionCycleAPI
 from automation.mission_cycle_ledger import MissionCycleLedger
+from automation.mission_cycle_notification_outbox import MissionCycleNotificationOutbox
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
 
@@ -30,9 +31,22 @@ class MissionCycleAPITests(unittest.TestCase):
                 "mission:cycle:start", "mission:cycle:read", "mission:cycle:recover", "mission:cycle:write",
             },
         )
+        self.outbox_calls = []
+        self.outbox = MissionCycleNotificationOutbox(
+            database_path=db,
+            authorize=lambda owner, action, mission: owner == self.user.user_id and action in {
+                "mission:cycle:read", "mission:cycle:write",
+            },
+            destinations_for_mission=lambda owner, mission: [
+                {"destination_id": "test-email", "channel": "email"},
+            ],
+            deliver=lambda destination, channel, payload, key: self.outbox_calls.append((destination, payload, key)) is None,
+            clock=lambda: 100,
+        )
         self.api = AuthenticatedMissionCycleAPI(
             Downstream(), self.auth, self.ledger,
             resolve_owner=lambda user, mission: user.user_id,
+            notification_outbox=self.outbox,
         )
 
     def request(self, method, path, *, token=None, headers=(), payload=None):
@@ -142,6 +156,58 @@ class MissionCycleAPITests(unittest.TestCase):
         status, history = self.request("GET", base + "/alert-events", token=self.session.token)
         self.assertEqual(status, 200)
         self.assertEqual([e["transition"] for e in history["items"]], ["acknowledged", "opened"])
+
+    def test_authenticated_notification_enqueue_list_and_dispatch(self):
+        base = "/v1/missions/cycle-api-mission/cycles"
+        status, created = self.request(
+            "POST", base, token=self.session.token,
+            headers=[(b"idempotency-key", b"cycle-api-notify-001")],
+            payload={"max_tasks": 1},
+        )
+        self.assertEqual(status, 201)
+        self.ledger.finish(
+            owner_id=self.user.user_id, mission_id="cycle-api-mission",
+            cycle_id=created["cycle"]["cycle_id"], status="failed",
+            report={"private": "must not be notified"}, error_code="worker_failed",
+        )
+        status, _ = self.request(
+            "POST", base + "/alerts/evaluate", token=self.session.token,
+            payload={"failure_threshold": 1},
+        )
+        self.assertEqual(status, 200)
+        status, events = self.request("GET", base + "/alert-events", token=self.session.token)
+        self.assertEqual(status, 200)
+        event_id = events["items"][0]["event_id"]
+        status, queued = self.request(
+            "POST", base + "/alerts/notifications/enqueue", token=self.session.token,
+            payload={"event_ids": [event_id]},
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(queued["queued"], 1)
+        status, deliveries = self.request(
+            "GET", base + "/alerts/notifications?limit=10", token=self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(deliveries["deliveries"][0]["status"], "pending")
+        self.assertNotIn("private", json.dumps(deliveries))
+        status, dispatched = self.request(
+            "POST", base + "/alerts/notifications/dispatch", token=self.session.token,
+            payload={"limit": 5},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(dispatched["delivered"], 1)
+
+    def test_notification_routes_fail_closed_when_outbox_unconfigured(self):
+        self.api = AuthenticatedMissionCycleAPI(
+            Downstream(), self.auth, self.ledger,
+            resolve_owner=lambda user, mission: user.user_id,
+        )
+        status, result = self.request(
+            "GET", "/v1/missions/cycle-api-mission/cycles/alerts/notifications",
+            token=self.session.token,
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "notification_delivery_unconfigured")
 
     def test_strict_payload_and_invalid_owner_mapping(self):
         base = "/v1/missions/cycle-api-mission/cycles"
