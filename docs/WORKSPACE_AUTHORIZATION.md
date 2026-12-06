@@ -289,3 +289,19 @@ The OAuth refresh notification outbox stores opaque destination IDs and sanitize
 
 No adapter starts a scheduler or sends notifications during construction. The host must explicitly compose the adapters into NotificationDeliveryRouter and invoke the outbox dispatcher from a managed, bounded worker. Production hosts should also enforce outbound network policy at the infrastructure layer; application DNS/IP checks are defense in depth, not a replacement for network egress controls.
 
+## Verified workspace webhook destination lifecycle
+
+`core.webhook_destination_registry.SQLiteWebhookDestinationRegistry` manages workspace webhook destinations independently of the notification outbox. It stores the endpoint URL, an opaque host secret reference, hostname, status and timestamps; it never stores secret values. Registration is owner/admin-authorized, restricted to an explicit hostname allowlist, and requires a trusted endpoint-verification callback to return exact `True` before the destination becomes active.
+
+The registry supports:
+- `register`: verify a challenge against the endpoint using a host-resolved signing secret before persisting an active destination.
+- `rotate_secret`: verify the new secret reference against the existing endpoint before atomically switching references; failed verification leaves the old reference active.
+- `disable`: immediately removes the destination from trusted delivery resolution; repeated disable is idempotent.
+- `get_active` and bounded `list_audit`: safe metadata and append-only audit history under workspace authorization.
+
+The host composes `WebhookNotificationAdapter` with `registry.trusted_resolver_for_workspace(workspace_id)` as its destination resolver and a separate host secret-store resolver for secret values. The returned resolver is host-only and must never be exposed as an API route, model tool, or tenant callback. Since it resolves active state on every delivery, a disabled destination stops resolving immediately. The outbox continues to store only opaque destination IDs.
+
+The verification callback is a security boundary: it must use the same strict HTTPS hostname allowlist, DNS resolution and public-IP validation, direct connection to a validated address, TLS hostname verification, redirect rejection, and bounded network timeouts as the delivery adapter. It must verify a cryptographic challenge signed with the referenced secret and return exact `True` only on successful verification. Do not implement verification by making an unrestricted HTTP request or by accepting a tenant-provided verification result.
+
+Audit rows record verification, secret rotation and disable events, and SQLite triggers reject ordinary updates/deletes. This is application-level append-only protection, not tamper-proof against database administrators. Secret values and challenge contents are never stored in the registry or audit. Rotation verifies the new secret before activation; hosts remain responsible for retiring the old secret in their secret manager after the registry switches references.
+
