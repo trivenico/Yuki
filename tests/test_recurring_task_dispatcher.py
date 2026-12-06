@@ -140,6 +140,39 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self.assertEqual(history[0]["trigger_kind"], "manual")
         self.assertEqual(history[0]["status"], "succeeded")
 
+    def test_retry_occurrence_rechecks_policy_before_handler(self):
+        self.now[0] = 20_000
+        original = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace,
+        )[0]
+        self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, lease_token=original.lease_token,
+            status="failed", outcome_category="handler_failed",
+        )
+        retry = self.store.request_retry(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, idempotency_key="dispatcher-retry",
+        )
+        policy_calls = []
+        handler_calls = []
+        dispatcher = RecurringTaskDispatcher(
+            store=self.store,
+            handlers={"research.brief": lambda payload, occurrence_id:
+                      handler_calls.append(occurrence_id) or b"retried"},
+            authorize=lambda actor, action, workspace: True,
+            execute=lambda handler, payload, occurrence_id, timeout: handler(payload, occurrence_id),
+            policy_check=lambda actor, workspace, occurrence: (
+                policy_calls.append(occurrence) or RecurringExecutionDecision(
+                    True, "freshly_allowed", "read_only", "policy-v2",
+                )
+            ),
+        )
+        report = dispatcher.run_cycle(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual((report.claimed, report.succeeded, report.failed), (1, 1, 0))
+        self.assertEqual(handler_calls, [retry["occurrence_id"]])
+        self.assertEqual(policy_calls, [retry["occurrence_id"]])
+
     def test_policy_denial_prevents_handler_execution(self):
         called = []
         dispatcher = RecurringTaskDispatcher(
