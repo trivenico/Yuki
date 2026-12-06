@@ -176,7 +176,9 @@ included in the execution-evidence workflow.
 `HostProcessStopVerifier` together, binding the verifier to the same ledger
 instance and an operator-supplied host ID. Abandoned reconciliation processes
 at most 100 candidates by default (configurable to 1–500), avoiding an
-unbounded host-inspection sweep. A reservation without registered process
+unbounded host-inspection sweep. A durable per-owner rotating cursor advances
+across candidates even when a process is still alive or host inspection fails,
+so early unverifiable attempts cannot permanently starve later candidates. A reservation without registered process
 identity is deliberately not considered stopped by this host verifier; it
 requires separate trusted startup-cleanup evidence or operator intervention.
 
