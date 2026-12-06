@@ -234,6 +234,12 @@ class SQLiteWorkspaceMembershipStore:
                 "UPDATE workspaces SET status='disabled' WHERE workspace_id=? AND status='active'",
                 (workspace_id,),
             )
+            if result.rowcount == 1:
+                from datetime import datetime, timezone
+                self._audit(
+                    db, actor_id, "workspace.disabled", workspace_id, None,
+                    datetime.now(timezone.utc).isoformat(),
+                )
             return result.rowcount == 1
 
     def resolve_unique_workspace_for_user(self, user_id: str) -> str | None:
@@ -263,6 +269,7 @@ class SQLiteWorkspaceMembershipStore:
             rows = db.execute(
                 """SELECT m.workspace_id FROM workspace_memberships m
                    JOIN workspaces w ON w.workspace_id=m.workspace_id
+                   JOIN auth_users u ON u.user_id=m.user_id AND u.disabled=0
                    WHERE m.user_id=? AND m.status='active' AND w.status='active'
                    ORDER BY m.workspace_id""",
                 (user_id,),
