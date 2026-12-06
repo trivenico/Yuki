@@ -22,19 +22,21 @@ class MissionExecutionReconciler:
         runtime: TaskRuntime,
         *,
         authorize_reconciliation: Callable[[str, str], bool],
+        resolve_task_actor: Callable[[str, str], str],
         recover_evidence: Callable[[str, str], Any] | None = None,
     ) -> None:
         if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
             raise TypeError("concrete mission and task runtime stores are required")
         if missions._workflow_store.database_path != runtime.store.database_path:
             raise ValueError("mission and task runtime must share the exact workflow database")
-        if not callable(authorize_reconciliation):
-            raise TypeError("a trusted reconciliation authorizer is required")
+        if not callable(authorize_reconciliation) or not callable(resolve_task_actor):
+            raise TypeError("trusted reconciliation authorization and task-actor resolvers are required")
         if recover_evidence is not None and not callable(recover_evidence):
             raise TypeError("recover_evidence must be a trusted callable")
         self.missions = missions
         self.runtime = runtime
         self._authorize = authorize_reconciliation
+        self._resolve_task_actor = resolve_task_actor
         self._recover_evidence = recover_evidence
 
     def reconcile(
@@ -48,6 +50,13 @@ class MissionExecutionReconciler:
             raise PermissionError("mission reconciliation authorization is unavailable") from exc
         if authorized is not True:
             raise PermissionError("mission reconciliation is not authorized")
+
+        try:
+            task_actor = self._resolve_task_actor(owner_id, mission_id)
+        except Exception as exc:
+            raise PermissionError("trusted task actor resolution is unavailable") from exc
+        if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
+            raise PermissionError("trusted task actor resolution returned an invalid principal")
 
         # These owner-scoped reads independently enforce mission authorization.
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
@@ -70,7 +79,7 @@ class MissionExecutionReconciler:
                 continue
             counts["examined"] += 1
             try:
-                task = self.runtime.get(actor_id=owner_id, task_id=link["task_id"])
+                task = self.runtime.get(actor_id=task_actor, task_id=link["task_id"])
             except Exception:
                 counts["rejected"] += 1
                 continue
@@ -82,7 +91,7 @@ class MissionExecutionReconciler:
                 continue
 
             try:
-                events = self.runtime.events(actor_id=owner_id, task_id=link["task_id"])
+                events = self.runtime.events(actor_id=task_actor, task_id=link["task_id"])
                 registered = any(event.kind == "task.evidence.registered" for event in events)
                 if not registered and self._recover_evidence is not None:
                     # The callback can only recover staged output for this exact
