@@ -786,3 +786,22 @@ durable lifecycle metadata and does not score specialist quality, infer task
 correctness, or imply mission acceptance. History is paginated rather than
 loading an unbounded collection. Dashboard access is read-only; it cannot
 claim, start, stop, retry, or recover execution.
+
+### Mission cycle event history and health signals
+
+Cycle lifecycle transitions are also written to the append-only
+`mission_execution_cycle_events` table in the same SQLite transaction as the
+corresponding cycle mutation. Events include cycle start, execution claim,
+heartbeat, finish, and stale interruption. SQLite triggers reject update and
+delete operations on event rows. Event details are deliberately compact and
+exclude worker output, credentials, and exception text.
+
+`GET /v1/missions/{mission_id}/cycles/{cycle_id}/events` returns an
+owner-authorized, bounded page (1–100) in reverse event order, with
+`before_event_id` pagination.
+
+The cycle summary includes a stale-running count using a 300-second default
+heartbeat-age threshold, the oldest running heartbeat age, and up to 20
+aggregated machine-readable failure codes. These are operational signals,
+not automatic alerts or diagnoses. No scheduler, notification delivery,
+recovery, or replay is activated by these metrics.
