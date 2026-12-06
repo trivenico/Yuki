@@ -79,7 +79,7 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_malformed_owner_mapping_fails_closed(self):
-        for owner in ("", " tenant-a", "tenant-a ", "tenant-a\\n", None, 42):
+        for owner in ("", " tenant-a", "tenant-a ", "tenant-a\n", None, 42):
             with self.subTest(owner=owner):
                 resolver = AuthenticatedUserRecoveryOwnerResolver(
                     auth_service=self.auth,
