@@ -48,19 +48,22 @@ class AuthenticatedRecoveryAPI:
             return await self._respond(send, 405, {"error": "method_not_allowed"})
         user, token = await self._principal(scope)
         if user is None:
-            return await self.app._respond(
+            return await self._respond(
                 send, 401, {"error": "authentication_required"}
             )
         if user.role not in {"admin", "operator"}:
             return await self._respond(send, 403, {"error": "operator_required"})
         if self.scheduler is None:
-            return await self.app._respond(
+            return await self._respond(
                 send, 503, {"error": "recovery_unavailable"}
             )
         try:
             payload = await self._body(receive)
-            if payload:
-                return await self._respond(send, 400, {"error": "empty_request_required"})
+        except ValueError:
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        if payload:
+            return await self._respond(send, 400, {"error": "empty_request_required"})
+        try:
             # The resolver revalidates this session and resolves its owner using
             # the host application's trusted mapping. No request owner is used.
             from automation.authenticated_user_recovery_owner_resolver import (
@@ -75,11 +78,9 @@ class AuthenticatedRecoveryAPI:
             )
         except GateFirstRecoveryAuthorizationError:
             return await self._respond(send, 403, {"error": "recovery_not_authorized"})
-        except (ValueError, TypeError):
-            return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 503, {"error": "recovery_unavailable"})
-        return await self.app._respond(send, 200, {
+        return await self._respond(send, 200, {
             "cycle_id": report.cycle_id,
             "status": report.status,
             "attempted": report.attempted_count,
