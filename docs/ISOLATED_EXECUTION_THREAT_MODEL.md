@@ -300,3 +300,21 @@ production composition factory: no default callback or permissive policy is
 provided. Do not enable it in production until a concrete owner/mission/reviewer
 registry adapter and transactional mission reconciler are integrated and
 tested end-to-end.
+
+### Trusted successor-review composition root
+
+`automation/successor_review_composition.py` now provides an explicit
+dependency-injection root for the proposal store, immutable evidence store,
+review-task materializer, immutable decision store, evidence verifier and
+pipeline. It requires every authority-bearing callback and four distinct
+database paths. Missing callbacks fail construction; there are no permissive
+defaults.
+
+This is not proof that the adapters supplied by an application are trustworthy.
+The production application must bind them to authenticated owner permissions,
+the authoritative mission repository and version, reviewer capability registry,
+task runtime state, approved evidence membership, and a transactional
+idempotent mission reconciler. Do not pass lambdas that return unconditional
+success, test doubles, request-body values or model-generated claims as
+authority. The composition tests validate wiring and missing-callback rejection
+only; they do not certify real application adapters or production readiness.
