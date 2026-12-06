@@ -62,30 +62,45 @@ class GateFirstCodingRecoverySupervisor:
         owner = owner_id
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100")
-        task_ids = self.evidence_stager.list_recoverable_tasks(
-            actor_id=owner, limit=max_tasks, scan_limit=scan_limit,
-        )
-        recovered: list[str] = []
-        failed: list[str] = []
-        for task_id in task_ids:
-            try:
-                result = self.recovery.recover(owner_id=owner, task_id=task_id)
-                if getattr(result, "state", None) != "succeeded":
-                    failed.append(task_id)
-                else:
-                    recovered.append(task_id)
-            except Exception:
-                # Do not leak exception details across the scheduler boundary.
-                # The immutable staged record remains available for a later cycle.
-                failed.append(task_id)
-        cycle_id = None
-        if self.cycle_ledger is not None:
-            cycle_id = self.cycle_ledger.record(
-                owner_id=owner,
-                attempted_count=len(task_ids),
-                recovered_count=len(recovered),
-                failed_count=len(failed),
+        cycle_id = self.cycle_ledger.start_cycle(owner_id=owner) if self.cycle_ledger is not None else None
+        try:
+            task_ids = self.evidence_stager.list_recoverable_tasks(
+                actor_id=owner, limit=max_tasks, scan_limit=scan_limit,
             )
+            recovered: list[str] = []
+            failed: list[str] = []
+            for task_id in task_ids:
+                if cycle_id is not None:
+                    self.cycle_ledger.heartbeat(owner_id=owner, cycle_id=cycle_id)
+                try:
+                    result = self.recovery.recover(owner_id=owner, task_id=task_id)
+                    if getattr(result, "state", None) != "succeeded":
+                        failed.append(task_id)
+                    else:
+                        recovered.append(task_id)
+                except Exception:
+                    # Do not leak exception details across the scheduler boundary.
+                    # The immutable staged record remains available for a later cycle.
+                    failed.append(task_id)
+            if cycle_id is not None:
+                self.cycle_ledger.finish_cycle(
+                    owner_id=owner, cycle_id=cycle_id,
+                    attempted_count=len(task_ids), recovered_count=len(recovered),
+                    failed_count=len(failed),
+                )
+        except Exception:
+            if cycle_id is not None:
+                try:
+                    self.cycle_ledger.finish_cycle(
+                        owner_id=owner, cycle_id=cycle_id,
+                        attempted_count=0, recovered_count=0, failed_count=0,
+                        status="interrupted",
+                    )
+                except Exception:
+                    # Preserve the original failure; operational repair can inspect
+                    # the still-active record and mark it stale after its heartbeat expires.
+                    pass
+            raise
         return GateFirstRecoveryCycleReport(
             owner_id=owner,
             attempted_task_ids=task_ids,
