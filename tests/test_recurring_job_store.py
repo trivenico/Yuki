@@ -373,6 +373,47 @@ class RecurringJobStoreTests(unittest.TestCase):
                 occurrence_id=original.occurrence_id, idempotency_key="retry-other",
             )
 
+    def test_operator_can_cancel_queued_occurrence_but_not_running_work(self):
+        schedule = self.create()
+        manual = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="cancel-manual",
+        )
+        cancelled = self.store.cancel_queued_occurrence(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=manual["occurrence_id"],
+        )
+        self.assertEqual(cancelled["status"], "cancelled")
+        with self.assertRaises(RecurringJobConflict):
+            self.store.cancel_queued_occurrence(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=manual["occurrence_id"],
+            )
+        self.now[0] = 10_060
+        running = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        with self.assertRaises(RecurringJobConflict):
+            self.store.cancel_queued_occurrence(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=running.occurrence_id,
+            )
+
+    def test_operator_cancellation_requires_workspace_manage_permission(self):
+        schedule = self.create()
+        manual = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="cancel-denied",
+        )
+        denied = RecurringJobStore(
+            str(Path(self.temp.name) / "cancel-denied.sqlite"),
+            authorize=lambda *_: False, allowed_task_types={"research.brief"},
+            clock=lambda: self.now[0],
+        )
+        with self.assertRaises(RecurringJobDenied):
+            denied.cancel_queued_occurrence(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=manual["occurrence_id"],
+            )
+
     def test_dashboard_reports_workspace_aggregates_and_stale_leases(self):
         schedule = self.create(first=10_060)
         self.now[0] = 10_060
