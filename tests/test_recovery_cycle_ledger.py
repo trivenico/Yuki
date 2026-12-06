@@ -34,7 +34,7 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         self.assertEqual(rows[0]["failed_count"], 1)
         self.assertEqual(rows[0]["failure_category"], "recovery_failed")
         self.assertNotIn("task_id", rows[0])
-        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-c"), ())
+        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-b"), ())
 
     def test_rejects_unauthorized_record_and_read(self):
         with self.assertRaises(RecoveryCycleLedgerDenied):
@@ -43,7 +43,7 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
                 recovered_count=0, failed_count=0,
             )
         with self.assertRaises(RecoveryCycleLedgerDenied):
-            self.ledger.list_for_owner(actor_id="tenant-b")
+            self.ledger.list_for_owner(actor_id="tenant-c")
 
 
     def test_cycle_lifecycle_prevents_overlap_and_records_heartbeat(self):
