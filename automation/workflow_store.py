@@ -358,6 +358,49 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(claimed)
 
+    def claim_task(
+        self, task_id: str, *, worker_id: str, lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        """Claim one exact approved ordinary task after trusted external scope checks."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 100 or "\x00" in task_id:
+            raise ValueError("task_id must be bounded non-empty text.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND state='queued' "
+                "AND agent_execution_spec_id IS NULL AND agent_execution_spec_sha256 IS NULL",
+                (task_id.strip(),),
+            ).fetchone()
+            if row is None:
+                raise WorkflowConflict("task is not available for an ordinary worker claim.")
+            definition = json.loads(row["definition_json"])
+            if self._requires_approval(definition) and not (
+                row["approved_by"] and row["approved_at"] and row["approved_session_hash"]
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                raise WorkflowConflict("task approval is missing or stale.")
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND agent_execution_spec_id IS NULL
+                  AND agent_execution_spec_sha256 IS NULL
+            """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return self._row(claimed)
+
     def claim_next_executable(self, *, worker_id: str, spec_validator: Callable[[str, str], tuple[bool, bool]], lease_seconds: int = 60) -> WorkflowRun | None:
         """Claim only queued runs with durable owner and registered-spec identity.
 
