@@ -187,6 +187,17 @@ class RecurringFailurePatternTests(unittest.TestCase):
         )
         row = next(item for item in report["patterns"] if item["pattern_id"] == feedback["pattern_id"])
         self.assertEqual(row["lifecycle_stage"], "operator_accepted_awaiting_verified_remediation")
+        self.now[0] += 1
+        self.store.record_recommendation_feedback(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            outcome="rejected", idempotency_key="lifecycle-feedback-02",
+        )
+        report = self.store.recommendation_lifecycle_report(
+            actor=self.actor, workspace_id=self.workspace, window_days=1,
+        )
+        row = next(item for item in report["patterns"] if item["pattern_id"] == feedback["pattern_id"])
+        self.assertEqual(row["lifecycle_stage"], "operator_rejected")
         self.store._verify_remediation = lambda *args: True
         remediation = self.store.record_verified_remediation(
             actor=self.actor, workspace_id=self.workspace,
