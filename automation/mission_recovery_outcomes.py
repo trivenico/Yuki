@@ -278,8 +278,10 @@ class MissionRecoveryOutcomeStore:
             rows = db.execute("""
                 SELECT outcome_json,outcome_sha256 FROM mission_recovery_outcomes
                 WHERE mission_id=? AND owner_id=? ORDER BY created_at,outcome_id
-                LIMIT 1000
+                LIMIT 1001
             """, (mission_id, actor_id)).fetchall()
+        truncated = len(rows) > 1000
+        rows = rows[:1000]
         counts = {
             "observed_improvement": 0, "observed_regression": 0,
             "no_observed_change": 0, "insufficient_data": 0,
@@ -318,7 +320,7 @@ class MissionRecoveryOutcomeStore:
             "approval_granted": False,
             "mission_accepted": False,
             "externally_verified": False,
-            "truncated": total == 1000,
+            "truncated": truncated,
         }
 
     def get(self, *, actor_id: str, outcome_id: str) -> dict[str, Any]:
