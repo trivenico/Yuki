@@ -331,13 +331,15 @@ class SQLiteOAuthCredentialVault:
                     raise OAuthCredentialError("credential_not_found")
                 if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
                     raise OAuthCredentialError("stale_refresh_generation")
+                attempt = db.execute("""SELECT attempt_id,credential_version,status
+                    FROM oauth_refresh_attempts WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
                 if refresh_attempt_id is not None:
-                    attempt = db.execute("""SELECT attempt_id,credential_version,status
-                        FROM oauth_refresh_attempts WHERE owner_id=? AND provider_id=? AND account_id=?""",
-                        (owner, provider, account)).fetchone()
                     if (attempt is None or attempt[0] != refresh_attempt_id
                             or attempt[1] != expected_version or attempt[2] != "started"):
                         raise OAuthCredentialError("refresh_attempt_not_active")
+                elif attempt is not None and attempt[2] in {"started", "uncertain"}:
+                    raise OAuthCredentialError("refresh_attempt_not_active")
                 # OAuth refresh responses may omit refresh_token. Retain the
                 # current token rather than accidentally disabling future refresh.
                 if refresh is None:
