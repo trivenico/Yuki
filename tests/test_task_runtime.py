@@ -192,10 +192,13 @@ class TaskRuntimeTests(unittest.TestCase):
         registry = {spec.spec_id: spec}
         runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task_id: actor == "worker-a" and action == "task:claim",
+            authorize=lambda actor, action, task_id: (
+                (actor == "alice" and action == "task:create")
+                or (actor == "worker-a" and action == "task:claim")
+            ),
             execution_spec_resolver=registry.get,
         )
-        task = self.runtime.enqueue(
+        task = runtime.enqueue(
             actor_id="alice", idempotency_key="claim-identity-bound",
             name="coding", steps=self.steps, agent_execution_spec_id=spec.spec_id,
         )
