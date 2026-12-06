@@ -113,6 +113,22 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         self.assertEqual(audit["events"][0]["action"], "stale_cycle.quarantined")
         self.assertEqual(audit["events"][0]["actor_id"], self.actor.user_id)
 
+    def test_member_dashboard_does_not_expose_provider_wide_quota(self):
+        original = self.ledger._authorize
+        self.ledger._authorize = lambda actor, action, workspace: (
+            actor.user_id == self.actor.user_id
+            and workspace == self.workspace and action == "integrations:read"
+        )
+        try:
+            status, body = self.request(
+                f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-dashboard",
+                token=self.token, method="GET",
+            )
+        finally:
+            self.ledger._authorize = original
+        self.assertEqual(status, 200)
+        self.assertEqual(body["provider_quotas"], {})
+
     def test_requires_live_session_and_strict_payload(self):
         path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-schedules/sample/acct-1/reauthorize"
         status, body = self.request(path, {"expected_updated_at": 1000, "next_run_at": 1100})
