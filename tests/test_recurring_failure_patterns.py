@@ -149,9 +149,9 @@ class RecurringFailurePatternTests(unittest.TestCase):
         )
         self.assertFalse(result["replayed"])
         self.assertEqual(len(seen), 1)
-        self.now[0] += 100
-        for index in (60, 61, 62):
-            self._record(index, "none", status="succeeded", finished=self.now[0] - (index - 59))
+        self.now[0] += 86400
+        for index, offset in zip((60, 61, 62), (10, 20, 30)):
+            self._record(index, "none", status="succeeded", finished=result["verified_at"] + offset)
         report = self.store.remediation_effectiveness_report(
             actor=self.actor, workspace_id=self.workspace, min_sample=3,
         )
