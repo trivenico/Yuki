@@ -95,7 +95,7 @@ class MissionReviewStoreTests(unittest.TestCase):
     def test_independent_agreement_is_not_approval(self):
         self.submit("security-reviewer", "agree", "review-security-01")
         report = self.store.report(actor_id="alice", snapshot_id=self.snapshot_id)
-        self.assertEqual(report["status"], "reviewers_agree_no_approval_granted")
+        self.assertEqual(report["status"], "single_independent_review_no_approval_granted")
         self.assertFalse(report["approval_granted"])
         self.assertTrue(report["consensus_is_not_truth"])
         self.assertTrue(report["human_review_required"])
