@@ -1,0 +1,36 @@
+# Workspace authorization policy
+
+core.workspace_authorization.WorkspaceAuthorizationPolicy is the shared fail-closed policy adapter for workspace administration and recovery.
+
+## Composition
+
+Construct the membership store with policy.authorize_actor as its trusted mutation callback, then construct the policy with that store and an explicit host callback for global actions. Because the policy needs the store, create the store with a closure that resolves the policy after initialization:
+
+    policy_ref = {}
+    memberships = SQLiteWorkspaceMembershipStore(
+        auth_service.database_path,
+        authorize=lambda actor, action, workspace_id: (
+            policy_ref["policy"].authorize_actor(actor, action, workspace_id)
+            if "policy" in policy_ref else False
+        ),
+    )
+    policy_ref["policy"] = WorkspaceAuthorizationPolicy(
+        auth_service, memberships, authorize_global=host_authorize_global_action,
+    )
+
+Pass policy.authorize_user as the workspace API's workspace_authorize callback. For authenticated recovery, compose the host recovery_authorize callback to require both any additional host-level recovery approval and policy.authorize_user(user, "recovery:run", workspace_id).
+
+## Default action rules
+
+- workspace:create: delegated to the explicit host global-action callback; no implicit signup permission.
+- workspace:members:read with no workspace: an active authenticated account may list its own memberships.
+- workspace:members:manage: owner or admin of the selected active workspace.
+- workspace:admins:manage: owner only; admins cannot grant or restore admin privileges.
+- workspace:audit:read: owner or admin of the selected active workspace.
+- workspace:disable and workspace:owner:transfer: owner only.
+- recovery:run: global admin/operator account and owner/admin membership in the selected active workspace.
+- Unknown actions, disabled accounts/workspaces, missing memberships, mismatched account role snapshots, callback failures, and cross-workspace requests are denied.
+
+Global account roles do not grant workspace membership authority. Workspace membership roles do not grant global account permissions. Hosts may add stricter checks around these defaults, but should not bypass the policy's workspace binding.
+
+The membership store independently selects the admin-grant action based on the requested membership role. This prevents a caller from bypassing the API check and using the lower-privilege member-management action to grant an admin role.
