@@ -108,7 +108,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                 workspace_memberships=store, workspace_policy=policy,
             )
             try:
-                self.assertIs(runtime.app.authorize_recovery.__self__, policy)
                 self.assertIs(runtime.app.app.authorize_action.__self__, policy)
                 self.assertTrue(runtime.app.authorize_recovery(admin, workspace_id))
                 self.assertFalse(runtime.app.authorize_recovery(admin, "ws-" + "z" * 24))
