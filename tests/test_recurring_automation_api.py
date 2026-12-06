@@ -129,6 +129,39 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
 
+    def test_run_now_returns_durable_manual_occurrence_and_replays_idempotently(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"{schedule['schedule_id']}/run-now")
+        headers = [(b"idempotency-key", b"manual-api-1")]
+        status, queued = self.request("POST", path, self.session.token, {}, headers=headers)
+        self.assertEqual(status, 202)
+        self.assertEqual(queued["occurrence"]["status"], "queued")
+        self.assertEqual(queued["occurrence"]["trigger_kind"], "manual")
+        status, replay = self.request("POST", path, self.session.token, {}, headers=headers)
+        self.assertEqual(status, 202)
+        self.assertEqual(replay["occurrence"]["occurrence_id"],
+                         queued["occurrence"]["occurrence_id"])
+        current = self.store.get_schedule(
+            actor=self.admin, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        self.assertEqual(current["next_run_at"], schedule["next_run_at"])
+
+    def test_run_now_requires_idempotency_key_and_empty_body(self):
+        _, body = self.create()
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"{body['schedule']['schedule_id']}/run-now")
+        status, response = self.request("POST", path, self.session.token, {})
+        self.assertEqual(status, 400)
+        self.assertEqual(response["error"], "idempotency_key_required")
+        status, response = self.request(
+            "POST", path, self.session.token, {"schedule_id": "forged"},
+            headers=[(b"idempotency-key", b"manual-api-2")],
+        )
+        self.assertEqual(status, 400)
+
     def test_rejects_untrusted_task_type_fields_and_missing_idempotency(self):
         payload = {"task_type": "shell.exec", "input_data": {}, "interval_seconds": 60,
                    "first_run_at": self.now[0] + 60}
