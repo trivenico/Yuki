@@ -6,6 +6,8 @@ does not create a scheduler thread, HTTP endpoint, or identity resolver.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from automation.execution_evidence_stager import ExecutionEvidenceStager
 from automation.gate_first_coding_worker import (
     ExecutionEvidenceRecovery,
@@ -57,6 +59,13 @@ def build_gate_first_recovery_scheduler(
             or len(service_actor_id) > 200
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in service_actor_id)):
         raise ValueError("service_actor_id must be canonical bounded text")
+    if not isinstance(evidence_database_path, str) or not evidence_database_path.strip():
+        raise ValueError("evidence_database_path must be non-empty text")
+    workflow_path = str(Path(workflow_store.database_path).expanduser().resolve(strict=False))
+    evidence_path = str(Path(evidence_database_path).expanduser().resolve(strict=False))
+    if workflow_path == evidence_path:
+        raise ValueError("workflow staging and review evidence vault require distinct database paths")
+
     callbacks = {
         "resolve_owner": resolve_owner,
         "staging_authorize": staging_authorize,
