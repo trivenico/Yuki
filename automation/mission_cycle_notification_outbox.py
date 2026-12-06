@@ -157,6 +157,18 @@ class MissionCycleNotificationOutbox:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE mission_cycle_notification_destinations SET enabled=0,updated_at=?
+                WHERE owner_id=? AND mission_id=?""", (now, owner_id, mission_id))
+            db.execute("""UPDATE mission_cycle_notification_outbox SET status='cancelled',
+                lease_until=NULL,lease_token=NULL,last_error_code='destination_revoked',updated_at=?
+                WHERE owner_id=? AND mission_id=? AND status IN ('pending','retry')""",
+                (now, owner_id, mission_id))
+            for destination_id, channel in normalized:
+                db.execute("""INSERT INTO mission_cycle_notification_destinations
+                    (owner_id,mission_id,destination_id,channel,enabled,updated_at)
+                    VALUES(?,?,?,?,1,?) ON CONFLICT(owner_id,mission_id,destination_id)
+                    DO UPDATE SET channel=excluded.channel,enabled=1,updated_at=excluded.updated_at""",
+                    (owner_id, mission_id, destination_id, channel, now))
             for event_id in event_ids:
                 row = db.execute("""SELECT alert_id,alert_type,transition,observed_value,threshold,occurred_at
                     FROM mission_cycle_alert_events WHERE event_id=? AND owner_id=? AND mission_id=?""",
