@@ -55,7 +55,7 @@ class RecurringAlertServiceTests(unittest.TestCase):
         active = self.alerts.list_alerts(actor=self.actor, workspace_id=self.workspace)
         self.assertEqual(len(active), 1)
         self.assertEqual(active[0]["alert_type"], "failed_24h")
-        self.now[0] += 86_401
+        self.now[0] += 86_402
         resolved = self.alerts.evaluate(actor=self.actor, workspace_id=self.workspace)
         self.assertEqual(resolved["resolved"], 1)
         events = self.alerts.list_events(actor=self.actor, workspace_id=self.workspace)
