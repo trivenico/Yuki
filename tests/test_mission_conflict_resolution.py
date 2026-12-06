@@ -4,10 +4,10 @@ import unittest
 from automation.mission_conflict_resolution import (
     MissionConflictResolutionStore, MissionResolutionConflict,
 )
-from test_mission_review_store import MissionReviewStoreTests
+from test_mission_review_store import MissionReviewStoreFixture
 
 
-class MissionConflictResolutionTests(MissionReviewStoreTests):
+class MissionConflictResolutionTests(MissionReviewStoreFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.submit("security-reviewer", "agree", "resolution-review-001")
