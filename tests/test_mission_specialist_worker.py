@@ -165,16 +165,26 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
             dependent.task_id, actor_id="alice", session_id="human-session",
             expected_version=dependent.version,
         )
-        # Simulate a later review reconciliation invalidating the predecessor.
-        with self.missions._connect() as db:
-            db.execute(
-                "UPDATE mission_subtasks SET state='needs_work' "
-                "WHERE mission_id=? AND subtask_id='prep'",
-                ("dependency-recheck-mission",),
-            )
-        self.assertIsNone(self._worker().run_once(
-            owner_id="alice", mission_id="dependency-recheck-mission",
-        ))
+        # Simulate a concurrent review invalidation after the worker's
+        # readiness read but before its atomic database claim.
+        original_claim = self.runtime.claim_mission_task
+
+        def invalidate_then_claim(**kwargs):
+            with self.missions._connect() as db:
+                db.execute(
+                    "UPDATE mission_subtasks SET state='needs_work' "
+                    "WHERE mission_id=? AND subtask_id='prep'",
+                    ("dependency-recheck-mission",),
+                )
+            return original_claim(**kwargs)
+
+        self.runtime.claim_mission_task = invalidate_then_claim
+        try:
+            self.assertIsNone(self._worker().run_once(
+                owner_id="alice", mission_id="dependency-recheck-mission",
+            ))
+        finally:
+            self.runtime.claim_mission_task = original_claim
         self.assertEqual(
             self.runtime.get(actor_id="alice", task_id=dependent.task_id).state,
             "queued",
