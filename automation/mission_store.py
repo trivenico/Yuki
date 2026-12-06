@@ -177,6 +177,7 @@ class MissionStore:
             executor = MissionStore._id(item.get("executor_agent_id"), "executor_agent_id")
             deps = item.get("dependencies", [])
             acceptance = item.get("acceptance_criteria", [])
+            required_capabilities = item.get("required_capabilities", [])
             if sid in seen:
                 raise ValueError("subtask IDs must be unique")
             if not isinstance(deps, list) or any(not isinstance(x, str) for x in deps):
@@ -188,9 +189,17 @@ class MissionStore:
             for criterion in acceptance:
                 if not isinstance(criterion, str) or not criterion.strip() or len(criterion) > 2000:
                     raise ValueError("acceptance criteria must be bounded non-empty strings")
+            if (
+                not isinstance(required_capabilities, list)
+                or len(required_capabilities) > 32
+                or any(not isinstance(value, str) or not _ID.fullmatch(value) for value in required_capabilities)
+                or len(set(required_capabilities)) != len(required_capabilities)
+            ):
+                raise ValueError("required_capabilities must contain at most 32 unique bounded IDs")
             normalized.append({
                 "subtask_id": sid, "executor_agent_id": executor,
                 "dependencies": sorted(deps), "acceptance_criteria": acceptance,
+                "required_capabilities": sorted(required_capabilities),
             })
             seen.add(sid)
         by_id = {x["subtask_id"]: x for x in normalized}
