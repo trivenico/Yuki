@@ -35,6 +35,13 @@ def non_json_handler(payload):
     return {"not_serializable": object()}
 
 
+def spawn_descendant_and_return_handler(payload):
+    child = subprocess.Popen([
+        sys.executable, "-c", "import time; time.sleep(60)"
+    ])
+    return {"child_pid": child.pid}
+
+
 def spawn_descendant_and_wait_handler(payload):
     child = subprocess.Popen([
         sys.executable, "-c", "import time; time.sleep(60)"
@@ -54,6 +61,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         "tests.test_bounded_process_runner:crashing_handler",
         "tests.test_bounded_process_runner:non_json_handler",
         "tests.test_bounded_process_runner:spawn_descendant_and_wait_handler",
+        "tests.test_bounded_process_runner:spawn_descendant_and_return_handler",
     })
 
     def test_spawned_handler_returns_json_value_from_child_process(self):
@@ -112,6 +120,30 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 time.sleep(0.02)
             else:
                 self.fail("subprocess descendant survived process-group termination")
+
+    def test_successful_return_also_cleans_up_subprocess_descendants(self):
+        runner = BoundedProcessRunner(
+            timeout_seconds=5,
+            allowed_handlers=self.ALLOWED_HANDLERS,
+            termination_grace_seconds=0.1,
+        )
+        result = runner.run(
+            handler_path="tests.test_bounded_process_runner:spawn_descendant_and_return_handler",
+            payload={},
+        )
+        descendant_pid = result.value["child_pid"]
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                with open(f"/proc/{descendant_pid}/stat", encoding="ascii") as stream:
+                    state = stream.read().split()[2]
+                if state == "Z":
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("subprocess descendant survived successful handler cleanup")
 
     def test_parent_cancellation_terminates_child(self):
         runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS, termination_grace_seconds=0.1)
