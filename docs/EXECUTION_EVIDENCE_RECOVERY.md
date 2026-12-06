@@ -21,6 +21,23 @@ the immutable reference to the completed task journal. A retry accepts only
 the exact already-attached reference/digest/metadata tuple. A conflicting
 attachment fails closed. Recovery never re-runs the coding task.
 
+## Trusted composition boundary
+
+`build_gate_first_recovery_scheduler()` in
+`automation/gate_first_recovery_composition.py` composes the durable
+`WorkflowRunStore`, owner-scoped `ExecutionEvidenceStager`, separate
+`ReviewEvidenceStore`, evidence persister, recovery service, finite supervisor,
+and authenticated scheduler. It rejects a runtime backed by a different
+workflow store and rejects aliasing the staging/workflow database with the
+review evidence vault.
+
+The factory requires application-owned callbacks for principal-to-owner
+resolution, staging authorization and task-state lookup, evidence-vault
+authorization and task-state lookup, approved-review membership, and audit.
+Those callbacks are security-critical adapters, not defaults. The factory does
+not create a web endpoint, background thread, cron job, queue consumer, or
+scheduler identity. The host application must provide and operate those pieces.
+
 ## Integration requirements and limitations
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
