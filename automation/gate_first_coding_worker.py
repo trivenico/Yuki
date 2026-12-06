@@ -53,6 +53,80 @@ class GateFirstCodingWorkerError(RuntimeError):
     """The worker could not safely complete an executable task."""
 
 
+class ExecutionEvidenceRecovery:
+    """Promote staged output for a succeeded task and attach its evidence event."""
+
+    def __init__(self, *, runtime: TaskRuntime, actor_id: str,
+                 evidence_stager, evidence_persister: ReviewEvidencePersister) -> None:
+        if not isinstance(runtime, TaskRuntime):
+            raise TypeError("runtime must be a TaskRuntime")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            raise ValueError("actor_id must be bounded non-empty text")
+        if not callable(getattr(evidence_stager, "get_for_succeeded_task", None)):
+            raise TypeError("evidence_stager must provide get_for_succeeded_task()")
+        if not callable(getattr(evidence_persister, "persist_content", None)):
+            raise TypeError("evidence_persister must provide persist_content()")
+        self.runtime = runtime
+        self.actor_id = actor_id.strip()
+        self.evidence_stager = evidence_stager
+        self.evidence_persister = evidence_persister
+
+    @staticmethod
+    def _matches_event(events, receipt: Mapping[str, str | int]) -> bool:
+        for event in events:
+            if event.kind != "task.evidence.registered":
+                continue
+            payload = event.payload
+            return (
+                payload.get("reference") == receipt.get("reference")
+                and payload.get("sha256") == receipt.get("sha256")
+                and payload.get("media_type") == receipt.get("media_type")
+                and payload.get("size_bytes") == receipt.get("size_bytes")
+            )
+        return False
+
+    def recover(self, *, owner_id: str, task_id: str) -> TaskRecord:
+        task = self.runtime.get(actor_id=self.actor_id, task_id=task_id)
+        if task.state != "succeeded" or task.owner_id != owner_id:
+            raise GateFirstCodingWorkerError("only the exact owner's succeeded task can be recovered")
+        staged = self.evidence_stager.get_for_succeeded_task(
+            actor_id=owner_id, task_id=task_id,
+        )
+        receipt = self.evidence_persister.persist_content(task, staged.content)
+        reference = receipt.get("reference")
+        digest = receipt.get("sha256")
+        media_type = receipt.get("media_type")
+        size_bytes = receipt.get("size_bytes")
+        if (
+            not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", reference)
+            or receipt.get("source_task_id") != task_id
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not isinstance(media_type, str)
+            or type(size_bytes) is not int or not 1 <= size_bytes <= 2 * 1024 * 1024
+            or digest != staged.sha256 or size_bytes != staged.size_bytes
+        ):
+            raise GateFirstCodingWorkerError("recovered evidence receipt failed task or digest binding")
+        events = self.runtime.events(actor_id=self.actor_id, task_id=task_id)
+        if any(event.kind == "task.evidence.registered" for event in events):
+            if self._matches_event(events, receipt):
+                return self.runtime.get(actor_id=self.actor_id, task_id=task_id)
+            raise GateFirstCodingWorkerError("task already has a different evidence attachment")
+        try:
+            return self.runtime.record_completed_evidence(
+                actor_id=self.actor_id, task_id=task_id,
+                expected_version=task.version, reference=reference,
+                sha256=digest, media_type=media_type, size_bytes=size_bytes,
+            )
+        except Exception:
+            # A concurrent recovery may have committed the identical immutable
+            # receipt. Accept only that exact journaled result.
+            latest = self.runtime.get(actor_id=self.actor_id, task_id=task_id)
+            latest_events = self.runtime.events(actor_id=self.actor_id, task_id=task_id)
+            if self._matches_event(latest_events, receipt):
+                return latest
+            raise
+
+
 class GateFirstCodingWorker:
     """Claim, execute, persist evidence, and finalize one approved coding task."""
 
