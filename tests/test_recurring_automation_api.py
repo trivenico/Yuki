@@ -80,6 +80,27 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
             headers=[(b"idempotency-key", key.encode())],
         )
 
+    def test_reliability_report_endpoint_returns_conservative_empty_sample(self):
+        status, response = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-reliability",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        report = response["reliability"]
+        self.assertEqual(report["window_days"], 7)
+        self.assertEqual(report["overall"]["attempted"], 0)
+        self.assertEqual(report["overall"]["confidence"], "insufficient_data")
+        self.assertIsNone(report["overall"]["reliability_score"])
+
+    def test_reliability_report_endpoint_is_workspace_authorized_and_bounded(self):
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-reliability"
+        self.allowed = False
+        status, response = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 403)
+        self.allowed = True
+        status, response = self.request("GET", path, self.session.token, query=b"window_days=31")
+        self.assertEqual(status, 400)
+
     def test_alert_evaluation_and_history_endpoints(self):
         status, evaluated = self.request(
             "POST", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/evaluate",
