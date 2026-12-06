@@ -16,6 +16,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 import re
 import sqlite3
 import time
+import uuid
 from typing import Callable, Protocol
 
 
@@ -95,6 +96,18 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_refresh_attempts (
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                attempt_id TEXT NOT NULL,
+                credential_version INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('started','completed','uncertain')),
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+
 
     @contextmanager
     def _connect(self):
@@ -231,10 +244,64 @@ class SQLiteOAuthCredentialVault:
             version=row[6], connected_at=row[7], refresh_token=refresh,
         )
 
+
+    def begin_refresh(self, *, owner_id: str, provider_id: str, account_id: str,
+                      expected_version: int) -> str:
+        """Reserve one refresh generation; started/uncertain attempts are never retried."""
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if type(expected_version) is not int or expected_version < 1:
+            raise OAuthCredentialError("invalid_expected_version")
+        attempt_id = uuid.uuid4().hex
+        now = int(self._clock())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT version FROM oauth_credentials
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if row is None:
+                    raise OAuthCredentialError("credential_not_found")
+                if row[0] != expected_version:
+                    raise OAuthCredentialError("stale_refresh_generation")
+                prior = db.execute("""SELECT status FROM oauth_refresh_attempts
+                    WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if prior is not None and prior[0] in {"started", "uncertain"}:
+                    raise OAuthCredentialError("refresh_outcome_uncertain")
+                db.execute("""INSERT INTO oauth_refresh_attempts
+                    (owner_id,provider_id,account_id,attempt_id,credential_version,status,started_at,updated_at)
+                    VALUES (?,?,?,?,?,'started',?,?)
+                    ON CONFLICT(owner_id,provider_id,account_id) DO UPDATE SET
+                    attempt_id=excluded.attempt_id,credential_version=excluded.credential_version,
+                    status='started',started_at=excluded.started_at,updated_at=excluded.updated_at""",
+                    (owner, provider, account, attempt_id, expected_version, now, now))
+                db.execute("COMMIT")
+                return attempt_id
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def mark_refresh_uncertain(self, *, owner_id: str, provider_id: str, account_id: str,
+                               attempt_id: str) -> bool:
+        owner = self._identifier(owner_id, "owner_id")
+        provider = self._identifier(provider_id, "provider_id")
+        account = self._identifier(account_id, "account_id")
+        if not isinstance(attempt_id, str) or not re.fullmatch(r"[0-9a-f]{32}", attempt_id):
+            raise OAuthCredentialError("invalid_refresh_attempt")
+        with self._connect() as db:
+            cursor = db.execute("""UPDATE oauth_refresh_attempts SET status='uncertain',updated_at=?
+                WHERE owner_id=? AND provider_id=? AND account_id=? AND attempt_id=? AND status='started'""",
+                (int(self._clock()), owner, provider, account, attempt_id))
+            return cursor.rowcount == 1
+
     def rotate(
         self, *, owner_id: str, provider_id: str, account_id: str,
         expected_version: int, expected_refresh_token: str,
         access_token: str, refresh_token: str | None, expires_at: int, scopes,
+        refresh_attempt_id: str | None = None,
     ) -> int:
         """Atomically replace a grant only if the refresh-token generation is current."""
         owner = self._identifier(owner_id, "owner_id")
@@ -264,6 +331,15 @@ class SQLiteOAuthCredentialVault:
                     raise OAuthCredentialError("credential_not_found")
                 if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
                     raise OAuthCredentialError("stale_refresh_generation")
+                attempt = db.execute("""SELECT attempt_id,credential_version,status
+                    FROM oauth_refresh_attempts WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                    (owner, provider, account)).fetchone()
+                if refresh_attempt_id is not None:
+                    if (attempt is None or attempt[0] != refresh_attempt_id
+                            or attempt[1] != expected_version or attempt[2] != "started"):
+                        raise OAuthCredentialError("refresh_attempt_not_active")
+                elif attempt is not None and attempt[2] in {"started", "uncertain"}:
+                    raise OAuthCredentialError("refresh_attempt_not_active")
                 # OAuth refresh responses may omit refresh_token. Retain the
                 # current token rather than accidentally disabling future refresh.
                 if refresh is None:
@@ -282,6 +358,12 @@ class SQLiteOAuthCredentialVault:
                      owner, provider, account, expected_version))
                 if db.execute("SELECT changes()").fetchone()[0] != 1:
                     raise OAuthCredentialError("stale_refresh_generation")
+                if refresh_attempt_id is not None:
+                    db.execute("""UPDATE oauth_refresh_attempts SET status='completed',updated_at=?
+                        WHERE owner_id=? AND provider_id=? AND account_id=? AND attempt_id=? AND status='started'""",
+                        (now, owner, provider, account, refresh_attempt_id))
+                    if db.execute("SELECT changes()").fetchone()[0] != 1:
+                        raise OAuthCredentialError("refresh_attempt_not_active")
                 db.execute("COMMIT")
                 return next_version
             except Exception:
@@ -311,6 +393,10 @@ class SQLiteOAuthCredentialVault:
                         "DELETE FROM oauth_credentials WHERE owner_id=? AND provider_id=? AND account_id=? AND version=?",
                         (owner, provider, account, expected_version),
                     )
+                if cursor.rowcount == 1:
+                    db.execute("""DELETE FROM oauth_refresh_attempts
+                        WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (owner, provider, account))
                 db.execute("COMMIT")
                 return cursor.rowcount == 1
             except Exception:

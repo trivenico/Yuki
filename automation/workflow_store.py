@@ -10,12 +10,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 import secrets
 import sqlite3
-from typing import Any
+from typing import Any, Callable
 
 
 class WorkflowStoreError(RuntimeError):
@@ -83,6 +84,9 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    owner_id: str | None
+    agent_execution_spec_id: str | None
+    agent_execution_spec_sha256: str | None
 
 
 class WorkflowRunStore:
@@ -114,11 +118,14 @@ class WorkflowRunStore:
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
-                    approved_session_hash TEXT
+                    approved_session_hash TEXT,
+                    owner_id TEXT,
+                    agent_execution_spec_id TEXT,
+                    agent_execution_spec_sha256 TEXT
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_id", "agent_execution_spec_id", "agent_execution_spec_sha256"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute(
@@ -204,9 +211,17 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            owner_id=row["owner_id"],
+            agent_execution_spec_id=row["agent_execution_spec_id"],
+            agent_execution_spec_sha256=row["agent_execution_spec_sha256"],
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
+    def create(
+        self, *, idempotency_key: str, workflow_name: str,
+        definition: list[dict[str, Any]], owner_id: str | None = None,
+        agent_execution_spec_id: str | None = None,
+        agent_execution_spec_sha256: str | None = None,
+    ) -> WorkflowRun:
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
@@ -216,10 +231,24 @@ class WorkflowRunStore:
             raise ValueError("idempotency_key must be non-empty text of at most 200 characters.")
         key = idempotency_key.strip()
         name = self._validate_name(workflow_name)
+        for value, field in ((owner_id, "owner_id"), (agent_execution_spec_id, "agent_execution_spec_id")):
+            if value is not None and (
+                not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value
+            ):
+                raise ValueError(f"{field} must be non-empty bounded text when supplied.")
+        owner = owner_id.strip() if owner_id is not None else None
+        spec_id = agent_execution_spec_id.strip() if agent_execution_spec_id is not None else None
+        spec_digest = agent_execution_spec_sha256
+        if spec_id is None and spec_digest is not None:
+            raise ValueError("execution spec digest requires an execution spec ID.")
+        if spec_id is not None and (
+            not isinstance(spec_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", spec_digest)
+        ):
+            raise ValueError("execution spec digest must be a lowercase SHA-256 hex digest.")
         canonical = self._validate_definition(definition)
         definition_json = _bounded_json(canonical, _MAX_DEFINITION_BYTES, "definition")
         digest = hashlib.sha256(
-            (name + "\n" + definition_json).encode("utf-8")
+            (name + "\n" + definition_json + "\n" + (owner or "") + "\n" + (spec_id or "") + "\n" + (spec_digest or "")).encode("utf-8")
         ).hexdigest()
         now = _now()
         with self._connect() as db:
@@ -237,9 +266,9 @@ class WorkflowRunStore:
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
-                    definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, key, digest, name, definition_json, now, now))
+                    definition_json, state, created_at, updated_at, owner_id, agent_execution_spec_id, agent_execution_spec_sha256
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
+            """, (run_id, key, digest, name, definition_json, now, now, owner, spec_id, spec_digest))
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
@@ -280,7 +309,7 @@ class WorkflowRunStore:
             ).fetchone())
 
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
-        """Atomically claim the oldest queued run; never steals or replays running work."""
+        """Claim an ordinary queued workflow, never an executable coding task."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
@@ -289,22 +318,29 @@ class WorkflowRunStore:
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
-            # Serialize selection and claim so concurrent workers cannot claim
-            # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
-                    candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
-                    and candidate["approval_digest"] == candidate["request_digest"]
-                )
-            ), None)
+            row = None
+            offset = 0
+            while row is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "AND agent_execution_spec_id IS NULL "
+                    "AND agent_execution_spec_sha256 IS NULL "
+                    "ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                    (offset,),
+                ).fetchall()
+                row = next((
+                    candidate for candidate in rows
+                    if not self._requires_approval(json.loads(candidate["definition_json"]))
+                    or (
+                        candidate["approved_by"] and candidate["approved_at"]
+                        and candidate["approved_session_hash"]
+                        and candidate["approval_digest"] == candidate["request_digest"]
+                    )
+                ), None)
+                if row is not None or len(rows) < 100:
+                    break
+                offset += len(rows)
             if row is None:
                 return None
             updated = db.execute("""
@@ -312,9 +348,135 @@ class WorkflowRunStore:
                     version=version+1, attempts=attempts+1, lease_owner=?,
                     lease_expires_at=?
                 WHERE run_id=? AND version=? AND state='queued'
+                  AND agent_execution_spec_id IS NULL
+                  AND agent_execution_spec_sha256 IS NULL
             """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return self._row(claimed)
+
+    def claim_task(
+        self, task_id: str, *, worker_id: str, lease_seconds: int = 60,
+    ) -> WorkflowRun:
+        """Claim one exact approved ordinary task after trusted external scope checks."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 100 or "\x00" in task_id:
+            raise ValueError("task_id must be bounded non-empty text.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND state='queued' "
+                "AND agent_execution_spec_id IS NULL AND agent_execution_spec_sha256 IS NULL",
+                (task_id.strip(),),
+            ).fetchone()
+            if row is None:
+                raise WorkflowConflict("task is not available for an ordinary worker claim.")
+            definition = json.loads(row["definition_json"])
+            if self._requires_approval(definition) and not (
+                row["approved_by"] and row["approved_at"] and row["approved_session_hash"]
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                raise WorkflowConflict("task approval is missing or stale.")
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND agent_execution_spec_id IS NULL
+                  AND agent_execution_spec_sha256 IS NULL
+            """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("workflow run was claimed concurrently.")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
+            ).fetchone()
+            return self._row(claimed)
+
+    def claim_next_executable(self, *, worker_id: str, spec_validator: Callable[[str, str], tuple[bool, bool]], lease_seconds: int = 60) -> WorkflowRun | None:
+        """Claim only queued runs with durable owner and registered-spec identity.
+
+        Generic workflow runs remain claimable through claim_next(), but cannot
+        accidentally consume a gate-first coding worker slot.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        if not callable(spec_validator):
+            raise ValueError("a trusted execution-spec validator is required.")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = None
+            offset = 0
+            while row is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "AND owner_id IS NOT NULL AND agent_execution_spec_id IS NOT NULL "
+                    "AND agent_execution_spec_sha256 IS NOT NULL "
+                    "ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                    (offset,),
+                ).fetchall()
+                for candidate in rows:
+                    # Re-resolve the immutable spec against the trusted registry at
+                    # claim time; persisted IDs/digests alone are not authority.
+                    try:
+                        validation = spec_validator(
+                            candidate["agent_execution_spec_id"],
+                            candidate["agent_execution_spec_sha256"],
+                        )
+                        spec_is_current = (
+                            type(validation) is tuple and len(validation) == 2
+                            and validation[0] is True and type(validation[1]) is bool
+                        )
+                        spec_requires_approval = validation[1] if spec_is_current else True
+                    except Exception:
+                        spec_is_current = False
+                        spec_requires_approval = True
+                    if not spec_is_current:
+                        continue
+                    approval_required = (
+                        spec_requires_approval
+                        or self._requires_approval(json.loads(candidate["definition_json"]))
+                    )
+                    approval_is_valid = (
+                        not approval_required
+                        or (
+                            candidate["approved_by"] and candidate["approved_at"]
+                            and candidate["approved_session_hash"]
+                            and candidate["approval_digest"] == candidate["request_digest"]
+                        )
+                    )
+                    if approval_is_valid:
+                        row = candidate
+                        break
+                if row is not None or len(rows) < 100:
+                    break
+                offset += len(rows)
+            if row is None:
+                return None
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running', updated_at=?,
+                    version=version+1, attempts=attempts+1, lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+                  AND owner_id IS NOT NULL
+                  AND agent_execution_spec_id IS NOT NULL
+                  AND agent_execution_spec_sha256 IS NOT NULL
+            """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
+            if updated.rowcount != 1:
+                raise WorkflowConflict("executable workflow run was claimed concurrently.")
             claimed = db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
             ).fetchone()
@@ -645,6 +807,7 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -681,11 +844,17 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
+            lease_guard_sql = ""
+            lease_guard_values: tuple[Any, ...] = ()
+            if expected_lease_owner is not None:
+                lease_guard_sql = " AND state='running' AND lease_owner=? AND lease_expires_at > ?"
+                lease_guard_values = (expected_lease_owner.strip(), now)
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
                 WHERE run_id=? AND version=?
-            """, (to_state, result_json, error_code, now, run_id, expected_version))
+            """ + lease_guard_sql,
+                (to_state, result_json, error_code, now, run_id, expected_version) + lease_guard_values)
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
@@ -726,14 +895,22 @@ class WorkflowRunStore:
                     "cancelled": "task.cancelled",
                     "interrupted": "task.interrupted",
                 }.get(row["state"])
-                if kind != expected_terminal_event:
+                allow_post_success_evidence = row["state"] == "succeeded" and kind == "task.evidence.registered"
+                if kind != expected_terminal_event and not allow_post_success_evidence:
                     raise WorkflowTransitionError("cannot append events to a terminal task.")
+                if allow_post_success_evidence:
+                    prior_evidence = db.execute(
+                        "SELECT 1 FROM task_events WHERE task_id=? AND kind='task.evidence.registered' LIMIT 1",
+                        (task_id,),
+                    ).fetchone()
+                    if prior_evidence:
+                        raise WorkflowTransitionError("completed evidence has already been attached.")
                 prior_terminal = db.execute(
                     "SELECT 1 FROM task_events WHERE task_id=? AND kind IN "
                     "('task.completed', 'task.failed', 'task.cancelled', 'task.interrupted') LIMIT 1",
                     (task_id,),
                 ).fetchone()
-                if prior_terminal:
+                if prior_terminal and not allow_post_success_evidence:
                     raise WorkflowTransitionError("terminal event has already been recorded.")
             updated = db.execute(
                 "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=?",

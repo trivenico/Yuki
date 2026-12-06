@@ -31,6 +31,29 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 0)
         self.assertEqual(first.definition, self.definition)
 
+    def test_owner_and_execution_spec_are_part_of_immutable_request_identity(self):
+        first = self.store.create(
+            idempotency_key="owner-bound", workflow_name="coding",
+            definition=self.definition, owner_id="alice",
+            agent_execution_spec_id="spec-v1",
+            agent_execution_spec_sha256="a" * 64,
+        )
+        self.assertEqual(first.owner_id, "alice")
+        self.assertEqual(first.agent_execution_spec_id, "spec-v1")
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                idempotency_key="owner-bound", workflow_name="coding",
+                definition=self.definition, owner_id="bob",
+                agent_execution_spec_id="spec-v1",
+                agent_execution_spec_sha256="a" * 64,
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                idempotency_key="owner-bound", workflow_name="coding",
+                definition=self.definition, owner_id="alice",
+                agent_execution_spec_id="spec-v2",
+                agent_execution_spec_sha256="b" * 64,
+            )
     def test_concurrent_idempotent_creates_return_same_run(self):
         results = []
         errors = []
@@ -101,6 +124,32 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_terminal_transition_rechecks_worker_lease_atomically(self):
+        queued = self.create(key="atomic-terminal-lease")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-atomic",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=60)
+        self.assertEqual(claimed.run_id, approved.run_id)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), claimed.run_id),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                claimed.run_id, expected_version=claimed.version, to_state="succeeded",
+                event_kind="task.completed", actor_id="worker-a",
+                event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, expected_lease_owner="worker-a",
+            )
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(self.store.list_task_events(claimed.run_id), [])
+
     def test_expired_lease_cannot_be_renewed(self):
         queued = self.create(key="expired-renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
@@ -122,6 +171,22 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(WorkflowTransitionError):
             self.store.transition(run.run_id, expected_version=run.version, to_state="running", lease_owner="worker-a")
         self.assertEqual(self.store.get(run.run_id).state, "queued")
+
+    def test_claim_paginates_past_first_hundred_unapproved_tasks(self):
+        runs = [
+            self.store.create(
+                idempotency_key=f"blocked-{index}", workflow_name="release-check",
+                definition=self.definition,
+            )
+            for index in range(101)
+        ]
+        approved = self.store.approve(
+            runs[-1].run_id, actor_id="reviewer-1", session_id="session-101",
+            expected_version=runs[-1].version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertEqual(claimed.run_id, approved.run_id)
+        self.assertEqual(claimed.state, "running")
 
     def test_approval_is_versioned_and_allows_claim(self):
         run = self.create(key="approval-versioned")

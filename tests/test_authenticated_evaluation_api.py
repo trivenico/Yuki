@@ -105,6 +105,55 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 401)
 
+
+    def test_workspace_evaluation_runs_require_policy_and_are_partitioned_by_workspace(self):
+        payload = {
+            "benchmark_id": "api-smoke",
+            "benchmark_version": 1,
+            "benchmark_digest": self.benchmark.digest,
+            "candidate_id": "candidate-shared",
+            "workspace_id": "ws-" + "a" * 24,
+        }
+        denied_api = AuthenticatedEvaluationAPI(_App(), _Auth("owner-a"), self.api.evaluations)
+        messages = [{"type": "http.request", "body": json.dumps(payload).encode(), "more_body": False}]
+        async def receive(): return messages.pop(0)
+        sent = []
+        async def send(message): sent.append(message)
+        scope = {"type": "http", "method": "POST", "path": "/v1/evaluations/runs",
+                 "query_string": b"", "headers": [(b"authorization", b"Bearer valid-token"),
+                 (b"idempotency-key", b"workspace-eval-denied")]}
+        asyncio.run(denied_api(scope, receive, send))
+        self.assertEqual(sent[0]["status"], 403)
+
+        api = AuthenticatedEvaluationAPI(
+            _App(), _Auth("owner-a"), self.api.evaluations,
+            authorize_workspace=lambda user, action, workspace_id: (
+                action in {"evaluations:read", "evaluations:manage"}
+                and workspace_id == payload["workspace_id"]
+            ),
+        )
+        self.api = api
+        status, body = self._request(
+            "POST", "/v1/evaluations/runs", payload,
+        )
+        self.assertEqual(status, 201)
+        run_id = body["run"]["run_id"]
+        status, listed = self._request(
+            "GET", "/v1/evaluations/runs",
+            query=("workspace_id=" + payload["workspace_id"]).encode(),
+        )
+        self.assertEqual((status, len(listed["runs"])), (200, 1))
+        status, fetched = self._request(
+            "GET", "/v1/evaluations/runs/" + run_id,
+            query=("workspace_id=" + payload["workspace_id"]).encode(),
+        )
+        self.assertEqual((status, fetched["run"]["run_id"]), (200, run_id))
+        status, denied = self._request(
+            "GET", "/v1/evaluations/runs/" + run_id,
+            query=("workspace_id=ws-" + "b" * 24).encode(),
+        )
+        self.assertEqual((status, denied["error"]), (404, "not_found"))
+
     def test_request_cannot_submit_report_or_provider_identity(self):
         payload = {
             "benchmark_id": "api-smoke", "benchmark_version": 1,

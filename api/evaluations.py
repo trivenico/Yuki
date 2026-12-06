@@ -14,6 +14,7 @@ _MAX_BODY = 4_096
 _MAX_QUERY = 1_024
 _PREFIX = "/v1/evaluations/runs"
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{16,100}$")
+_WORKSPACE_ID = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
 _ALLOWED_CREATE = frozenset({
     "benchmark_id", "benchmark_version", "benchmark_digest", "candidate_id",
 })
@@ -22,12 +23,36 @@ _ALLOWED_CREATE = frozenset({
 class AuthenticatedEvaluationAPI:
     """Owner-session routes; caller data cannot supply reports or provider IDs."""
 
-    def __init__(self, app, auth_service, evaluation_service: EvaluationService):
+    def __init__(self, app, auth_service, evaluation_service: EvaluationService, *, authorize_workspace=None):
         if not isinstance(evaluation_service, EvaluationService):
             raise TypeError("evaluation_service must be an EvaluationService")
         self.app = app
         self.auth = auth_service
+        if authorize_workspace is not None and not callable(authorize_workspace):
+            raise TypeError("authorize_workspace must be callable")
+        self.authorize_workspace = authorize_workspace
         self.evaluations = evaluation_service
+
+
+    async def _scope(self, user, workspace_id, action, send):
+        if workspace_id is None:
+            return user.user_id
+        if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+            await self._respond(send, 400, {"error": "invalid_workspace_id"})
+            return None
+        if self.authorize_workspace is None:
+            await self._respond(send, 403, {"error": "workspace_access_denied"})
+            return None
+        try:
+            allowed = await asyncio.to_thread(
+                self.authorize_workspace, user, action, workspace_id,
+            )
+        except Exception:
+            allowed = False
+        if allowed is not True:
+            await self._respond(send, 404, {"error": "not_found"})
+            return None
+        return workspace_id
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -45,9 +70,17 @@ class AuthenticatedEvaluationAPI:
             user = await self._user(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+            raw_query = scope.get("query_string", b"")
+            if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
+                return await self._respond(send, 400, {"error": "invalid_query"})
+            query = parse_qs(raw_query.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+            if any(len(values) != 1 for values in query.values()):
+                return await self._respond(send, 400, {"error": "invalid_query"})
             if path == _PREFIX and method == "POST":
+                if query:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
                 payload = await self._body(receive)
-                if set(payload) != _ALLOWED_CREATE:
+                if set(payload) - (_ALLOWED_CREATE | {"workspace_id"}) or not _ALLOWED_CREATE <= set(payload):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 if (
                     type(payload["benchmark_version"]) is not int
@@ -60,9 +93,12 @@ class AuthenticatedEvaluationAPI:
                 key = headers.get(b"idempotency-key", b"").decode("latin-1")
                 if not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", key):
                     return await self._respond(send, 400, {"error": "idempotency_key_required"})
+                owner_id = await self._scope(user, payload.get("workspace_id"), "evaluations:manage", send)
+                if owner_id is None:
+                    return
                 run = await asyncio.to_thread(
                     self.evaluations.run,
-                    owner_id=user.user_id,
+                    owner_id=owner_id,
                     idempotency_key=key,
                     benchmark_id=payload["benchmark_id"],
                     benchmark_version=payload["benchmark_version"],
@@ -71,12 +107,13 @@ class AuthenticatedEvaluationAPI:
                 )
                 return await self._respond(send, 201, {"run": self._public_run(run)})
             if path == _PREFIX and method == "GET":
-                raw_query = scope.get("query_string", b"")
-                if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
+                if set(query) - {"limit", "workspace_id"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                query = parse_qs(raw_query.decode("ascii"), keep_blank_values=True, strict_parsing=True)
-                if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
-                    return await self._respond(send, 400, {"error": "invalid_query"})
+                owner_id = await self._scope(
+                    user, query.get("workspace_id", [None])[0], "evaluations:read", send,
+                )
+                if owner_id is None:
+                    return
                 limit = 100
                 if "limit" in query:
                     raw_limit = query["limit"][0]
@@ -84,13 +121,20 @@ class AuthenticatedEvaluationAPI:
                         return await self._respond(send, 400, {"error": "invalid_query"})
                     limit = int(raw_limit)
                 runs = await asyncio.to_thread(
-                    self.evaluations.store.list_runs, owner_id=user.user_id, limit=limit,
+                    self.evaluations.store.list_runs, owner_id=owner_id, limit=limit,
                 )
                 return await self._respond(send, 200, {"runs": [self._public_run(run) for run in runs]})
             match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,100})", path)
             if match and method == "GET":
+                if set(query) - {"workspace_id"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                owner_id = await self._scope(
+                    user, query.get("workspace_id", [None])[0], "evaluations:read", send,
+                )
+                if owner_id is None:
+                    return
                 run = await asyncio.to_thread(
-                    self.evaluations.store.get, owner_id=user.user_id, run_id=match.group(1),
+                    self.evaluations.store.get, owner_id=owner_id, run_id=match.group(1),
                 )
                 return await self._respond(send, 200, {"run": self._public_run(run)})
             if path == _PREFIX or path.startswith(_PREFIX + "/"):

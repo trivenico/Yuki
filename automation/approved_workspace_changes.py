@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,8 @@ _MAX_FILE_BYTES = 256 * 1024
 _MAX_PATCH_BYTES = 1024 * 1024
 _MAX_OUTPUT_BYTES = 64 * 1024
 _MAX_TEST_TIMEOUT = 120
+_MAX_TEST_SNAPSHOT_FILES = 20000
+_MAX_TEST_SNAPSHOT_BYTES = 128 * 1024 * 1024
 _SAFE_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _BLOCKED_PARTS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".azure", ".config"})
 _SECRET_PART = re.compile(r"(^\.env($|\.)|secret|credential|password|token|private.?key|id_rsa|id_ed25519)", re.I)
@@ -181,29 +184,30 @@ class ApprovedWorkspaceChanges:
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.chmod(temp_name, target.stat().st_mode & 0o777)
-                staged.append((relative, target, old, Path(temp_name)))
+                staged.append((relative, target, old, Path(temp_name), target.stat().st_mode & 0o777))
             # Recheck all source digests immediately before replacing any file.
-            for relative, target, old, _ in staged:
+            for relative, target, old, _, _mode in staged:
                 if hashlib.sha256(target.read_bytes()).digest() != hashlib.sha256(old).digest():
                     raise WorkspaceChangeError("file changed during approval; no changes applied.")
-            for relative, target, old, temp_path in staged:
+            for relative, target, old, temp_path, original_mode in staged:
                 os.replace(temp_path, target)
-                replaced.append((relative, target, old))
+                replaced.append((relative, target, old, original_mode))
             # Treat failure to persist the success audit event as an operation failure.
             self._audit(principal.actor_id, "workspace.apply", "succeeded", digest, [x[0] for x in normalized])
         except Exception as exc:
             rollback_errors = []
-            for _, target, old in reversed(replaced):
+            for _, target, old, original_mode in reversed(replaced):
                 try:
                     fd, restore_name = tempfile.mkstemp(prefix=".yuki-restore-", dir=str(target.parent))
                     with os.fdopen(fd, "wb") as handle:
                         handle.write(old)
                         handle.flush()
                         os.fsync(handle.fileno())
+                    os.chmod(restore_name, original_mode)
                     os.replace(restore_name, target)
                 except Exception as rollback_exc:
                     rollback_errors.append(type(rollback_exc).__name__)
-            for _, _, _, temp_path in staged:
+            for _, _, _, temp_path, _mode in staged:
                 try:
                     temp_path.unlink(missing_ok=True)
                 except OSError:
@@ -271,8 +275,67 @@ class ApprovedTestRunner:
             raise ToolInputError("test target must resolve inside the workspace.") from exc
         if not source_file.is_file():
             raise ToolInputError("allow-listed test module is missing from the workspace.")
-        source_digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
-        run_digest = hashlib.sha256(f"{test_module}:{source_digest}:{sys.version_info.major}.{sys.version_info.minor}".encode()).hexdigest()
+
+        # Snapshot the complete non-secret workspace, not just the selected test
+        # module: tests can import application modules and package initializers.
+        # Excluded directories/secrets are deliberately unavailable to the child.
+        snapshot_files = []
+        total_snapshot_bytes = 0
+        for directory, subdirs, filenames in os.walk(self.root, topdown=True, followlinks=False):
+            current = Path(directory)
+            kept_dirs = []
+            for dirname in sorted(subdirs):
+                candidate = current / dirname
+                if dirname in _BLOCKED_PARTS or _SECRET_PART.search(dirname) or candidate.is_symlink():
+                    continue
+                kept_dirs.append(dirname)
+            subdirs[:] = kept_dirs
+            for filename in sorted(filenames):
+                item = current / filename
+                relative = item.relative_to(self.root)
+                if any(part in _BLOCKED_PARTS or _SECRET_PART.search(part) for part in relative.parts):
+                    continue
+                if item.is_symlink() or not item.is_file():
+                    continue
+                total_snapshot_bytes += item.stat().st_size
+                if len(snapshot_files) >= _MAX_TEST_SNAPSHOT_FILES or total_snapshot_bytes > _MAX_TEST_SNAPSHOT_BYTES:
+                    raise ToolInputError("workspace exceeds the bounded approved-test snapshot limits.")
+                snapshot_files.append(item)
+        if source_file not in snapshot_files:
+            raise ToolInputError("selected test target is excluded from the approved snapshot.")
+
+        def source_manifest():
+            manifest = []
+            total_bytes = 0
+            for item in snapshot_files:
+                try:
+                    relative = item.relative_to(self.root).as_posix()
+                    resolved = item.resolve(strict=True)
+                    resolved.relative_to(self.root)
+                    cursor = self.root
+                    for part in Path(relative).parts:
+                        cursor = cursor / part
+                        if cursor.is_symlink():
+                            raise ToolInputError("symlink paths are not allowed in test snapshots.")
+                    if not resolved.is_file():
+                        raise ToolInputError("snapshot source must be a regular file.")
+                    remaining = _MAX_TEST_SNAPSHOT_BYTES - total_bytes
+                    with resolved.open("rb") as source:
+                        payload = source.read(remaining + 1)
+                    if len(payload) > remaining:
+                        raise ToolInputError("workspace exceeds the bounded approved-test snapshot size.")
+                    total_bytes += len(payload)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise ToolInputError("workspace source changed or escaped during snapshot preparation.") from exc
+                manifest.append({"path": relative, "sha256": hashlib.sha256(payload).hexdigest()})
+            return manifest
+
+        source_manifest_before = source_manifest()
+        run_digest = hashlib.sha256(json.dumps({
+            "module": test_module,
+            "sources": source_manifest_before,
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         run_id = "test_" + run_digest[:24]
         try:
             approved = self.approve_run(principal.actor_id, run_id, run_digest) is True
@@ -281,29 +344,101 @@ class ApprovedTestRunner:
         if not approved:
             self._record(principal.actor_id, "tests.run", "denied", run_digest, test_module)
             raise ToolAuthorizationError("explicit approval for this test target and source digest is required.")
-        self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
-        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(self.root),
-               "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-        start = time.monotonic()
         try:
-            result = subprocess.run(
-                [sys.executable, "-m", "unittest", test_module, "-v"],
-                cwd=str(self.root), env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.timeout_seconds,
-                check=False, shell=False,
-            )
+            if source_manifest() != source_manifest_before:
+                self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+                raise WorkspaceChangeError("test source changed after approval; request approval again.")
+        except ToolInputError:
+            self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
+            raise
+        # Stage the complete digest-approved workspace (minus excluded secrets
+        # and tool/cache directories). The child never imports the mutable live
+        # workspace. This remains a trusted-code host runner, not a sandbox.
+        snapshot_context = tempfile.TemporaryDirectory(prefix="yuki-approved-tests-")
+        try:
+            snapshot_root = Path(snapshot_context.name)
+            expected_by_path = {entry["path"]: entry["sha256"] for entry in source_manifest_before}
+            staged_total_bytes = 0
+            for item in snapshot_files:
+                relative = item.relative_to(self.root).as_posix()
+                remaining = _MAX_TEST_SNAPSHOT_BYTES - staged_total_bytes
+                with item.open("rb") as source:
+                    payload = source.read(remaining + 1)
+                if len(payload) > remaining:
+                    raise WorkspaceChangeError("approved test snapshot exceeded its size limit.")
+                staged_total_bytes += len(payload)
+                actual_digest = hashlib.sha256(payload).hexdigest()
+                if actual_digest != expected_by_path.get(relative):
+                    raise WorkspaceChangeError("test source changed while creating the approved snapshot.")
+                destination = snapshot_root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                destination.write_bytes(payload)
+                staged_digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+                if staged_digest != actual_digest:
+                    raise WorkspaceChangeError("approved test snapshot failed digest verification.")
+                os.chmod(destination, 0o400)
+            # Make the staged tree non-writable before the child is launched.
+            for directory, _subdirs, _files in os.walk(snapshot_root, topdown=False):
+                os.chmod(directory, 0o500)
+            self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
+            env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(snapshot_root),
+                   "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            start = time.monotonic()
             timed_out = False
-            exit_code = result.returncode
-            stdout = result.stdout[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = result.stderr[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            stdout = (exc.stdout or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-            stderr = (exc.stderr or b"")[:_MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        duration = round(time.monotonic() - start, 3)
-        self._record(principal.actor_id, "tests.run", "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed"), run_digest, test_module)
-        return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)
+            try:
+                # Spool output to disk so a noisy test cannot exhaust worker memory.
+                # On POSIX, isolate the process group and kill descendants on timeout.
+                with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+                    process = subprocess.Popen(
+                        [sys.executable, "-m", "unittest", test_module, "-v"],
+                        cwd=str(snapshot_root), env=env, stdin=subprocess.DEVNULL,
+                        stdout=stdout_file, stderr=stderr_file, shell=False,
+                        start_new_session=(os.name == "posix"),
+                    )
+                    try:
+                        process.wait(timeout=self.timeout_seconds)
+                    except subprocess.TimeoutExpired:
+                        timed_out = True
+                        if os.name == "posix":
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        else:
+                            process.kill()
+                        process.wait()
+                    exit_code = 124 if timed_out else process.returncode
+                    stdout_file.seek(0)
+                    stderr_file.seek(0)
+                    stdout = stdout_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+                    stderr = stderr_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+            except BaseException:
+                # A started event must not be the final ledger entry if launch or
+                # supervision fails before a normal result can be recorded.
+                self._record(principal.actor_id, "tests.run", "failed", run_digest, test_module)
+                raise
+            duration = round(time.monotonic() - start, 3)
+            outcome = "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed")
+            self._record(principal.actor_id, "tests.run", outcome, run_digest, test_module)
+            return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)
+        except BaseException:
+            raise
+        finally:
+            # The staged tree is read-only to the child; restore owner write
+            # permission solely for deterministic parent-side cleanup.
+            if snapshot_root.exists():
+                for directory, _subdirs, files in os.walk(snapshot_root, topdown=False):
+                    for filename in files:
+                        try:
+                            os.chmod(Path(directory) / filename, 0o600)
+                        except OSError:
+                            pass
+                    try:
+                        os.chmod(directory, 0o700)
+                    except OSError:
+                        pass
+            snapshot_context.cleanup()
 
     def _record(self, actor: str, action: str, outcome: str, digest: str, target: str) -> None:
         try:

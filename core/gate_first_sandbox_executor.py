@@ -8,12 +8,14 @@ an operator-supplied monitor. There is no direct-command fallback.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
@@ -147,13 +149,29 @@ class GateFirstDockerSandboxExecutor:
     ) -> SandboxExecutionResult:
         task_id = getattr(task, "run_id", None) or getattr(task, "task_id", None)
         owner_id = getattr(task, "owner_id", None)
+        if not isinstance(execution_spec, AgentExecutionSpec):
+            raise GateFirstExecutionError("task lease or immutable execution specification is invalid")
+        spec_digest = hashlib.sha256(json.dumps(
+            execution_spec.to_dict(), ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        lease_expiry = getattr(task, "lease_expires_at", None)
+        try:
+            parsed_lease_expiry = datetime.fromisoformat(lease_expiry)
+        except (TypeError, ValueError):
+            parsed_lease_expiry = None
         if (
-            type(task_id) is not str or not task_id
+            type(worker_id) is not str or not worker_id
+            or type(task_id) is not str or not task_id
             or type(owner_id) is not str or not owner_id
             or getattr(task, "state", None) != "running"
             or getattr(task, "lease_owner", None) != worker_id
-            or not isinstance(execution_spec, AgentExecutionSpec)
+            or parsed_lease_expiry is None
+            or parsed_lease_expiry.tzinfo is None
+            or parsed_lease_expiry <= datetime.now(timezone.utc)
             or getattr(task, "agent_execution_spec_id", None) != execution_spec.spec_id
+            or getattr(task, "agent_execution_spec_sha256", None) != spec_digest
+            or not isinstance(profile, SandboxExecutionProfile)
             or profile.spec_id != execution_spec.spec_id
         ):
             raise GateFirstExecutionError("task lease or immutable execution specification is invalid")
@@ -190,6 +208,7 @@ class GateFirstDockerSandboxExecutor:
                 worker_id=worker_id,
                 spec_id=profile.spec_id,
                 image=profile.image,
+                expected_command=profile.command,
                 expected_host_uid=self.expected_gate_host_uid,
                 uid_resolver=self.uid_resolver,
                 exec_observer=self.exec_observer,
@@ -219,7 +238,10 @@ class GateFirstDockerSandboxExecutor:
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task was cancelled before gate container creation")
             container = self.docker_client.create(argv=create_argv, container_name=container_name)
-            self.docker_client.start(container)
+            self.docker_client.start(
+                container=container, expected_image=profile.image,
+                expected_labels=labels,
+            )
 
             collector = self.supervisor_collector_factory(
                 gate_identity_binder=session.bind_gate_identity,
@@ -232,8 +254,11 @@ class GateFirstDockerSandboxExecutor:
             # authorized argv in the same gate PID. This is the first safe
             # point to publish task.sandbox.started.
             if lifecycle_callback is not None:
-                lifecycle_callback("task.sandbox.started", container.container_id, None)
+                # The workload has crossed the gate-release boundary. Mark the
+                # lifecycle as active before attempting to journal the start so
+                # a failed start-event write triggers a terminal failure attempt.
                 lifecycle_started = True
+                lifecycle_callback("task.sandbox.started", container.container_id, None)
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task lease was cancelled after gate release")
             result = self.post_exec_monitor(
@@ -285,7 +310,7 @@ class GateFirstDockerSandboxExecutor:
                     cleanup_ok = False
             if container is not None:
                 try:
-                    cleanup_ok = self.docker_client.remove(container_name=container.name) and cleanup_ok
+                    cleanup_ok = self.docker_client.remove_container(container_id=container.container_id) and cleanup_ok
                 except Exception:
                     cleanup_ok = False
             try:

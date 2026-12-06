@@ -131,6 +131,29 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 built.runtime.list_task_summaries(actor_id="untrusted-user")
 
+    def test_local_worker_has_explicit_claim_permission_and_can_run_eligible_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertTrue(built.runtime._allowed(
+                WORKER_SERVICE_ACTOR, "task:claim", "",
+            ))
+            self.assertFalse(built.runtime._allowed(
+                LOCAL_OPERATOR_ACTOR, "task:claim", "",
+            ))
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="worker-claim-permission",
+                name="agent-research-test",
+                steps=[{
+                    "name": "research", "action": "emit",
+                    "argument": "Summarize the supplied material",
+                    "requires_approval": False,
+                }],
+            )
+            result = built.supervisor.worker.run_once()
+            self.assertEqual(result.task_id, task.task_id)
+            self.assertEqual(result.state, "succeeded")
+
     def test_worker_service_is_not_granted_operator_listing(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())

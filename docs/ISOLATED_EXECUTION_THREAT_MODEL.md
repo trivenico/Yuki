@@ -89,10 +89,11 @@ A container is not automatically a sufficient security boundary. The selected ru
 
 ## 5. Existing Yuki behavior and known gaps
 
-- ApprovedTestRunner is a host subprocess runner. It uses a fixed Python module invocation, allow-list, approval callback, timeout, and audit callback, but its child process still executes with the host user's permissions. It is suitable only for trusted code and is not a sandbox.
+- ApprovedTestRunner is a host subprocess runner. It uses a fixed Python module invocation, allow-list, approval callback, timeout, and audit callback. It now binds approval to a bounded manifest of the non-secret workspace and executes from a private digest-verified snapshot, excluding configured secret/tool/cache paths. The child still executes with the host user's permissions; this is a source-integrity improvement, not a sandbox. It is suitable only for trusted code and must not execute untrusted agent output.
 - run_approved_regression_candidate rejects this host runner. It must remain fail-closed until a separately implemented and validated sandbox backend exists.
 - The existing workspace proposal, diff, impact, and regression planning layers are preparation/review components; they do not provide isolation.
 - `core/sandbox_policy.py` defines restrictive policy values. `core/sandbox_runtime.py` builds Docker argv and validates a capability declaration, but the argv builder does not launch Docker or probe the daemon. The capability record is metadata and is not proof of enforcement.
+- `core/coding_task_runner.py` is a legacy direct-Docker execution path. It is now deliberately fail-closed: `run_sandboxed_task` refuses before approval, Docker argv construction, or process launch because it does not invoke the gate-first host preflight or establish trusted runtime attestation. Its former success-path tests were replaced with regression tests proving no approval callback, argv builder, or Docker process is reached. `execute_approved_coding_task` therefore remains unavailable until migrated to the gate-first executor; this is an intentional safety limitation, not a production coding capability.
 - The Docker argv builder now requires a sha256-pinned image, disables pulling at run time, bounds arguments, rejects symlink/root/comma-containing workspace paths, disables networking, drops capabilities, sets no-new-privileges, and constrains memory, swap, CPU, and PIDs. It still does not prove the daemon is rootless or that host-side controls are active.
 - `hackback/sandbox.py` is a separate opt-in Docker runner and is not integrated with the regression-plan adapter. Its writable workspace mount and daemon trust assumptions require additional review; use only on a disposable host with a dedicated workspace containing no secrets.
 - A container image alone, a subprocess timeout, a cleared environment, or a path allow-list does not prove sandbox isolation.
@@ -240,3 +241,80 @@ A missing IPv6 route file is recorded as unavailable; it is not interpreted as p
 ### Expanded Linux socket-table diagnostics
 
 The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, and `unix` procfs tables. It reports TCP6 listeners, UDP local endpoints, and Unix socket type/state/inode/path metadata with bounded parsing. IPv6 addresses remain in raw kernel hexadecimal form; normalization is deferred until byte-order handling is validated against supported Linux architectures. Missing optional tables are not interpreted as proof that a protocol is disabled. Socket metadata is diagnostic only and does not prove cross-namespace reachability or isolation.
+
+
+### Durable gate-first sandbox lifecycle journal
+
+The task runtime accepts four explicit lifecycle event kinds: sandbox started, completed, failed, and cancelled. Recording them requires the dedicated `task:sandbox:event` authorization, a running task with durable owner/spec identity, the current worker lease, and the expected task version. Events are appended through the task event journal's compare-and-swap version check. The payload is metadata-only: it can contain the full daemon container ID, exit/timing flags, and SHA-256 digests of bounded output, but not raw output or workspace paths.
+
+This provides a durable, ordered lifecycle record; it does not itself attest the host, verify container isolation, persist execution artifacts, or complete/review the task. The production worker still needs a trusted composition that connects the gate executor callback to this API, stores immutable evidence, and routes the result through independent review and explicit owner approval.
+
+### Gate-first coding worker evidence handoff
+
+The gate-first coding worker uses a two-stage terminal/evidence handoff because
+the immutable `ReviewEvidenceStore` accepts registrations only from succeeded
+source tasks:
+
+1. The worker records the sandbox terminal event and atomically completes the
+   task with bounded execution metadata and stdout/stderr digests.
+2. The owner-scoped evidence persister registers the bounded UTF-8 output under
+   the task owner identity. The evidence store independently verifies that the
+   source task is succeeded.
+3. The runtime appends one `task.evidence.registered` event to the succeeded
+   task using a version check. The event contains only the immutable evidence
+   reference, SHA-256, media type and byte size; it never contains output bytes.
+
+The workflow journal permits this single post-success evidence event and rejects
+duplicates or other mutations to terminal tasks. Evidence-store callbacks remain
+security-critical: authorization must bind the owner to the succeeded task, and
+review reads must consult the live approved review manifest. The worker does not
+create or approve independent reviews. A failure between task completion and
+evidence registration leaves a succeeded task with an explicit evidence gap;
+it is not silently converted to failed or retried as executable work. Operators
+must reconcile that state through a separate evidence-recovery process.
+
+### Independent successor-review pipeline orchestration
+
+The gate-first branch now carries the owner-authorized successor proposal store,
+canonical evidence-manifest contract, approval-gated reviewer-task materializer,
+immutable successor decision store, and deterministic evidence-byte verifier.
+`SuccessorReviewPipeline` coordinates these components but deliberately does
+not manufacture their trusted dependencies.
+
+Production composition must supply authoritative callbacks for predecessor
+decision and mission scope, reviewer eligibility, owner permissions, fresh
+evidence manifest resolution, reviewer-task identity/state, evidence-store
+membership, and mission reconciliation. Those callbacks must read trusted
+server-side records; model-supplied assessment fields are never authority.
+
+The pipeline verifies the stored bytes and approved manifest before invoking
+the mission reconciliation callback. It invokes reconciliation only when the
+immutable reviewer decision outcome is exactly `verified`; a byte-valid
+`failed` or `inconclusive` decision is returned without marking the mission
+verified. Any verifier exception, non-boolean success, or reconciliation
+failure is surfaced as an error. The mission reconciler must implement its own
+transactional compare-and-swap/idempotency against the current mission version.
+
+This is an orchestration boundary and regression-tested contract, not yet a
+production composition factory: no default callback or permissive policy is
+provided. Do not enable it in production until a concrete owner/mission/reviewer
+registry adapter and transactional mission reconciler are integrated and
+tested end-to-end.
+
+### Trusted successor-review composition root
+
+`automation/successor_review_composition.py` now provides an explicit
+dependency-injection root for the proposal store, immutable evidence store,
+review-task materializer, immutable decision store, evidence verifier and
+pipeline. It requires every authority-bearing callback and four distinct
+database paths. Missing callbacks fail construction; there are no permissive
+defaults.
+
+This is not proof that the adapters supplied by an application are trustworthy.
+The production application must bind them to authenticated owner permissions,
+the authoritative mission repository and version, reviewer capability registry,
+task runtime state, approved evidence membership, and a transactional
+idempotent mission reconciler. Do not pass lambdas that return unconditional
+success, test doubles, request-body values or model-generated claims as
+authority. The composition tests validate wiring and missing-callback rejection
+only; they do not certify real application adapters or production readiness.

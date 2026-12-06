@@ -19,3 +19,10 @@ This phase does not expose authorization initiation/callback endpoints, provider
 - DELETE /v1/integrations/oauth/connections/{provider_id}/{account_id}
 
 All responses are no-store. Authentication uses the existing Yuki owner session.
+
+
+## Workspace boundary
+
+OAuth connections remain personal and are partitioned by the authenticated user's ID. Workspace membership does not grant access to another member's OAuth connections, tokens, scopes, authorization transactions, or disconnect operations. The current API does not accept a workspace selector; list and disconnect always resolve against the authenticated user. MCP discovery and tool-policy management likewise continue to use that personal OAuth connection owner.
+
+A future shared-integration feature must be a separate, explicit capability: it needs workspace-owned credential records, workspace-scoped authorization actions, an owner/admin-only credential lifecycle, member-safe metadata projections, consent and audit semantics, and migration/rollback tests. Do not implement it by substituting a caller-supplied workspace ID for the authenticated owner ID.

@@ -92,6 +92,48 @@ class OAuthAuthorizationServiceTests(unittest.TestCase):
             scopes=["read"], identity_verifier=self.identity,
         )
 
+
+    def test_refresh_exchange_uses_pinned_transport_and_validates_provider_identity(self):
+        result = self.service.exchange_refresh_token(refresh_token="refresh-token-456")
+        self.assertEqual(result["access_token"], "access-token-123")
+        self.assertEqual(result["refresh_token"], "refresh-token-456")
+        self.assertEqual(result["scopes"], ("read",))
+        endpoint, fields = self.transport.calls[-1]
+        self.assertEqual(endpoint, "https://auth.example.com/token")
+        self.assertEqual(fields, {
+            "grant_type": "refresh_token",
+            "refresh_token": "refresh-token-456",
+            "client_id": "public-client",
+        })
+        self.assertEqual(self.identity.calls, ["access-token-123"])
+
+
+    def test_refresh_exchange_uses_exact_credential_scope_ceiling(self):
+        original = self.transport.request_form
+        def without_scope(endpoint, *, fields):
+            result = original(endpoint, fields=fields)
+            result.pop("scope", None)
+            return result
+        self.transport.request_form = without_scope
+        result = self.service.exchange_refresh_token(
+            refresh_token="refresh-token-456", requested_scopes=("read",),
+        )
+        self.assertEqual(result["scopes"], ("read",))
+
+    def test_refresh_exchange_rejects_scope_expansion_and_bad_identity(self):
+        original = self.transport.request_form
+        def widened(endpoint, *, fields):
+            result = original(endpoint, fields=fields)
+            result["scope"] = "read write"
+            return result
+        self.transport.request_form = widened
+        with self.assertRaisesRegex(OAuthAuthorizationServiceError, "refresh_exchange_failed"):
+            self.service.exchange_refresh_token(refresh_token="refresh-token-456")
+        self.transport.request_form = original
+        self.identity.subject = "different-subject"
+        with self.assertRaisesRegex(OAuthAuthorizationServiceError, "refresh_exchange_failed"):
+            self.service.exchange_refresh_token(refresh_token="refresh-token-456")
+
     def test_oidc_flow_sends_and_persists_nonce_then_verifies_before_store(self):
         verifier = OIDCVerifier()
         self.service = OAuthAuthorizationService(
