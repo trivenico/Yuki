@@ -1,0 +1,328 @@
+"""Canonical, owner-scoped mission aggregate on the workflow SQLite database.
+
+This is the single durable authority for mission plans, subtask state, task
+links, mission versions and active review decisions. It intentionally shares
+the WorkflowRunStore database file rather than creating a competing database.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Any
+
+from automation.workflow_store import WorkflowRunStore
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_MAX_PLAN_BYTES = 128 * 1024
+_MAX_SUBTASKS = 200
+
+
+class MissionError(RuntimeError):
+    """Base mission persistence error."""
+
+
+class MissionConflict(MissionError):
+    """A mission version, decision, or idempotency key conflicted."""
+
+
+@dataclass(frozen=True)
+class MissionRecord:
+    mission_id: str
+    owner_id: str
+    plan: dict[str, Any]
+    version: int
+    active_decision_digest: str | None
+    status: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class MissionReconciliationReceipt:
+    mission_id: str
+    subtask_id: str
+    expected_version: int
+    new_version: int
+    predecessor_decision_digest: str
+    successor_decision_digest: str
+    idempotency_key: str
+    outcome: str
+    applied: bool
+
+
+class MissionStore:
+    """Transactional mission aggregate backed by WorkflowRunStore's SQLite file."""
+
+    def __init__(self, workflow_store: WorkflowRunStore):
+        if not isinstance(workflow_store, WorkflowRunStore):
+            raise TypeError("workflow_store must be a WorkflowRunStore")
+        self.database_path = workflow_store.database_path
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS missions (
+                    mission_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    plan_json TEXT NOT NULL,
+                    version INTEGER NOT NULL CHECK(version >= 1),
+                    active_decision_digest TEXT,
+                    status TEXT NOT NULL CHECK(status IN ('active','completed','cancelled')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_subtasks (
+                    mission_id TEXT NOT NULL REFERENCES missions(mission_id),
+                    subtask_id TEXT NOT NULL,
+                    executor_agent_id TEXT NOT NULL,
+                    dependencies_json TEXT NOT NULL,
+                    acceptance_json TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('pending','running','succeeded','needs_work','cancelled')),
+                    source_task_id TEXT,
+                    PRIMARY KEY(mission_id, subtask_id)
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_task_links (
+                    task_id TEXT PRIMARY KEY REFERENCES workflow_runs(run_id),
+                    mission_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    linked_at TEXT NOT NULL,
+                    FOREIGN KEY(mission_id, subtask_id)
+                        REFERENCES mission_subtasks(mission_id, subtask_id)
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_reconciliations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    expected_version INTEGER NOT NULL,
+                    predecessor_digest TEXT NOT NULL,
+                    successor_digest TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('verified','failed')),
+                    new_version INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _id(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _ID.fullmatch(value):
+            raise ValueError(f"{field} must be a bounded identifier")
+        return value
+
+    @staticmethod
+    def _owner(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
+            raise ValueError("owner_id must be bounded non-empty text")
+        return value.strip()
+
+    @staticmethod
+    def _digest(value: str, field: str) -> str:
+        if not isinstance(value, str) or not _SHA256.fullmatch(value):
+            raise ValueError(f"{field} must be a lowercase SHA-256 digest")
+        return value
+
+    @staticmethod
+    def _plan(plan: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if not isinstance(plan, dict) or not isinstance(plan.get("subtasks"), list):
+            raise ValueError("plan must be an object containing a subtasks array")
+        if not 1 <= len(plan["subtasks"]) <= _MAX_SUBTASKS:
+            raise ValueError("plan must contain 1-200 subtasks")
+        normalized = []
+        seen = set()
+        for item in plan["subtasks"]:
+            if not isinstance(item, dict):
+                raise ValueError("each subtask must be an object")
+            sid = MissionStore._id(item.get("subtask_id"), "subtask_id")
+            executor = MissionStore._id(item.get("executor_agent_id"), "executor_agent_id")
+            deps = item.get("dependencies", [])
+            acceptance = item.get("acceptance_criteria", [])
+            if sid in seen:
+                raise ValueError("subtask IDs must be unique")
+            if not isinstance(deps, list) or any(not isinstance(x, str) for x in deps):
+                raise ValueError("subtask dependencies must be an array of IDs")
+            if len(set(deps)) != len(deps) or sid in deps:
+                raise ValueError("subtask dependencies must be unique and cannot be self-referential")
+            if not isinstance(acceptance, list) or len(acceptance) > 50:
+                raise ValueError("acceptance_criteria must be an array of at most 50 entries")
+            for criterion in acceptance:
+                if not isinstance(criterion, str) or not criterion.strip() or len(criterion) > 2000:
+                    raise ValueError("acceptance criteria must be bounded non-empty strings")
+            normalized.append({
+                "subtask_id": sid, "executor_agent_id": executor,
+                "dependencies": sorted(deps), "acceptance_criteria": acceptance,
+            })
+            seen.add(sid)
+        by_id = {x["subtask_id"]: x for x in normalized}
+        for item in normalized:
+            if any(dep not in by_id for dep in item["dependencies"]):
+                raise ValueError("every dependency must reference a subtask in this mission")
+        visiting, visited = set(), set()
+        def visit(node):
+            if node in visiting:
+                raise ValueError("subtask dependency graph must be acyclic")
+            if node in visited:
+                return
+            visiting.add(node)
+            for dep in by_id[node]["dependencies"]:
+                visit(dep)
+            visiting.remove(node)
+            visited.add(node)
+        for sid in by_id:
+            visit(sid)
+        canonical = {"subtasks": sorted(normalized, key=lambda x: x["subtask_id"])}
+        encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        if len(encoded.encode("utf-8")) > _MAX_PLAN_BYTES:
+            raise ValueError("mission plan exceeds the 128 KiB limit")
+        return canonical, normalized
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> MissionRecord:
+        return MissionRecord(
+            row["mission_id"], row["owner_id"], json.loads(row["plan_json"]),
+            row["version"], row["active_decision_digest"], row["status"],
+            row["created_at"], row["updated_at"],
+        )
+
+    def create(self, *, mission_id: str, owner_id: str, plan: dict[str, Any],
+               initial_decision_digest: str | None = None) -> MissionRecord:
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        if initial_decision_digest is not None:
+            self._digest(initial_decision_digest, "initial_decision_digest")
+        canonical, subtasks = self._plan(plan)
+        encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM missions WHERE mission_id=?", (mid,)).fetchone()
+            if existing:
+                if existing["owner_id"] != owner or existing["plan_json"] != encoded:
+                    raise MissionConflict("mission ID already belongs to a different owner or plan")
+                return self._record(existing)
+            db.execute(
+                "INSERT INTO missions VALUES (?, ?, ?, 1, ?, 'active', ?, ?)",
+                (mid, owner, encoded, initial_decision_digest, now, now),
+            )
+            for item in subtasks:
+                db.execute("""
+                    INSERT INTO mission_subtasks(
+                        mission_id, subtask_id, executor_agent_id, dependencies_json,
+                        acceptance_json, state
+                    ) VALUES (?, ?, ?, ?, ?, 'pending')
+                """, (mid, item["subtask_id"], item["executor_agent_id"],
+                      json.dumps(item["dependencies"]), json.dumps(item["acceptance_criteria"])))
+            return self._record(db.execute("SELECT * FROM missions WHERE mission_id=?", (mid,)).fetchone())
+
+    def get(self, *, mission_id: str, owner_id: str) -> MissionRecord:
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM missions WHERE mission_id=? AND owner_id=?", (mid, owner)).fetchone()
+            if row is None:
+                raise KeyError("mission not found")
+            return self._record(row)
+
+    def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        sid, tid = self._id(subtask_id, "subtask_id"), self._id(task_id, "task_id")
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            mission = db.execute("SELECT owner_id,status FROM missions WHERE mission_id=?", (mid,)).fetchone()
+            task = db.execute("SELECT owner_id FROM workflow_runs WHERE run_id=?", (tid,)).fetchone()
+            subtask = db.execute("SELECT state FROM mission_subtasks WHERE mission_id=? AND subtask_id=?", (mid, sid)).fetchone()
+            if mission is None or mission["owner_id"] != owner or mission["status"] != "active":
+                raise PermissionError("mission is not available to this owner")
+            if task is None or task["owner_id"] != owner:
+                raise PermissionError("task is not owned by this mission owner")
+            if subtask is None or subtask["state"] not in ("pending", "running"):
+                raise MissionConflict("subtask is not eligible for task linkage")
+            try:
+                db.execute("INSERT INTO mission_task_links VALUES (?, ?, ?, ?)", (tid, mid, sid, now))
+            except sqlite3.IntegrityError as exc:
+                raise MissionConflict("task is already linked or mission linkage conflicts") from exc
+            db.execute("UPDATE mission_subtasks SET state='running', source_task_id=? WHERE mission_id=? AND subtask_id=?",
+                       (tid, mid, sid))
+
+    def reconcile_successor(self, *, owner_id: str, mission_id: str, subtask_id: str,
+                             expected_version: int, predecessor_decision_digest: str,
+                             successor_decision_digest: str, idempotency_key: str,
+                             outcome: str) -> MissionReconciliationReceipt:
+        owner = self._owner(owner_id)
+        mid, sid = self._id(mission_id, "mission_id"), self._id(subtask_id, "subtask_id")
+        predecessor = self._digest(predecessor_decision_digest, "predecessor_decision_digest")
+        successor = self._digest(successor_decision_digest, "successor_decision_digest")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200 or "\x00" in idempotency_key:
+            raise ValueError("idempotency_key must be bounded non-empty text")
+        if outcome not in ("verified", "failed"):
+            raise ValueError("outcome must be verified or failed")
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            replay = db.execute("SELECT * FROM mission_reconciliations WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            if replay:
+                expected = (mid, sid, expected_version, predecessor, successor, outcome)
+                actual = (replay["mission_id"], replay["subtask_id"], replay["expected_version"],
+                          replay["predecessor_digest"], replay["successor_digest"], replay["outcome"])
+                if actual != expected:
+                    raise MissionConflict("idempotency key was replayed with a different reconciliation payload")
+                return MissionReconciliationReceipt(mid, sid, expected_version, replay["new_version"],
+                    predecessor, successor, idempotency_key, outcome, False)
+            mission = db.execute("SELECT * FROM missions WHERE mission_id=? AND owner_id=?", (mid, owner)).fetchone()
+            subtask = db.execute("SELECT * FROM mission_subtasks WHERE mission_id=? AND subtask_id=?", (mid, sid)).fetchone()
+            if mission is None or subtask is None:
+                raise KeyError("mission or subtask not found")
+            if mission["status"] != "active" or mission["version"] != expected_version:
+                raise MissionConflict("mission status or version changed")
+            if mission["active_decision_digest"] != predecessor:
+                raise MissionConflict("predecessor decision is no longer the active mission decision")
+            if subtask["state"] not in ("running", "needs_work"):
+                raise MissionConflict("subtask is not eligible for successor reconciliation")
+            new_version = expected_version + 1
+            changed = db.execute("""
+                UPDATE missions SET active_decision_digest=?, version=?, updated_at=?
+                WHERE mission_id=? AND owner_id=? AND version=? AND active_decision_digest=?
+                  AND status='active'
+            """, (successor, new_version, now, mid, owner, expected_version, predecessor))
+            if changed.rowcount != 1:
+                raise MissionConflict("mission changed concurrently")
+            next_state = "succeeded" if outcome == "verified" else "needs_work"
+            db.execute("UPDATE mission_subtasks SET state=? WHERE mission_id=? AND subtask_id=?",
+                       (next_state, mid, sid))
+            db.execute("""
+                INSERT INTO mission_reconciliations(
+                    idempotency_key, mission_id, subtask_id, expected_version,
+                    predecessor_digest, successor_digest, outcome, new_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (idempotency_key, mid, sid, expected_version, predecessor, successor,
+                  outcome, new_version, now))
+            return MissionReconciliationReceipt(mid, sid, expected_version, new_version,
+                predecessor, successor, idempotency_key, outcome, True)
