@@ -1137,6 +1137,87 @@ class RecurringJobStore:
                 "window_days": window_days,
                 "automatic_actions_taken": 0}
 
+    def recommendation_lifecycle_report(
+        self, *, actor: Any, workspace_id: str, window_days: int = 7,
+        min_occurrences: int = 2, min_sample: int = 5, limit: int = 50,
+    ) -> dict[str, Any]:
+        """Join repeated patterns, operator feedback and verified outcomes without inferring causality."""
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        patterns = self.failure_pattern_report(
+            actor=actor, workspace_id=workspace_id, window_days=window_days,
+            min_occurrences=min_occurrences, limit=limit,
+        )["repeated_patterns"]
+        feedback = self.recommendation_feedback_report(
+            actor=actor, workspace_id=workspace_id, limit=limit,
+        )["feedback"]
+        effectiveness = self.remediation_effectiveness_report(
+            actor=actor, workspace_id=workspace_id, min_sample=min_sample,
+            window_days=window_days, limit=limit,
+        )["remediations"]
+        by_pattern: dict[str, dict[str, Any]] = {}
+        for item in patterns:
+            by_pattern[item["pattern_id"]] = {
+                "pattern_id": item["pattern_id"], "schedule_id": item["schedule_id"],
+                "outcome_category": item["outcome_category"],
+                "occurrences": item["occurrences"], "latest_failure_at": item["latest_at"],
+                "operator_feedback": {}, "verified_remediation": False,
+                "effectiveness": None, "lifecycle_stage": "awaiting_operator_feedback",
+            }
+        for item in feedback:
+            row = by_pattern.setdefault(item["pattern_id"], {
+                "pattern_id": item["pattern_id"], "schedule_id": None,
+                "outcome_category": None, "occurrences": None, "latest_failure_at": None,
+                "operator_feedback": {}, "verified_remediation": False,
+                "effectiveness": None, "lifecycle_stage": "operator_feedback_recorded",
+            })
+            row["operator_feedback"][item["outcome"]] = {
+                "count": item["count"], "latest_at": item["latest_at"],
+            }
+        for item in effectiveness:
+            row = by_pattern.setdefault(item["pattern_id"], {
+                "pattern_id": item["pattern_id"], "schedule_id": None,
+                "outcome_category": item["outcome_category"], "occurrences": None,
+                "latest_failure_at": None, "operator_feedback": {},
+                "verified_remediation": False, "effectiveness": None,
+                "lifecycle_stage": "verified_remediation_recorded",
+            })
+            row["verified_remediation"] = True
+            row["outcome_category"] = item["outcome_category"]
+            row["effectiveness"] = item
+            row["lifecycle_stage"] = (
+                "verified_remediation_outcome_pending"
+                if item["assessment"] == "insufficient_data"
+                else "outcome_assessed_observed_improvement"
+                if item["assessment"] == "observed_improvement"
+                else "outcome_assessed_no_observed_improvement"
+            )
+        for row in by_pattern.values():
+            if row["verified_remediation"]:
+                continue
+            feedback_states = row["operator_feedback"]
+            if "rejected" in feedback_states:
+                row["lifecycle_stage"] = "operator_rejected"
+            elif "deferred" in feedback_states:
+                row["lifecycle_stage"] = "operator_deferred"
+            elif "accepted" in feedback_states:
+                row["lifecycle_stage"] = "operator_accepted_awaiting_verified_remediation"
+        ordered = sorted(
+            by_pattern.values(),
+            key=lambda row: (
+                row["latest_failure_at"] or 0,
+                (row["effectiveness"] or {}).get("verified_at", 0),
+                row["pattern_id"],
+            ),
+            reverse=True,
+        )[:limit]
+        return {
+            "patterns": tuple(ordered),
+            "interpretation": "lifecycle_tracking_is_observational_not_causal",
+            "automatic_actions_taken": 0,
+        }
+
     def recommendation_feedback_report(
         self, *, actor: Any, workspace_id: str, limit: int = 100,
     ) -> dict[str, Any]:
