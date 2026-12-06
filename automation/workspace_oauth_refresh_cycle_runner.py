@@ -11,6 +11,7 @@ from typing import Any, Callable
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.workspace_oauth_refresh_supervisor import WorkspaceOAuthRefreshBinding
 from core.workspace_oauth_refresh import WorkspaceOAuthRefreshError
+from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class WorkspaceOAuthRefreshCycleRunner:
         authorize: Callable[[Any, str], bool],
         next_run_at: Callable[[str, int], int],
         clock: Callable[[], float],
+        provider_rate_limiter: ProviderRateLimitLedger | None = None,
     ) -> None:
         if not isinstance(ledger, WorkspaceOAuthRefreshLedger):
             raise TypeError("durable refresh ledger is required")
@@ -44,6 +46,9 @@ class WorkspaceOAuthRefreshCycleRunner:
         self._resolve = resolve_binding
         self._authorize = authorize
         self._next_run_at = next_run_at
+        if provider_rate_limiter is not None and not isinstance(provider_rate_limiter, ProviderRateLimitLedger):
+            raise TypeError("provider rate limiter must be a trusted ProviderRateLimitLedger")
+        self._rate_limiter = provider_rate_limiter
         self._clock = clock
 
     def run_cycle(
@@ -76,15 +81,28 @@ class WorkspaceOAuthRefreshCycleRunner:
                         or binding.provider_id != provider_id
                         or binding.account_id != account_id):
                     raise RuntimeError("trusted refresh binding mismatch")
-                if not self._ledger.heartbeat(
-                    actor=actor, workspace_id=workspace_id, cycle_id=cycle_id,
-                ):
-                    raise RuntimeError("refresh cycle fencing lost")
-                result = binding.service.refresh(
-                    actor=actor, workspace_id=workspace_id,
-                    provider_id=provider_id, account_id=account_id,
-                )
-                if result.status == "refreshed":
+                if self._rate_limiter is not None:
+                    quota = self._rate_limiter.acquire(provider_id)
+                    if not quota.allowed:
+                        outcome = "transient_pre_exchange"
+                        retry_scheduled += 1
+                        result = None
+                    else:
+                        result = "execute"
+                else:
+                    result = "execute"
+                if result == "execute":
+                    if not self._ledger.heartbeat(
+                        actor=actor, workspace_id=workspace_id, cycle_id=cycle_id,
+                    ):
+                        raise RuntimeError("refresh cycle fencing lost")
+                    result = binding.service.refresh(
+                        actor=actor, workspace_id=workspace_id,
+                        provider_id=provider_id, account_id=account_id,
+                    )
+                if result is None:
+                    pass
+                elif result.status == "refreshed":
                     outcome = "none"
                     refreshed += 1
                 elif result.status == "not_due":
