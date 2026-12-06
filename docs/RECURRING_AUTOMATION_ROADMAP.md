@@ -149,3 +149,10 @@ The response intentionally omits schedule IDs, occurrence IDs, task inputs, resu
 An authorized workspace manager can request a fresh retry for a failed occurrence at `POST /v1/workspaces/{workspace_id}/automation/recurring/occurrences/{occurrence_id}/retry`. The request requires an empty JSON object and an `Idempotency-Key`. The store only accepts failed occurrences with transient handler failure, deadline exceeded, or lease-expired outcomes, and only while the parent schedule remains active. Policy-denied, cancelled, successful, unknown, and already-retried occurrences are not retryable.
 
 Retries are new durable occurrence rows with their own deterministic ID, `trigger_kind=retry`, and `retry_of` provenance. Up to three retry requests are allowed per source occurrence. Retry rows enter the same claim/lease/heartbeat/dispatcher path as manual runs; the dispatcher re-evaluates consent, approval, policy version and budget for the new occurrence immediately before invoking a handler. The retry request itself never executes work or bypasses policy. Idempotent replay returns the same retry occurrence, and each request is audited as `occurrence.retry_requested`. The API returns safe occurrence metadata only.
+
+
+## Implemented operator cancellation for queued occurrences
+
+Workspace managers can cancel a queued occurrence through `POST /v1/workspaces/{workspace_id}/automation/recurring/occurrences/{occurrence_id}/cancel` with an empty body. The store uses an immediate SQLite transaction and a conditional queued-state update, then writes `occurrence.cancelled` to the append-only audit ledger in the same transaction. Repeated cancellation, missing/cross-workspace occurrences, and state changes conflict safely.
+
+Cancellation deliberately does not terminate running handlers or revoke their lease. Running work must complete under its existing bounded executor and lease-fencing lifecycle, or stop through a future host-integrated cooperative cancellation mechanism. The API cannot signal arbitrary processes. This avoids reporting a task as cancelled while its external side effects may still be running.
