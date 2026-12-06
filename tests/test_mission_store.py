@@ -40,12 +40,21 @@ class MissionStoreTests(unittest.TestCase):
         )
         claimed = self.workflow.claim_next(worker_id="alice", lease_seconds=60)
         self.assertEqual(claimed.run_id, approved.run_id)
-        return self.workflow.transition_with_event(
+        completed = self.workflow.transition_with_event(
             claimed.run_id, expected_version=claimed.version, to_state="succeeded",
             event_kind="task.completed", actor_id="alice",
             event_payload={"result": "ok"}, result={"status": "ok"},
             expected_lease_owner="alice",
         )
+        self.workflow.append_task_event(
+            completed.run_id, kind="task.evidence.registered", actor_id="gate-worker",
+            payload={
+                "reference": "e" * 32, "sha256": "a" * 64,
+                "media_type": "text/plain", "size_bytes": 12,
+            },
+            expected_version=completed.version,
+        )
+        return self.workflow.get(completed.run_id)
 
     def test_create_is_idempotent_and_owner_plan_bound(self):
         again = self.missions.create(
