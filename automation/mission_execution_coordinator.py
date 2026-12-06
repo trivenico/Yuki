@@ -198,6 +198,8 @@ class MissionExecutionCoordinator:
                         raise MissionCoordinationError(
                             "trusted execution specification does not declare every required capability"
                         )
+            except MissionCoordinationError:
+                raise
             except Exception as exc:
                 raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
             if registry_revision is not None:
