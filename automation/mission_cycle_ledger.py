@@ -153,6 +153,7 @@ class MissionCycleLedger:
             row = db.execute(
                 "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cycle_id,)
             ).fetchone()
+            self._append_event(db, row, "cycle_started", now, {"max_tasks": max_tasks})
             return self._record(row)
 
     def claim_execution(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
@@ -169,7 +170,10 @@ class MissionCycleLedger:
             if row["status"] != "running" or row["execution_claimed"]:
                 raise MissionCycleConflict("cycle is terminal or already claimed")
             db.execute("UPDATE mission_execution_cycles SET execution_claimed=1, version=version+1 WHERE cycle_id=? AND status='running' AND execution_claimed=0", (cid,))
-            return self._record(db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone())
+            updated = db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone()
+            self._append_event(db, updated, "execution_claimed", datetime.now(timezone.utc).isoformat())
+            return self._record(updated)
+
     def heartbeat(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         mission = self._id(mission_id, "mission_id")
@@ -190,9 +194,9 @@ class MissionCycleLedger:
                 UPDATE mission_execution_cycles SET heartbeat_at=?, version=version+1
                 WHERE cycle_id=? AND status='running'
             """, (now, cid))
-            return self._record(db.execute(
-                "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)
-            ).fetchone())
+            updated = db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone()
+            self._append_event(db, updated, "heartbeat", now)
+            return self._record(updated)
 
     def finish(
         self, *, owner_id: str, mission_id: str, cycle_id: str,
@@ -232,9 +236,9 @@ class MissionCycleLedger:
                     error_code=?, version=version+1
                 WHERE cycle_id=? AND status='running'
             """, (status, now, now, encoded, error_code, cid))
-            return self._record(db.execute(
-                "SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)
-            ).fetchone())
+            updated = db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone()
+            self._append_event(db, updated, "cycle_finished", now, {"error_code": error_code})
+            return self._record(updated)
 
     def interrupt_stale(
         self, *, owner_id: str, mission_id: str, heartbeat_before: str,
@@ -271,6 +275,8 @@ class MissionCycleLedger:
                         error_code='host_cycle_interrupted'
                     WHERE cycle_id=? AND status='running'
                 """, (now, cid))
+                updated = db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone()
+                self._append_event(db, updated, "cycle_interrupted", now, {"error_code": "host_cycle_interrupted"})
             if not ids:
                 return ()
             placeholders = ",".join("?" for _ in ids)
