@@ -195,6 +195,22 @@ class GateFirstCodingWorker:
         )
         if task is None:
             return None
+        return self._run_claimed(task)
+
+    def run_mission_once(
+        self, *, missions, owner_id: str, mission_id: str,
+        subtask_id: str, specialist_id: str, task_id: str,
+    ) -> TaskRecord:
+        """Execute the exact executable task atomically claimed for a mission."""
+        task = self.runtime.claim_mission_executable_task(
+            missions=missions, actor_id=self.actor_id, owner_id=owner_id,
+            mission_id=mission_id, subtask_id=subtask_id,
+            specialist_id=specialist_id, task_id=task_id,
+            worker_id=self.actor_id, lease_seconds=self.lease_seconds,
+        )
+        return self._run_claimed(task)
+
+    def _run_claimed(self, task: TaskRecord) -> TaskRecord:
         try:
             spec = self.runtime.execution_spec_resolver(task.agent_execution_spec_id)
             if not isinstance(spec, AgentExecutionSpec) or spec.spec_id != task.agent_execution_spec_id:
