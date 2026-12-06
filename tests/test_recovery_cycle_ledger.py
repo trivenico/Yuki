@@ -17,7 +17,9 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         self.ledger = RecoveryCycleLedger(
             str(Path(self.tmp.name) / "workflow.sqlite3"),
             authorize=lambda actor, action, resource: (
-                actor in self.allowed and action == "agent:recovery:observe"
+                actor in self.allowed
+                and (action == "agent:recovery:observe"
+                     or (actor == "tenant-a" and action == "agent:recovery:cycle:interrupt"))
             ),
         )
 
@@ -73,6 +75,17 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
         self.assertEqual(row["status"], "stale")
         self.assertEqual(row["failure_category"], "heartbeat_expired")
+
+    def test_stale_marking_requires_separate_operator_permission(self):
+        cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE gate_first_recovery_cycles SET heartbeat_at=? WHERE cycle_id=?",
+                ("2000-01-01T00:00:00+00:00", cycle_id),
+            )
+        with self.assertRaises(RecoveryCycleLedgerDenied):
+            self.ledger.mark_stale(actor_id="tenant-b", older_than_seconds=60)
+        self.assertEqual(self.ledger.mark_stale(actor_id="tenant-a", older_than_seconds=60), 1)
 
     def test_interruption_preserves_cycle_counts(self):
         cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
