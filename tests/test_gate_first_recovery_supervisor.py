@@ -68,6 +68,36 @@ class GateFirstRecoverySupervisorTests(unittest.TestCase):
         self.assertEqual(set(report.attempted_task_ids), {"task-1", "task-2"})
         self.assertTrue(all(owner == "alice" for owner, _ in recovery.calls))
 
+    def test_lost_cycle_fence_stops_before_next_recovery_task(self):
+        class FencedLedger:
+            def __init__(self):
+                self.heartbeats = 0
+                self.interrupted = []
+
+            def start_cycle(self, *, owner_id):
+                return "cycle-1"
+
+            def heartbeat(self, *, owner_id, cycle_id):
+                self.heartbeats += 1
+                if self.heartbeats == 2:
+                    raise RuntimeError("cycle fence lost")
+
+            def finish_cycle(self, **kwargs):
+                raise AssertionError("fenced cycle must not finish normally")
+
+            def interrupt_cycle(self, *, owner_id, cycle_id):
+                self.interrupted.append((owner_id, cycle_id))
+
+        recovery = FakeRecovery(self.stager)
+        ledger = FencedLedger()
+        supervisor = GateFirstCodingRecoverySupervisor(
+            evidence_stager=self.stager, recovery=recovery, cycle_ledger=ledger,
+        )
+        with self.assertRaisesRegex(RuntimeError, "cycle fence lost"):
+            supervisor.run_cycle(owner_id="alice", max_tasks=2)
+        self.assertEqual(len(recovery.calls), 1)
+        self.assertEqual(ledger.interrupted, [("alice", "cycle-1")])
+
     def test_rejects_noncanonical_owner_identity_without_normalizing(self):
         supervisor = GateFirstCodingRecoverySupervisor(
             evidence_stager=self.stager, recovery=FakeRecovery(self.stager),
