@@ -53,6 +53,25 @@ class BoundedProcessExecutionLedger:
                     failure_category TEXT NOT NULL DEFAULT 'none'
                 )
             """)
+            columns = {
+                row[1] for row in db.execute(
+                    "PRAGMA table_info(bounded_process_executions)"
+                ).fetchall()
+            }
+            for column, declaration in (
+                ("host_id", "TEXT"),
+                ("boot_id", "TEXT"),
+                ("pid", "INTEGER"),
+                ("start_ticks", "INTEGER"),
+                ("process_group_id", "INTEGER"),
+                ("session_id", "INTEGER"),
+            ):
+                if column not in columns:
+                    db.execute(
+                        f"ALTER TABLE bounded_process_executions "
+                        f"ADD COLUMN {column} {declaration}"
+                    )
+
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_bounded_process_owner_created
                 ON bounded_process_executions(owner_id, created_at DESC, execution_id DESC)
@@ -135,6 +154,60 @@ class BoundedProcessExecutionLedger:
             return execution
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("process execution could not be reserved") from exc
+
+    def register_process_identity(self, *, owner_id: str, execution_id: str,
+                                  identity) -> None:
+        """Persist the host-captured child identity before releasing its start gate."""
+        owner = self._identity(owner_id, "owner_id")
+        execution = self._identity(execution_id, "execution_id")
+        fields = ("host_id", "boot_id", "pid", "start_ticks",
+                  "process_group_id", "session_id")
+        try:
+            values = tuple(getattr(identity, field) for field in fields)
+        except Exception as exc:
+            raise ValueError("a complete trusted process identity is required") from exc
+        host_id, boot_id, pid, start_ticks, pgid, sid = values
+        host = self._identity(host_id, "host_id")
+        if (not isinstance(boot_id, str) or not boot_id or len(boot_id) > 64
+                or any(ord(ch) < 33 or ord(ch) > 126 for ch in boot_id)):
+            raise ValueError("boot_id must be bounded canonical text")
+        if any(type(value) is not int or value <= 0
+               for value in (pid, start_ticks, pgid, sid)):
+            raise ValueError("process identity numeric fields must be positive integers")
+        if pid != pgid or pid != sid:
+            raise ValueError("process identity must bind a dedicated session")
+        self._require_authorized(owner, "agent:process:execute")
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    """SELECT status, host_id, boot_id, pid, start_ticks,
+                    process_group_id, session_id FROM bounded_process_executions
+                    WHERE execution_id=? AND owner_id=?""",
+                    (execution, owner),
+                ).fetchone()
+                if not row or row[0] != "reserved":
+                    raise ProcessExecutionLedgerError(
+                        "reserved process execution was not found"
+                    )
+                expected = (host, boot_id, pid, start_ticks, pgid, sid)
+                existing = row[1:]
+                if all(value is None for value in existing):
+                    db.execute(
+                        """UPDATE bounded_process_executions SET host_id=?, boot_id=?,
+                        pid=?, start_ticks=?, process_group_id=?, session_id=?
+                        WHERE execution_id=? AND owner_id=? AND status='reserved'
+                        AND host_id IS NULL""",
+                        (*expected, execution, owner),
+                    )
+                elif existing != expected:
+                    raise ProcessExecutionConflict(
+                        "process identity conflicts with immutable registration"
+                    )
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError(
+                "process identity could not be registered"
+            ) from exc
 
     def mark_running(self, *, owner_id: str, execution_id: str) -> None:
         owner = self._identity(owner_id, "owner_id")
