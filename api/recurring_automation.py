@@ -52,10 +52,11 @@ class AuthenticatedRecurringAutomationAPI:
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
         stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
+        reliability = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-reliability", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
-        if not any((base, item, action, audit, dashboard, stale, alert_action, retry_action, cancel_action)):
+        if not any((base, item, action, audit, dashboard, stale, reliability, alert_action, retry_action, cancel_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -104,6 +105,16 @@ class AuthenticatedRecurringAutomationAPI:
                         self.alerts.list_events, actor=user, workspace_id=workspace_id, limit=limit,
                     )
                     return await self._respond(send, 200, {"events": rows})
+            if reliability and method == "GET":
+                window_days = self._query_int(scope, "window_days", 7, 1, 30)
+                min_sample = self._query_int(scope, "min_sample", 5, 3, 100)
+                limit = self._query_int(scope, "limit", 100, 1, 200)
+                report = await asyncio.to_thread(
+                    self.store.reliability_report, actor=user,
+                    workspace_id=reliability.group(1), window_days=window_days,
+                    min_sample=min_sample, limit=limit,
+                )
+                return await self._respond(send, 200, {"reliability": report})
             if stale and method == "GET":
                 limit = self._query_int(scope, "limit", 50, 1, 200)
                 rows = await asyncio.to_thread(
