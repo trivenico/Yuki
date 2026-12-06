@@ -102,6 +102,19 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
         auth = BuiltInAuthService(str(Path(self.temp.name) / "auth.db"), password_iterations=100_000)
         auth.bootstrap_admin("owner", "a secure owner password")
         session = auth.authenticate("owner", "a secure owner password")
+        authenticated = auth.resolve_session(session.token)
+        self.adapter.actor = authenticated
+        self.registry._authorize = lambda actor, action, workspace: (
+            getattr(actor, "user_id", None) == authenticated.user_id
+            and action == "integrations:manage" and workspace == self.workspace
+        )
+        self.adapter.credentials._authorize = self.registry._authorize
+        self.adapter.credentials._consent_check = lambda actor, workspace, provider, account, scopes: (
+            self.registry.has_active_consent(
+                actor=actor, workspace_id=workspace, provider_id=provider,
+                account_id=account, scopes=scopes,
+            )
+        )
         calls = []
         api = AuthenticatedWorkspaceOAuthAuthorizationAPI(
             lambda *_: None, auth, self.registry,
