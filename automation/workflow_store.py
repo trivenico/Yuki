@@ -657,6 +657,56 @@ class WorkflowRunStore:
                 changed.append(self._row(changed_row))
         return changed
 
+    @staticmethod
+    def _finalize_delegation_receipt_in_transaction(
+        db: sqlite3.Connection, *, run_id: str, to_state: str,
+        result_json: str | None, error_code: str | None, now: str,
+    ) -> None:
+        """Finalize any signed execution receipt in the task's terminal transaction."""
+        table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='delegation_execution_receipts'"
+        ).fetchone()
+        if table is None:
+            return
+        receipt = db.execute(
+            "SELECT owner_id,envelope_sha256,state FROM delegation_execution_receipts "
+            "WHERE task_id=?",
+            (run_id,),
+        ).fetchall()
+        if not receipt:
+            return
+        if len(receipt) != 1 or receipt[0]["state"] != "started":
+            raise WorkflowTransitionError("delegation_execution_receipt_not_started")
+        receipt_state = {
+            "succeeded": "completed",
+            "failed": "failed",
+            "cancelled": "interrupted",
+            "interrupted": "interrupted",
+        }.get(to_state)
+        if receipt_state is None:
+            return
+        result_sha256 = (
+            hashlib.sha256(result_json.encode("utf-8")).hexdigest()
+            if to_state == "succeeded" and result_json is not None else None
+        )
+        receipt_error = error_code
+        if to_state == "cancelled" and not receipt_error:
+            receipt_error = "task_cancelled"
+        if to_state == "interrupted" and not receipt_error:
+            receipt_error = "task_interrupted"
+        updated = db.execute(
+            "UPDATE delegation_execution_receipts SET state=?,finished_at=?,"
+            "result_sha256=?,error_code=? WHERE owner_id=? AND task_id=? "
+            "AND envelope_sha256=? AND state='started'",
+            (
+                receipt_state, now, result_sha256, receipt_error,
+                receipt[0]["owner_id"], run_id, receipt[0]["envelope_sha256"],
+            ),
+        )
+        if updated.rowcount != 1:
+            raise WorkflowTransitionError("delegation_execution_receipt_finalize_conflict")
+
     def transition_with_event(
         self, run_id: str, *, expected_version: int, to_state: str,
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
@@ -708,6 +758,10 @@ class WorkflowRunStore:
             self._append_task_event_in_transaction(
                 db, run_id, kind=event_kind, actor_id=actor_id,
                 payload=event_payload, expected_version=expected_version + 1, now=now,
+            )
+            self._finalize_delegation_receipt_in_transaction(
+                db, run_id=run_id, to_state=to_state,
+                result_json=result_json, error_code=error_code, now=now,
             )
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
