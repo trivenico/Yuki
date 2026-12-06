@@ -74,3 +74,19 @@ Each workflow is a versioned specialist task definition with a bounded result co
 ## Acceptance bar
 
 A recurring automation is production-ready only when it has durable schedule state, owner/workspace authorization, idempotent occurrence identity, lease fencing, bounded execution and retries, pause/revoke semantics, auditable lifecycle events, operational visibility, and tests proving that retries, concurrency, stale workers and cross-tenant access cannot create duplicate or unauthorized effects.
+
+## Implemented foundation: interval recurring-job store
+
+`automation/recurring_job_store.py` now provides the first durable scheduling primitive:
+
+- Workspace-authorized schedule creation with a host-fixed task-type allowlist and canonical bounded JSON input.
+- Idempotent creation keyed by workspace and caller idempotency key; reusing a key with different immutable input conflicts.
+- Version-checked pause, resume and soft-delete transitions, with append-only schedule audit events.
+- Interval schedules with a bounded 60-second to 31-day interval and a future Unix timestamp for the first occurrence.
+- Atomic due claims under SQLite `BEGIN IMMEDIATE`, deterministic occurrence IDs and a coalescing misfire policy that skips old backlog rather than creating a burst.
+- One active occurrence per schedule, bounded claim batches, lease expiry, bounded reclaim attempts, heartbeat renewal and lease-token fencing.
+- Terminal outcomes store only a SHA-256 result digest, never result content or exception text.
+- Workspace-scoped schedule/history/audit reads.
+
+The store deliberately does not start a scheduler, create threads, invoke task handlers, or expose an HTTP endpoint. A host-managed scheduler must supply an authenticated scheduler principal and call `claim_due`; a separate fixed task registry/runner will validate and execute the returned task type. The SQLite ledger is a single-database coordination primitive, not a multi-region distributed scheduler. Calendar/cron schedules, timezone/DST policy, schedule editing, run-now, skip-next, approval workflows and authenticated management routes remain future milestones.
+
