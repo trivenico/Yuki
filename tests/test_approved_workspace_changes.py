@@ -263,6 +263,29 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         time.sleep(2.2)
         self.assertFalse(marker.exists())
 
+    def test_runner_executes_from_private_approved_snapshot(self):
+        (self.root / "test_sample.py").write_text(
+            "import pathlib, unittest\\n"
+            "class T(unittest.TestCase):\\n"
+            " def test_snapshot(self):\\n"
+            "  self.assertEqual(pathlib.Path.cwd(), pathlib.Path(__file__).resolve().parent)\\n",
+            encoding="utf-8",
+        )
+        result = self.runner().run(principal=self.principal, test_module="test_sample")
+        self.assertEqual(result.exit_code, 0, result.stderr)
+        self.assertTrue(self.audit_events[0]["outcome"] == "started")
+        self.assertTrue(self.audit_events[-1]["outcome"] == "succeeded")
+        self.assertNotIn(str(self.root), result.stdout + result.stderr)
+
+    def test_process_launch_failure_records_terminal_failure(self):
+        with patch("automation.approved_workspace_changes.subprocess.Popen", side_effect=OSError("launch failed")):
+            with self.assertRaises(OSError):
+                self.runner().run(principal=self.principal, test_module="test_sample")
+        self.assertEqual(
+            [event["outcome"] for event in self.audit_events],
+            ["started", "failed"],
+        )
+
     def test_invalid_allowlist_and_timeout_rejected(self):
         with self.assertRaises(ValueError):
             self.runner(modules=("test_sample; rm -rf /",))
