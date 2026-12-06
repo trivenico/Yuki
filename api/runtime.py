@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
+from api.recovery import AuthenticatedRecoveryAPI
+from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -78,6 +80,9 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    recovery_scheduler: GateFirstAuthenticatedRecoveryScheduler | None = None,
+    recovery_max_tasks: int = 20,
+    recovery_scan_limit: int = 1000,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -113,6 +118,10 @@ def build_conversation_runtime(
         raise TypeError("mcp_runtime must be an MCPRuntimeService")
     if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
         raise TypeError("evaluation_service must be an EvaluationService")
+    if recovery_scheduler is not None and not isinstance(
+        recovery_scheduler, GateFirstAuthenticatedRecoveryScheduler
+    ):
+        raise TypeError("recovery_scheduler must be a GateFirstAuthenticatedRecoveryScheduler")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -155,6 +164,10 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
+        app = AuthenticatedRecoveryAPI(
+            app, auth_service, recovery_scheduler,
+            max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
+        )
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
