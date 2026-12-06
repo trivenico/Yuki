@@ -182,7 +182,8 @@ class RecoveryCycleLedger:
 
     def mark_stale(self, *, actor_id: str, older_than_seconds: int) -> int:
         owner = self._owner(actor_id)
-        self._authorize_owner(owner)
+        if not self._allowed(owner, "agent:recovery:cycle:interrupt"):
+            raise RecoveryCycleLedgerDenied("recovery cycle interruption is not authorized")
         if type(older_than_seconds) is not int or not 1 <= older_than_seconds <= 86400:
             raise ValueError("older_than_seconds must be from 1 to 86400")
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=older_than_seconds)).isoformat()
