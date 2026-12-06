@@ -119,3 +119,10 @@ This is a dispatcher primitive, not a complete deployed scheduler. The host must
 - The API does not run work, start threads, or create a scheduler. A host-managed scheduler and bounded dispatcher remain explicit deployment responsibilities.
 
 Routes: `POST/GET /v1/workspaces/{workspace_id}/automation/recurring`, `GET/DELETE /.../{schedule_id}`, `POST /.../{schedule_id}/pause|resume`, `GET /.../{schedule_id}/occurrences`, and `GET /v1/workspaces/{workspace_id}/automation/recurring-audit`.
+
+
+## Implemented skip-next control
+
+The recurring schedule store and authenticated API now support a version-checked `skip-next` operation. It advances the next scheduled slot by one interval; when the stored slot is already overdue, it coalesces missed intervals and advances to the first future slot instead of causing an immediate catch-up run. The transition and `schedule.skipped_next` audit event commit atomically, and the schedule version increments so stale clients cannot overwrite newer state. The route is `POST /v1/workspaces/{workspace_id}/automation/recurring/{schedule_id}/skip-next` with exactly an `expected_version` field.
+
+A manual run-now operation is intentionally not implemented yet: it needs a durable, independently idempotent manual-trigger queue so it cannot alter the interval cadence or collide with the existing unique `(schedule_id, scheduled_for)` occurrence identity. Reusing `next_run_at` for manual execution would silently shift the recurring schedule and is therefore rejected as an implementation shortcut.
