@@ -115,20 +115,15 @@ class SuccessorReviewComposition:
         if (
             getattr(proposal, "owner_id", None) != owner_id
             or getattr(decision, "owner_id", None) != owner_id
+            or getattr(proposal, "successor_review_id", None) != getattr(decision, "review_id", None)
             or getattr(proposal, "mission_id", None) != getattr(decision, "mission_id", None)
+            or getattr(proposal, "manifest_digest", None) != getattr(decision, "manifest_digest", None)
             or getattr(proposal, "plan_id", None) != getattr(decision, "plan_id", None)
             or getattr(proposal, "subtask_id", None) != getattr(decision, "subtask_id", None)
             or getattr(proposal, "supersedes_decision_digest", None) != getattr(decision, "supersedes_decision_digest", None)
             or getattr(decision, "outcome", None) != "verified"
         ):
             raise PermissionError("verified decision is not bound to the approved mission scope")
-        mission = self.missions.get(mission_id=proposal.mission_id, owner_id=owner_id)
-        if (
-            mission.plan_id != proposal.plan_id
-            or mission.version != proposal.mission_version
-            or mission.active_decision_digest != proposal.supersedes_decision_digest
-        ):
-            raise RuntimeError("canonical mission version or predecessor decision changed")
         return self.missions.reconcile_successor(
             owner_id=owner_id, mission_id=proposal.mission_id,
             plan_id=proposal.plan_id, subtask_id=proposal.subtask_id,
