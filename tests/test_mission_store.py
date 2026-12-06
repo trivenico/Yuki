@@ -183,12 +183,31 @@ class MissionStoreTests(unittest.TestCase):
 
 
     def test_task_success_recovery_requires_registered_evidence(self):
-        task = self.create_task("missing-evidence")
+        task = self.workflow.create(
+            idempotency_key="missing-evidence", workflow_name="agent-coder-build",
+            definition=[{"name": "execute", "action": "emit", "argument": "run",
+                         "requires_approval": True}],
+            owner_id="alice", agent_execution_spec_id="coder-spec",
+            agent_execution_spec_sha256="a" * 64,
+        )
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice",
             subtask_id="build", task_id=task.run_id,
         )
-        self.complete_task(task, "missing-evidence", register_evidence=False)
+        approved = self.workflow.approve(
+            task.run_id, actor_id="alice", session_id="missing-evidence-session",
+            expected_version=task.version,
+        )
+        claimed = self.workflow.claim_next_executable(
+            worker_id="alice", spec_validator=lambda spec_id, digest: (True, False),
+        )
+        self.assertEqual(claimed.run_id, approved.run_id)
+        completed = self.workflow.transition_with_event(
+            claimed.run_id, expected_version=claimed.version, to_state="succeeded",
+            event_kind="task.completed", actor_id="alice",
+            event_payload={"result": "ok"}, result={"status": "ok"},
+            expected_lease_owner="alice",
+        )
         with self.assertRaises(MissionConflict):
             self.missions.mark_source_task_succeeded(
                 owner_id="alice", mission_id="mission-1",
