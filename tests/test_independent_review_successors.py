@@ -44,6 +44,11 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
         args.update(overrides)
         return self.store.create(**args)
 
+    def test_accepts_url_safe_workflow_task_ids(self):
+        self.scope["source_task_id"] = "_worker-task-9"
+        proposal = self._create(idempotency_key="url-safe-source-task")
+        self.assertEqual(proposal.source_task_id, "_worker-task-9")
+
     def test_owner_confirmed_successor_binds_predecessor_and_fresh_evidence(self):
         proposal = self._create()
         self.assertEqual(proposal.status, "pending_approval")
