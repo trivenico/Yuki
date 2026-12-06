@@ -331,9 +331,9 @@ class RecurringJobStore:
                 (workspace_id, now, limit)).fetchall()
             for item in expired:
                 if item["schedule_status"] != "active":
-                    db.execute("""UPDATE recurring_occurrences SET status="cancelled",
+                    db.execute("""UPDATE recurring_occurrences SET status='cancelled',
                         lease_token=NULL,lease_until=NULL,finished_at=?,
-                        outcome_category="schedule_inactive" WHERE occurrence_id=?
+                        outcome_category='schedule_inactive' WHERE occurrence_id=?
                         AND status="running" AND lease_until<=?""",
                         (now, item["occurrence_id"], now))
                     continue
