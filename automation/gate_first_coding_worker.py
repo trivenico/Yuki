@@ -155,7 +155,7 @@ class GateFirstCodingWorker:
         executor: GateFirstDockerSandboxExecutor,
         profile_resolver: Callable[[AgentExecutionSpec, str], SandboxExecutionProfile],
         evidence_persister: Callable[[TaskRecord, SandboxExecutionResult], Mapping[str, str]],
-        evidence_stager=None,
+        evidence_stager,
         lease_seconds: int = 90,
         renew_before_seconds: int = 30,
     ) -> None:
@@ -178,8 +178,11 @@ class GateFirstCodingWorker:
         self.executor = executor
         self.profile_resolver = profile_resolver
         self.evidence_persister = evidence_persister
-        if evidence_stager is not None and not callable(getattr(evidence_stager, "stage", None)):
-            raise TypeError("evidence_stager must provide stage()")
+        if (
+            not callable(getattr(evidence_stager, "stage", None))
+            or not callable(getattr(evidence_stager, "get_for_succeeded_task", None))
+        ):
+            raise TypeError("evidence_stager must provide stage() and get_for_succeeded_task()")
         self.evidence_stager = evidence_stager
         self.lease_seconds = lease_seconds
         self.renew_before_seconds = renew_before_seconds
