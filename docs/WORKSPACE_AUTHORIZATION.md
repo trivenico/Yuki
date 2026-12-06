@@ -109,3 +109,6 @@ When the host has constructed the workspace OAuth registry, encrypted credential
 - `DELETE /v1/workspaces/{workspace_id}/integrations/oauth/connections/{provider_id}/{account_id}` invokes the disconnect saga, deleting local credentials and revoking consent before reporting the remote revocation result.
 
 These routes manage consent and existing connections; they do not initiate OAuth authorization-code flows. The personal OAuth authorization service remains user-owner-bound. A workspace authorization flow must use a separate transaction model that binds workspace identity, authenticated initiator, provider, state, PKCE verifier, and consent snapshot, and must not accept workspace identity from the callback payload.
+
+
+Credential authorization is additionally bound to the live consent record. Construct `WorkspaceOAuthCredentialService` with a trusted `consent_check` callback that delegates to `SQLiteWorkspaceOAuthRegistry.has_active_consent` for the exact workspace, provider, account, and requested scope set. Store, trusted retrieval, and token rotation fail closed if consent is absent, revoked, or too narrow. Disconnect remains available to purge local ciphertext even after consent has been revoked; in that state provider revocation cannot be attempted from the deleted/unauthorized credential.
