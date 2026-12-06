@@ -43,7 +43,7 @@ class AuthenticatedRecurringAutomationAPI:
             return await self._respond(send, 401, {"error": "authentication_required"})
         base = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring", path)
         item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})", path)
-        action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|occurrences)", path)
+        action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|occurrences)", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         if not any((base, item, action, audit)):
             return await self._respond(send, 404, {"error": "not_found"})
@@ -78,6 +78,15 @@ class AuthenticatedRecurringAutomationAPI:
                     send, 200 if result is not None else 404,
                     {"schedule": self._public_schedule(result)} if result is not None else {"error": "not_found"},
                 )
+            if action and action.group(3) == "skip-next" and method == "POST":
+                payload = await self._body(receive)
+                if set(payload) != {"expected_version"} or type(payload["expected_version"]) is not int:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.store.skip_next, actor=user, workspace_id=action.group(1),
+                    schedule_id=action.group(2), expected_version=payload["expected_version"],
+                )
+                return await self._respond(send, 200, {"schedule": self._public_schedule(result)})
             if action and action.group(3) == "occurrences" and method == "GET":
                 limit = self._query_int(scope, "limit", 50, 1, 200)
                 rows = await asyncio.to_thread(
