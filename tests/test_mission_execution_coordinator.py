@@ -1,6 +1,7 @@
 import unittest
 
-from automation.mission_execution_coordinator import MissionExecutionCoordinator
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.mission_execution_coordinator import MissionCoordinationError, MissionExecutionCoordinator
 from automation.mission_orchestration import MissionOrchestrationService
 from test_mission_review_store import MissionReviewStoreFixture
 
@@ -76,6 +77,79 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
             actor_id="alice", mission_id="coordination-mission"
         )
         self.assertEqual(projection["subtasks"][0]["orchestration_status"], "awaiting_approval")
+
+    def test_capability_gap_blocks_task_materialization_before_enqueue(self):
+        self.missions.create(
+            mission_id="capability-gate-mission", plan_id="capability-gate-plan",
+            owner_id="alice", plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["produce research"],
+                "required_capabilities": ["research", "citation-management"],
+            }]},
+        )
+        registry = SpecialistAgentCoordinator(
+            self.runtime, str(self.tmp.name) + "/specialists.sqlite3",
+            [SpecialistAgent(
+                agent_id="researcher", name="Researcher",
+                capabilities=frozenset({"research"}), action="emit",
+            )],
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action == "agent:read"
+            ),
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda *args: self.fail(
+                "task definition must not be resolved when capability requirements are unmet"
+            ),
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+            specialist_coordinator=registry,
+        )
+        result = coordinator.prepare_ready(
+            actor_id="alice", mission_id="capability-gate-mission", limit=1,
+        )
+        self.assertEqual(result["tasks_created"], 0)
+        self.assertEqual(result["skipped"], [{
+            "subtask_id": "research",
+            "reason": "capability_requirements_not_met",
+            "missing_capabilities": ["citation-management"],
+        }])
+        self.assertEqual(
+            MissionOrchestrationService(self.missions, self.runtime).report(
+                actor_id="alice", mission_id="capability-gate-mission",
+            )["ready_subtasks"],
+            ["research"],
+        )
+
+    def test_explicit_capability_requirements_fail_closed_without_registry(self):
+        self.missions.create(
+            mission_id="unconfigured-capability-mission",
+            plan_id="unconfigured-capability-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+                "required_capabilities": ["research"],
+            }]},
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda *args: self.fail("resolver must not run"),
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+        )
+        with self.assertRaises(MissionCoordinationError):
+            coordinator.prepare_ready(
+                actor_id="alice", mission_id="unconfigured-capability-mission",
+            )
+        self.assertEqual(
+            MissionOrchestrationService(self.missions, self.runtime).report(
+                actor_id="alice", mission_id="unconfigured-capability-mission",
+            )["ready_subtasks"],
+            ["research"],
+        )
 
     def test_policy_denial_creates_no_task(self):
         self.missions.create(
