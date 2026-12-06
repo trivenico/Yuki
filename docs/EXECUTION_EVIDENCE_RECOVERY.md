@@ -517,3 +517,8 @@ authenticated actor to be the current active workspace owner and the target
 to be an active member with an enabled account. The transaction demotes the
 previous owner to admin, promotes the target to owner, and appends one immutable
 audit event atomically. The target cannot be an outsider or the current owner.
+
+
+### Explicit workspace selection for recovery
+
+`POST /v1/recovery/cycles` requires exactly one request field, `workspace_id`. The endpoint validates its shape and passes the selected ID alongside the authenticated principal; the ID itself is not authority. The host's `authorize_recovery(user, workspace_id)` callback must make a workspace-scoped policy decision. The configured `AuthenticatedUserRecoveryOwnerResolver` must also receive a `workspace_for_user` adapter backed by `SQLiteWorkspaceMembershipStore.resolve_workspace_for_user`. That adapter revalidates active account, membership, and workspace state before returning the selected workspace as recovery owner. Non-member or inactive selections fail closed. The unique-membership resolver remains available for non-HTTP callers, but the HTTP recovery endpoint requires explicit selection.
