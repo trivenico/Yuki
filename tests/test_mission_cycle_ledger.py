@@ -82,6 +82,42 @@ class MissionCycleLedgerTests(unittest.TestCase):
                 owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
             )
 
+    def test_history_is_bounded_cursor_paginated_and_owner_scoped(self):
+        created = []
+        for index in range(3):
+            created.append(self.ledger.start(
+                owner_id="alice", mission_id="mission-1",
+                idempotency_key=f"cycle-history-{index}", max_tasks=1,
+            ))
+        first = self.ledger.list_cycles(owner_id="alice", mission_id="mission-1", limit=2)
+        self.assertEqual(len(first["items"]), 2)
+        self.assertTrue(first["has_more"])
+        cursor = first["next_cursor"]
+        second = self.ledger.list_cycles(
+            owner_id="alice", mission_id="mission-1", limit=2,
+            before_started_at=cursor["before_started_at"],
+            before_cycle_id=cursor["before_cycle_id"],
+        )
+        self.assertEqual(len(second["items"]), 1)
+        self.assertNotEqual(first["items"][0]["cycle_id"], second["items"][0]["cycle_id"])
+        with self.assertRaises(PermissionError):
+            self.ledger.list_cycles(owner_id="mallory", mission_id="mission-1")
+
+    def test_summary_reports_counts_without_quality_claims(self):
+        cycle = self.ledger.start(
+            owner_id="alice", mission_id="mission-1",
+            idempotency_key="cycle-summary-1", max_tasks=1,
+        )
+        self.ledger.finish(
+            owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
+            status="failed", report={"report_available": False}, error_code="host_error",
+        )
+        summary = self.ledger.summary(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(summary["total_cycles"], 1)
+        self.assertEqual(summary["by_status"]["failed"], 1)
+        self.assertFalse(summary["automatic_recovery"])
+        self.assertFalse(summary["automatic_replay"])
+
     def test_stale_recovery_marks_interrupted_without_replaying(self):
         cycle = self.ledger.start(
             owner_id="alice", mission_id="mission-1",
