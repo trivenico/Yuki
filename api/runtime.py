@@ -13,8 +13,11 @@ from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
 from api.recurring_automation import AuthenticatedRecurringAutomationAPI
 from api.mission_quality import AuthenticatedMissionQualityAPI
+from api.mission_recovery import AuthenticatedMissionRecoveryAPI
 from automation.mission_evidence_store import MissionEvidenceStore
 from automation.mission_quality_gate import MissionQualityGateService
+from automation.mission_recovery_intelligence import MissionRecoveryIntelligence
+from automation.mission_recovery_planning import MissionRecoveryPlanningEngine
 from automation.recurring_job_store import RecurringJobStore
 from automation.recurring_alerts import RecurringAlertService
 from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
@@ -123,6 +126,8 @@ def build_conversation_runtime(
     recurring_alert_service: RecurringAlertService | None = None,
     mission_evidence_store: MissionEvidenceStore | None = None,
     mission_quality_gate: MissionQualityGateService | None = None,
+    mission_recovery_intelligence: MissionRecoveryIntelligence | None = None,
+    mission_recovery_planning: MissionRecoveryPlanningEngine | None = None,
     webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
     webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
     webhook_secret_delete: Callable[[str], Any] | None = None,
@@ -180,6 +185,17 @@ def build_conversation_runtime(
         raise TypeError("mission_quality_gate must be a MissionQualityGateService")
     if mission_quality_gate is not None and mission_quality_gate.evidence is not mission_evidence_store:
         raise ValueError("mission_quality_gate must use the configured mission_evidence_store")
+    if (mission_recovery_intelligence is None) != (mission_recovery_planning is None):
+        raise ValueError("mission recovery diagnosis and planning services must be configured together")
+    if mission_recovery_intelligence is not None:
+        if not isinstance(mission_recovery_intelligence, MissionRecoveryIntelligence):
+            raise TypeError("mission_recovery_intelligence must be a MissionRecoveryIntelligence")
+        if not isinstance(mission_recovery_planning, MissionRecoveryPlanningEngine):
+            raise TypeError("mission_recovery_planning must be a MissionRecoveryPlanningEngine")
+        if mission_evidence_store is None or mission_recovery_intelligence.evidence is not mission_evidence_store:
+            raise ValueError("mission recovery requires the configured mission_evidence_store")
+        if mission_recovery_planning.diagnoses is not mission_recovery_intelligence:
+            raise ValueError("mission recovery planning must use the configured diagnosis service")
     if recurring_job_store is not None and workspace_policy is None:
         raise ValueError("recurring automation API requires the central workspace_policy")
     if recurring_job_store is not None and recurring_job_store._authorize != workspace_policy.authorize_user:
@@ -333,6 +349,10 @@ def build_conversation_runtime(
         if mission_evidence_store is not None:
             app = AuthenticatedMissionQualityAPI(
                 app, auth_service, mission_evidence_store, mission_quality_gate,
+            )
+        if mission_recovery_intelligence is not None:
+            app = AuthenticatedMissionRecoveryAPI(
+                app, auth_service, mission_recovery_intelligence, mission_recovery_planning,
             )
         if recurring_job_store is not None:
             app = AuthenticatedRecurringAutomationAPI(
