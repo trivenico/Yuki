@@ -46,13 +46,17 @@ class AuthenticatedMissionCycleAPI:
         recover = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/recover", path)
         read = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/({_CYCLE})", path)
         events = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/({_CYCLE})/events", path)
-        if not any((create, summary, recover, read, events)):
+        alerts = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts", path)
+        alert_evaluate = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/evaluate", path)
+        alert_ack = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/([0-9a-f]{32})/ack", path)
+        alert_events = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alert-events", path)
+        if not any((create, summary, recover, read, events, alerts, alert_evaluate, alert_ack, alert_events)):
             await self.app(scope, receive, send)
             return
         user = await self._user(scope)
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
-        mission_id = (create or summary or recover or read or events).group(1)
+        mission_id = (create or summary or recover or read or events or alerts or alert_evaluate or alert_ack or alert_events).group(1)
         try:
             owner_id = await asyncio.to_thread(self._resolve_owner, user, mission_id)
             if not isinstance(owner_id, str) or not owner_id.strip():
@@ -70,6 +74,33 @@ class AuthenticatedMissionCycleAPI:
                     before_cycle_id=query.get("before_cycle_id", [None])[0],
                 )
                 return await self._respond(send, 200, result)
+            if alert_evaluate and method == "POST":
+                payload = await self._body(receive)
+                allowed = {"stale_after_seconds", "failure_threshold", "prolonged_after_seconds"}
+                if set(payload) - allowed:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(self.ledger.evaluate_alerts, owner_id=owner_id, mission_id=mission_id, **payload)
+                return await self._respond(send, 200, result)
+            if alerts and method == "GET":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(self.ledger.list_alerts, owner_id=owner_id, mission_id=mission_id, limit=int(query.get("limit", ["50"])[0]))
+                return await self._respond(send, 200, {"alerts": list(result)})
+            if alert_ack and method == "POST":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(self.ledger.acknowledge_alert, owner_id=owner_id, mission_id=mission_id, alert_id=alert_ack.group(2))
+                return await self._respond(send, 200, {"alert": result})
+            if alert_events and method == "GET":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                if set(query) - {"limit", "before_event_id"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                cursor = query.get("before_event_id", [None])[0]
+                result = await asyncio.to_thread(self.ledger.list_alert_events, owner_id=owner_id, mission_id=mission_id, limit=int(query.get("limit", ["100"])[0]), before_event_id=(int(cursor) if cursor is not None else None))
+                return await self._respond(send, 200, result)
+
             if events and method == "GET":
                 query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
                 if set(query) - {"limit", "before_event_id"} or any(len(v) != 1 for v in query.values()):
