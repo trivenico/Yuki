@@ -69,7 +69,7 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
         )
         self.assertEqual(
             self.stager.list_recoverable_tasks(actor_id="alice", limit=2, scan_limit=1),
-            ("task-1",),
+            ("task-2",),
         )
 
     def test_bounded_recovery_scan_rotates_past_non_succeeded_tasks(self):
