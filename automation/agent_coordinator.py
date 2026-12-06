@@ -7,6 +7,7 @@ engine's approval policy. Workers remain responsible for execution.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -145,9 +146,19 @@ class SpecialistAgentCoordinator:
                     updated_at TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS specialist_registry_revision (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    revision INTEGER NOT NULL CHECK(revision >= 0)
+                )
+            """)
+            db.execute(
+                "INSERT OR IGNORE INTO specialist_registry_revision(singleton, revision) VALUES (1, 0)"
+            )
             now = datetime.now(timezone.utc).isoformat()
+            inserted_any = False
             for agent in agent_map.values():
-                db.execute("""
+                cursor = db.execute("""
                     INSERT OR IGNORE INTO specialist_agents(
                         agent_id, name, capabilities_json, action, permissions_json,
                         enabled, created_at, updated_at
@@ -157,6 +168,11 @@ class SpecialistAgentCoordinator:
                     json.dumps(sorted(agent.capabilities)), agent.action,
                     json.dumps(sorted(agent.permissions)), int(agent.enabled), now, now,
                 ))
+                inserted_any = inserted_any or cursor.rowcount == 1
+            if inserted_any:
+                db.execute(
+                    "UPDATE specialist_registry_revision SET revision=revision+1 WHERE singleton=1"
+                )
         self._refresh_agent_registry()
 
 
@@ -331,6 +347,9 @@ class SpecialistAgentCoordinator:
                         agent.action, json.dumps(sorted(agent.permissions)), int(agent.enabled),
                         now, now,
                     ))
+                    db.execute(
+                        "UPDATE specialist_registry_revision SET revision=revision+1 WHERE singleton=1"
+                    )
             except sqlite3.IntegrityError as exc:
                 raise AgentPlanError("agent ID is already registered.") from exc
             self.agents[agent.agent_id] = agent
@@ -356,8 +375,51 @@ class SpecialistAgentCoordinator:
                     "UPDATE specialist_agents SET enabled=?, updated_at=? WHERE agent_id=?",
                     (int(enabled), now, agent_id),
                 )
+                if updated != agent:
+                    db.execute(
+                        "UPDATE specialist_registry_revision SET revision=revision+1 WHERE singleton=1"
+                    )
             self.agents[agent_id] = updated
             return updated
+
+    @contextmanager
+    def capability_snapshot(self, *, actor_id: str):
+        """Hold a SQLite write reservation while yielding a versioned registry snapshot.
+
+        Registry mutations use the same database and therefore cannot commit
+        while this context is open, including mutations from other processes
+        sharing this SQLite file. Keep the context short; it is intended to
+        bracket one bounded mission task materialization.
+        """
+        if not self._allowed(actor_id, "agent:read", ""):
+            raise PermissionError("agent registry access is not authorized.")
+        connection = self._connect()
+        db = connection.__enter__()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            revision_row = db.execute(
+                "SELECT revision FROM specialist_registry_revision WHERE singleton=1"
+            ).fetchone()
+            if revision_row is None:
+                raise AgentPlanError("specialist registry revision is unavailable.")
+            rows = db.execute(
+                "SELECT * FROM specialist_agents ORDER BY agent_id"
+            ).fetchall()
+            agents = tuple(
+                {
+                    "agent_id": agent.agent_id,
+                    "name": agent.name,
+                    "action": agent.action,
+                    "capabilities": tuple(sorted(agent.capabilities)),
+                    "enabled": agent.enabled,
+                }
+                for agent in (self._agent_from_row(row) for row in rows)
+            )
+            yield {"revision": int(revision_row["revision"]), "agents": agents}
+            connection.__exit__(None, None, None)
+        except BaseException as exc:
+            connection.__exit__(type(exc), exc, exc.__traceback__)
+            raise
 
     def list_agents(self, *, actor_id: str) -> tuple[dict, ...]:
         """Return sanitized registry metadata; permissions are not disclosed."""
