@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from urllib.parse import parse_qs
 from typing import Any, Callable
 
 from automation.mission_cycle_ledger import MissionCycleConflict, MissionCycleLedger
@@ -41,20 +42,39 @@ class AuthenticatedMissionCycleAPI:
             return
         path = scope.get("path", "/")
         create = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles", path)
+        summary = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/summary", path)
         recover = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/recover", path)
         read = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/({_CYCLE})", path)
-        if not any((create, recover, read)):
+        if not any((create, summary, recover, read)):
             await self.app(scope, receive, send)
             return
         user = await self._user(scope)
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
-        mission_id = (create or recover or read).group(1)
+        mission_id = (create or summary or recover or read).group(1)
         try:
             owner_id = await asyncio.to_thread(self._resolve_owner, user, mission_id)
             if not isinstance(owner_id, str) or not owner_id.strip():
                 raise PermissionError("owner resolution denied")
             method = scope.get("method", "GET").upper()
+            if create and method == "GET":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                allowed = {"limit", "before_started_at", "before_cycle_id"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                limit = int(query.get("limit", ["25"])[0])
+                result = await asyncio.to_thread(
+                    self.ledger.list_cycles, owner_id=owner_id, mission_id=mission_id,
+                    limit=limit, before_started_at=query.get("before_started_at", [None])[0],
+                    before_cycle_id=query.get("before_cycle_id", [None])[0],
+                )
+                return await self._respond(send, 200, result)
+            if summary and method == "GET":
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(self.ledger.summary, owner_id=owner_id, mission_id=mission_id)
+                return await self._respond(send, 200, {"summary": result})
+
             if create and method == "POST":
                 payload = await self._body(receive)
                 if set(payload) != {"max_tasks"} or type(payload["max_tasks"]) is not int:
