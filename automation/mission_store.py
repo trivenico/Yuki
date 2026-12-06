@@ -264,6 +264,31 @@ class MissionStore:
                 raise KeyError("mission not found")
             return self._record(row)
 
+    def list_task_links(self, *, mission_id: str, owner_id: str) -> tuple[dict[str, str], ...]:
+        """Return bounded mission task linkage metadata after mission-read authorization."""
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        self._require(owner, "mission:read", mid)
+        with self._connect() as db:
+            mission = db.execute(
+                "SELECT owner_id FROM missions WHERE mission_id=?", (mid,)
+            ).fetchone()
+            if mission is None or mission["owner_id"] != owner:
+                raise KeyError("mission not found")
+            rows = db.execute("""
+                SELECT s.subtask_id, s.executor_agent_id, l.task_id
+                FROM mission_subtasks s
+                JOIN mission_task_links l
+                  ON l.mission_id=s.mission_id AND l.subtask_id=s.subtask_id
+                WHERE s.mission_id=?
+                ORDER BY s.subtask_id
+                LIMIT 200
+            """, (mid,)).fetchall()
+        return tuple({
+            "subtask_id": row["subtask_id"],
+            "executor_agent_id": row["executor_agent_id"],
+            "task_id": row["task_id"],
+        } for row in rows)
+
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
         sid = self._id(subtask_id, "subtask_id")
