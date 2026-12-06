@@ -10,6 +10,7 @@ from core.auth import BuiltInAuthService
 from automation.recurring_job_store import (
     RecurringJobConflict, RecurringJobDenied, RecurringJobStore,
 )
+from automation.recurring_alerts import RecurringAlertService
 
 _WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
 _SCHEDULE = r"[0-9a-f]{32}"
@@ -20,12 +21,16 @@ class AuthenticatedRecurringAutomationAPI:
     """Schedule CRUD and safe run history; execution remains host-scheduled."""
 
     def __init__(self, app: Any, auth_service: BuiltInAuthService,
-                 store: RecurringJobStore) -> None:
+                 store: RecurringJobStore, alert_service: RecurringAlertService | None = None) -> None:
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(store, RecurringJobStore):
             raise TypeError("store must be a RecurringJobStore")
-        self.app, self.auth, self.store = app, auth_service, store
+        if alert_service is not None and not isinstance(alert_service, RecurringAlertService):
+            raise TypeError("alert_service must be a RecurringAlertService")
+        if alert_service is not None and alert_service._store is not store:
+            raise ValueError("alert service must use the configured recurring store")
+        self.app, self.auth, self.store, self.alerts = app, auth_service, store, alert_service
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -47,9 +52,10 @@ class AuthenticatedRecurringAutomationAPI:
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
         stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
+        alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|active|events)", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
-        if not any((base, item, action, audit, dashboard, stale, retry_action, cancel_action)):
+        if not any((base, item, action, audit, dashboard, stale, alert_action, retry_action, cancel_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -74,6 +80,30 @@ class AuthenticatedRecurringAutomationAPI:
                     occurrence_id=retry_action.group(2), idempotency_key=key,
                 )
                 return await self._respond(send, 202, {"occurrence": result})
+            if alert_action:
+                if self.alerts is None:
+                    return await self._respond(send, 503, {"error": "recurring_alerts_unavailable"})
+                workspace_id, operation = alert_action.group(1), alert_action.group(2)
+                if operation == "evaluate" and method == "POST":
+                    payload = await self._body(receive)
+                    if payload:
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    result = await asyncio.to_thread(
+                        self.alerts.evaluate, actor=user, workspace_id=workspace_id,
+                    )
+                    return await self._respond(send, 200, {"evaluation": result})
+                if operation == "active" and method == "GET":
+                    limit = self._query_int(scope, "limit", 100, 1, 200)
+                    rows = await asyncio.to_thread(
+                        self.alerts.list_alerts, actor=user, workspace_id=workspace_id, limit=limit,
+                    )
+                    return await self._respond(send, 200, {"alerts": rows})
+                if operation == "events" and method == "GET":
+                    limit = self._query_int(scope, "limit", 100, 1, 200)
+                    rows = await asyncio.to_thread(
+                        self.alerts.list_events, actor=user, workspace_id=workspace_id, limit=limit,
+                    )
+                    return await self._respond(send, 200, {"events": rows})
             if stale and method == "GET":
                 limit = self._query_int(scope, "limit", 50, 1, 200)
                 rows = await asyncio.to_thread(
