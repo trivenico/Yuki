@@ -306,6 +306,41 @@ class RecurringJobStore:
             db.execute("COMMIT")
         return self._schedule_dict(row)
 
+    def skip_next(self, *, actor: Any, workspace_id: str,
+                  schedule_id: str, expected_version: int) -> dict[str, Any]:
+        """Skip exactly one upcoming interval without changing the cadence."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        schedule = self._schedule_id(schedule_id)
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("invalid_expected_version")
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT next_run_at,interval_seconds,status,version
+                FROM recurring_schedules
+                WHERE workspace_id=? AND schedule_id=?""",
+                (workspace_id, schedule)).fetchone()
+            if row is None or row["status"] != "active" or row["version"] != expected_version:
+                raise RecurringJobConflict("schedule version is stale or schedule is unavailable")
+            next_run = row["next_run_at"]
+            if next_run <= now:
+                # Coalesce already-missed intervals, then skip the next future slot.
+                steps = ((now - next_run) // row["interval_seconds"]) + 1
+                next_run += steps * row["interval_seconds"]
+            else:
+                next_run += row["interval_seconds"]
+            cursor = db.execute("""UPDATE recurring_schedules
+                SET next_run_at=?,version=version+1,updated_at=?
+                WHERE workspace_id=? AND schedule_id=? AND version=? AND status='active'""",
+                (next_run, now, workspace_id, schedule, expected_version))
+            if cursor.rowcount != 1:
+                raise RecurringJobConflict("schedule version changed")
+            self._audit(db, workspace_id, schedule, actor_id, "schedule.skipped_next", now)
+            updated = db.execute("SELECT * FROM recurring_schedules WHERE schedule_id=?",
+                                 (schedule,)).fetchone()
+            db.execute("COMMIT")
+        return self._schedule_dict(updated)
+
     def claim_due(
         self, *, actor: Any, workspace_id: str, limit: int = 20,
         lease_seconds: int = 120, max_attempts: int = 3,
