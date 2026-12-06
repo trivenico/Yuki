@@ -60,6 +60,13 @@ class MissionCycleLedger:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(mission_execution_cycles)").fetchall()}
             if "execution_claimed" not in columns:
                 db.execute("ALTER TABLE mission_execution_cycles ADD COLUMN execution_claimed INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE TABLE IF NOT EXISTS mission_cycle_alerts (alert_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, mission_id TEXT NOT NULL, alert_type TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','acknowledged','resolved')), observed_value INTEGER NOT NULL, threshold INTEGER NOT NULL, opened_at TEXT NOT NULL, updated_at TEXT NOT NULL, acknowledged_at TEXT, resolved_at TEXT)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_cycle_alert_scope ON mission_cycle_alerts(owner_id, mission_id, opened_at DESC)")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cycle_alert_dedupe ON mission_cycle_alerts(owner_id, mission_id, alert_type) WHERE status IN ('active','acknowledged')")
+            db.execute("CREATE TABLE IF NOT EXISTS mission_cycle_alert_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id TEXT NOT NULL, owner_id TEXT NOT NULL, mission_id TEXT NOT NULL, alert_type TEXT NOT NULL, transition TEXT NOT NULL, observed_value INTEGER NOT NULL, threshold INTEGER NOT NULL, occurred_at TEXT NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_cycle_alert_events_scope ON mission_cycle_alert_events(owner_id, mission_id, event_id)")
+            db.execute("CREATE TRIGGER IF NOT EXISTS trg_cycle_alert_events_no_update BEFORE UPDATE ON mission_cycle_alert_events BEGIN SELECT RAISE(ABORT, 'immutable'); END")
+            db.execute("CREATE TRIGGER IF NOT EXISTS trg_cycle_alert_events_no_delete BEFORE DELETE ON mission_cycle_alert_events BEGIN SELECT RAISE(ABORT, 'immutable'); END")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS mission_execution_cycle_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
