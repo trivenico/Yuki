@@ -248,3 +248,27 @@ The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, a
 The task runtime accepts four explicit lifecycle event kinds: sandbox started, completed, failed, and cancelled. Recording them requires the dedicated `task:sandbox:event` authorization, a running task with durable owner/spec identity, the current worker lease, and the expected task version. Events are appended through the task event journal's compare-and-swap version check. The payload is metadata-only: it can contain the full daemon container ID, exit/timing flags, and SHA-256 digests of bounded output, but not raw output or workspace paths.
 
 This provides a durable, ordered lifecycle record; it does not itself attest the host, verify container isolation, persist execution artifacts, or complete/review the task. The production worker still needs a trusted composition that connects the gate executor callback to this API, stores immutable evidence, and routes the result through independent review and explicit owner approval.
+
+### Gate-first coding worker evidence handoff
+
+The gate-first coding worker uses a two-stage terminal/evidence handoff because
+the immutable `ReviewEvidenceStore` accepts registrations only from succeeded
+source tasks:
+
+1. The worker records the sandbox terminal event and atomically completes the
+   task with bounded execution metadata and stdout/stderr digests.
+2. The owner-scoped evidence persister registers the bounded UTF-8 output under
+   the task owner identity. The evidence store independently verifies that the
+   source task is succeeded.
+3. The runtime appends one `task.evidence.registered` event to the succeeded
+   task using a version check. The event contains only the immutable evidence
+   reference, SHA-256, media type and byte size; it never contains output bytes.
+
+The workflow journal permits this single post-success evidence event and rejects
+duplicates or other mutations to terminal tasks. Evidence-store callbacks remain
+security-critical: authorization must bind the owner to the succeeded task, and
+review reads must consult the live approved review manifest. The worker does not
+create or approve independent reviews. A failure between task completion and
+evidence registration leaves a succeeded task with an explicit evidence gap;
+it is not silently converted to failed or retried as executable work. Operators
+must reconcile that state through a separate evidence-recovery process.
