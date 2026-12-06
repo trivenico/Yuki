@@ -503,3 +503,17 @@ specialist ranking, or validated strategy score. Small samples are explicitly
 labelled insufficient. The report never updates policies, weights, permissions,
 plans, or execution behavior. It exposes no task output, reviewer comments,
 provider payloads, or exception text.
+
+
+### Specialist activity analytics
+
+`GET /v1/missions/{mission_id}/specialist-activity` provides a bounded,
+owner-scoped participation summary from immutable evidence snapshots and
+independent review records. It reports evidence contribution counts,
+distinct snapshots contributed to, review submission counts, and structured
+review dispositions. The report is not a quality score, performance rating,
+or ranking; it does not infer correctness from agreement or disagreement.
+It requires the same recovery-outcome read authorization and supports a
+minimum-sample indicator. At most 1,000 snapshots are examined, with integrity
+checks before aggregation. No automatic reviewer assignment, task routing,
+policy update, or permission change occurs.
