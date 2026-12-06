@@ -186,7 +186,7 @@ class MissionCycleAPITests(unittest.TestCase):
             payload={"event_ids": [event_id]},
         )
         self.assertEqual(status, 202)
-        self.assertEqual(queued["queued"], 1)
+        self.assertEqual(queued["queued"], 0)  # alert transition already atomically enqueued
         status, deliveries = self.request(
             "GET", base + "/alerts/notifications?limit=10", token=self.session.token,
         )
