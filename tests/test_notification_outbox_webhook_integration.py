@@ -14,7 +14,7 @@ from automation.workspace_oauth_notification_outbox import WorkspaceOAuthNotific
 
 class FakeSocket:
     def __init__(self):
-        self.response = b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\n\\r\\n"
+        self.response = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
         self.sent = b""
         self.closed = False
 
@@ -106,11 +106,11 @@ class NotificationOutboxWebhookIntegrationTests(unittest.TestCase):
             self.assertEqual(tls.hostname, "hooks.example.test")
             self.assertTrue(network_socket.closed)
 
-            headers, body = network_socket.sent.split(b"\\r\\n\\r\\n", 1)
+            headers, body = network_socket.sent.split(b"\r\n\r\n", 1)
             self.assertIn(b"POST /yuki/alerts HTTP/1.1", headers)
             self.assertIn(b"Idempotency-Key: " + (event["event_id"] + ":ops-webhook").encode(), headers)
             signature_line = next(
-                line for line in headers.split(b"\\r\\n")
+                line for line in headers.split(b"\r\n")
                 if line.startswith(b"X-Yuki-Signature: sha256=")
             )
             signature = signature_line.split(b"=", 1)[1].decode("ascii")
