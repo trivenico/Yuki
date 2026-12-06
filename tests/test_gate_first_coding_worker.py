@@ -229,6 +229,19 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             profile_resolver=self._profile, evidence_persister=self.evidence_persister,
             evidence_stager=self.evidence_stager,
         )
+        mismatched_reconciler = MissionExecutionReconciler(
+            missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
+            resolve_task_actor=lambda owner, mission, subtask, task_id, specialist: "other-worker",
+        )
+        mismatched = MissionGateFirstWorkerSupervisor(
+            missions, {"coder": worker}, mismatched_reconciler,
+            authorize_supervision=lambda owner, mission: owner == "alice",
+        ).run_cycle(owner_id="alice", mission_id="supervised-gate-first", max_tasks=1)
+        self.assertEqual(mismatched["counts"]["attempted"], 0)
+        self.assertEqual(mismatched["counts"]["rejected"], 1)
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
         reconciler = MissionExecutionReconciler(
             missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: owner == "alice",
