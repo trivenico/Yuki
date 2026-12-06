@@ -43,17 +43,21 @@ scheduler identity. The host application must provide and operate those pieces.
 The trusted composition installs `RecoveryCycleLedger` in the workflow database.
 Each finite cycle reserves one owner-scoped active record before work begins,
 updates its heartbeat between tasks, and records terminal status and timestamps.
-A partial unique index prevents overlapping active cycles for one owner. The
-ledger can mark cycles stale after a bounded heartbeat age; stale detection is
-an explicit operator/scheduler action, not an automatic background thread.
+A partial unique index prevents overlapping active or stale cycles for one owner.
+The ledger can mark cycles stale after a bounded heartbeat age; stale detection
+is an explicit operator/scheduler action, not an automatic background thread.
+A stale cycle continues holding the uniqueness lock until an operator with the
+separate `agent:recovery:cycle:resolve` permission explicitly resolves it as
+interrupted. Merely marking a heartbeat expired cannot start replacement work.
 Completed summaries include attempted/recovered/failed counts and a coarse
 failure category.
 It deliberately omits task IDs, staged bytes, exception messages, and stack
 traces. Reading and writing summaries requires the explicit
 `agent:recovery:observe` authorization action through the dedicated
 `recovery_observe_authorize` adapter. Marking a heartbeat-expired cycle stale
-requires the separate `agent:recovery:cycle:interrupt` action; observation
-permission alone cannot release the active-cycle uniqueness guard.
+requires the separate `agent:recovery:cycle:interrupt` action. Releasing a
+stale-cycle lock requires `agent:recovery:cycle:resolve`; neither observation
+nor stale marking alone can release the uniqueness guard.
 
 The cycle report exposes the persisted cycle ID. A ledger write failure is
 surfaced to the scheduler caller rather than silently claiming the cycle was
@@ -61,8 +65,11 @@ recorded. Interrupted cycles retain their recorded counts; stale cycles are mark
 a `heartbeat_expired` category. A stale cycle must be investigated before an
 operator starts replacement work. This is a durable operational lifecycle
 primitive, not a replacement for security audit events or a full
-metrics/alerting backend. Hard execution deadlines still require a cancellable
-worker/process boundary; the ledger heartbeat alone cannot terminate work.
+metrics/alerting backend. The supervisor accepts a trusted application cancellation probe and checks it
+between tasks, recording a cooperative shutdown as `interrupted` with completed
+work counts. It cannot stop a recovery call already in progress. Hard execution
+deadlines still require a cancellable worker/process boundary; the ledger
+heartbeat alone cannot terminate work.
 
 ## Integration requirements and limitations
 
