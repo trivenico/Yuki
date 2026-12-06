@@ -272,6 +272,32 @@ class MissionStore:
             db.execute("UPDATE missions SET version=version+1, updated_at=? WHERE mission_id=? AND owner_id=?",
                        (now, mid, owner))
 
+    def mark_source_task_succeeded(self, *, owner_id: str, mission_id: str, subtask_id: str, task_id: str) -> None:
+        """Reflect success only after the linked workflow task is durably succeeded."""
+        owner = self._owner(owner_id)
+        mid = self._id(mission_id, "mission_id")
+        sid = self._id(subtask_id, "subtask_id")
+        tid = self._id(task_id, "task_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT m.owner_id, m.status, s.state, l.task_id,
+                       w.owner_id AS task_owner, w.state AS task_state
+                FROM missions m
+                JOIN mission_subtasks s ON s.mission_id=m.mission_id AND s.subtask_id=?
+                JOIN mission_task_links l ON l.mission_id=m.mission_id AND l.subtask_id=s.subtask_id
+                JOIN workflow_runs w ON w.run_id=l.task_id
+                WHERE m.mission_id=?
+            """, (sid, mid)).fetchone()
+            if row is None or row["owner_id"] != owner or row["task_owner"] != owner:
+                raise PermissionError("mission task linkage is not available to this owner")
+            if row["status"] != "active" or row["task_id"] != tid or row["task_state"] != "succeeded":
+                raise MissionConflict("linked workflow task has not authoritatively succeeded")
+            if row["state"] not in ("running", "succeeded"):
+                raise MissionConflict("subtask is not eligible to record source task success")
+            db.execute("UPDATE mission_subtasks SET state='succeeded' WHERE mission_id=? AND subtask_id=?",
+                       (mid, sid))
+
     def reconcile_successor(self, *, owner_id: str, mission_id: str, plan_id: str, subtask_id: str,
                              expected_version: int, predecessor_decision_digest: str,
                              successor_decision_digest: str, idempotency_key: str,
