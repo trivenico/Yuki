@@ -2,7 +2,9 @@
 
 The handler path and JSON payload are operator-owned configuration. This module
 is not a sandbox: handlers must still run with an appropriately restricted OS
-identity/container. The parent owns the deadline and always reaps its child.
+identity/container. On POSIX, each child gets a dedicated session/process group
+which the parent terminates on every exit path. This does not prevent deliberate
+session escape or survive an abrupt parent/host crash.
 """
 from __future__ import annotations
 
