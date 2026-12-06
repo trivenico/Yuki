@@ -16,6 +16,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 import re
 import sqlite3
 import time
+import uuid
 from typing import Callable, Protocol
 
 
@@ -95,6 +96,18 @@ class SQLiteOAuthCredentialVault:
                 PRIMARY KEY(owner_id, provider_id, account_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_credentials_owner ON oauth_credentials(owner_id, provider_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS oauth_refresh_attempts (
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                attempt_id TEXT NOT NULL,
+                credential_version INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('started','completed','uncertain')),
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+
 
     @contextmanager
     def _connect(self):
@@ -264,6 +277,13 @@ class SQLiteOAuthCredentialVault:
                     raise OAuthCredentialError("credential_not_found")
                 if row[0] != expected_version or row[1] is None or not hmac.compare_digest(row[1], expected_digest):
                     raise OAuthCredentialError("stale_refresh_generation")
+                if refresh_attempt_id is not None:
+                    attempt = db.execute("""SELECT attempt_id,credential_version,status
+                        FROM oauth_refresh_attempts WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                        (owner, provider, account)).fetchone()
+                    if (attempt is None or attempt[0] != refresh_attempt_id
+                            or attempt[1] != expected_version or attempt[2] != "started"):
+                        raise OAuthCredentialError("refresh_attempt_not_active")
                 # OAuth refresh responses may omit refresh_token. Retain the
                 # current token rather than accidentally disabling future refresh.
                 if refresh is None:
@@ -282,6 +302,12 @@ class SQLiteOAuthCredentialVault:
                      owner, provider, account, expected_version))
                 if db.execute("SELECT changes()").fetchone()[0] != 1:
                     raise OAuthCredentialError("stale_refresh_generation")
+                if refresh_attempt_id is not None:
+                    db.execute("""UPDATE oauth_refresh_attempts SET status='completed',updated_at=?
+                        WHERE owner_id=? AND provider_id=? AND account_id=? AND attempt_id=? AND status='started'""",
+                        (now, owner, provider, account, refresh_attempt_id))
+                    if db.execute("SELECT changes()").fetchone()[0] != 1:
+                        raise OAuthCredentialError("refresh_attempt_not_active")
                 db.execute("COMMIT")
                 return next_version
             except Exception:
