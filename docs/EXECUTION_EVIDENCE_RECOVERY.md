@@ -471,3 +471,37 @@ This is a persistence primitive, not a complete workspace administration API.
 The host must still supply trustworthy authorization policy for workspace
 creation and membership administration, and should audit those administrative
 actions before enabling them for end users.
+
+
+## Authenticated workspace administration API
+
+When a host application supplies both \`workspace_memberships\` and a trusted
+\`workspace_authorize(user, action, workspace_id)\` callback to
+\`build_conversation_runtime\`, Yuki mounts the optional authenticated workspace
+API. Supplying only one dependency is rejected.
+
+Routes:
+- \`POST /v1/workspaces\` — create a workspace; the authenticated creator
+  receives the initial owner membership.
+- \`GET /v1/workspaces/me\` — list the authenticated user's active workspace IDs.
+- \`POST /v1/workspaces/{workspace_id}/members\` — grant an existing active
+  account the \`member\` or \`admin\` membership role.
+- \`DELETE /v1/workspaces/{workspace_id}/members/{user_id}\` — revoke membership.
+- \`DELETE /v1/workspaces/{workspace_id}\` — disable a workspace.
+- \`GET /v1/workspaces/{workspace_id}/audit\` — read bounded membership audit
+  events.
+
+Every route requires a live bearer session and an exact-True action decision
+from the host callback. Mutations are independently authorized again by the
+membership store's trusted callback. Request bodies cannot supply actor or
+workspace ownership. The store verifies active actor/target accounts and
+records workspace creation, grants, revocations, and disablement in the same
+SQLite transaction as the mutation. Audit rows are append-only under database
+triggers; this is application-level tamper resistance, not an external
+tamper-proof audit service.
+
+The host must implement the callbacks against its actual authorization policy.
+Do not authorize all authenticated users by default. For initial provisioning,
+the deployment operator must deliberately configure who may create workspaces
+and manage each workspace. Multi-workspace recovery selection remains
+fail-closed until an explicit workspace-selection contract is added.
