@@ -17,13 +17,14 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "workflow.sqlite3"))
-        self.states = {("alice", "task-1"): "running"}
+        self.states = {("alice", "task-1"): "running", ("alice", "task-2"): "running"}
         self.allowed = True
         self.stager = ExecutionEvidenceStager(
             self.store,
             authorize=lambda actor, action, task: (
-                self.allowed and actor == "alice" and task == "task-1"
-                and action in {"agent:evidence:stage", "agent:evidence:recover"}
+                self.allowed and actor == "alice"
+                and ((task in {"task-1", "task-2"} and action in {"agent:evidence:stage", "agent:evidence:recover"})
+                     or (task == "" and action == "agent:evidence:recover:list"))
             ),
             task_state=lambda actor, task: self.states.get((actor, task), "unavailable"),
         )
@@ -52,6 +53,35 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
             self.stager.stage(owner_id="alice", task_id="task-1", content=b"output")
         with self.assertRaises(StagedEvidenceDenied):
             self.stager.get_for_succeeded_task(actor_id="alice", task_id="task-1")
+
+    def test_lists_only_owner_succeeded_staged_tasks_with_bounded_limit(self):
+        self.stager.stage(owner_id="alice", task_id="task-1", content=b"one")
+        self.stager.stage(owner_id="alice", task_id="task-2", content=b"two")
+        self.states[("alice", "task-1")] = "succeeded"
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(actor_id="alice", limit=1),
+            ("task-1",),
+        )
+        self.states[("alice", "task-2")] = "succeeded"
+        self.assertEqual(
+            set(self.stager.list_recoverable_tasks(actor_id="alice", limit=2)),
+            {"task-1", "task-2"},
+        )
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(actor_id="alice", limit=2, scan_limit=1),
+            ("task-1",),
+        )
+
+    def test_recoverable_task_listing_requires_dedicated_permission(self):
+        self.allowed = False
+        with self.assertRaises(StagedEvidenceDenied):
+            self.stager.list_recoverable_tasks(actor_id="alice")
+
+    def test_rejects_invalid_recovery_listing_bounds(self):
+        with self.assertRaises(ValueError):
+            self.stager.list_recoverable_tasks(actor_id="alice", limit=0)
+        with self.assertRaises(ValueError):
+            self.stager.list_recoverable_tasks(actor_id="alice", limit=2, scan_limit=1)
 
     def test_detects_staged_byte_corruption(self):
         self.stager.stage(owner_id="alice", task_id="task-1", content=b"output")
