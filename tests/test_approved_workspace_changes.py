@@ -264,18 +264,28 @@ class ApprovedTestRunnerTests(unittest.TestCase):
         self.assertFalse(marker.exists())
 
     def test_runner_executes_from_private_approved_snapshot(self):
+        (self.root / "application_module.py").write_text("VALUE = 42\n", encoding="utf-8")
         (self.root / "test_sample.py").write_text(
-            "import pathlib, unittest\n"
+            "import pathlib, unittest, application_module\n"
             "class T(unittest.TestCase):\n"
             " def test_snapshot(self):\n"
+            "  self.assertEqual(application_module.VALUE, 42)\n"
             "  self.assertEqual(pathlib.Path.cwd(), pathlib.Path(__file__).resolve().parent)\n",
             encoding="utf-8",
         )
         result = self.runner().run(principal=self.principal, test_module="test_sample")
         self.assertEqual(result.exit_code, 0, result.stderr)
-        self.assertTrue(self.audit_events[0]["outcome"] == "started")
-        self.assertTrue(self.audit_events[-1]["outcome"] == "succeeded")
+        self.assertEqual(self.audit_events[0]["outcome"], "started")
+        self.assertEqual(self.audit_events[-1]["outcome"], "succeeded")
         self.assertNotIn(str(self.root), result.stdout + result.stderr)
+
+    def test_runner_rejects_snapshot_over_size_limit(self):
+        (self.root / "test_sample.py").write_text("import unittest\n", encoding="utf-8")
+        (self.root / "large_module.py").write_bytes(b"x" * 257)
+        with patch("automation.approved_workspace_changes._MAX_TEST_SNAPSHOT_BYTES", 256):
+            with self.assertRaises(ToolInputError):
+                self.runner().run(principal=self.principal, test_module="test_sample")
+        self.assertFalse(any(event["outcome"] == "started" for event in self.audit_events))
 
     def test_process_launch_failure_records_terminal_failure(self):
         with patch("automation.approved_workspace_changes.subprocess.Popen", side_effect=OSError("launch failed")):
