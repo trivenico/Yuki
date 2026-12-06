@@ -116,7 +116,7 @@ class MissionRemediationExecutionTests(unittest.TestCase):
         self.assertFalse(result["task_executed"])
         self.assertFalse(result["mission_accepted"])
         self.assertEqual(len(self.resolved), 1)
-        task = self.runtime.get(actor_id="alice", task_id=result["task_id"])
+        task = self.workflow.get(result["task_id"])
         self.assertEqual(task.state, "queued")
         self.assertTrue(task.definition[0]["requires_approval"])
         linked = self.missions.list_task_links(
