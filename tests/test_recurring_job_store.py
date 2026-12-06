@@ -298,6 +298,31 @@ class RecurringJobStoreTests(unittest.TestCase):
         with self.assertRaises(RecurringJobDenied):
             denied.list_schedules(actor=self.actor, workspace_id=self.workspace)
 
+    def test_dashboard_reports_workspace_aggregates_and_stale_leases(self):
+        schedule = self.create(first=10_060)
+        self.now[0] = 10_060
+        claim = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, lease_seconds=10,
+        )[0]
+        self.now[0] += 11
+        dashboard = self.store.dashboard(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(dashboard["schedules"]["active"], 1)
+        self.assertEqual(dashboard["occurrences"]["running"], 1)
+        self.assertEqual(dashboard["stale_running"], 1)
+        self.assertEqual(dashboard["due_schedules"], 0)
+        self.assertNotIn("input_data", str(dashboard))
+        self.assertNotIn(claim.occurrence_id, str(dashboard))
+
+    def test_dashboard_is_workspace_authorized(self):
+        denied = RecurringJobStore(
+            str(Path(self.temp.name) / "dashboard-denied.sqlite"),
+            authorize=lambda *_: False,
+            allowed_task_types={"research.brief"},
+            clock=lambda: self.now[0],
+        )
+        with self.assertRaises(RecurringJobDenied):
+            denied.dashboard(actor=self.actor, workspace_id=self.workspace)
+
     def test_audit_is_workspace_scoped_and_append_only(self):
         schedule = self.create()
         events = self.store.list_audit(
