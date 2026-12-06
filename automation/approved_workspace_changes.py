@@ -306,6 +306,7 @@ class ApprovedTestRunner:
 
         def source_manifest():
             manifest = []
+            total_bytes = 0
             for item in snapshot_files:
                 try:
                     relative = item.relative_to(self.root).as_posix()
@@ -318,7 +319,12 @@ class ApprovedTestRunner:
                             raise ToolInputError("symlink paths are not allowed in test snapshots.")
                     if not resolved.is_file():
                         raise ToolInputError("snapshot source must be a regular file.")
-                    payload = resolved.read_bytes()
+                    remaining = _MAX_TEST_SNAPSHOT_BYTES - total_bytes
+                    with resolved.open("rb") as source:
+                        payload = source.read(remaining + 1)
+                    if len(payload) > remaining:
+                        raise ToolInputError("workspace exceeds the bounded approved-test snapshot size.")
+                    total_bytes += len(payload)
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise ToolInputError("workspace source changed or escaped during snapshot preparation.") from exc
                 manifest.append({"path": relative, "sha256": hashlib.sha256(payload).hexdigest()})
@@ -352,9 +358,15 @@ class ApprovedTestRunner:
         try:
             snapshot_root = Path(snapshot_context.name)
             expected_by_path = {entry["path"]: entry["sha256"] for entry in source_manifest_before}
+            staged_total_bytes = 0
             for item in snapshot_files:
                 relative = item.relative_to(self.root).as_posix()
-                payload = item.read_bytes()
+                remaining = _MAX_TEST_SNAPSHOT_BYTES - staged_total_bytes
+                with item.open("rb") as source:
+                    payload = source.read(remaining + 1)
+                if len(payload) > remaining:
+                    raise WorkspaceChangeError("approved test snapshot exceeded its size limit.")
+                staged_total_bytes += len(payload)
                 actual_digest = hashlib.sha256(payload).hexdigest()
                 if actual_digest != expected_by_path.get(relative):
                     raise WorkspaceChangeError("test source changed while creating the approved snapshot.")
