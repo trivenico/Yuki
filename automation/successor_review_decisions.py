@@ -247,6 +247,8 @@ class SuccessorReviewDecisionStore:
 
     @staticmethod
     def _read(row):
+        if row["mission_id"] is None:
+            raise SuccessorDecisionDenied("legacy decision has no canonical mission binding")
         raw = json.loads(row["assessments_json"])
         assessments = tuple(SuccessorCriterionAssessment(
             x["criterion_id"], x["status"], tuple(x["evidence_refs"]),
