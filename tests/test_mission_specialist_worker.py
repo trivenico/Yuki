@@ -24,7 +24,7 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
             task.task_id, actor_id="alice",
             session_id="human-session", expected_version=task.version,
         )
-        return approved
+        return self.runtime.get(actor_id="alice", task_id=approved.run_id)
 
     def _worker(self, handler=None, authorize=None):
         return MissionSpecialistWorker(
