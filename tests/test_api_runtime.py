@@ -8,6 +8,7 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.workspace_membership import SQLiteWorkspaceMembershipStore
+from core.workspace_authorization import build_workspace_authorization
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -87,6 +88,50 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
                     workspace_memberships=membership,
+                )
+
+
+    def test_runtime_wires_shared_workspace_policy_into_workspace_and_recovery_apis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            admin = auth.bootstrap_admin("runtime-admin", "a secure runtime password")
+            store, policy = build_workspace_authorization(
+                auth,
+                authorize_global=lambda user, action, workspace_id: (
+                    user.role == "admin" and action == "workspace:create" and workspace_id is None
+                ),
+            )
+            workspace_id = store.create_workspace(admin.user_id, "Runtime workspace")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                workspace_memberships=store, workspace_policy=policy,
+            )
+            try:
+                self.assertIs(runtime.app.authorize_recovery.__self__, policy)
+                self.assertIs(runtime.app.app.authorize_action.__self__, policy)
+                self.assertTrue(runtime.app.authorize_recovery(admin, workspace_id))
+                self.assertFalse(runtime.app.authorize_recovery(admin, "ws-" + "z" * 24))
+                self.assertTrue(runtime.app.app.authorize_action(
+                    admin, "workspace:members:manage", workspace_id,
+                ))
+            finally:
+                runtime.close()
+
+    def test_runtime_rejects_workspace_policy_for_different_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            store, policy = build_workspace_authorization(
+                auth, authorize_global=lambda user, action, workspace_id: False,
+            )
+            other_store, _ = build_workspace_authorization(
+                auth, authorize_global=lambda user, action, workspace_id: False,
+            )
+            with self.assertRaisesRegex(ValueError, "configured workspace_memberships"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    workspace_memberships=other_store, workspace_policy=policy,
                 )
 
     def test_runtime_rejects_invalid_owner_execution_factory(self):
