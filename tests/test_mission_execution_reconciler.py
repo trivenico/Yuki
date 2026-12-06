@@ -15,7 +15,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         self.workflow = WorkflowRunStore(str(Path(self.tmp.name) / "workflow.sqlite3"))
         self.runtime = TaskRuntime(
             self.workflow,
-            authorize=lambda actor, action, resource: actor == "alice" and action in {
+            authorize=lambda actor, action, resource: actor in {"alice", "gate-worker"} and action in {
                 "task:read", "task:evidence:attach",
             },
         )
@@ -60,20 +60,20 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
             expected_lease_owner="gate-worker",
         )
 
-    def _register_evidence(self, owner_id, task_id):
-        task = self.runtime.get(actor_id=owner_id, task_id=task_id)
+    def _register_evidence(self, actor_id, task_id):
+        task = self.runtime.get(actor_id=actor_id, task_id=task_id)
         return self.runtime.record_completed_evidence(
-            actor_id=owner_id, task_id=task_id, expected_version=task.version,
+            actor_id=actor_id, task_id=task_id, expected_version=task.version,
             reference="e" * 32, sha256="b" * 64,
             media_type="text/plain", size_bytes=12,
         )
 
     def test_reconciles_only_after_registered_evidence_and_is_idempotent(self):
-        self._register_evidence("alice", self.task.run_id)
+        self._register_evidence("gate-worker", self.task.run_id)
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: owner == "alice",
-            resolve_task_actor=lambda owner, mission: "alice",
+            resolve_task_actor=lambda owner, mission: "gate-worker",
         )
         first = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
         self.assertEqual(first["counts"]["reconciled"], 1)
@@ -108,7 +108,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         calls = []
         def recover(owner_id, task_id):
             calls.append((owner_id, task_id))
-            return self._register_evidence(owner_id, task_id)
+            return self._register_evidence("gate-worker", task_id)
 
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
@@ -120,6 +120,25 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         self.assertEqual(calls, [("alice", self.task.run_id)])
         self.assertEqual(report["counts"]["evidence_recovered"], 1)
         self.assertEqual(report["counts"]["reconciled"], 1)
+
+    def test_task_actor_is_not_assumed_to_be_mission_owner(self):
+        self._register_evidence("gate-worker", self.task.run_id)
+        reconciler = MissionExecutionReconciler(
+            self.missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
+            resolve_task_actor=lambda owner, mission: "gate-worker",
+        )
+        report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(report["counts"]["reconciled"], 1)
+
+    def test_missing_task_actor_resolution_fails_closed(self):
+        reconciler = MissionExecutionReconciler(
+            self.missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: True,
+            resolve_task_actor=lambda owner, mission: "",
+        )
+        with self.assertRaises(PermissionError):
+            reconciler.reconcile(owner_id="alice", mission_id="mission-1")
 
     def test_reconciliation_authorization_fails_closed(self):
         reconciler = MissionExecutionReconciler(
