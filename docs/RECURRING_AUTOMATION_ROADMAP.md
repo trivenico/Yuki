@@ -202,3 +202,10 @@ The report is diagnostic, not root-cause proof. Recommendations are prompts for 
 
 
 The failure-pattern report also correlates categories across schedules: category totals include the number of distinct affected schedules, and a bounded UTC daily trend reports occurrence and affected-schedule counts by day/category. This helps operators distinguish a single schedule's repeated failures from a workspace-wide pattern. The trend is descriptive correlation only; it does not claim a shared root cause or identify an external dependency without separate trusted telemetry.
+
+
+## Recommendation feedback ledger
+
+Operators with `automation:manage` may record bounded feedback through `POST /v1/workspaces/{workspace_id}/automation/recurring-recommendation-feedback`. The request accepts only a schedule ID, a fixed outcome category, and one of `accepted`, `rejected`, or `deferred`; an `Idempotency-Key` is required. The store verifies that the exact schedule/category still has at least two matching terminal failures in the preceding 30 days before accepting feedback. It derives the pattern ID internally, stores no free-form operator notes, and uses an append-only event ledger with workspace-scoped idempotency.
+
+The corresponding GET route returns bounded counts by pattern and feedback outcome. This is operator sentiment/triage feedback, not verified recommendation effectiveness: acceptance does not prove that a recommendation was implemented or improved reliability, and rejection does not prove it was incorrect. The report deliberately does not rank recommendations or train a model from this signal. A future effectiveness metric must bind to independently observed remediation and subsequent outcomes, with adequate samples and a predeclared evaluation window. No automatic schedule changes or retries are triggered.
