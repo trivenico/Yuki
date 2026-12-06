@@ -1,4 +1,4 @@
-"""Trusted Linux host verifier for abandoned process execution reconciliation.
+"""Trusted Linux host verifier and composition for process reconciliation.
 
 The configured host identity is operator-owned. Tenant identifiers select only
 an owner-scoped ledger record; they never select a host, PID, or process group.
@@ -31,5 +31,32 @@ class HostProcessStopVerifier:
                 return False
             return process_group_is_stopped(identity, host_id=self._host_id) is True
         except Exception:
-            # Reconciliation is conservative: uncertainty retains the lock.
             return False
+
+
+def build_host_verified_process_ledger(
+    database_path: str, *, authorize, host_id: str
+):
+    """Construct a ledger with its host verifier wired without caller callbacks.
+
+    The private holder resolves the ledger/verifier construction dependency.
+    The returned ledger is the only public object; its verifier is fixed to the
+    operator-provided host ID and the same owner-scoped ledger instance.
+    """
+    from automation.bounded_process_execution_ledger import BoundedProcessExecutionLedger
+
+    holder = {}
+
+    def confirm_stopped(owner_id: str, execution_id: str) -> bool:
+        verifier = holder.get("verifier")
+        if verifier is None:
+            return False
+        return verifier(owner_id, execution_id)
+
+    ledger = BoundedProcessExecutionLedger(
+        database_path,
+        authorize=authorize,
+        confirm_process_stopped=confirm_stopped,
+    )
+    holder["verifier"] = HostProcessStopVerifier(ledger=ledger, host_id=host_id)
+    return ledger
