@@ -116,6 +116,32 @@ class WorkspaceOAuthRefreshTests(unittest.TestCase):
         )
         self.assertNotEqual(current.access_token, "other.account")
 
+
+    def test_identity_mismatch_quarantines_refresh_generation(self):
+        service = WorkspaceOAuthRefreshService(
+            self.credentials,
+            exchange=lambda _: {
+                "access_token": "wrong.identity", "refresh_token": "rotated.refresh",
+                "expires_at": 5000, "scopes": ["read"],
+            },
+            verify_identity=lambda _: False, clock=lambda: 1000,
+        )
+        with self.assertRaises(WorkspaceOAuthRefreshError):
+            service.refresh(
+                actor=self.actor, workspace_id=self.workspace,
+                provider_id="provider", account_id="account",
+            )
+        current = self.credentials.get_for_trusted_execution(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="provider", account_id="account",
+        )
+        self.assertEqual(current.access_token, "old.access")
+        with self.assertRaises(WorkspaceOAuthRefreshError):
+            service.refresh(
+                actor=self.actor, workspace_id=self.workspace,
+                provider_id="provider", account_id="account",
+            )
+
     def test_not_due_does_not_call_provider(self):
         self.credentials.vault.rotate(
             owner_id="workspace:" + self.workspace, provider_id="provider",
