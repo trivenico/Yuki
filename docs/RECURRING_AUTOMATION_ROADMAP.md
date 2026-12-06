@@ -156,3 +156,10 @@ Retries are new durable occurrence rows with their own deterministic ID, `trigge
 Workspace managers can cancel a queued occurrence through `POST /v1/workspaces/{workspace_id}/automation/recurring/occurrences/{occurrence_id}/cancel` with an empty body. The store uses an immediate SQLite transaction and a conditional queued-state update, then writes `occurrence.cancelled` to the append-only audit ledger in the same transaction. Repeated cancellation, missing/cross-workspace occurrences, and state changes conflict safely.
 
 Cancellation deliberately does not terminate running handlers or revoke their lease. Running work must complete under its existing bounded executor and lease-fencing lifecycle, or stop through a future host-integrated cooperative cancellation mechanism. The API cannot signal arbitrary processes. This avoids reporting a task as cancelled while its external side effects may still be running.
+
+
+## Stale recurring execution inspection
+
+Workspace readers can inspect expired running leases through `GET /v1/workspaces/{workspace_id}/automation/recurring-stale?limit=50`. The bounded result contains occurrence and schedule references, attempt count, start/heartbeat/lease timestamps, elapsed time since lease expiry, schedule lifecycle state, and trigger provenance. It deliberately excludes task input, result bytes/digests, lease tokens and worker credentials.
+
+An expired lease is an investigation signal, not proof that a worker is dead. The existing claim path performs fenced lease reclamation and re-evaluates the recurring execution policy before a reclaimed occurrence invokes its handler. This read API does not mutate state, terminate a process, or mark an execution failed. Stale-worker resolution and host process liveness verification remain separate host responsibilities.
