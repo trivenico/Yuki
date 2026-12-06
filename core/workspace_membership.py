@@ -42,6 +42,11 @@ class SQLiteWorkspaceMembershipStore:
         self._authorize = authorize
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
+            auth_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_users'"
+            ).fetchone()
+            if auth_table is None:
+                raise ValueError("workspace membership must share the BuiltInAuthService database")
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS workspaces (
