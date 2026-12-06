@@ -827,6 +827,84 @@ class RecurringJobStore:
             } for row in rows),
         }
 
+    def duration_anomaly_report(
+        self, *, actor: Any, workspace_id: str, baseline_days: int = 14,
+        recent_days: int = 3, min_sample: int = 5, limit: int = 100,
+    ) -> dict[str, Any]:
+        """Compare recent run durations with a prior, non-overlapping robust baseline."""
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(baseline_days) is not int or not 7 <= baseline_days <= 30:
+            raise ValueError("baseline_days must be from 7 to 30")
+        if type(recent_days) is not int or not 1 <= recent_days <= 7:
+            raise ValueError("recent_days must be from 1 to 7")
+        if type(min_sample) is not int or not 5 <= min_sample <= 100:
+            raise ValueError("min_sample must be from 5 to 100")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        from statistics import median
+        now = self._now()
+        recent_since = max(0, now - recent_days * 86400)
+        baseline_since = max(0, recent_since - baseline_days * 86400)
+        anomalies = []
+        evaluated = 0
+        insufficient = 0
+        with self._connect() as db:
+            schedules = db.execute("""SELECT schedule_id,COUNT(*) AS samples
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND finished_at>=? AND finished_at<?
+                  AND status IN ('succeeded','failed') AND outcome_category!='policy_denied'
+                GROUP BY schedule_id ORDER BY samples DESC,schedule_id LIMIT ?""",
+                (workspace_id, baseline_since, recent_since, limit)).fetchall()
+            for schedule in schedules:
+                sid = schedule["schedule_id"]
+                baseline_rows = db.execute("""SELECT finished_at-started_at AS duration
+                    FROM recurring_occurrences
+                    WHERE workspace_id=? AND schedule_id=? AND finished_at>=? AND finished_at<?
+                      AND finished_at<=? AND status IN ('succeeded','failed')
+                      AND outcome_category!='policy_denied'
+                    ORDER BY finished_at DESC,occurrence_id DESC LIMIT 1000""",
+                    (workspace_id, sid, baseline_since, recent_since, now)).fetchall()
+                recent_rows = db.execute("""SELECT finished_at-started_at AS duration
+                    FROM recurring_occurrences
+                    WHERE workspace_id=? AND schedule_id=? AND finished_at>=?
+                      AND finished_at<=? AND status IN ('succeeded','failed')
+                      AND outcome_category!='policy_denied'
+                    ORDER BY finished_at DESC,occurrence_id DESC LIMIT 1000""",
+                    (workspace_id, sid, recent_since, now)).fetchall()
+                values = [int(row["duration"]) for row in baseline_rows
+                          if row["duration"] is not None and row["duration"] >= 0]
+                recent = [int(row["duration"]) for row in recent_rows
+                          if row["duration"] is not None and row["duration"] >= 0]
+                if len(values) < min_sample:
+                    insufficient += 1
+                    continue
+                center = float(median(values))
+                mad = float(median([abs(value - center) for value in values]))
+                # A 3.5 scaled-MAD fence is robust to isolated historical outliers.
+                # When MAD is zero, use a conservative 50% relative allowance + 1s.
+                threshold = center + 3.5 * 1.4826 * mad if mad else center * 1.5 + 1.0
+                outliers = [value for value in recent if value > threshold]
+                evaluated += 1
+                if outliers:
+                    anomalies.append({
+                        "schedule_id": sid, "baseline_samples": len(values),
+                        "recent_samples": len(recent), "baseline_median_seconds": round(center, 2),
+                        "baseline_mad_seconds": round(mad, 2),
+                        "anomaly_threshold_seconds": round(threshold, 2),
+                        "anomalous_runs": len(outliers),
+                        "max_recent_duration_seconds": max(recent),
+                        "status": "duration_anomaly",
+                    })
+        anomalies.sort(key=lambda item: (-item["anomalous_runs"],
+                                         -item["max_recent_duration_seconds"], item["schedule_id"]))
+        return {
+            "generated_at": now, "baseline_days": baseline_days,
+            "recent_days": recent_days, "minimum_baseline_sample": min_sample,
+            "evaluated_schedules": evaluated, "insufficient_baseline_schedules": insufficient,
+            "anomalies": anomalies[:limit],
+            "automatic_actions_taken": 0,
+        }
+
     def dashboard(self, *, actor: Any, workspace_id: str) -> dict[str, Any]:
         """Return workspace-level operational counts without task inputs or identifiers."""
         self._allowed(actor, workspace_id, "automation:read")
