@@ -20,8 +20,8 @@ class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase)
             mission_id=mission_id, owner_id="alice",
             subtask_id="research", task_id=task.task_id,
         )
-        approved = self.runtime.approve(
-            actor_id="alice", task_id=task.task_id,
+        approved = self.workflow.approve(
+            task.task_id, actor_id="alice",
             session_id="human-session", expected_version=task.version,
         )
         return approved
