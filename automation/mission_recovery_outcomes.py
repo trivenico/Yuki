@@ -39,7 +39,7 @@ class MissionRecoveryOutcomeStore:
             raise TypeError("a concrete MissionEvidenceStore is required")
         if not isinstance(quality_gate, MissionQualityGateService) or quality_gate.evidence is not evidence:
             raise TypeError("quality gate must use the exact configured evidence store")
-        if quality_gate.database_path != evidence.database_path or not callable(authorize):
+        if not callable(authorize):
             raise ValueError("outcome dependencies must share a database and trusted authorization")
         if planning is not None and (
             not isinstance(planning, MissionRecoveryPlanningEngine)
