@@ -56,8 +56,8 @@ class GateFirstWorkerAuthorizer:
             return False
         if not task.owner_id or not task.agent_execution_spec_id or not task.agent_execution_spec_sha256:
             return False
-        if action == "task:evidence:attach":
-            return task.state == "succeeded"
+        if action in {"task:evidence:attach", "task:read"} and task.state == "succeeded":
+            return True
         if task.state != "running" or task.lease_owner != self.service_actor_id:
             return False
         try:
