@@ -73,6 +73,10 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row["status"] == "pending" for row in rows))
         self.assertNotIn("secret_failure_detail", str(rows))
+        # A refresh with unchanged trusted destinations must not cancel queued work.
+        self.outbox.prepare_mission(owner_id="alice", mission_id="mission-auto")
+        report = self.outbox.dispatch_due(owner_id="alice", mission_id="mission-auto")
+        self.assertEqual(report["claimed"], 2)
 
     def test_revoked_destination_cancels_queued_delivery(self):
         cycle = self.ledger.start(owner_id="alice", mission_id="mission-auto", idempotency_key="alert-cycle-revoke", max_tasks=1)
