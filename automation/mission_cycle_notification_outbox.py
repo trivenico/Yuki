@@ -111,6 +111,10 @@ class MissionCycleNotificationOutbox:
         try:
             db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE mission_cycle_notification_destinations SET enabled=0,updated_at=? WHERE owner_id=? AND mission_id=?", (now, owner_id, mission_id))
+            db.execute("""UPDATE mission_cycle_notification_outbox SET status='cancelled',
+                lease_until=NULL,lease_token=NULL,last_error_code='destination_revoked',updated_at=?
+                WHERE owner_id=? AND mission_id=? AND status IN ('pending','retry')""",
+                (now, owner_id, mission_id))
             for destination_id, channel in normalized:
                 db.execute("""INSERT INTO mission_cycle_notification_destinations
                     (owner_id,mission_id,destination_id,channel,enabled,updated_at)
@@ -208,11 +212,15 @@ class MissionCycleNotificationOutbox:
             db = self._connect()
             try:
                 db.execute("BEGIN IMMEDIATE")
-                row = db.execute("""SELECT outbox_id,destination_id,channel,payload_json,attempts
-                    FROM mission_cycle_notification_outbox WHERE owner_id=? AND mission_id=?
-                    AND attempts<? AND next_attempt_at<=? AND (status IN ('pending','retry')
-                    OR (status='delivering' AND lease_until<=?))
-                    ORDER BY created_at,outbox_id LIMIT 1""",
+                row = db.execute("""SELECT o.outbox_id,o.destination_id,o.channel,o.payload_json,o.attempts
+                    FROM mission_cycle_notification_outbox o
+                    JOIN mission_cycle_notification_destinations d
+                      ON d.owner_id=o.owner_id AND d.mission_id=o.mission_id
+                     AND d.destination_id=o.destination_id AND d.enabled=1
+                    WHERE o.owner_id=? AND o.mission_id=? AND o.attempts<? AND o.next_attempt_at<=?
+                    AND (o.status IN ('pending','retry') OR
+                    (o.status='delivering' AND o.lease_until<=?))
+                    ORDER BY o.created_at,o.outbox_id LIMIT 1""",
                     (owner_id, mission_id, self._max_attempts, now, now)).fetchone()
                 if row is not None:
                     changed = db.execute("""UPDATE mission_cycle_notification_outbox
@@ -228,6 +236,20 @@ class MissionCycleNotificationOutbox:
             if row is None:
                 break
             report["claimed"] += 1
+            db = self._connect()
+            try:
+                active = db.execute("""SELECT 1 FROM mission_cycle_notification_destinations
+                    WHERE owner_id=? AND mission_id=? AND destination_id=? AND enabled=1""",
+                    (owner_id, mission_id, row["destination_id"])).fetchone()
+                if active is None:
+                    db.execute("""UPDATE mission_cycle_notification_outbox SET status='cancelled',
+                        lease_until=NULL,lease_token=NULL,last_error_code='destination_revoked',updated_at=?
+                        WHERE outbox_id=? AND status='delivering' AND lease_token=?""",
+                        (now, row["outbox_id"], token))
+                    report["lease_lost"] += 1
+                    continue
+            finally:
+                db.close()
             payload = json.loads(row["payload_json"])
             key = f'{payload["event_id"]}:{row["destination_id"]}'
             try:
