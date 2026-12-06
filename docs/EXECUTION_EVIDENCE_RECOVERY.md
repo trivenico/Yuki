@@ -315,3 +315,48 @@ dedicated recovery permission set, and map the authenticated workload to an
 explicit tenant scope. Until a real provider and membership source are
 selected by the host deployment, do not mint a home-grown token or treat a
 static actor string as authentication.
+
+## Deployment target assessment
+
+The repository currently documents three different runtime contexts, none of
+which is a deployed gate-first recovery service:
+
+- The Docker image in `docker/Dockerfile` starts `main.py` as the guarded
+  terminal runtime. Its README explicitly describes it as a convenience image,
+  not a sandbox or hosted worker deployment.
+- `automation/local_worker_runtime.py` is opt-in local wiring. It creates no
+  scheduler, daemon, or background thread and runs work only when explicitly
+  invoked.
+- `deploy/systemd/yuki-host-runtime-inventory.service.example` is a hardened
+  Linux service example for host-runtime inventory. It is not a recovery
+  service and does not establish a reusable workload identity contract.
+
+No Kubernetes manifests, Helm chart, cloud task definition, hosted scheduler
+configuration, or recovery-specific deployment unit was identified in the
+repository inventory. The project also documents external-SSD and desktop
+usage, so a hosted multi-tenant scheduler must not be assumed to be the
+deployment target.
+
+### Recommended first deployment scope
+
+Evaluate a **single-host Linux systemd recovery worker** as the first
+operational target, but do not deploy it yet. This is the narrowest target
+consistent with the existing Linux process-identity implementation and
+systemd service precedent. Keep it separate from the interactive CLI and
+ASGI conversation runtime. It must use a dedicated OS account, private
+state/database paths, restrictive systemd sandboxing, and a workload identity
+that is provisioned outside tenant-controlled configuration.
+
+Before implementing that unit, the deployment owner must decide whether the
+first release is strictly single-tenant/local or hosted multi-tenant. For a
+local single-tenant deployment, an operator-owned local service identity and
+workspace mapping can be configured by the installer, with no public endpoint.
+For hosted multi-tenant deployment, require a real identity provider and
+authoritative tenant membership source; do not reuse the local static actor
+IDs or infer tenant ownership from a human account ID.
+
+Do not add a systemd unit that starts the current scheduler until its
+authorization adapters, process reconciliation, shutdown behavior, and
+operator stale-cycle procedure are implemented and covered by integration
+tests. The existing service example is a hardening reference, not a
+copy-and-rename deployment recipe.
