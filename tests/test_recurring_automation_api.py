@@ -219,6 +219,33 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("schedule.created", {row["action"] for row in audit["events"]})
 
+    def test_dashboard_returns_safe_workspace_aggregates(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        queued = self.store.request_run_now(
+            actor=self.admin, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="dashboard-manual",
+        )
+        status, response = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-dashboard",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        dashboard = response["dashboard"]
+        self.assertEqual(dashboard["schedules"]["active"], 1)
+        self.assertEqual(dashboard["occurrences"]["queued"], 1)
+        self.assertEqual(dashboard["last_24_hours"]["policy_denied"], 0)
+        self.assertNotIn(queued["occurrence_id"], str(dashboard))
+        self.assertNotIn("input_data", str(dashboard))
+
+    def test_dashboard_requires_authentication_and_workspace_read_permission(self):
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-dashboard"
+        status, body = self.request("GET", path)
+        self.assertEqual(status, 401)
+        self.allowed = False
+        status, body = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 403)
+
     def test_missing_session_rejected(self):
         status, body = self.request(
             "GET", f"/v1/workspaces/{self.workspace}/automation/recurring",
