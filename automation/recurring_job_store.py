@@ -114,6 +114,8 @@ class RecurringJobStore:
                     result_sha256 TEXT,
                     UNIQUE(schedule_id,scheduled_for)
                 );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_recurring_one_active_per_schedule
+                    ON recurring_occurrences(schedule_id) WHERE status='running';
                 CREATE INDEX IF NOT EXISTS idx_recurring_occurrence_lease
                     ON recurring_occurrences(workspace_id,status,lease_until);
                 CREATE INDEX IF NOT EXISTS idx_recurring_occurrence_history
@@ -238,7 +240,7 @@ class RecurringJobStore:
             db.execute("""INSERT INTO recurring_schedules
                 (schedule_id,workspace_id,created_by,task_type,input_json,input_sha256,
                  interval_seconds,next_run_at,status,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,'active',?,?,?)""",
+                VALUES(?,?,?,?,?,?,?,?,'active',?,?)""",
                 (schedule_id, workspace_id, actor_id, task_type, input_json, input_digest,
                  interval_seconds, first_run_at, now, now))
             db.execute("""INSERT INTO recurring_idempotency
@@ -348,6 +350,8 @@ class RecurringJobStore:
                 schedules = db.execute("""SELECT schedule_id,task_type,input_json,next_run_at,
                     interval_seconds FROM recurring_schedules
                     WHERE workspace_id=? AND status='active' AND next_run_at<=?
+                      AND NOT EXISTS (SELECT 1 FROM recurring_occurrences o
+                        WHERE o.schedule_id=recurring_schedules.schedule_id AND o.status='running')
                     ORDER BY next_run_at,schedule_id LIMIT ?""",
                     (workspace_id, now, remaining)).fetchall()
                 for schedule in schedules:
@@ -363,9 +367,9 @@ class RecurringJobStore:
                         VALUES(?,?,?,?,'running',1,?,?,?,?)""",
                         (occurrence_id, schedule["schedule_id"], workspace_id, due_at,
                          token, until, now, now))
-                    row = db.execute("SELECT status,lease_until FROM recurring_occurrences WHERE occurrence_id=?",
+                    row = db.execute("SELECT status,lease_until,lease_token FROM recurring_occurrences WHERE occurrence_id=?",
                                      (occurrence_id,)).fetchone()
-                    if row["status"] != "running" or row["lease_until"] != until:
+                    if row["status"] != "running" or row["lease_until"] != until or row["lease_token"] != token:
                         continue
                     # Coalesce missed intervals: one run now, no burst of old work.
                     steps = ((now - due_at) // schedule["interval_seconds"]) + 1
@@ -420,8 +424,9 @@ class RecurringJobStore:
                                     "cancelled", "lease_expired", "policy_denied"}:
             raise ValueError("invalid_outcome_category")
         if status == "succeeded":
-            if outcome_category != "none" or not isinstance(result_bytes, bytes) or not result_bytes:
-                raise ValueError("successful run requires non-empty result bytes and no failure")
+            if (outcome_category != "none" or not isinstance(result_bytes, bytes)
+                    or not result_bytes or len(result_bytes) > 4 * 1024 * 1024):
+                raise ValueError("successful run requires bounded non-empty result bytes and no failure")
             result_digest = hashlib.sha256(result_bytes).hexdigest()
         else:
             if outcome_category == "none" or result_bytes is not None:
