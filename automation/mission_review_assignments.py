@@ -185,3 +185,78 @@ class MissionReviewAssignmentStore:
                 LIMIT 10
             """, (actor_id, snapshot_id)).fetchall()
         return tuple(dict(row) for row in rows)
+
+
+class MissionReviewAssignmentCoordinator:
+    """Resolve and persist a bounded independent reviewer roster using host policy."""
+
+    def __init__(
+        self, assignments: MissionReviewAssignmentStore, *,
+        resolve_candidates: Callable[[str, str, str], Iterable[str]],
+    ):
+        if not isinstance(assignments, MissionReviewAssignmentStore):
+            raise TypeError("a concrete MissionReviewAssignmentStore is required")
+        if not callable(resolve_candidates):
+            raise TypeError("trusted reviewer candidate resolver is required")
+        self.assignments = assignments
+        self._resolve = resolve_candidates
+
+    def assign_independent_reviewers(
+        self, *, actor_id: str, snapshot_id: str,
+        required_count: int = 2, idempotency_key: str,
+    ) -> dict:
+        if type(required_count) is not int or not 1 <= required_count <= 10:
+            raise ValueError("required_count must be between 1 and 10")
+        snapshot_record = self.assignments.evidence.get(
+            actor_id=actor_id, snapshot_id=snapshot_id,
+        )
+        snapshot = snapshot_record["snapshot"]
+        mission_id = snapshot["mission_id"]
+        self.assignments._require(actor_id, mission_id)
+        contributors = {item["specialist"] for item in snapshot["findings"]}
+        assigned = {
+            item["reviewer_agent_id"]
+            for item in self.assignments.list_assignments(
+                actor_id=actor_id, snapshot_id=snapshot_id,
+            )
+        }
+        reviewed = {
+            item["reviewer_agent_id"]
+            for item in self.assignments.reviews.report(
+                actor_id=actor_id, snapshot_id=snapshot_id,
+            )["reviews"]
+        }
+        try:
+            candidates = self._resolve(actor_id, mission_id, snapshot_id)
+            from itertools import islice
+            bounded = list(islice(iter(candidates), 51))
+        except Exception as exc:
+            raise PermissionError("reviewer candidate resolution unavailable") from exc
+        if len(bounded) > 50:
+            raise ValueError("reviewer candidate resolver exceeded its 50-candidate bound")
+        selected = []
+        seen = set()
+        for candidate in bounded:
+            if not isinstance(candidate, str) or not _REVIEWER.fullmatch(candidate):
+                raise ValueError("reviewer candidate resolver returned an invalid identity")
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            if candidate in contributors or candidate in assigned or candidate in reviewed:
+                continue
+            try:
+                eligible = self.assignments.reviews._reviewer_authorized(
+                    actor_id, mission_id, candidate, snapshot_id,
+                )
+            except Exception as exc:
+                raise PermissionError("reviewer eligibility check unavailable") from exc
+            if eligible is True:
+                selected.append(candidate)
+                if len(selected) == required_count:
+                    break
+        if len(selected) != required_count:
+            raise MissionReviewAssignmentConflict("insufficient eligible independent reviewers")
+        return self.assignments.assign(
+            actor_id=actor_id, snapshot_id=snapshot_id,
+            reviewer_agent_ids=selected, idempotency_key=idempotency_key,
+        )
