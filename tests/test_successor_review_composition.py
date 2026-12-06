@@ -95,5 +95,37 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 )
 
 
+    def test_composition_rejects_database_path_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflow_path = str(root / "workflow.sqlite3")
+            runtime = TaskRuntime(
+                WorkflowRunStore(workflow_path),
+                authorize=lambda actor, action, resource: actor == "service",
+            )
+            allow = lambda *args: True
+            scope = lambda *args: {}
+            audit = lambda event: None
+            with self.assertRaisesRegex(ValueError, "distinct paths"):
+                SuccessorReviewComposition(
+                    runtime=runtime,
+                    proposal_database_path=workflow_path,
+                    materializer_database_path=str(root / "materializer.sqlite3"),
+                    decision_database_path=str(root / "decisions.sqlite3"),
+                    evidence_database_path=str(root / "evidence.sqlite3"),
+                    proposal_authorize=allow, predecessor_scope=scope,
+                    reviewer_eligible=allow, proposal_manifest_resolver=scope,
+                    proposal_audit=audit, materializer_authorize=allow,
+                    materializer_live_scope=scope, reviewer_info=scope,
+                    materializer_manifest_resolver=scope, evidence_available=allow,
+                    decision_authorize=allow, decision_review_scope=scope,
+                    reviewer_task_state=lambda *args: "succeeded",
+                    decision_audit=audit, evidence_authorize=allow,
+                    evidence_task_state=lambda *args: "succeeded",
+                    review_allows_evidence=allow, evidence_audit=audit,
+                    verification_live_scope=scope, reconcile_verified=allow,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
