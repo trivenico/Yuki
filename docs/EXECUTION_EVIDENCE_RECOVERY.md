@@ -172,9 +172,12 @@ group inspection; missing identity, host/boot mismatch, PID reuse, permission
 errors, and inspection failures all fail closed. Its regression tests are
 included in the execution-evidence workflow.
 
-`build_host_verified_process_ledger` now constructs the ledger and
+`build_host_verified_process_ledger` constructs the ledger and
 `HostProcessStopVerifier` together, binding the verifier to the same ledger
-instance and an operator-supplied host ID. Abandoned reconciliation processes
+instance and an operator-supplied host ID. The companion
+`build_host_verified_process_execution_service` additionally composes the
+bounded runner, that ledger, the same host ID, and the operator handler registry
+so normal service construction cannot accidentally use mismatched host IDs. Abandoned reconciliation processes
 at most 100 candidates by default (configurable to 1–500), avoiding an
 unbounded host-inspection sweep. A durable per-owner rotating cursor advances
 across candidates even when a process is still alive or host inspection fails,
