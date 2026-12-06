@@ -118,7 +118,7 @@ class BoundedProcessRunner:
         process = context.Process(
             target=_child_entry,
             args=(send, handler_path, payload_json, self.max_result_bytes),
-            daemon=False,
+            daemon=True,
         )
         started = time.monotonic()
         process_started = False
