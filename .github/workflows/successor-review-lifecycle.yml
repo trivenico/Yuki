@@ -27,5 +27,6 @@ jobs:
           python -m unittest discover -s tests -p "test_successor_review_manifest.py" -v
           python -m unittest discover -s tests -p "test_successor_review_decisions.py" -v
           python -m unittest discover -s tests -p "test_successor_review_evidence_verifier.py" -v
+          python -m unittest discover -s tests -p "test_successor_review_materializer.py" -v
           python -m unittest discover -s tests -p "test_successor_review_pipeline.py" -v
           python -m unittest discover -s tests -p "test_successor_review_composition.py" -v
