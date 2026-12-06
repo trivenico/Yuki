@@ -24,7 +24,7 @@ from automation.successor_review_manifest import (
     canonical_manifest_digest, normalize_manifest, proposal_manifest_binding,
 )
 
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,99}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _MAX_ARGUMENT_BYTES = 2_000
 
