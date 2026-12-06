@@ -118,7 +118,8 @@ class AuthenticatedWorkspaceAPI:
                 role = payload.get("role", "member")
                 if not isinstance(target, str) or not _USER_ID.fullmatch(target) or role not in {"member", "admin"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                if not await self._authorized(user, "workspace:members:manage", workspace_id):
+                required_action = "workspace:admins:manage" if role == "admin" else "workspace:members:manage"
+                if not await self._authorized(user, required_action, workspace_id):
                     return await self._respond(send, 403, {"error": "workspace_action_denied"})
                 await asyncio.to_thread(
                     self.memberships.add_member, user.user_id, workspace_id, target, role
