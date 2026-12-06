@@ -77,7 +77,7 @@ class MissionGateFirstWorkerSupervisor:
         counts["reconciled"] += before["counts"]["reconciled"]
 
         if mission.status != "active":
-            return self._report(mission_id, counts, stopped="mission_not_active")
+            return self._report(owner_id, mission_id, counts, stopped="mission_not_active")
 
         subtasks = self.missions.list_subtasks(
             mission_id=mission_id, owner_id=owner_id,
@@ -142,17 +142,17 @@ class MissionGateFirstWorkerSupervisor:
             else:
                 counts["pending"] += 1
 
-        return self._report(mission_id, counts, stopped=None)
+        return self._report(owner_id, mission_id, counts, stopped=None)
 
     def _report(
-        self, mission_id: str, counts: dict[str, int], *, stopped: str | None,
+        self, owner_id: str, mission_id: str, counts: dict[str, int], *,
+        stopped: str | None,
     ) -> dict[str, Any]:
-        mission = self.missions.get(
-            mission_id=mission_id,
-            owner_id=self._report_owner_id,
-        ) if False else None
+        mission = self.missions.get(mission_id=mission_id, owner_id=owner_id)
         return {
             "mission_id": mission_id,
+            "mission_version": mission.version,
+            "mission_status": mission.status,
             "counts": dict(counts),
             "stopped": stopped,
             "dispatches": 0,
