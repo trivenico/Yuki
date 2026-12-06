@@ -137,6 +137,26 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
                     user, action, self.workspace_a,
                 ), (user.user_id, action))
 
+    def test_workspace_integration_metadata_and_management_permissions_are_separate(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        self.assertTrue(self.policy.authorize_user(
+            self.member, "integrations:read", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "integrations:manage", self.workspace_a,
+        ))
+        self.assertTrue(self.policy.authorize_user(
+            self.global_admin, "integrations:manage", self.workspace_a,
+        ))
+        self.assertTrue(self.policy.authorize_user(
+            self.other_admin, "integrations:manage", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "integrations:read", self.workspace_b,
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
