@@ -50,7 +50,7 @@ class SuccessorReviewPipelineTests(unittest.TestCase):
     def setUp(self):
         self.proposal = SimpleNamespace(
             successor_review_id="review-1", owner_id="owner-1",
-            status="approved_pending_task", reviewer_agent_id="reviewer-1", mission_id="mission-1",
+            status="approved_pending_task", reviewer_agent_id="reviewer-1",
             plan_id="plan-1", mission_id="mission-1", subtask_id="subtask-1",
             executor_agent_id="executor-1", supersedes_review_id="prior-review",
             supersedes_decision_digest="a" * 64, manifest_digest="b" * 64,
@@ -62,7 +62,7 @@ class SuccessorReviewPipelineTests(unittest.TestCase):
         self.decision = SimpleNamespace(
             owner_id="owner-1", review_id="review-1",
             reviewer_agent_id="reviewer-1", reviewer_task_id="review-task",
-            plan_id="plan-1", subtask_id="subtask-1",
+            plan_id="plan-1", mission_id="mission-1", subtask_id="subtask-1",
             executor_agent_id="executor-1", supersedes_review_id="prior-review",
             supersedes_decision_digest="a" * 64, manifest_digest="b" * 64,
             outcome="verified", decision_digest="d" * 64,
