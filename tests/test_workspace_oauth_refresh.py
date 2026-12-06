@@ -89,7 +89,7 @@ class WorkspaceOAuthRefreshTests(unittest.TestCase):
                 actor=self.actor, workspace_id=self.workspace,
                 provider_id="provider", account_id="account",
             )
-        with self.assertRaisesRegex(WorkspaceOAuthRefreshError, "refresh_not_started"):
+        with self.assertRaisesRegex(WorkspaceOAuthRefreshError, "reauthorization_required"):
             service.refresh(
                 actor=self.actor, workspace_id=self.workspace,
                 provider_id="provider", account_id="account",
