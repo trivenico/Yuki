@@ -76,6 +76,20 @@ class RecurringAlertServiceTests(unittest.TestCase):
         self.assertEqual(stale[0]["occurrence_id"], occurrence.occurrence_id)
         self.assertEqual(stale[0]["status"], "running")
 
+    def test_due_schedule_threshold_is_configurable(self):
+        self.create()
+        alerts = RecurringAlertService(
+            store=self.store, database_path=self.path, authorize=self.authorize,
+            thresholds=RecurringAlertThresholds(stale_running=10, failed_24h=10, due_schedules=1),
+            clock=lambda: self.now[0],
+        )
+        self.now[0] += 60
+        result = alerts.evaluate(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(result["opened"], 1)
+        rows = alerts.list_alerts(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(rows[0]["alert_type"], "due_schedules")
+        self.assertEqual(rows[0]["threshold"], 1)
+
     def test_alert_reads_and_evaluation_require_workspace_authorization(self):
         self.allowed = False
         with self.assertRaises(PermissionError):
