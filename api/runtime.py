@@ -16,6 +16,7 @@ from api.mission_quality import AuthenticatedMissionQualityAPI
 from api.mission_recovery import AuthenticatedMissionRecoveryAPI, AuthenticatedMissionRecoveryOutcomeAPI
 from api.mission_cycles import AuthenticatedMissionCycleAPI
 from automation.mission_cycle_ledger import MissionCycleLedger
+from automation.mission_cycle_notification_outbox import MissionCycleNotificationOutbox
 from automation.mission_evidence_store import MissionEvidenceStore
 from automation.mission_quality_gate import MissionQualityGateService
 from automation.mission_recovery_intelligence import MissionRecoveryIntelligence
@@ -134,6 +135,7 @@ def build_conversation_runtime(
     mission_recovery_outcomes: MissionRecoveryOutcomeStore | None = None,
     mission_cycle_ledger: MissionCycleLedger | None = None,
     mission_cycle_owner_resolver: Callable[[Any, str], str] | None = None,
+    mission_cycle_notification_outbox: MissionCycleNotificationOutbox | None = None,
     webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
     webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
     webhook_secret_delete: Callable[[str], Any] | None = None,
@@ -211,6 +213,13 @@ def build_conversation_runtime(
             raise TypeError("mission_cycle_owner_resolver must be callable")
         if mission_cycle_ledger.database_path != auth_service.database_path:
             raise ValueError("mission_cycle_ledger must share the authentication database")
+    if mission_cycle_notification_outbox is not None:
+        if not isinstance(mission_cycle_notification_outbox, MissionCycleNotificationOutbox):
+            raise TypeError("mission_cycle_notification_outbox must be a MissionCycleNotificationOutbox")
+        if mission_cycle_ledger is None:
+            raise ValueError("mission cycle notification outbox requires mission_cycle_ledger")
+        if mission_cycle_notification_outbox._path != mission_cycle_ledger.database_path:
+            raise ValueError("mission cycle notification outbox must share the mission cycle database")
     if mission_recovery_outcomes is not None:
         if not isinstance(mission_recovery_outcomes, MissionRecoveryOutcomeStore):
             raise TypeError("mission_recovery_outcomes must be a MissionRecoveryOutcomeStore")
@@ -383,6 +392,7 @@ def build_conversation_runtime(
         if mission_cycle_ledger is not None:
             app = AuthenticatedMissionCycleAPI(
                 app, auth_service, mission_cycle_ledger, mission_cycle_owner_resolver,
+                notification_outbox=mission_cycle_notification_outbox,
             )
         if recurring_job_store is not None:
             app = AuthenticatedRecurringAutomationAPI(
