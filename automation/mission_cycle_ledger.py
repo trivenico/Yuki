@@ -217,9 +217,12 @@ class MissionCycleLedger:
         if not isinstance(heartbeat_before, str) or not heartbeat_before:
             raise ValueError("heartbeat_before must be an ISO timestamp")
         try:
-            datetime.fromisoformat(heartbeat_before)
+            cutoff = datetime.fromisoformat(heartbeat_before)
+            if cutoff.tzinfo is None:
+                raise ValueError("timezone offset is required")
+            heartbeat_before = cutoff.astimezone(timezone.utc).isoformat()
         except ValueError as exc:
-            raise ValueError("heartbeat_before must be an ISO timestamp") from exc
+            raise ValueError("heartbeat_before must be an offset-aware ISO timestamp") from exc
         if type(max_rows) is not int or not 1 <= max_rows <= 50:
             raise ValueError("max_rows must be between 1 and 50")
         self._require(owner, "mission:cycle:recover", mission)
