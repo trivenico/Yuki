@@ -117,6 +117,8 @@ class AuthenticatedWorkspaceAPITests(unittest.TestCase):
         self.assertIsNone(
             self.store.resolve_unique_workspace_for_user(self.admin.user_id)
         )
+        events = self.store.list_audit_events(self.admin.user_id, workspace_id)
+        self.assertIn("workspace.disabled", {event["action"] for event in events})
 
     def test_missing_session_is_rejected(self):
         async def run():
