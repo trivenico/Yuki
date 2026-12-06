@@ -44,6 +44,7 @@ class SuccessorReviewEvidenceVerifier:
             getattr(proposal, "owner_id", None) != owner
             or getattr(decision, "owner_id", None) != owner
             or getattr(proposal, "successor_review_id", None) != getattr(decision, "review_id", None)
+            or getattr(proposal, "mission_id", None) != getattr(decision, "mission_id", None)
             or getattr(proposal, "manifest_digest", None) != getattr(decision, "manifest_digest", None)
         ):
             raise SuccessorReviewEvidenceVerificationError("proposal and decision binding mismatch")
@@ -54,6 +55,7 @@ class SuccessorReviewEvidenceVerifier:
             raise SuccessorReviewEvidenceVerificationError("live mission scope is unavailable") from exc
         if not isinstance(scope, dict) or (
             scope.get("owner_id") != owner
+            or scope.get("mission_id") != proposal.mission_id
             or scope.get("plan_id") != proposal.plan_id
             or scope.get("subtask_id") != proposal.subtask_id
             or scope.get("executor_agent_id") != proposal.executor_agent_id
@@ -77,6 +79,7 @@ class SuccessorReviewEvidenceVerifier:
                 supersedes_decision_digest=proposal.supersedes_decision_digest,
                 source_task_id=proposal.source_task_id,
                 mission_version=proposal.mission_version,
+                mission_id=proposal.mission_id,
             )
             digest = canonical_manifest_digest(binding=binding, manifest=manifest)
         except Exception as exc:
