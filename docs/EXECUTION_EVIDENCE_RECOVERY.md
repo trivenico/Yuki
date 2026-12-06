@@ -92,6 +92,31 @@ child process and add OS/container restrictions, worker identity, durable
 outcome reconciliation, and crash/restart tests before claiming in-flight
 recovery can be safely terminated.
 
+## Durable child-process execution journal
+
+`BoundedProcessExecutionLedger` stores child-attempt lifecycle records in a
+SQLite database using the repository's private SQLite path preparation. The
+composition host should pass the existing workflow database path so process
+attempt metadata shares the established durable storage boundary; the ledger
+does not create a second workflow database. Records contain owner and execution
+identifiers, a trusted handler identifier, input/result SHA-256 digests,
+timestamps, status, and coarse failure categories. Payloads, credentials,
+handler import paths, exception messages, and task output are not persisted.
+
+Reservations bind an execution identifier to one owner, handler identifier,
+and immutable input digest. Exact terminal outcome retries are idempotent;
+conflicting retries fail. The owner-scoped reconciliation operation changes
+old reserved or running attempts to `interrupted`; it never infers success
+from a missing child result. Its cutoff must be timezone-aware. The host must
+first establish that the old child process is no longer running before
+reconciling it, because a database status update alone cannot terminate or
+fence an operating-system process.
+
+This ledger is not yet wired into `BoundedProcessRunner` or recovery
+composition. The application must supply distinct execute, observe, and
+reconcile permissions and a process supervisor that can prove child
+termination before restart reconciliation.
+
 ## Integration requirements and limitations
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
