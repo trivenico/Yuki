@@ -9,6 +9,7 @@ from typing import Any
 from core.auth import BuiltInAuthService
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
+from automation.workspace_oauth_refresh_alerts import WorkspaceOAuthRefreshAlertService
 
 _WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
 _PROVIDER = r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}"
@@ -19,15 +20,19 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
 
     def __init__(self, app: Any, auth_service: BuiltInAuthService,
                  ledger: WorkspaceOAuthRefreshLedger,
-                 rate_limiter: ProviderRateLimitLedger | None = None):
+                 rate_limiter: ProviderRateLimitLedger | None = None,
+                 alert_service: WorkspaceOAuthRefreshAlertService | None = None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(ledger, WorkspaceOAuthRefreshLedger):
             raise TypeError("refresh ledger is required")
         if rate_limiter is not None and not isinstance(rate_limiter, ProviderRateLimitLedger):
             raise TypeError("rate_limiter must be a ProviderRateLimitLedger")
+        if alert_service is not None and not isinstance(alert_service, WorkspaceOAuthRefreshAlertService):
+            raise TypeError('alert_service must be a WorkspaceOAuthRefreshAlertService')
         self.app, self.auth, self.ledger = app, auth_service, ledger
         self.rate_limiter = rate_limiter
+        self.alert_service = alert_service
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -55,7 +60,13 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
         audit = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-audit", path,
         )
-        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None:
+        alerts = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-alerts", path,
+        )
+        evaluate_alerts = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-alerts/evaluate", path,
+        )
+        if stale is None and reauth is None and schedule is None and dashboard is None and audit is None and alerts is None and evaluate_alerts is None:
             await self.app(scope, receive, send)
             return
         try:
@@ -103,6 +114,24 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                     self.ledger.audit_events, actor=actor, workspace_id=workspace_id,
                 )
                 return await self._respond(send, 200, {"events": events})
+            if alerts is not None and method == "GET":
+                if self.alert_service is None:
+                    return await self._respond(send, 503, {"error": "alerting_unavailable"})
+                events = await asyncio.to_thread(
+                    self.alert_service.list_alerts, actor=actor, workspace_id=alerts.group(1),
+                )
+                return await self._respond(send, 200, {"alerts": events})
+            if evaluate_alerts is not None and method == "POST":
+                if self.alert_service is None:
+                    return await self._respond(send, 503, {"error": "alerting_unavailable"})
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.alert_service.evaluate, actor=actor,
+                    workspace_id=evaluate_alerts.group(1),
+                )
+                return await self._respond(send, 200, result)
             if schedule is not None and method == "GET":
                 workspace_id, provider_id, account_id = schedule.groups()
                 result = await asyncio.to_thread(
