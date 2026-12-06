@@ -40,3 +40,12 @@ operations through authenticated application services and trusted adapters.
 ## Successor review mission identity binding
 
 Successor proposals and immutable reviewer decisions now persist `mission_id`; the canonical evidence-manifest digest includes it, and the lifecycle pipeline compares proposal and decision mission IDs before evidence verification or reconciliation. Existing proposal/decision schemas receive additive nullable-column migrations. Legacy rows without a mission ID fail closed on read rather than being assigned a guessed mission. Trusted predecessor/reviewer scope resolvers must supply the authoritative mission ID. The production composition now constructs MissionStore over the existing WorkflowRunStore database and routes verified decisions directly through its transactional reconciliation CAS. The mission authorization adapter is mandatory; live predecessor, reviewer, and evidence scope adapters must supply the same authoritative mission ID. The pipeline does not accept an arbitrary reconciliation callback from the application composition.
+
+
+## Cross-agent evidence snapshots
+
+`automation/mission_evidence_store.py` adds immutable, owner-scoped snapshots over the canonical mission and workflow database. Capture requires mission-read authorization and task-read authorization for each linked task. Only succeeded workflow tasks with a valid version-1 text-only `SpecialistResult` envelope are included. The result specialist must match the trusted executor assignment in the canonical mission plan. Unlinked or unfinished subtasks remain explicitly incomplete.
+
+Snapshots preserve task IDs, specialist IDs, output text, declared evidence basis and limitations. They always record `verified_externally=false`, require human review, and mark conflict review as not performed. A specialist's text is a contribution, not an approval or independently verified fact. The snapshot digest is SHA-256 over canonical JSON; rows are append-only at the SQLite application layer, not tamper-proof against a database administrator. Capture is idempotent per mission/key and rejects key reuse when mission version or evidence changes. The evidence store must share the exact SQLite database path used by MissionStore and TaskRuntime.
+
+This component is a persistence and aggregation primitive, not a hosted API, agent scheduler, conflict adjudicator, or autonomous approval mechanism. Host applications must continue to enforce workspace authorization and route approval decisions through the existing review workflow.
