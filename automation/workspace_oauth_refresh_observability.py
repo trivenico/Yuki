@@ -17,7 +17,6 @@ class WorkspaceOAuthRefreshHealth:
     stale_cycles: int
     completed_24h: int
     failed_24h: int
-    quota_limited_providers: int
 
 
 class WorkspaceOAuthRefreshObservability:
@@ -64,7 +63,6 @@ class WorkspaceOAuthRefreshObservability:
                 scheduled=int(scheduled or 0), due=int(due or 0),
                 active_cycles=int(active or 0), stale_cycles=int(stale or 0),
                 completed_24h=int(completed or 0), failed_24h=int(failed or 0),
-                quota_limited_providers=0,
             )
         finally:
             db.close()
