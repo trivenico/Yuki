@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,8 +90,10 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
                 attempted_count=2, recovered_count=1, failed_count=1, idle=False,
             )
         scheduler.run_cycle = run_cycle
+        stop_event = threading.Event()
         api = AuthenticatedRecoveryAPI(
             _Downstream(), self.auth, scheduler, max_tasks=7, scan_limit=31,
+            should_stop=stop_event.is_set,
         )
         status, body = self.request(api, self.admin.token)
         self.assertEqual(status, 200)
@@ -103,6 +106,9 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         self.assertEqual(captured["principal"].user.user_id, self.admin.user.user_id)
         self.assertEqual(captured["principal"].session_token, self.admin.token)
         self.assertNotIn("owner_id", captured)
+        self.assertFalse(captured["should_stop"]())
+        stop_event.set()
+        self.assertTrue(captured["should_stop"]())
 
     def test_revoked_session_is_rejected(self):
         self.auth.revoke_session(self.admin.token)
