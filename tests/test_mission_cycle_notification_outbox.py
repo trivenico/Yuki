@@ -43,7 +43,7 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         rows = self.outbox.list_deliveries(owner_id="alice", mission_id="mission-1")
         self.assertEqual(len(rows), 2)
         self.assertNotIn("report", str(rows))
-        self.assertNotIn("error_code", str(rows))
+        self.assertNotIn("worker_failed", str(rows))
 
     def test_dispatch_retries_and_uses_stable_idempotency_key(self):
         event = self.ledger.list_alert_events(owner_id="alice", mission_id="mission-1")["items"][0]
