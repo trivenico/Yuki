@@ -110,6 +110,32 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
         )[0].attempt, 1)
 
+    def test_dispatcher_executes_manual_trigger_through_same_fenced_path(self):
+        schedule = self.store.list_schedules(
+            actor=self.actor, workspace_id=self.workspace,
+        )[0]
+        queued = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="manual-dispatch",
+        )
+        seen = []
+        dispatcher = self.dispatcher(
+            lambda payload, occurrence_id: (
+                seen.append((payload, occurrence_id)) or b"manual brief"
+            ),
+        )
+        report = dispatcher.run_cycle(
+            actor=self.actor, workspace_id=self.workspace, limit=1,
+        )
+        self.assertEqual((report.claimed, report.succeeded, report.failed), (1, 1, 0))
+        self.assertEqual(seen[0][1], queued["occurrence_id"])
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        self.assertEqual(history[0]["trigger_kind"], "manual")
+        self.assertEqual(history[0]["status"], "succeeded")
+
     def test_cooperative_stop_does_not_claim_unprocessed_occurrences(self):
         self.store.create_schedule(
             actor=self.actor, workspace_id=self.workspace,
