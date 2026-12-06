@@ -43,7 +43,7 @@ class AuthenticatedRecurringAutomationAPI:
             return await self._respond(send, 401, {"error": "authentication_required"})
         base = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring", path)
         item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})", path)
-        action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|occurrences)", path)
+        action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|run-now|occurrences)", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         if not any((base, item, action, audit)):
             return await self._respond(send, 404, {"error": "not_found"})
@@ -78,6 +78,18 @@ class AuthenticatedRecurringAutomationAPI:
                     send, 200 if result is not None else 404,
                     {"schedule": self._public_schedule(result)} if result is not None else {"error": "not_found"},
                 )
+            if action and action.group(3) == "run-now" and method == "POST":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                key = self._header(scope, b"idempotency-key")
+                if key is None:
+                    return await self._respond(send, 400, {"error": "idempotency_key_required"})
+                result = await asyncio.to_thread(
+                    self.store.request_run_now, actor=user, workspace_id=action.group(1),
+                    schedule_id=action.group(2), idempotency_key=key,
+                )
+                return await self._respond(send, 202, {"occurrence": result})
             if action and action.group(3) == "skip-next" and method == "POST":
                 payload = await self._body(receive)
                 if set(payload) != {"expected_version"} or type(payload["expected_version"]) is not int:
