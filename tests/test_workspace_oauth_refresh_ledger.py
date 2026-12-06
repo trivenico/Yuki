@@ -105,8 +105,7 @@ class WorkspaceOAuthRefreshLedgerTests(unittest.TestCase):
                 outcome_category="none", next_run_at=1100,
             )
         self.ledger.resolve_stale(
-            actor=self.actor, workspace_id=self.workspace,
-            cycle_id=cycle, next_run_at=self.now[0] + 1,
+            actor=self.actor, workspace_id=self.workspace, cycle_id=cycle,
         )
         self.assertEqual(self.ledger.due(
             actor=self.actor, workspace_id=self.workspace,
