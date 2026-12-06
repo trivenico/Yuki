@@ -517,3 +517,25 @@ It requires the same recovery-outcome read authorization and supports a
 minimum-sample indicator. At most 1,000 snapshots are examined, with integrity
 checks before aggregation. No automatic reviewer assignment, task routing,
 policy update, or permission change occurs.
+
+
+## Specialist execution reliability intelligence
+
+The authenticated `GET /v1/missions/{mission_id}/specialist-execution` report
+aggregates the canonical mission plan's specialist assignments with task states
+read through the owner-authorized `TaskRuntime`. It reports assigned and
+unlinked subtasks, completed/needs-work/running/pending subtasks, linked task
+attempts, and succeeded/failed/cancelled/interrupted/active task-attempt counts.
+The report is bounded by the mission's 200-subtask/task-link limit and requires
+the caller to hold the mission recovery outcome read capability plus task-read
+authorization for every linked task.
+
+This is operational reliability telemetry, not a quality score. Retries count
+as separate task attempts, so attempt counts must not be interpreted as
+independent samples. The minimum-sample indicator is conservative and based
+on terminal attempts; no success-rate ranking, confidence-weighted truth,
+automatic reassignment, permission change, or policy update is performed.
+Specialist activity and review dispositions remain a separate participation
+report and are never used as execution-success signals. A missing or
+unreadable authoritative task record fails the report rather than being
+silently counted as success or failure.
