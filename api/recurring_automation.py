@@ -56,13 +56,14 @@ class AuthenticatedRecurringAutomationAPI:
         duration_anomalies = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-duration-anomalies", path)
         failure_patterns = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-failure-patterns", path)
         recommendation_feedback = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-recommendation-feedback", path)
+        recommendation_lifecycle = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-recommendation-lifecycle", path)
         remediation_effectiveness = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-remediation-effectiveness", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         occurrence_action = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{{32}})/(retry|cancel)",
             path,
         )
-        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, failure_patterns, recommendation_feedback, remediation_effectiveness, alert_action, occurrence_action)):
+        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, failure_patterns, recommendation_feedback, recommendation_lifecycle, remediation_effectiveness, alert_action, occurrence_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -133,6 +134,18 @@ class AuthenticatedRecurringAutomationAPI:
                     min_sample=min_sample, limit=limit,
                 )
                 return await self._respond(send, 200, {"duration_anomalies": report})
+            if recommendation_lifecycle and method == "GET":
+                window_days = self._query_int(scope, "window_days", 7, 1, 30)
+                min_occurrences = self._query_int(scope, "min_occurrences", 2, 2, 20)
+                min_sample = self._query_int(scope, "min_sample", 5, 3, 100)
+                limit = self._query_int(scope, "limit", 50, 1, 100)
+                report = await asyncio.to_thread(
+                    self.store.recommendation_lifecycle_report, actor=user,
+                    workspace_id=recommendation_lifecycle.group(1),
+                    window_days=window_days, min_occurrences=min_occurrences,
+                    min_sample=min_sample, limit=limit,
+                )
+                return await self._respond(send, 200, {"lifecycle": report})
             if remediation_effectiveness and method == "POST":
                 payload = await self._body(receive)
                 if set(payload) != {"schedule_id", "outcome_category", "evidence_reference"}:
