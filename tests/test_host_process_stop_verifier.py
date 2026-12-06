@@ -9,6 +9,7 @@ from automation.bounded_process_execution_ledger import BoundedProcessExecutionL
 from automation.host_process_stop_verifier import (
     HostProcessStopVerifier,
     build_host_verified_process_ledger,
+    build_host_verified_process_execution_service,
 )
 from automation.process_identity import capture_process_identity
 
@@ -140,6 +141,17 @@ class HostProcessStopVerifierTests(unittest.TestCase):
         self.assertEqual(
             composed.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
         )
+
+
+    def test_execution_service_composition_requires_trusted_runner(self):
+        with self.assertRaises(TypeError):
+            build_host_verified_process_execution_service(
+                str(Path(self.tmp.name) / "service.sqlite3"),
+                authorize=lambda actor, action, resource: True,
+                runner=object(),
+                host_id="worker-host-a",
+                handler_registry={"recovery-v1": "trusted.handlers:run"},
+            )
 
     def test_invalid_host_configuration_rejected(self):
         with self.assertRaises(ValueError):
