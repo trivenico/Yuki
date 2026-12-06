@@ -505,3 +505,15 @@ Do not authorize all authenticated users by default. For initial provisioning,
 the deployment operator must deliberately configure who may create workspaces
 and manage each workspace. Multi-workspace recovery selection remains
 fail-closed until an explicit workspace-selection contract is added.
+
+
+### Workspace ownership transfer
+
+The workspace administration API supports
+`POST /v1/workspaces/{workspace_id}/owner` with exactly
+`{"user_id": "<existing-active-member>"}`. The host policy must explicitly
+allow `workspace:owner:transfer`; the store independently requires the
+authenticated actor to be the current active workspace owner and the target
+to be an active member with an enabled account. The transaction demotes the
+previous owner to admin, promotes the target to owner, and appends one immutable
+audit event atomically. The target cannot be an outsider or the current owner.
