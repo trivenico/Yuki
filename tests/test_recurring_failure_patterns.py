@@ -28,7 +28,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
             first_run_at=self.now[0] + 60, idempotency_key="failure-schedule",
         )
 
-    def _record(self, index, category, *, status="failed", workspace=None, finished=None):
+    def _record(self, index, category, *, status="failed", workspace=None, finished=None, schedule_id=None):
         finished = self.now[0] - index if finished is None else finished
         with self.store._connect() as db:
             db.execute("""INSERT INTO recurring_occurrences
@@ -44,15 +44,25 @@ class RecurringFailurePatternTests(unittest.TestCase):
             self._record(i, "handler_failed")
         self._record(10, "deadline_exceeded")
         self._record(11, "policy_denied")
+        second = self.store.create_schedule(
+            actor=self.actor, workspace_id=self.workspace, task_type="research.brief",
+            input_data={"topic": "second"}, interval_seconds=7200,
+            first_run_at=self.now[0] + 120, idempotency_key="failure-schedule-2",
+        )
+        self._record(4, "handler_failed", schedule_id=second["schedule_id"])
         report = self.store.failure_pattern_report(
             actor=self.actor, workspace_id=self.workspace,
         )
-        self.assertEqual(report["category_totals"], (
-            {"outcome_category": "handler_failed", "occurrences": 3},
-            {"outcome_category": "deadline_exceeded", "occurrences": 1},
-            {"outcome_category": "policy_denied", "occurrences": 1},
-        ))
-        self.assertEqual(len(report["repeated_patterns"]), 1)
+        self.assertEqual(report["category_totals"][0]["outcome_category"], "handler_failed")
+        self.assertEqual(report["category_totals"][0]["occurrences"], 4)
+        self.assertEqual(report["category_totals"][0]["affected_schedules"], 2)
+        self.assertTrue(report["daily_trend"])
+        self.assertEqual(report["daily_trend"][0]["affected_schedules"], 2)
+        self.assertEqual(report["category_totals"][1]["outcome_category"], "deadline_exceeded")
+        self.assertEqual(report["category_totals"][1]["occurrences"], 1)
+        self.assertEqual(report["category_totals"][2]["outcome_category"], "policy_denied")
+        self.assertEqual(report["category_totals"][2]["occurrences"], 1)
+        self.assertEqual(len(report["repeated_patterns"]), 2)
         pattern = report["repeated_patterns"][0]
         self.assertEqual(pattern["outcome_category"], "handler_failed")
         self.assertEqual(pattern["severity"], "medium")
