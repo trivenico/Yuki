@@ -400,8 +400,19 @@ class ApprovedTestRunner:
         except BaseException:
             raise
         finally:
-            # TemporaryDirectory cleanup restores owner permissions as needed
-            # before removing the private staged tree.
+            # The staged tree is read-only to the child; restore owner write
+            # permission solely for deterministic parent-side cleanup.
+            if snapshot_root.exists():
+                for directory, _subdirs, files in os.walk(snapshot_root, topdown=False):
+                    for filename in files:
+                        try:
+                            os.chmod(Path(directory) / filename, 0o600)
+                        except OSError:
+                            pass
+                    try:
+                        os.chmod(directory, 0o700)
+                    except OSError:
+                        pass
             snapshot_context.cleanup()
 
     def _record(self, actor: str, action: str, outcome: str, digest: str, target: str) -> None:
