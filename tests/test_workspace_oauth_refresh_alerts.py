@@ -63,6 +63,12 @@ class WorkspaceOAuthRefreshAlertTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["status"], "resolved")
         self.assertEqual(alerts[0]["alert_type"], "stale_cycles")
+        events = self.service.list_events(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual([event["transition"] for event in reversed(events)], ["opened", "resolved"])
+        import sqlite3
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE workspace_oauth_refresh_alert_events SET transition='tampered'")
 
     def test_unauthorized_evaluation_and_read_are_denied(self):
         with self.assertRaises(PermissionError):
