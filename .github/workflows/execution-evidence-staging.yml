@@ -1,0 +1,27 @@
+name: Execution evidence staging tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: execution-evidence-staging-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test durable execution evidence staging and worker handoff
+        run: |
+          python -m unittest discover -s tests -p "test_execution_evidence_stager.py" -v
+          python -m unittest discover -s tests -p "test_gate_first_coding_worker.py" -v
