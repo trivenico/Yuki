@@ -76,7 +76,8 @@ def _child_entry(connection, handler_path: str, payload_json: str, max_result_by
 class BoundedProcessRunner:
     """Run one trusted import-path handler in a spawn-isolated child process."""
 
-    def __init__(self, *, timeout_seconds: float, termination_grace_seconds: float = 2.0,
+    def __init__(self, *, timeout_seconds: float, allowed_handlers,
+                 termination_grace_seconds: float = 2.0,
                  max_payload_bytes: int = 256 * 1024, max_result_bytes: int = 256 * 1024,
                  poll_interval_seconds: float = 0.02) -> None:
         for name, value in (
@@ -92,6 +93,20 @@ class BoundedProcessRunner:
         ):
             if type(value) is not int or not 1 <= value <= 4 * 1024 * 1024:
                 raise ValueError(f"{name} must be an integer from 1 to 4194304")
+        if isinstance(allowed_handlers, (str, bytes)):
+            raise TypeError("allowed_handlers must be a non-empty collection")
+        try:
+            handlers = frozenset(allowed_handlers)
+        except TypeError as exc:
+            raise TypeError("allowed_handlers must be a non-empty collection") from exc
+        if not handlers or any(
+            not isinstance(item, str) or not item or len(item) > 512
+            for item in handlers
+        ):
+            raise ValueError("allowed_handlers must contain bounded handler identifiers")
+        for handler in handlers:
+            _resolve_handler(handler)
+        self.allowed_handlers = handlers
         self.timeout_seconds = float(timeout_seconds)
         self.termination_grace_seconds = float(termination_grace_seconds)
         self.max_payload_bytes = max_payload_bytes
@@ -100,8 +115,8 @@ class BoundedProcessRunner:
 
     def run(self, *, handler_path: str, payload: dict,
             should_cancel: Callable[[], bool] | None = None) -> BoundedProcessResult:
-        if not isinstance(handler_path, str) or len(handler_path) > 512:
-            raise ValueError("handler_path must be bounded text")
+        if not isinstance(handler_path, str) or handler_path not in self.allowed_handlers:
+            raise ValueError("handler_path is not in the trusted handler allowlist")
         if should_cancel is not None and not callable(should_cancel):
             raise TypeError("should_cancel must be callable")
         if type(payload) is not dict:
