@@ -14,7 +14,7 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.scope = {
-            "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
+            "owner_id": "owner-1", "mission_id": "mission-1", "plan_id": "plan-1", "subtask_id": "build",
             "review_id": "review-old", "decision_digest": "a" * 64,
             "outcome": "failed", "evidence_refs": ("evidence-old",),
             "executor_agent_id": "builder", "source_task_id": "task-source", "mission_version": 7,
