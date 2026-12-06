@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from automation.workflow_store import WorkflowRunStore
@@ -66,6 +66,7 @@ class MissionStore:
         if not callable(authorize):
             raise TypeError('an explicit mission authorization adapter is required')
         self.database_path = workflow_store.database_path
+        self._workflow_store = workflow_store
         self._authorize = authorize
         with self._connect() as db:
             db.execute("""
@@ -313,6 +314,96 @@ class MissionStore:
             "state": row["state"],
             "source_task_id": row["source_task_id"],
         } for row in rows)
+
+    def _claim_assigned_task(
+        self, *, mission_id: str, owner_id: str, subtask_id: str,
+        specialist_id: str, task_id: str, worker_id: str,
+        lease_seconds: int = 60,
+    ):
+        """Atomically recheck mission assignment/dependencies and claim its task.
+
+        TaskRuntime performs service-actor task authorization before calling this
+        private store boundary. All mission and workflow predicates are then
+        checked in one SQLite write transaction.
+        """
+        mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        sid = self._id(subtask_id, "subtask_id")
+        specialist = self._id(specialist_id, "specialist_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a workflow run identifier")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 1 and 3600")
+        self._require(owner, "mission:task:claim", mid)
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT m.owner_id AS mission_owner,m.status AS mission_status,
+                       s.executor_agent_id,s.state AS subtask_state,
+                       s.source_task_id,s.dependencies_json,l.task_id,
+                       w.*
+                FROM missions m
+                JOIN mission_subtasks s
+                  ON s.mission_id=m.mission_id AND s.subtask_id=?
+                JOIN mission_task_links l
+                  ON l.mission_id=m.mission_id AND l.subtask_id=s.subtask_id
+                JOIN workflow_runs w ON w.run_id=l.task_id
+                WHERE m.mission_id=? AND l.task_id=?
+            """, (sid, mid, task_id)).fetchone()
+            if (
+                row is None or row["mission_owner"] != owner
+                or row["mission_status"] != "active"
+                or row["executor_agent_id"] != specialist
+                or row["subtask_state"] != "running"
+                or row["source_task_id"] != task_id
+                or row["task_id"] != task_id
+                or row["owner_id"] != owner
+            ):
+                raise MissionConflict("task is not the current owner-scoped specialist assignment")
+            for dependency_id in json.loads(row["dependencies_json"]):
+                dependency = db.execute(
+                    "SELECT state FROM mission_subtasks WHERE mission_id=? AND subtask_id=?",
+                    (mid, dependency_id),
+                ).fetchone()
+                if dependency is None or dependency["state"] != "succeeded":
+                    raise MissionConflict("mission dependencies are no longer satisfied")
+            if (
+                row["state"] != "queued"
+                or row["agent_execution_spec_id"] is not None
+                or row["agent_execution_spec_sha256"] is not None
+                or not row["workflow_name"].startswith(f"agent-{specialist}-")
+            ):
+                raise MissionConflict("specialist task is not eligible for this worker")
+            definition = json.loads(row["definition_json"])
+            if (
+                len(definition) != 1 or definition[0].get("action") != "emit"
+                or definition[0].get("requires_approval") is not True
+            ):
+                raise MissionConflict("specialist task definition is not approval-gated text output")
+            if self._workflow_store._requires_approval(definition) and not (
+                row["approved_by"] and row["approved_at"]
+                and row["approved_session_hash"]
+                and row["approval_digest"] == row["request_digest"]
+            ):
+                raise MissionConflict("specialist task approval is missing or stale")
+            updated = db.execute("""
+                UPDATE workflow_runs SET state='running',updated_at=?,
+                    version=version+1,attempts=attempts+1,lease_owner=?,
+                    lease_expires_at=?
+                WHERE run_id=? AND version=? AND state='queued'
+            """, (
+                now, worker_id.strip(), lease_expires, task_id, row["version"],
+            ))
+            if updated.rowcount != 1:
+                raise MissionConflict("specialist task was claimed concurrently")
+            claimed = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=?", (task_id,),
+            ).fetchone()
+            return self._workflow_store._row(claimed)
 
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
