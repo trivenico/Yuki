@@ -109,12 +109,14 @@ class MissionExecutionCoordinator:
                 "mission task policy denied or unavailable",
             )
             try:
+                subtask_records = self.missions.list_subtasks(
+                    mission_id=mission_id, owner_id=actor_id
+                )
+                assigned = next(
+                    row for row in subtask_records if row["subtask_id"] == subtask_id
+                )
                 envelope = self._definition(
-                    self._resolve(specialist, tuple(self.missions.list_subtasks(
-                        mission_id=mission_id, owner_id=actor_id
-                    )[next(i for i, row in enumerate(self.missions.list_subtasks(
-                        mission_id=mission_id, owner_id=actor_id
-                    )) if row["subtask_id"] == subtask_id)]["acceptance_criteria"]))
+                    self._resolve(specialist, tuple(assigned["acceptance_criteria"]))
                 )
             except Exception as exc:
                 raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
