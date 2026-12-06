@@ -241,3 +241,10 @@ A missing IPv6 route file is recorded as unavailable; it is not interpreted as p
 ### Expanded Linux socket-table diagnostics
 
 The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, and `unix` procfs tables. It reports TCP6 listeners, UDP local endpoints, and Unix socket type/state/inode/path metadata with bounded parsing. IPv6 addresses remain in raw kernel hexadecimal form; normalization is deferred until byte-order handling is validated against supported Linux architectures. Missing optional tables are not interpreted as proof that a protocol is disabled. Socket metadata is diagnostic only and does not prove cross-namespace reachability or isolation.
+
+
+### Durable gate-first sandbox lifecycle journal
+
+The task runtime accepts four explicit lifecycle event kinds: sandbox started, completed, failed, and cancelled. Recording them requires the dedicated `task:sandbox:event` authorization, a running task with durable owner/spec identity, the current worker lease, and the expected task version. Events are appended through the task event journal's compare-and-swap version check. The payload is metadata-only: it can contain the full daemon container ID, exit/timing flags, and SHA-256 digests of bounded output, but not raw output or workspace paths.
+
+This provides a durable, ordered lifecycle record; it does not itself attest the host, verify container isolation, persist execution artifacts, or complete/review the task. The production worker still needs a trusted composition that connects the gate executor callback to this API, stores immutable evidence, and routes the result through independent review and explicit owner approval.
