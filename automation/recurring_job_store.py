@@ -1175,6 +1175,11 @@ class RecurringJobStore:
             row["operator_feedback"][item["outcome"]] = {
                 "count": item["count"], "latest_at": item["latest_at"],
             }
+            latest_feedback = row.get("_latest_feedback")
+            if latest_feedback is None or item["latest_at"] > latest_feedback["latest_at"]:
+                row["_latest_feedback"] = {
+                    "outcome": item["outcome"], "latest_at": item["latest_at"],
+                }
         for item in effectiveness:
             row = by_pattern.setdefault(item["pattern_id"], {
                 "pattern_id": item["pattern_id"], "schedule_id": None,
@@ -1194,14 +1199,14 @@ class RecurringJobStore:
                 else "outcome_assessed_no_observed_improvement"
             )
         for row in by_pattern.values():
-            if row["verified_remediation"]:
+            latest_feedback = row.pop("_latest_feedback", None)
+            if row["verified_remediation"] or latest_feedback is None:
                 continue
-            feedback_states = row["operator_feedback"]
-            if "rejected" in feedback_states:
+            if latest_feedback["outcome"] == "rejected":
                 row["lifecycle_stage"] = "operator_rejected"
-            elif "deferred" in feedback_states:
+            elif latest_feedback["outcome"] == "deferred":
                 row["lifecycle_stage"] = "operator_deferred"
-            elif "accepted" in feedback_states:
+            elif latest_feedback["outcome"] == "accepted":
                 row["lifecycle_stage"] = "operator_accepted_awaiting_verified_remediation"
         ordered = sorted(
             by_pattern.values(),
