@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from api.mission_cycles import AuthenticatedMissionCycleAPI
 from automation.mission_cycle_ledger import MissionCycleLedger
@@ -64,8 +65,10 @@ class MissionCycleAPITests(unittest.TestCase):
             request_headers = list(headers)
             if token:
                 request_headers.append((b"authorization", ("Bearer " + token).encode()))
+            parsed = urlsplit(path)
             await self.api(
-                {"type": "http", "method": method, "path": path, "headers": request_headers},
+                {"type": "http", "method": method, "path": parsed.path,
+                 "query_string": parsed.query.encode("ascii"), "headers": request_headers},
                 receive, send,
             )
             return sent[0]["status"], json.loads(sent[1]["body"])
