@@ -205,3 +205,12 @@ When a host supplies `workspace_oauth_refresh_ledger` to `build_conversation_run
 - `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-schedules/{provider_id}/{account_id}/reauthorize` accepts only `expected_updated_at` and `next_run_at`. It succeeds only when the ledger's trusted reauthorization callback confirms a fresh credential generation and the schedule version still matches.
 
 All routes derive the actor from a live bearer session. Responses are no-store, contain no credentials or provider payloads, and return sanitized errors. The ledger's authorization callback remains the enforcement point for workspace membership and operator permissions; the host must configure it to use the same central workspace policy. Runtime wiring does not create a scheduler or grant credential access.
+
+
+### OAuth refresh dashboard and operator audit
+
+The refresh ledger exposes a bounded workspace dashboard through `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-dashboard`. It returns schedule rows (provider/account identifiers, next-run timestamp, safe status, failure count and schedule version) plus aggregate active/stale and 24-hour completed/failed counts. The endpoint requires `integrations:read`; the list is capped at 100 rows.
+
+Operator history is available through `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-audit`, requiring `workspace:audit:read`. The ledger records stale-cycle quarantine and successful reauthorization rescheduling in the same SQLite transaction as the state change. Audit rows include authenticated actor ID, workspace, action, provider/account identifiers, optional cycle ID and timestamp. SQLite triggers reject application-level UPDATE and DELETE; this is not tamper-proof against a database administrator or filesystem-level modification. No tokens, URLs, provider payloads, or exception strings are recorded.
+
+Hosts should expose these routes only through the configured central workspace authorization policy and protect operational dashboards with normal workspace access controls. Dashboard counts are point-in-time snapshots and are not a substitute for an external metrics/alerting pipeline.
