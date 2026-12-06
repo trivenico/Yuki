@@ -157,6 +157,8 @@ def build_conversation_runtime(
         raise TypeError("income_authorize must be callable")
     if evaluation_authorize is not None and not callable(evaluation_authorize):
         raise TypeError("evaluation_authorize must be callable")
+    if evaluation_authorize is None and workspace_authorize is not None:
+        evaluation_authorize = workspace_authorize
     if workspace_policy is not None:
         if not isinstance(workspace_policy, WorkspaceAuthorizationPolicy):
             raise TypeError("workspace_policy must be a WorkspaceAuthorizationPolicy")
