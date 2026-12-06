@@ -1,0 +1,137 @@
+import hashlib
+import hmac
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from core.oauth_authorization_service import OAuthAuthorizationService
+from core.oauth_credential_vault import SQLiteOAuthCredentialVault
+from core.workspace_oauth_authorization import (
+    WorkspaceOAuthAuthorizationService, WorkspaceOAuthVaultAdapter,
+)
+from core.workspace_oauth_credentials import WorkspaceOAuthCredentialService
+from core.workspace_oauth_registry import SQLiteWorkspaceOAuthRegistry
+
+
+class Cipher:
+    def encrypt(self, plaintext, *, associated_data):
+        return "k", hmac.new(b"c" * 32, associated_data + plaintext, hashlib.sha256).digest() + plaintext
+    def decrypt(self, key_id, ciphertext, *, associated_data):
+        tag, plaintext = ciphertext[:32], ciphertext[32:]
+        if key_id != "k" or not hmac.compare_digest(
+            tag, hmac.new(b"c" * 32, associated_data + plaintext, hashlib.sha256).digest()
+        ):
+            raise ValueError("invalid ciphertext")
+        return plaintext
+
+
+class Transactions:
+    def __init__(self):
+        self.created = []
+    def create(self, **kwargs):
+        self.created.append(kwargs)
+        return 123456
+
+
+class Transport:
+    def request_form(self, endpoint, *, fields):
+        return {"access_token": "access-token-123", "token_type": "Bearer",
+                "expires_in": 3600, "scope": "read"}
+
+
+class Identity:
+    def verify(self, *, access_token):
+        return {"subject": "account"}
+
+
+class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.workspace = "ws-" + "w" * 24
+        self.actor = SimpleNamespace(user_id="owner")
+        root = Path(self.temp.name)
+        authorize = lambda actor, action, workspace: (
+            getattr(actor, "user_id", None) == "owner"
+            and action == "integrations:manage" and workspace == self.workspace
+        )
+        self.registry = SQLiteWorkspaceOAuthRegistry(
+            str(root / "registry.db"), authorize=authorize,
+        )
+        self.registry.grant_consent(
+            actor=self.actor, actor_id="owner", workspace_id=self.workspace,
+            provider_id="provider", account_id="account", scopes=["read"],
+        )
+        vault = SQLiteOAuthCredentialVault(
+            str(root / "vault.db"), cipher=Cipher(), hmac_key=b"h" * 32,
+        )
+        credentials = WorkspaceOAuthCredentialService(
+            vault, authorize=authorize,
+            consent_check=lambda actor, workspace, provider, account, scopes:
+                self.registry.has_active_consent(
+                    actor=actor, workspace_id=workspace, provider_id=provider,
+                    account_id=account, scopes=scopes,
+                ),
+        )
+        self.adapter = WorkspaceOAuthVaultAdapter(
+            credentials, actor=self.actor, workspace_id=self.workspace,
+            provider_id="provider", account_id="account",
+        )
+        self.transactions = Transactions()
+        base = OAuthAuthorizationService(
+            transaction_store=self.transactions, credential_vault=self.adapter,
+            transport=Transport(), provider_id="provider", account_id="account",
+            client_id="client", authorization_endpoint="https://auth.example/authorize",
+            token_endpoint="https://auth.example/token",
+            allowed_authorization_hosts={"auth.example"},
+            redirect_uri="https://yuki.example/callback",
+            issuer="https://auth.example", resource="https://api.example",
+            scopes=["read"], identity_verifier=Identity(),
+        )
+        self.service = WorkspaceOAuthAuthorizationService(base, self.adapter)
+
+    def test_begin_binds_transaction_to_workspace_and_authenticated_session(self):
+        result = self.service.begin(session_id="authenticated-session-token")
+        self.assertIn("authorization_url", result)
+        self.assertEqual(self.transactions.created[0]["owner_id"], "workspace:" + self.workspace)
+        self.assertEqual(self.transactions.created[0]["session_id"], "authenticated-session-token")
+
+    def test_vault_adapter_persists_only_in_workspace_namespace(self):
+        version = self.adapter.store(
+            owner_id="workspace:" + self.workspace, provider_id="provider",
+            account_id="account", access_token="access-token-123",
+            refresh_token=None, expires_at=9999999999, scopes=["read"],
+        )
+        self.assertEqual(version, 1)
+        self.assertIsNotNone(self.adapter.credentials.vault.get(
+            owner_id="workspace:" + self.workspace,
+            provider_id="provider", account_id="account",
+        ))
+        self.assertIsNone(self.adapter.credentials.vault.get(
+            owner_id="owner", provider_id="provider", account_id="account",
+        ))
+
+    def test_adapter_rejects_personal_or_other_workspace_owner_override(self):
+        with self.assertRaises(PermissionError):
+            self.adapter.store(
+                owner_id="owner", provider_id="provider", account_id="account",
+                access_token="access-token-123", refresh_token=None,
+                expires_at=9999999999, scopes=["read"],
+            )
+
+    def test_revoked_consent_blocks_workspace_token_persistence(self):
+        self.registry.revoke_consent(
+            actor=self.actor, actor_id="owner", workspace_id=self.workspace,
+            provider_id="provider", account_id="account",
+        )
+        with self.assertRaises(Exception):
+            self.adapter.store(
+                owner_id="workspace:" + self.workspace, provider_id="provider",
+                account_id="account", access_token="access-token-123",
+                refresh_token=None, expires_at=9999999999, scopes=["read"],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
