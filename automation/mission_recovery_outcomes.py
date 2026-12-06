@@ -459,6 +459,7 @@ class MissionRecoveryOutcomeStore:
                 "unlinked_subtasks": 0,
                 "completed_subtasks": 0,
                 "needs_work_subtasks": 0,
+                "cancelled_subtasks": 0,
                 "running_subtasks": 0,
                 "pending_subtasks": 0,
                 "linked_task_attempts": 0,
@@ -476,6 +477,8 @@ class MissionRecoveryOutcomeStore:
                 item["completed_subtasks"] += 1
             elif state == "needs_work":
                 item["needs_work_subtasks"] += 1
+            elif state == "cancelled":
+                item["cancelled_subtasks"] += 1
             elif state == "running":
                 item["running_subtasks"] += 1
             elif state == "pending":
