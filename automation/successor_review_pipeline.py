@@ -75,6 +75,7 @@ class SuccessorReviewPipeline:
             "reviewer_agent_id": proposal.reviewer_agent_id,
             "reviewer_task_id": materialized_task_id,
             "plan_id": proposal.plan_id,
+            "mission_id": proposal.mission_id,
             "subtask_id": proposal.subtask_id,
             "executor_agent_id": proposal.executor_agent_id,
             "supersedes_review_id": proposal.supersedes_review_id,
