@@ -96,6 +96,20 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
         category, _ = MissionRecoveryOutcomeStore._compare(incomplete_review, incomplete_review)
         self.assertEqual(category, "insufficient_data")
 
+    def test_learning_report_is_bounded_descriptive_and_non_predictive(self):
+        report = self.outcomes.learning_report(
+            actor_id="alice", mission_id="review-mission", min_sample=3,
+        )
+        self.assertEqual(report["sample_count"], 0)
+        self.assertEqual(report["confidence"], "insufficient_sample")
+        self.assertEqual(report["interpretation"],
+                         "descriptive_historical_observation_not_causal_or_predictive")
+        self.assertEqual(report["policy_updates"], 0)
+        with self.assertRaises(ValueError):
+            self.outcomes.learning_report(
+                actor_id="alice", mission_id="review-mission", min_sample=2,
+            )
+
     def test_same_or_older_snapshot_is_rejected(self):
         with self.assertRaises(ValueError):
             self.outcomes.record(
