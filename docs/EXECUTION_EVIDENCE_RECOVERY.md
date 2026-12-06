@@ -414,3 +414,27 @@ ownership model (single local profile versus multiple workspaces/tenants),
 followed by a durable membership source and explicit provisioning/revocation
 operations. Resolver tests with a stub callback validate the adapter contract
 only; they do not establish that a real membership system exists.
+
+
+## Explicit authenticated operator API
+
+`api/recovery.py` provides an optional ASGI boundary mounted by
+`build_conversation_runtime()`. The endpoint is `POST /v1/recovery/cycles`.
+It is mounted but returns `recovery_unavailable` until the host application
+injects a `GateFirstAuthenticatedRecoveryScheduler` built with trusted
+authorization, task-state, evidence, audit, and principal-to-owner adapters.
+
+The endpoint revalidates the bearer session, permits only the `admin` and
+`operator` application roles, and passes an
+`AuthenticatedRecoveryPrincipal` to the scheduler. The scheduler's owner
+resolver revalidates the session again and must return an authoritative
+canonical owner identity. The HTTP body must be empty; caller-supplied owner
+IDs, task IDs, handler names, and limits are rejected. Task and scan limits
+are fixed by trusted server configuration and bounded at construction.
+
+The response contains only the durable cycle ID, status, and bounded counts.
+It does not expose task IDs, staged output, exception text, or stack traces.
+No scheduler thread or recurring job is started. The API action is synchronous
+and finite; graceful application shutdown continues to own only the resources
+that the host runtime explicitly composes. Until the host supplies a genuine
+owner mapping and all recovery adapters, the endpoint remains unavailable.
