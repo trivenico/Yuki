@@ -7,6 +7,8 @@ reviewer, task and evidence records.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from automation.independent_review_successors import ReviewSuccessorProposalStore
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.successor_review_decisions import SuccessorReviewDecisionStore
@@ -34,6 +36,22 @@ class SuccessorReviewComposition:
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime")
+        if not callable(runtime.authorize):
+            raise TypeError("runtime must have an explicit task authorization adapter")
+        database_paths = {
+            "workflow": runtime.store.database_path,
+            "proposals": proposal_database_path,
+            "materializer": materializer_database_path,
+            "decisions": decision_database_path,
+            "evidence": evidence_database_path,
+        }
+        normalized_paths = {}
+        for name, value in database_paths.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} database path must be non-empty text")
+            normalized_paths[name] = str(Path(value).expanduser().resolve(strict=False))
+        if len(set(normalized_paths.values())) != len(normalized_paths):
+            raise ValueError("workflow, proposal, materializer, decision and evidence databases must use distinct paths")
         callbacks = {
             "proposal_authorize": proposal_authorize,
             "predecessor_scope": predecessor_scope,
