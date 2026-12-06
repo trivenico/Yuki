@@ -79,8 +79,13 @@ heartbeat alone cannot terminate work.
 `automation/bounded_process_runner.py` provides a spawn-based primitive for
 running a trusted importable `module:callable` handler with a parent-owned
 deadline, bounded JSON input/output, cooperative parent cancellation, and
-terminate-then-kill cleanup. Child exceptions are reduced to a generic failure
-envelope; exception text and tracebacks are not sent to the parent.
+terminate-then-kill cleanup. The child is a multiprocessing daemon and cannot
+create nested multiprocessing children; this deliberately avoids untracked
+process descendants until a platform-specific process-tree containment layer
+exists. A result is accepted only after the child exits normally with code 0;
+a child that sends a result but remains alive or exits abnormally is treated as
+failed. Startup failures close both pipe endpoints. Child exceptions are reduced
+to a generic failure envelope; exception text and tracebacks are not sent to the parent.
 
 This primitive is not yet wired into `ExecutionEvidenceRecovery` or the
 authenticated scheduler. It does not itself provide tenant authorization,
