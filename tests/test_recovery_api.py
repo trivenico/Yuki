@@ -31,7 +31,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
-    def request(self, api, token=None, body=b""):
+    def request(self, api, token=None, body=None):
         async def run():
             sent = []
             received = False
@@ -40,7 +40,8 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
                 if received:
                     return {"type": "http.disconnect"}
                 received = True
-                return {"type": "http.request", "body": body, "more_body": False}
+                request_body = body if body is not None else json.dumps({"workspace_id": "ws-" + "a" * 24}).encode()
+                return {"type": "http.request", "body": request_body, "more_body": False}
             async def send(message):
                 sent.append(message)
             headers = []
@@ -77,7 +78,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
         api = AuthenticatedRecoveryAPI(
             _Downstream(), self.auth, scheduler,
-            authorize_recovery=lambda user: False,
+            authorize_recovery=lambda user, workspace_id: False,
         )
         status, body = self.request(api, self.admin.token)
         self.assertEqual(status, 403)
@@ -85,7 +86,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
 
     def test_authorization_adapter_exception_fails_closed(self):
         scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
-        def broken_authorizer(user):
+        def broken_authorizer(user, workspace_id):
             raise RuntimeError("sensitive adapter failure")
         api = AuthenticatedRecoveryAPI(
             _Downstream(), self.auth, scheduler,
@@ -108,7 +109,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
             api, self.admin.token, json.dumps({"owner_id": "victim"}).encode()
         )
         self.assertEqual(status, 400)
-        self.assertEqual(body, {"error": "empty_request_required"})
+        self.assertEqual(body, {"error": "workspace_selection_required"})
 
     def test_invokes_scheduler_with_authenticated_principal_and_fixed_limits(self):
         scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
@@ -123,7 +124,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         stop_event = threading.Event()
         api = AuthenticatedRecoveryAPI(
             _Downstream(), self.auth, scheduler, max_tasks=7, scan_limit=31,
-            should_stop=stop_event.is_set, authorize_recovery=lambda user: user.role == "admin",
+            should_stop=stop_event.is_set, authorize_recovery=lambda user, workspace_id: user.role == "admin",
         )
         status, body = self.request(api, self.admin.token)
         self.assertEqual(status, 200)
@@ -135,6 +136,7 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         self.assertEqual(captured["scan_limit"], 31)
         self.assertEqual(captured["principal"].user.user_id, self.admin.user.user_id)
         self.assertEqual(captured["principal"].session_token, self.admin.token)
+        self.assertEqual(captured["principal"].workspace_id, "ws-" + "a" * 24)
         self.assertNotIn("owner_id", captured)
         self.assertFalse(captured["should_stop"]())
         stop_event.set()
