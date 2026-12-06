@@ -34,6 +34,7 @@ jobs:
           python -m unittest discover -s tests -p "test_workspace_oauth_credentials.py" -v
           python -m unittest discover -s tests -p "test_workspace_oauth_registry.py" -v
           python -m unittest discover -s tests -p "test_workspace_oauth_lifecycle.py" -v
+          python -m unittest discover -s tests -p "test_workspace_oauth_api.py" -v
           python -m unittest discover -s tests -p "test_authenticated_evaluation_api.py" -v
           python -m unittest discover -s tests -p "test_evaluation_run_store.py" -v
           python -m unittest discover -s tests -p "test_income_api.py" -v
@@ -46,3 +47,4 @@ jobs:
           python -m unittest discover -s tests -p "test_bounded_process_execution_service.py" -v
           python -m unittest discover -s tests -p "test_process_identity.py" -v
           python -m unittest discover -s tests -p "test_host_process_stop_verifier.py" -v
+
