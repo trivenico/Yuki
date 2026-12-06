@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Callable, Mapping
 
-from automation.mission_store import MissionStore
+from automation.mission_store import MissionConflict, MissionStore
 from automation.specialist_result import SpecialistResult
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.workflow_store import WorkflowConflict
@@ -113,8 +113,8 @@ class MissionSpecialistWorker:
                     task_id=task_id,
                     worker_id=self.worker_id,
                 )
-            except WorkflowConflict:
-                # Another worker or an approval/state transition won the race.
+            except (WorkflowConflict, MissionConflict):
+                # Another worker or an approval/dependency/state transition won the race.
                 continue
             return self._execute(claimed)
         return None
