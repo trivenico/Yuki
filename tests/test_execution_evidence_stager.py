@@ -99,6 +99,33 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
             ("task-1",),
         )
 
+    def test_recovery_cursor_survives_stager_recreation(self):
+        self.stager.stage(owner_id="alice", task_id="task-1", content=b"older")
+        self.stager.stage(owner_id="alice", task_id="task-2", content=b"newer")
+        self.states[("alice", "task-2")] = "succeeded"
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(
+                actor_id="alice", limit=1, scan_limit=1,
+            ),
+            (),
+        )
+        # Recreate the stager against the same durable workflow database.
+        restarted = ExecutionEvidenceStager(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice"
+                and ((task in {"task-1", "task-2"} and action == "agent:evidence:recover")
+                     or (task == "" and action == "agent:evidence:recover:list"))
+            ),
+            task_state=lambda actor, task: self.states.get((actor, task), "unavailable"),
+        )
+        self.assertEqual(
+            restarted.list_recoverable_tasks(
+                actor_id="alice", limit=1, scan_limit=1,
+            ),
+            ("task-2",),
+        )
+
     def test_recoverable_task_listing_requires_dedicated_permission(self):
         self.allowed = False
         with self.assertRaises(StagedEvidenceDenied):
@@ -108,7 +135,7 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stager.list_recoverable_tasks(actor_id="alice", limit=0)
         with self.assertRaises(ValueError):
-            self.stager.list_recoverable_tasks(actor_id="alice", limit=2, scan_limit=1)
+            self.stager.list_recoverable_tasks(actor_id="alice", limit=2, scan_limit=0)
 
     def test_detects_staged_byte_corruption(self):
         self.stager.stage(owner_id="alice", task_id="task-1", content=b"output")
