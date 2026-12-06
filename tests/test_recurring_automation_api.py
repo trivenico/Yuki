@@ -101,6 +101,42 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         status, response = self.request("GET", path, self.session.token, query=b"window_days=31")
         self.assertEqual(status, 400)
 
+    def test_verified_remediation_api_requires_host_verifier_and_is_authenticated(self):
+        _, created = self.create()
+        schedule_id = created["schedule"]["schedule_id"]
+        for index in (1, 2):
+            with self.store._connect() as db:
+                db.execute("""INSERT INTO recurring_occurrences
+                    (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                     started_at,heartbeat_at,finished_at,outcome_category)
+                    VALUES(?,?,?,?, 'failed',1,?,?,?,'handler_failed')""",
+                    (f"{index + 200:032x}", schedule_id, self.workspace, index,
+                     self.now[0] - 5, self.now[0] - 5, self.now[0]))
+        self.store._verify_remediation = lambda *args: True
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-remediation-effectiveness"
+        payload = {
+            "schedule_id": schedule_id, "outcome_category": "handler_failed",
+            "evidence_reference": "change-12345678",
+        }
+        status, result = self.request(
+            "POST", path, self.session.token, payload,
+            headers=[(b"idempotency-key", b"remediation-api-0001")],
+        )
+        self.assertEqual(status, 201)
+        status, replay = self.request(
+            "POST", path, self.session.token, payload,
+            headers=[(b"idempotency-key", b"remediation-api-0001")],
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(replay["remediation"]["event_id"], result["remediation"]["event_id"])
+        status, report = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(report["effectiveness"]["interpretation"],
+                         "observational_before_after_not_causal")
+        status, _ = self.request("POST", path, payload=payload,
+                                 headers=[(b"idempotency-key", b"remediation-api-0002")])
+        self.assertEqual(status, 401)
+
     def test_recommendation_feedback_endpoints_require_auth_and_idempotency(self):
         _, created = self.create()
         schedule_id = created["schedule"]["schedule_id"]
