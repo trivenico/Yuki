@@ -746,3 +746,26 @@ Heartbeats remain an explicit host responsibility for long-running invocations;
 the runner does not spawn background threads. A process crash after the
 execution claim leaves a running record that an authorized operator can later
 mark interrupted. No task is automatically reclaimed or retried.
+
+### Authenticated mission cycle lifecycle API
+
+When explicitly configured in `build_conversation_runtime`, the
+`AuthenticatedMissionCycleAPI` exposes:
+
+- `POST /v1/missions/{mission_id}/cycles` — create or idempotently retrieve a
+  cycle record using an `Idempotency-Key` header and bounded `max_tasks`.
+- `GET /v1/missions/{mission_id}/cycles/{cycle_id}` — read the owner-scoped
+  record.
+- `POST /v1/missions/{mission_id}/cycles/recover` — mark bounded stale
+  records interrupted using an offset-aware `heartbeat_before` cutoff.
+
+The API derives the session user from bearer authentication, then requires a
+trusted host-supplied `mission_cycle_owner_resolver(user, mission_id)` to map
+that identity to the canonical mission owner. It never accepts owner IDs from
+request payloads. The ledger performs action-specific authorization for
+start, read, and recovery. Runtime composition requires the ledger database
+to be the authentication database.
+
+This API does not invoke the cycle runner, claim execution, dispatch tasks,
+resume interrupted work, or expose callback configuration. Recovery returns
+`resumed: 0` by design.
