@@ -375,7 +375,7 @@ class RecurringJobStore:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT status FROM recurring_schedules
                 WHERE workspace_id=? AND schedule_id=?""", (workspace_id, schedule)).fetchone()
-            if row is None or row["status"] != "active":
+            if row is None:
                 raise RecurringJobConflict("schedule is unavailable for manual execution")
             prior = db.execute("""SELECT request_sha256,occurrence_id FROM recurring_manual_idempotency
                 WHERE workspace_id=? AND schedule_id=? AND idempotency_key=?""",
@@ -391,6 +391,8 @@ class RecurringJobStore:
                     raise RecurringJobError("manual trigger record is missing")
                 db.execute("COMMIT")
                 return dict(occurrence)
+            if row["status"] != "active":
+                raise RecurringJobConflict("schedule is unavailable for manual execution")
             db.execute("""INSERT INTO recurring_occurrences
                 (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
                  started_at,heartbeat_at,trigger_kind)
