@@ -304,6 +304,10 @@ class ReviewSuccessorProposalStore:
 
     @staticmethod
     def _read(row: sqlite3.Row) -> ReviewSuccessorProposal:
+        if row["mission_id"] is None:
+            raise ReviewSuccessorConflict(
+                "legacy proposal has no canonical mission binding; fail closed."
+            )
         if row["evidence_manifest_json"] is None:
             raise ReviewSuccessorConflict(
                 "legacy proposal has no immutable approved evidence manifest; fail closed."
