@@ -1,0 +1,180 @@
+"""Authenticated workspace API for durable recurring schedules."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from core.auth import BuiltInAuthService
+from automation.recurring_job_store import (
+    RecurringJobConflict, RecurringJobDenied, RecurringJobStore,
+)
+
+_WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
+_SCHEDULE = r"[0-9a-f]{32}"
+_PREFIX = "/v1/workspaces"
+
+
+class AuthenticatedRecurringAutomationAPI:
+    """Schedule CRUD and safe run history; execution remains host-scheduled."""
+
+    def __init__(self, app: Any, auth_service: BuiltInAuthService,
+                 store: RecurringJobStore) -> None:
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService")
+        if not isinstance(store, RecurringJobStore):
+            raise TypeError("store must be a RecurringJobStore")
+        self.app, self.auth, self.store = app, auth_service, store
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "/")
+        if not path.startswith(_PREFIX + "/") or "/automation/recurring" not in path:
+            await self.app(scope, receive, send)
+            return
+        user = await self._user(scope)
+        if user is None:
+            return await self._respond(send, 401, {"error": "authentication_required"})
+        base = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring", path)
+        item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})", path)
+        action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|occurrences)", path)
+        audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
+        if not any((base, item, action, audit)):
+            return await self._respond(send, 404, {"error": "not_found"})
+        method = scope.get("method", "GET").upper()
+        try:
+            if base and method == "POST":
+                payload = await self._body(receive)
+                if set(payload) != {"task_type", "input_data", "interval_seconds", "first_run_at"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                key = self._header(scope, b"idempotency-key")
+                if key is None:
+                    return await self._respond(send, 400, {"error": "idempotency_key_required"})
+                result = await asyncio.to_thread(
+                    self.store.create_schedule, actor=user, workspace_id=base.group(1),
+                    task_type=payload["task_type"], input_data=payload["input_data"],
+                    interval_seconds=payload["interval_seconds"],
+                    first_run_at=payload["first_run_at"], idempotency_key=key,
+                )
+                return await self._respond(send, 201, {"schedule": result})
+            if base and method == "GET":
+                limit = self._query_int(scope, "limit", 100, 1, 200)
+                rows = await asyncio.to_thread(
+                    self.store.list_schedules, actor=user, workspace_id=base.group(1), limit=limit,
+                )
+                return await self._respond(send, 200, {"schedules": rows})
+            if item and method == "GET":
+                result = await asyncio.to_thread(
+                    self.store.get_schedule, actor=user,
+                    workspace_id=item.group(1), schedule_id=item.group(2),
+                )
+                return await self._respond(
+                    send, 200 if result is not None else 404,
+                    {"schedule": result} if result is not None else {"error": "not_found"},
+                )
+            if action and action.group(3) == "occurrences" and method == "GET":
+                limit = self._query_int(scope, "limit", 50, 1, 200)
+                rows = await asyncio.to_thread(
+                    self.store.list_occurrences, actor=user, workspace_id=action.group(1),
+                    schedule_id=action.group(2), limit=limit,
+                )
+                return await self._respond(send, 200, {"occurrences": rows})
+            if audit and method == "GET":
+                limit = self._query_int(scope, "limit", 100, 1, 500)
+                rows = await asyncio.to_thread(
+                    self.store.list_audit, actor=user, workspace_id=audit.group(1), limit=limit,
+                )
+                return await self._respond(send, 200, {"events": rows})
+            if (item and method == "DELETE") or (action and action.group(3) in {"pause", "resume"} and method == "POST"):
+                payload = await self._body(receive)
+                if set(payload) != {"expected_version"} or type(payload["expected_version"]) is not int:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                workspace_id = item.group(1) if item else action.group(1)
+                schedule_id = item.group(2) if item else action.group(2)
+                status = "deleted" if item else ("paused" if action.group(3) == "pause" else "active")
+                result = await asyncio.to_thread(
+                    self.store.set_status, actor=user, workspace_id=workspace_id,
+                    schedule_id=schedule_id, status=status,
+                    expected_version=payload["expected_version"],
+                )
+                return await self._respond(send, 200, {"schedule": result})
+            return await self._respond(send, 405, {"error": "method_not_allowed"})
+        except RecurringJobDenied:
+            return await self._respond(send, 403, {"error": "workspace_action_denied"})
+        except RecurringJobConflict:
+            return await self._respond(send, 409, {"error": "schedule_conflict"})
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 503, {"error": "recurring_automation_unavailable"})
+
+    async def _user(self, scope):
+        token = self._header(scope, b"authorization")
+        if token is None:
+            return None
+        scheme, sep, value = token.partition(" ")
+        if not sep or scheme.lower() != "bearer" or not value or len(value) > 256:
+            return None
+        try:
+            return await asyncio.to_thread(self.auth.resolve_session, value)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _header(scope, name):
+        for key, value in scope.get("headers", []):
+            if isinstance(key, bytes) and key.lower() == name:
+                try:
+                    return value.decode("latin-1")
+                except Exception:
+                    return None
+        return None
+
+    @staticmethod
+    def _query_int(scope, name, default, minimum, maximum):
+        from urllib.parse import parse_qs
+        values = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=False).get(name)
+        if not values:
+            return default
+        if len(values) != 1 or not values[0].isdigit():
+            raise ValueError("invalid_query")
+        result = int(values[0])
+        if not minimum <= result <= maximum:
+            raise ValueError("invalid_query")
+        return result
+
+    @staticmethod
+    async def _body(receive):
+        chunks = bytearray()
+        while True:
+            event = await receive()
+            if event.get("type") == "http.disconnect":
+                raise ValueError("client disconnected")
+            if event.get("type") != "http.request":
+                continue
+            chunks.extend(event.get("body", b""))
+            if len(chunks) > 16_384:
+                raise ValueError("request too large")
+            if not event.get("more_body", False):
+                break
+        value = json.loads(chunks.decode("utf-8") or "{}")
+        if not isinstance(value, dict):
+            raise ValueError("JSON object required")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]})
+        await send({"type": "http.response.body", "body": body})
