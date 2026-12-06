@@ -48,7 +48,7 @@ class AuthenticatedRecurringAutomationAPI:
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
-        if not any((base, item, action, audit, dashboard, retry_action)):
+        if not any((base, item, action, audit, dashboard, retry_action, cancel_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
