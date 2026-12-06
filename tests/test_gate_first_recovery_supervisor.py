@@ -72,7 +72,7 @@ class GateFirstRecoverySupervisorTests(unittest.TestCase):
         supervisor = GateFirstCodingRecoverySupervisor(
             evidence_stager=self.stager, recovery=FakeRecovery(self.stager),
         )
-        for owner in (" alice", "alice ", "alice\\n", "alice\\x00", "alice\\x7f", "", " "):
+        for owner in (" alice", "alice ", "alice" + chr(10), "alice" + chr(0), "alice" + chr(127), "", " "):
             with self.subTest(owner=owner):
                 with self.assertRaises(ValueError):
                     supervisor.run_cycle(owner_id=owner)
