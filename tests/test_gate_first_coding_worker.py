@@ -88,6 +88,18 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             audit=lambda event: None,
         )
         self.evidence_persister = ReviewEvidencePersister(self.evidence_store)
+        self.evidence_stager = ExecutionEvidenceStager(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and task == self.task.task_id
+                and action in {"agent:evidence:stage", "agent:evidence:recover"}
+            ),
+            task_state=lambda actor, task: (
+                self.store.get(task).state
+                if actor == "alice" and self.store.get(task).owner_id == actor
+                else "unavailable"
+            ),
+        )
 
     def _profile(self, spec, digest):
         self.assertEqual(spec.spec_id, self.spec.spec_id)
@@ -105,6 +117,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=executor,
             profile_resolver=self._profile, evidence_persister=self.evidence_persister,
+            evidence_stager=self.evidence_stager,
             lease_seconds=90, renew_before_seconds=30,
         )
         completed = worker.run_once()
@@ -190,6 +203,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
             profile_resolver=self._profile,
+            evidence_stager=self.evidence_stager,
             evidence_persister=lambda task, result: {
                 "reference": "a" * 48, "source_task_id": "another-owner-task",
                 "sha256": "b" * 64, "media_type": "text/plain",
@@ -259,6 +273,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
             profile_resolver=bad_profile,
+            evidence_stager=self.evidence_stager,
             evidence_persister=self.evidence_persister,
         )
         with self.assertRaises(GateFirstCodingWorkerError):
