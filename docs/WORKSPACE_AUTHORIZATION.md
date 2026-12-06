@@ -71,3 +71,12 @@ This is an incremental migration, not a blanket conversion of all owner-scoped A
 The authenticated evaluation API accepts an optional `workspace_id` in run-creation JSON and as a query parameter for listing or retrieving runs. The central policy grants `evaluations:read` to active workspace members and `evaluations:manage` to workspace owners/admins. Creation is therefore restricted to owners/admins; members can inspect shared run reports. Run records remain partitioned by their existing `owner_id` field, which is the authenticated user ID for personal runs and the explicitly authorized workspace ID for shared runs. The public API omits that internal partition key.
 
 Evaluation provider/model selection remains server-controlled; workspace sharing does not let callers submit provider identities, reports, or arbitrary execution settings. Without a configured workspace policy, workspace-scoped evaluation requests fail closed. Personal evaluation behavior remains unchanged.
+
+
+## Workspace OAuth credential isolation
+
+The central policy defines `integrations:read` for active workspace members and `integrations:manage` for owners/admins. The encrypted credential service in `core.workspace_oauth_credentials` intentionally requires `integrations:manage` for every secret-bearing operation, including retrieval for trusted execution. A member's metadata-read permission is not a credential-read permission.
+
+The service stores workspace credentials in the existing encrypted OAuth vault under a distinct `workspace:` owner namespace. The vault's AEAD associated data binds ciphertext to that namespace, provider, account, and token kind. This keeps personal owner IDs and workspace IDs cryptographically and logically distinct. The service validates canonical workspace IDs and calls the trusted authorization callback on every store, retrieval, rotation, and disconnect. Callback exceptions and unknown memberships fail closed.
+
+This is the credential access primitive, not a complete shared-integration product flow. OAuth authorization initiation/callback, safe member-visible connection metadata, workspace consent records, audit events, and trusted workload execution identity are not yet wired to this service. Do not expose `get_for_trusted_execution` directly as a member-facing API or model tool. Only a trusted integration runtime should receive credentials after owner/admin authorization and its own workload authorization.
