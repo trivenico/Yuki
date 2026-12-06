@@ -12,6 +12,8 @@ import sqlite3
 import uuid
 from typing import Any, Callable
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 
 class WorkspaceOAuthNotificationOutbox:
     _WORKSPACE = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
@@ -33,7 +35,7 @@ class WorkspaceOAuthNotificationOutbox:
             raise ValueError("max_attempts must be from 1 to 20")
         if type(lease_seconds) is not int or not 5 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be from 5 to 3600")
-        self._path = database_path
+        self._path = prepare_private_sqlite_path(database_path)
         self._authorize = authorize
         self._destinations = destinations_for_workspace
         self._deliver = deliver
@@ -144,6 +146,24 @@ class WorkspaceOAuthNotificationOutbox:
                     inserted += cursor.rowcount
             db.execute("COMMIT")
         return {"queued": inserted, "destinations": len(normalized)}
+
+    def list_deliveries(self, *, actor: Any, workspace_id: str,
+                        limit: int = 100) -> tuple[dict[str, Any], ...]:
+        self._allowed(actor, workspace_id, "integrations:read")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        with self._connect() as db:
+            rows = db.execute("""SELECT outbox_id,event_id,destination_id,channel,status,
+                attempts,next_attempt_at,last_error_category,created_at,updated_at
+                FROM workspace_oauth_notification_outbox WHERE workspace_id=?
+                ORDER BY created_at DESC,outbox_id DESC LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+        return tuple({
+            "outbox_id": r[0], "event_id": r[1], "destination_id": r[2],
+            "channel": r[3], "status": r[4], "attempts": r[5],
+            "next_attempt_at": r[6], "last_error_category": r[7],
+            "created_at": r[8], "updated_at": r[9],
+        } for r in rows)
 
     def dispatch_due(self, *, actor: Any, workspace_id: str, limit: int = 20) -> dict[str, int]:
         self._allowed(actor, workspace_id, "integrations:manage")
