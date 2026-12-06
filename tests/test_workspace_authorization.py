@@ -118,6 +118,25 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
             self.global_admin, "workspace:disable", self.workspace_a,
         ))
 
+    def test_workspace_membership_does_not_grant_oauth_or_mcp_credential_access(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+        )
+        # OAuth grants and MCP policy are still user-owned. Workspace membership
+        # must not silently widen access to credentials or connected services.
+        for user in (self.global_admin, self.other_admin, self.member):
+            for action in (
+                "oauth:read", "oauth:manage",
+                "mcp:read", "mcp:manage",
+                "integrations:credentials:read",
+            ):
+                self.assertFalse(self.policy.authorize_user(
+                    user, action, self.workspace_a,
+                ), (user.user_id, action))
+
 
 if __name__ == "__main__":
     unittest.main()
