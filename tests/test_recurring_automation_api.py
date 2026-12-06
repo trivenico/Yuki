@@ -219,6 +219,25 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("schedule.created", {row["action"] for row in audit["events"]})
 
+    def test_cancel_endpoint_cancels_queued_occurrence_and_rejects_running(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        manual = self.store.request_run_now(
+            actor=self.admin, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="cancel-api",
+        )
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"occurrences/{manual['occurrence_id']}/cancel")
+        status, response = self.request("POST", path, self.session.token, {})
+        self.assertEqual(status, 200)
+        self.assertEqual(response["occurrence"]["status"], "cancelled")
+        self.now[0] = schedule["next_run_at"]
+        running = self.store.claim_due(actor=self.admin, workspace_id=self.workspace)[0]
+        running_path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                        f"occurrences/{running.occurrence_id}/cancel")
+        status, response = self.request("POST", running_path, self.session.token, {})
+        self.assertEqual(status, 409)
+
     def test_retry_endpoint_queues_idempotent_failed_occurrence(self):
         _, body = self.create()
         schedule = body["schedule"]
