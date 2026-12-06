@@ -89,6 +89,15 @@ class MissionStoreTests(unittest.TestCase):
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        linked_version = self.missions.get(mission_id="mission-1", owner_id="alice").version
+        # Simulate a caller retrying after the link committed but its response was lost.
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        self.assertEqual(
+            self.missions.get(mission_id="mission-1", owner_id="alice").version,
+            linked_version,
+        )
         self.complete_task(task)
         self.missions.mark_source_task_succeeded(
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
