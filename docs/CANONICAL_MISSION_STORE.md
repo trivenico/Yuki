@@ -393,3 +393,34 @@ acceptance. All consequential recovery remains behind the separate
 remediation proposal, human decision, and approval-gated task preparation
 boundaries. SQLite append-only triggers are application-level protections,
 not tamper-proof against a database administrator.
+
+
+## Immutable mission recovery planning
+
+`automation/mission_recovery_planning.py` converts a durable, owner-authorized
+recovery diagnosis into a bounded plan using fixed rules keyed by observed
+diagnostic category. Each step carries the canonical subtask and specialist,
+observed state, unmet dependencies, acceptance criteria, multiple bounded
+recovery options, a recommended first option, a coarse risk assessment, success
+criteria, and verification steps.
+
+Plans bind the exact diagnosis ID and SHA-256 digest, mission ID/version, and
+optional evidence snapshot ID/digest. The planning engine rechecks that the
+mission is still active at the diagnosis version before persistence and again
+inside the write transaction. Plans are owner-scoped, integrity-checked,
+idempotent, and protected by application-level append-only SQLite triggers.
+
+The engine is deterministic and deliberately does not inspect free-form task
+output, exception messages, or model-generated commands. Risk levels describe
+fixed operational categories, not a verified impact analysis. Root cause and
+external truth remain unverified. The plan records
+`automatic_actions_taken=0`, `execution_started=false`, and
+`mission_accepted=false`.
+
+Plans are recommendations, not executable task definitions. The engine does
+not approve workflow tasks, enqueue work, dispatch specialists, mutate mission
+state, or grant mission acceptance. A host must separately authorize and route
+any selected remediation through the existing remediation proposal, human
+decision, fresh execution-policy, and approval-gated task-preparation
+boundaries. The canonical mission CI workflow discovers this test module via
+the `test_mission*.py` pattern.
