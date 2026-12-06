@@ -826,3 +826,10 @@ Alert evaluation never interrupts, restarts, retries, or dispatches cycle work.
 It is not scheduled automatically. Delivery notifications are not part of
 this milestone; alert state and event history remain available through the
 authenticated API.
+
+
+### Mission-cycle alert notification outbox
+
+`MissionCycleNotificationOutbox` provides a durable, owner-scoped outbox for persisted mission-cycle alert transitions. A trusted host supplies destination resolution and delivery callbacks; destinations are represented only by opaque IDs and channels, never by tenant-supplied URLs or credentials. Enqueue validates each event against the immutable `mission_cycle_alert_events` ledger and deduplicates by owner, mission, event, and destination. Payloads contain only alert identity/type, transition, observed value, threshold, and event timestamp; cycle reports and exception text are excluded.
+
+Dispatch is an explicit bounded call. Claims use expiring leases and fencing tokens, retries use bounded exponential backoff, and exhausted deliveries become dead-letter records. The stable downstream idempotency key is event ID plus destination ID. External delivery is at-least-once: a receiver must honor that key to suppress duplicates. The host must ensure destination consent/verification and secure transport; this module does not validate or fetch destination URLs. No scheduler, automatic notification dispatch, or exactly-once guarantee is provided. Delivery history is owner-authorized and omits payloads and secrets.
