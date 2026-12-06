@@ -59,7 +59,7 @@ class RecoveryCycleLedger:
             """)
             db.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_gate_first_recovery_active_owner
-                ON gate_first_recovery_cycles(owner_id) WHERE status='active'
+                ON gate_first_recovery_cycles(owner_id) WHERE status IN ('active', 'stale')
             """)
 
     @contextmanager
@@ -198,6 +198,27 @@ class RecoveryCycleLedger:
                 return cursor.rowcount
         except sqlite3.Error as exc:
             raise RecoveryCycleLedgerError("stale recovery cycles could not be marked") from exc
+
+    def resolve_stale(self, *, actor_id: str, cycle_id: str) -> None:
+        """Release a stale-cycle lock only after an explicit operator decision."""
+        owner = self._owner(actor_id)
+        if not self._allowed(owner, "agent:recovery:cycle:resolve"):
+            raise RecoveryCycleLedgerDenied("stale recovery cycle resolution is not authorized")
+        if not isinstance(cycle_id, str) or not cycle_id or len(cycle_id) > 64:
+            raise ValueError("cycle_id must be bounded text")
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE gate_first_recovery_cycles
+                    SET status='interrupted', failure_category='stale_resolved_interrupted',
+                        finished_at=?
+                    WHERE cycle_id=? AND owner_id=? AND status='stale'""",
+                    (self._now(), cycle_id, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise RecoveryCycleLedgerError("stale recovery cycle was not found")
+        except sqlite3.Error as exc:
+            raise RecoveryCycleLedgerError("stale recovery cycle could not be resolved") from exc
 
     def record(self, *, owner_id: str, attempted_count: int,
                recovered_count: int, failed_count: int) -> str:
