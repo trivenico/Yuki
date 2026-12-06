@@ -1,4 +1,5 @@
 import sqlite3
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -147,6 +148,32 @@ class MissionCycleLedgerTests(unittest.TestCase):
         self.assertEqual(summary["stale_running_cycles"], 0)
         with self.assertRaises(ValueError):
             self.ledger.summary(owner_id="alice", mission_id="mission-1", stale_after_seconds=1)
+
+    def test_alerts_deduplicate_acknowledge_and_resolve(self):
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="cycle-alert-fail-1", max_tasks=1)
+        self.ledger.finish(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], status="failed", report={"safe": True}, error_code="worker_failed")
+        first = self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", failure_threshold=1)
+        self.assertEqual(first["opened"], 1)
+        replay = self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", failure_threshold=1)
+        self.assertEqual(replay["updated"], 1)
+        alerts = self.ledger.list_alerts(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(len(alerts), 1)
+        acknowledged = self.ledger.acknowledge_alert(owner_id="alice", mission_id="mission-1", alert_id=alerts[0]["alert_id"])
+        self.assertEqual(acknowledged["status"], "acknowledged")
+        events = self.ledger.list_alert_events(owner_id="alice", mission_id="mission-1")
+        self.assertEqual({item["transition"] for item in events["items"]}, {"opened", "acknowledged"})
+        with self.assertRaises(PermissionError):
+            self.ledger.acknowledge_alert(owner_id="mallory", mission_id="mission-1", alert_id=alerts[0]["alert_id"])
+        with self.assertRaises(ValueError):
+            self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", stale_after_seconds=1)
+
+    def test_stale_and_prolonged_cycle_alerts_are_observational(self):
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="cycle-alert-stale-1", max_tasks=1)
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE mission_execution_cycles SET started_at='2000-01-01T00:00:00+00:00', heartbeat_at='2000-01-01T00:00:00+00:00' WHERE cycle_id=?", (cycle["cycle_id"],))
+        result = self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", stale_after_seconds=30, prolonged_after_seconds=60)
+        self.assertEqual(result["opened"], 2)
+        self.assertEqual(self.ledger.get(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"])["status"], "running")
 
     def test_stale_recovery_marks_interrupted_without_replaying(self):
         cycle = self.ledger.start(
