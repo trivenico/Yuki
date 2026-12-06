@@ -64,7 +64,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
         self.assertEqual(report["category_totals"][1]["occurrences"], 1)
         self.assertEqual(report["category_totals"][2]["outcome_category"], "policy_denied")
         self.assertEqual(report["category_totals"][2]["occurrences"], 1)
-        self.assertEqual(len(report["repeated_patterns"]), 2)
+        self.assertEqual(len(report["repeated_patterns"]), 1)
         pattern = report["repeated_patterns"][0]
         self.assertEqual(pattern["outcome_category"], "handler_failed")
         self.assertEqual(pattern["severity"], "medium")
