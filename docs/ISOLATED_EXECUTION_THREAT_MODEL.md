@@ -89,7 +89,7 @@ A container is not automatically a sufficient security boundary. The selected ru
 
 ## 5. Existing Yuki behavior and known gaps
 
-- ApprovedTestRunner is a host subprocess runner. It uses a fixed Python module invocation, allow-list, approval callback, timeout, and audit callback, but its child process still executes with the host user's permissions. It is suitable only for trusted code and is not a sandbox.
+- ApprovedTestRunner is a host subprocess runner. It uses a fixed Python module invocation, allow-list, approval callback, timeout, and audit callback. It now binds approval to a bounded manifest of the non-secret workspace and executes from a private digest-verified snapshot, excluding configured secret/tool/cache paths. The child still executes with the host user's permissions; this is a source-integrity improvement, not a sandbox. It is suitable only for trusted code and must not execute untrusted agent output.
 - run_approved_regression_candidate rejects this host runner. It must remain fail-closed until a separately implemented and validated sandbox backend exists.
 - The existing workspace proposal, diff, impact, and regression planning layers are preparation/review components; they do not provide isolation.
 - `core/sandbox_policy.py` defines restrictive policy values. `core/sandbox_runtime.py` builds Docker argv and validates a capability declaration, but the argv builder does not launch Docker or probe the daemon. The capability record is metadata and is not proof of enforcement.
