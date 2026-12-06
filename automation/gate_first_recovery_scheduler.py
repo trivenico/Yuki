@@ -45,7 +45,7 @@ class GateFirstAuthenticatedRecoveryScheduler:
                 "principal is not authorized for evidence recovery"
             ) from exc
         if (not isinstance(owner_id, str) or not owner_id.strip()
-                or len(owner_id) > 200 or "\\x00" in owner_id):
+                or len(owner_id) > 200 or "\x00" in owner_id):
             raise GateFirstRecoveryAuthorizationError(
                 "principal is not authorized for evidence recovery"
             )
