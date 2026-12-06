@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedge
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 from automation.workspace_oauth_refresh_alerts import WorkspaceOAuthRefreshAlertService
 from automation.workspace_oauth_refresh_observability import WorkspaceOAuthRefreshObservability
+from automation.workspace_oauth_notification_outbox import WorkspaceOAuthNotificationOutbox
 from core.auth import BuiltInAuthService
 
 
@@ -61,9 +63,21 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             ),
             clock=lambda: self.now[0],
         )
+        self.outbox = WorkspaceOAuthNotificationOutbox(
+            database_path=str(root / "refresh.db"),
+            authorize=lambda actor, action, workspace: (
+                actor.user_id == self.actor.user_id and workspace == self.workspace
+                and action == "integrations:manage"
+            ),
+            destinations_for_workspace=lambda actor, workspace: [
+                {"destination_id": "ops", "channel": "slack"},
+            ],
+            deliver=lambda destination, channel, payload, key: True,
+            clock=lambda: self.now[0],
+        )
         self.api = AuthenticatedWorkspaceOAuthRefreshAPI(
             Downstream(), self.auth, self.ledger, rate_limiter=self.rate_limiter,
-            alert_service=self.alert_service,
+            alert_service=self.alert_service, notification_outbox=self.outbox,
         )
 
     def request(self, path, payload=None, token=None, method='POST'):
@@ -140,6 +154,23 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             self.ledger._authorize = original
         self.assertEqual(status, 200)
         self.assertEqual(body["provider_quotas"], {})
+
+    def test_authenticated_notification_dispatch(self):
+        with sqlite3.connect(self.ledger.database_path) as db:
+            db.execute("""INSERT INTO workspace_oauth_refresh_alert_events
+                (event_id,alert_id,workspace_id,alert_type,transition,observed_value,threshold,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                ("a" * 32, "b" * 32, self.workspace, "stale_cycles", "opened", 1, 1, self.now[0]))
+        event = {
+            "event_id": "a" * 32, "alert_id": "b" * 32,
+            "alert_type": "stale_cycles", "transition": "opened",
+            "observed_value": 1, "threshold": 1, "created_at": self.now[0],
+        }
+        self.outbox.enqueue_events(actor=self.actor, workspace_id=self.workspace, events=[event])
+        path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-notifications/dispatch"
+        status, body = self.request(path, token=self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["delivered"], 1)
 
     def test_alert_evaluation_is_deduplicated_and_readable(self):
         cycle = self.ledger.start(
