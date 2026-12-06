@@ -132,8 +132,8 @@ class ExecutionEvidenceStager:
         actor = self._identity(actor_id, "actor_id")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100")
-        if type(scan_limit) is not int or not limit <= scan_limit <= 5000:
-            raise ValueError("scan_limit must be an integer from limit to 5000")
+        if type(scan_limit) is not int or not 1 <= scan_limit <= 5000:
+            raise ValueError("scan_limit must be an integer from 1 to 5000")
         if not self._allowed(actor, "agent:evidence:recover:list", ""):
             raise StagedEvidenceDenied("staged execution evidence listing is not authorized")
         candidates: list[tuple[str, str]] = []
