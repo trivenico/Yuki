@@ -250,8 +250,7 @@ class MissionStore:
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
         sid, tid = self._id(subtask_id, "subtask_id"), self._id(task_id, "task_id")
-        import datetime
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             mission = db.execute("SELECT owner_id,status FROM missions WHERE mission_id=?", (mid,)).fetchone()
@@ -261,6 +260,9 @@ class MissionStore:
                 raise PermissionError("mission is not available to this owner")
             if task is None or task["owner_id"] != owner:
                 raise PermissionError("task is not owned by this mission owner")
+            task_state = db.execute("SELECT state FROM workflow_runs WHERE run_id=?", (tid,)).fetchone()["state"]
+            if task_state != "queued":
+                raise MissionConflict("only queued workflow tasks can be linked to a mission subtask")
             if subtask is None or subtask["state"] not in ("pending", "needs_work"):
                 raise MissionConflict("subtask is not eligible for task linkage")
             dependencies = db.execute(
@@ -306,8 +308,12 @@ class MissionStore:
                 raise MissionConflict("linked workflow task has not authoritatively succeeded")
             if row["state"] not in ("running", "succeeded"):
                 raise MissionConflict("subtask is not eligible to record source task success")
-            db.execute("UPDATE mission_subtasks SET state='succeeded' WHERE mission_id=? AND subtask_id=?",
-                       (mid, sid))
+            if row["state"] == "running":
+                now = datetime.now(timezone.utc).isoformat()
+                db.execute("UPDATE mission_subtasks SET state='succeeded' WHERE mission_id=? AND subtask_id=?",
+                           (mid, sid))
+                db.execute("UPDATE missions SET version=version+1, updated_at=? WHERE mission_id=? AND owner_id=?",
+                           (now, mid, owner))
 
     def reconcile_successor(self, *, owner_id: str, mission_id: str, plan_id: str, subtask_id: str,
                              expected_version: int, predecessor_decision_digest: str,
