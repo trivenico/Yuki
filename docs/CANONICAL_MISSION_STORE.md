@@ -666,3 +666,22 @@ rejected for host/operator review. The host must supply trusted authorization,
 worker identities, spec/profile resolvers, evidence persistence and recovery
 adapters. No authenticated API route or deployed background scheduler is
 implied by this integration primitive.
+
+## Trusted host composition
+
+`automation.gate_first_mission_composition.build_gate_first_mission_supervisor`
+is the host composition entry point for gate-first mission execution. The
+application supplies the canonical `MissionStore`, specialist-to-worker
+mapping, shared `ExecutionEvidenceStager`, and trusted authorization
+callbacks. The factory verifies that all workers share the exact `TaskRuntime`,
+the mission and task stores resolve to the same database path, each worker has
+a unique actor identity, and all workers use the same evidence stager.
+
+For each configured specialist, the factory constructs an
+`ExecutionEvidenceRecovery` adapter using that worker's actor and trusted
+evidence persister. The reconciler resolves actors only from the fixed
+specialist mapping and invokes recovery only for the resolved worker actor.
+The supervisor then remains a finite host-invoked cycle. The factory does not
+derive tenant ownership from an HTTP payload, start background work, or expose
+an authenticated endpoint; an application must separately compose its
+authenticated principal-to-owner policy and any managed scheduler.
