@@ -140,8 +140,14 @@ def build_conversation_runtime(
         raise TypeError("recovery_authorize must be callable")
     if workspace_memberships is not None and not isinstance(workspace_memberships, SQLiteWorkspaceMembershipStore):
         raise TypeError("workspace_memberships must be a SQLiteWorkspaceMembershipStore")
-    if (workspace_memberships is None) != (workspace_authorize is None):
-        raise ValueError("workspace_memberships and workspace_authorize must be configured together")
+    if workspace_memberships is None and (
+        workspace_authorize is not None or workspace_policy is not None
+    ):
+        raise ValueError("workspace authorization requires workspace_memberships")
+    if workspace_memberships is not None and (
+        workspace_authorize is None and workspace_policy is None
+    ):
+        raise ValueError("workspace_memberships requires workspace authorization")
     if workspace_memberships is not None and workspace_memberships.database_path != auth_service.database_path:
         raise ValueError("workspace_memberships must share the authentication database")
     if workspace_authorize is not None and not callable(workspace_authorize):
