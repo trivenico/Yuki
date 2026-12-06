@@ -103,6 +103,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
             outcome="accepted", idempotency_key="feedback-key-0001",
         )
         self.assertEqual(first["event_id"], replay["event_id"])
+        self.assertEqual(first["pattern_id"], replay["pattern_id"])
         self.assertFalse(first["replayed"])
         self.assertTrue(replay["replayed"])
         report = self.store.recommendation_feedback_report(
