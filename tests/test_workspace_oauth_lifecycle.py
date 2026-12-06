@@ -38,19 +38,25 @@ class WorkspaceOAuthLifecycleTests(unittest.TestCase):
             str(Path(self.temp.name) / "vault.db"), cipher=TestCipher(),
             hmac_key=b"h" * 32, clock=lambda: 100,
         )
-        self.credentials = WorkspaceOAuthCredentialService(vault, authorize=authorize)
         self.registry = SQLiteWorkspaceOAuthRegistry(
             str(Path(self.temp.name) / "registry.db"), authorize=authorize,
             clock=lambda: 100,
+        )
+        self.credentials = WorkspaceOAuthCredentialService(
+            vault, authorize=authorize,
+            consent_check=lambda actor, workspace, provider, account, scopes: self.registry.has_active_consent(
+                actor=actor, workspace_id=workspace, provider_id=provider,
+                account_id=account, scopes=scopes,
+            ),
+        )
+        self.registry.grant_consent(
+            actor=self.actor, actor_id="owner", workspace_id=self.workspace,
+            provider_id="provider", account_id="account", scopes=["read"],
         )
         self.credentials.store(
             actor=self.actor, workspace_id=self.workspace, provider_id="provider",
             account_id="account", access_token="access.token",
             refresh_token="refresh.token", expires_at=500, scopes=["read"],
-        )
-        self.registry.grant_consent(
-            actor=self.actor, actor_id="owner", workspace_id=self.workspace,
-            provider_id="provider", account_id="account", scopes=["read"],
         )
         self.registry.register(
             actor=self.actor, actor_id="owner", workspace_id=self.workspace,
