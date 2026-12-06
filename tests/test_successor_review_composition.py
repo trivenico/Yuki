@@ -150,6 +150,19 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
             self.assertEqual(current.version, 4)
             self.assertEqual(current.active_decision_digest, "c" * 64)
 
+            mismatched = SimpleNamespace(**{
+                **decision.__dict__, "manifest_digest": "d" * 64,
+            })
+            with self.assertRaises(PermissionError):
+                composition._reconcile_verified(
+                    owner_id="alice", proposal=proposal, decision=mismatched,
+                )
+            unchanged = composition.missions.get(
+                mission_id="mission-1", owner_id="alice",
+            )
+            self.assertEqual(unchanged.version, 4)
+            self.assertEqual(unchanged.active_decision_digest, "c" * 64)
+
     def test_public_pipeline_reconciles_only_after_scope_and_evidence_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
