@@ -98,7 +98,10 @@ class AuthenticatedRecoveryAPI:
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None
-        user = await asyncio.to_thread(self.auth.resolve_session, token)
+        try:
+            user = await asyncio.to_thread(self.auth.resolve_session, token)
+        except Exception:
+            return None, None
         return user, token if user is not None else None
 
     @staticmethod
