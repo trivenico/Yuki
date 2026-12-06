@@ -45,7 +45,7 @@ class RecurringTaskDispatcher:
             raise ValueError("max_batch must be from 1 to 100")
         normalized: dict[str, Callable] = {}
         for task_type, handler in handlers.items():
-            if task_type not in store._allowed_task_types or not callable(handler):
+            if task_type not in store.allowed_task_types or not callable(handler):
                 raise ValueError("handler registry contains an unapproved task type or handler")
             normalized[task_type] = handler
         self._store = store
