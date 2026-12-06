@@ -30,7 +30,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.authorize = lambda actor, action, workspace: (
             self.allowed and actor.user_id == self.admin.user_id
             and workspace == self.workspace
-            and action in {"automation:read", "automation:manage"}
+            and action in {"automation:read", "automation:manage", "workspace:audit:read"}
         )
         self.store = RecurringJobStore(
             str(root / "recurring.db"), authorize=self.authorize,
@@ -75,7 +75,8 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         status, body = self.create()
         self.assertEqual(status, 201)
         schedule = body["schedule"]
-        self.assertEqual(schedule["created_by"], self.admin.user_id)
+        self.assertNotIn("created_by", schedule)
+        self.assertNotIn("workspace_id", schedule)
         status, retry = self.create()
         self.assertEqual(status, 201)
         self.assertEqual(retry["schedule"]["schedule_id"], schedule["schedule_id"])
