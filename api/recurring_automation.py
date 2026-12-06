@@ -47,10 +47,20 @@ class AuthenticatedRecurringAutomationAPI:
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
+        cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
         if not any((base, item, action, audit, dashboard, retry_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
+            if cancel_action and method == "POST":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.store.cancel_queued_occurrence, actor=user,
+                    workspace_id=cancel_action.group(1), occurrence_id=cancel_action.group(2),
+                )
+                return await self._respond(send, 200, {"occurrence": result})
             if retry_action and method == "POST":
                 payload = await self._body(receive)
                 if payload:
