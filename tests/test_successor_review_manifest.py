@@ -16,6 +16,7 @@ class SuccessorReviewManifestTests(unittest.TestCase):
             "reviewer_agent_id": "reviewer", "supersedes_review_id": "review-old",
             "supersedes_decision_digest": "a" * 64,
             "source_task_id": "task-source", "mission_version": 4,
+            "mission_id": "mission-1",
         }
         self.manifest = (
             ("criterion-a", "evidence-a", "b" * 64, "Artifact compiles and passes tests."),
@@ -52,7 +53,14 @@ class SuccessorReviewManifestTests(unittest.TestCase):
         )
 
     def test_digest_binds_manifest_to_proposal_metadata(self):
-        changed_binding = dict(self.binding, mission_version=5)
+        changed_binding = dict(self.binding, mission_id="mission-2")
+        self.assertNotEqual(
+            canonical_manifest_digest(binding=self.binding, manifest=self.manifest),
+            canonical_manifest_digest(binding=changed_binding, manifest=self.manifest),
+        )
+
+    def test_digest_changes_when_mission_identity_changes(self):
+        changed_binding = dict(self.binding, mission_id="mission-2")
         self.assertNotEqual(
             canonical_manifest_digest(binding=self.binding, manifest=self.manifest),
             canonical_manifest_digest(binding=changed_binding, manifest=self.manifest),
