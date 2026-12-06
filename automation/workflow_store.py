@@ -282,12 +282,15 @@ class WorkflowRunStore:
     def claim_next(
         self, *, worker_id: str, lease_seconds: int = 60,
         workflow_names: tuple[str, ...] | None = None,
+        require_signed_delegation: bool = False,
     ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool.")
         if workflow_names is not None:
             if (not isinstance(workflow_names, tuple) or not 1 <= len(workflow_names) <= 100
                     or any(not isinstance(name, str) or not name.strip() or len(name) > _MAX_NAME_CHARS
@@ -301,16 +304,28 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
+            signed_filter = ""
+            if require_signed_delegation:
+                signed_table = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_delegations'"
+                ).fetchone()
+                if signed_table is None:
+                    return None
+                signed_filter = (
+                    " AND EXISTS (SELECT 1 FROM signed_delegations sd "
+                    "WHERE sd.task_id=workflow_runs.run_id)"
+                )
             if workflow_names is None:
                 rows = db.execute(
                     "SELECT * FROM workflow_runs WHERE state='queued' "
-                    "ORDER BY created_at, run_id LIMIT 100"
+                    + signed_filter + " ORDER BY created_at, run_id LIMIT 100"
                 ).fetchall()
             else:
                 placeholders = ",".join("?" for _ in workflow_names)
                 rows = db.execute(
                     "SELECT * FROM workflow_runs WHERE state='queued' "
-                    f"AND workflow_name IN ({placeholders}) ORDER BY created_at, run_id LIMIT 100",
+                    f"AND workflow_name IN ({placeholders})"
+                    + signed_filter + " ORDER BY created_at, run_id LIMIT 100",
                     workflow_names,
                 ).fetchall()
             row = next((
