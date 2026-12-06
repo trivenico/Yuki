@@ -62,6 +62,15 @@ class ReviewEvidenceStoreTests(unittest.TestCase):
                 evidence_ref=evidence.evidence_ref, expected_sha256=evidence.sha256,
             )
 
+    def test_accepts_url_safe_workflow_task_ids(self):
+        task_id = "_worker-task-9"
+        self.task_states[("owner-1", task_id)] = "succeeded"
+        evidence = self.store.register(
+            actor_id="owner-1", source_task_id=task_id,
+            content=b"workflow output", media_type="text/plain",
+        )
+        self.assertEqual(evidence.source_task_id, task_id)
+
     def test_rejects_registration_from_non_succeeded_task(self):
         self.task_states[("owner-1", "task-1")] = "running"
         with self.assertRaises(ReviewEvidenceDenied):
