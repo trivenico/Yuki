@@ -142,7 +142,7 @@ class BoundedProcessRunner:
                         raw = receive.recv_bytes(self.max_result_bytes + 1)
                     except (EOFError, OSError) as exc:
                         raise BoundedProcessError(
-                            "bounded handler exited without a complete result"
+                            "bounded handler exited without a result"
                         ) from exc
                     if len(raw) > self.max_result_bytes:
                         raise BoundedProcessError("bounded handler result exceeded its size limit")
