@@ -1,0 +1,93 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.auth import BuiltInAuthService
+from core.workspace_membership import SQLiteWorkspaceMembershipStore, WorkspaceMembershipDenied
+from core.workspace_authorization import WorkspaceAuthorizationPolicy
+
+
+class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.auth = BuiltInAuthService(
+            str(Path(self.temp.name) / "auth.sqlite"), password_iterations=100_000,
+        )
+        self.global_admin = self.auth.bootstrap_admin("policy-admin", "a secure admin password")
+        self.other_admin = self.auth.create_account("policy-other", "a secure other password")
+        self.member = self.auth.create_account("policy-member", "a secure member password")
+        self.policy = None
+        self.store = SQLiteWorkspaceMembershipStore(
+            self.auth.database_path,
+            authorize=lambda actor, action, workspace: (
+                self.policy.authorize_actor(actor, action, workspace)
+                if self.policy is not None else False
+            ),
+        )
+        self.policy = WorkspaceAuthorizationPolicy(
+            self.auth, self.store,
+            authorize_global=lambda user, action, workspace: (
+                user.role == "admin" and action == "workspace:create" and workspace is None
+            ),
+        )
+        self.workspace_a = self.store.create_workspace(self.global_admin.user_id, "Workspace A")
+        self.workspace_b = self.store.create_workspace(self.other_admin.user_id, "Workspace B")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_global_admin_does_not_gain_authority_in_another_workspace(self):
+        self.assertFalse(self.policy.authorize_user(
+            self.global_admin, "workspace:members:manage", self.workspace_b,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.global_admin, "workspace:audit:read", self.workspace_b,
+        ))
+
+    def test_workspace_member_cannot_manage_or_read_audit(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "workspace:members:manage", self.workspace_a,
+        ))
+        self.assertFalse(self.policy.authorize_user(
+            self.member, "workspace:audit:read", self.workspace_a,
+        ))
+        self.assertTrue(self.policy.authorize_user(
+            self.member, "workspace:members:read", None,
+        ))
+
+    def test_only_workspace_owner_can_grant_admin(self):
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.member.user_id,
+        )
+        with self.assertRaises(WorkspaceMembershipDenied):
+            self.store.add_member(
+                self.member.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+            )
+        self.store.add_member(
+            self.global_admin.user_id, self.workspace_a, self.other_admin.user_id, "admin",
+        )
+
+    def test_unknown_action_and_disabled_workspace_fail_closed(self):
+        self.assertFalse(self.policy.authorize_user(
+            self.global_admin, "workspace:superuser", self.workspace_a,
+        ))
+        self.store.disable_workspace(self.global_admin.user_id, self.workspace_a)
+        self.assertFalse(self.policy.authorize_user(
+            self.global_admin, "workspace:members:manage", self.workspace_a,
+        ))
+
+    def test_disabled_account_and_nonmember_are_denied(self):
+        self.assertFalse(self.policy.authorize_user(
+            self.other_admin, "workspace:members:manage", self.workspace_a,
+        ))
+        self.auth.disable_user(self.global_admin.user_id)
+        self.assertFalse(self.policy.authorize_user(
+            self.global_admin, "workspace:disable", self.workspace_a,
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
