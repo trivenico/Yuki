@@ -178,7 +178,7 @@ class MissionConflictResolutionStore:
                        rationale,created_at
                 FROM mission_conflict_resolutions
                 WHERE snapshot_id=? AND owner_id=?
-                ORDER BY created_at,resolution_id LIMIT 50
+                ORDER BY rowid LIMIT 50
             """, (snapshot_id, actor)).fetchall()
         resolutions = [{
             "resolution_id": row["resolution_id"],
