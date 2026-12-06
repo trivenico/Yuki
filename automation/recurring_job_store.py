@@ -45,6 +45,7 @@ class RecurringOccurrence:
     attempt: int
     lease_token: str
     lease_until: int
+    trigger_kind: str = "scheduled"
 
 
 class RecurringJobStore:
@@ -112,6 +113,7 @@ class RecurringJobStore:
                     finished_at INTEGER,
                     outcome_category TEXT NOT NULL DEFAULT 'none',
                     result_sha256 TEXT,
+                    trigger_kind TEXT NOT NULL DEFAULT 'scheduled',
                     UNIQUE(schedule_id,scheduled_for)
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_recurring_one_active_per_schedule
@@ -120,6 +122,14 @@ class RecurringJobStore:
                     ON recurring_occurrences(workspace_id,status,lease_until);
                 CREATE INDEX IF NOT EXISTS idx_recurring_occurrence_history
                     ON recurring_occurrences(schedule_id,scheduled_for DESC);
+                CREATE TABLE IF NOT EXISTS recurring_manual_idempotency (
+                    workspace_id TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    occurrence_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY(workspace_id,schedule_id,idempotency_key)
+                );
                 CREATE TABLE IF NOT EXISTS recurring_schedule_audit (
                     event_id TEXT PRIMARY KEY,
                     workspace_id TEXT NOT NULL,
@@ -137,6 +147,9 @@ class RecurringJobStore:
                     BEFORE DELETE ON recurring_schedule_audit BEGIN
                     SELECT RAISE(ABORT,'recurring audit is append-only'); END;
             """)
+            occurrence_columns = {row["name"] for row in db.execute("PRAGMA table_info(recurring_occurrences)")}
+            if "trigger_kind" not in occurrence_columns:
+                db.execute("ALTER TABLE recurring_occurrences ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'scheduled'")
 
     @contextmanager
     def _connect(self):
