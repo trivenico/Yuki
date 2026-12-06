@@ -103,6 +103,18 @@ class MissionGateFirstWorkerSupervisor:
             if worker is None:
                 counts["pending"] += 1
                 continue
+            try:
+                resolved_actor = self.reconciler.resolve_task_actor(
+                    owner_id=owner_id, mission_id=mission_id,
+                    subtask_id=link["subtask_id"], task_id=link["task_id"],
+                    specialist_id=specialist_id,
+                )
+            except PermissionError:
+                counts["rejected"] += 1
+                continue
+            if resolved_actor != worker.actor_id:
+                counts["rejected"] += 1
+                continue
             # Do not pre-read queued task state with the worker actor:
             # gate-first authorization intentionally grants task reads only
             # after a valid lease. The atomic mission-aware claim below is the
