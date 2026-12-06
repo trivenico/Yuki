@@ -26,6 +26,8 @@ _MAX_FILE_BYTES = 256 * 1024
 _MAX_PATCH_BYTES = 1024 * 1024
 _MAX_OUTPUT_BYTES = 64 * 1024
 _MAX_TEST_TIMEOUT = 120
+_MAX_TEST_SNAPSHOT_FILES = 20000
+_MAX_TEST_SNAPSHOT_BYTES = 128 * 1024 * 1024
 _SAFE_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _BLOCKED_PARTS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".azure", ".config"})
 _SECRET_PART = re.compile(r"(^\.env($|\.)|secret|credential|password|token|private.?key|id_rsa|id_ed25519)", re.I)
@@ -274,21 +276,37 @@ class ApprovedTestRunner:
         if not source_file.is_file():
             raise ToolInputError("allow-listed test module is missing from the workspace.")
 
-        # unittest imports every parent package before the selected module. Bind
-        # each package initializer into approval too; otherwise changing
-        # pkg/__init__.py after approval could execute unapproved code.
-        approval_files = []
-        parts = test_module.split(".")
-        for depth in range(1, len(parts)):
-            initializer = self.root.joinpath(*parts[:depth], "__init__.py")
-            if not initializer.is_file():
-                raise ToolInputError("every test package must have an explicit __init__.py.")
-            approval_files.append(initializer)
-        approval_files.append(source_file)
+        # Snapshot the complete non-secret workspace, not just the selected test
+        # module: tests can import application modules and package initializers.
+        # Excluded directories/secrets are deliberately unavailable to the child.
+        snapshot_files = []
+        total_snapshot_bytes = 0
+        for directory, subdirs, filenames in os.walk(self.root, topdown=True, followlinks=False):
+            current = Path(directory)
+            kept_dirs = []
+            for dirname in sorted(subdirs):
+                candidate = current / dirname
+                if dirname in _BLOCKED_PARTS or _SECRET_PART.search(dirname) or candidate.is_symlink():
+                    continue
+                kept_dirs.append(dirname)
+            subdirs[:] = kept_dirs
+            for filename in sorted(filenames):
+                item = current / filename
+                relative = item.relative_to(self.root)
+                if any(part in _BLOCKED_PARTS or _SECRET_PART.search(part) for part in relative.parts):
+                    continue
+                if item.is_symlink() or not item.is_file():
+                    continue
+                total_snapshot_bytes += item.stat().st_size
+                if len(snapshot_files) >= _MAX_TEST_SNAPSHOT_FILES or total_snapshot_bytes > _MAX_TEST_SNAPSHOT_BYTES:
+                    raise ToolInputError("workspace exceeds the bounded approved-test snapshot limits.")
+                snapshot_files.append(item)
+        if source_file not in snapshot_files:
+            raise ToolInputError("selected test target is excluded from the approved snapshot.")
 
         def source_manifest():
             manifest = []
-            for item in approval_files:
+            for item in snapshot_files:
                 try:
                     relative = item.relative_to(self.root).as_posix()
                     resolved = item.resolve(strict=True)
@@ -297,12 +315,12 @@ class ApprovedTestRunner:
                     for part in Path(relative).parts:
                         cursor = cursor / part
                         if cursor.is_symlink():
-                            raise ToolInputError("symlink test targets are not allowed.")
+                            raise ToolInputError("symlink paths are not allowed in test snapshots.")
                     if not resolved.is_file():
-                        raise ToolInputError("test source must be a regular file.")
+                        raise ToolInputError("snapshot source must be a regular file.")
                     payload = resolved.read_bytes()
                 except (OSError, RuntimeError, ValueError) as exc:
-                    raise ToolInputError("test source changed or escaped the workspace.") from exc
+                    raise ToolInputError("workspace source changed or escaped during snapshot preparation.") from exc
                 manifest.append({"path": relative, "sha256": hashlib.sha256(payload).hexdigest()})
             return manifest
 
@@ -327,15 +345,15 @@ class ApprovedTestRunner:
         except ToolInputError:
             self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
             raise
-        # Stage exactly the approved test module and package initializers into a
-        # private snapshot. The child never imports the mutable live workspace.
-        # This remains a trusted-code host runner, not an isolation boundary.
+        # Stage the complete digest-approved workspace (minus excluded secrets
+        # and tool/cache directories). The child never imports the mutable live
+        # workspace. This remains a trusted-code host runner, not a sandbox.
         snapshot_context = tempfile.TemporaryDirectory(prefix="yuki-approved-tests-")
         try:
             snapshot_root = Path(snapshot_context.name)
             snapshot_manifest = []
             expected_by_path = {entry["path"]: entry["sha256"] for entry in source_manifest_before}
-            for item in approval_files:
+            for item in snapshot_files:
                 relative = item.relative_to(self.root).as_posix()
                 payload = item.read_bytes()
                 actual_digest = hashlib.sha256(payload).hexdigest()
