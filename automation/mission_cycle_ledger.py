@@ -53,9 +53,13 @@ class MissionCycleLedger:
                     report_json TEXT,
                     error_code TEXT,
                     version INTEGER NOT NULL CHECK(version >= 1),
+                    execution_claimed INTEGER NOT NULL DEFAULT 0 CHECK(execution_claimed IN (0,1)),
                     UNIQUE(owner_id, mission_id, idempotency_key)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(mission_execution_cycles)").fetchall()}
+            if "execution_claimed" not in columns:
+                db.execute("ALTER TABLE mission_execution_cycles ADD COLUMN execution_claimed INTEGER NOT NULL DEFAULT 0")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_mission_cycles_owner_mission
                 ON mission_execution_cycles(owner_id, mission_id, started_at DESC)
@@ -106,6 +110,7 @@ class MissionCycleLedger:
             "heartbeat_at": row["heartbeat_at"], "finished_at": row["finished_at"],
             "report": json.loads(row["report_json"]) if row["report_json"] else None,
             "error_code": row["error_code"], "version": row["version"],
+            "execution_claimed": bool(row["execution_claimed"]),
         }
 
     def start(
@@ -141,6 +146,21 @@ class MissionCycleLedger:
             ).fetchone()
             return self._record(row)
 
+    def claim_execution(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
+        """Atomically grant one host process the right to invoke this cycle."""
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        cid = self._id(cycle_id, "cycle_id")
+        self._require(owner, "mission:cycle:write", mission)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=? AND owner_id=? AND mission_id=?", (cid, owner, mission)).fetchone()
+            if row is None:
+                raise KeyError("mission cycle not found")
+            if row["status"] != "running" or row["execution_claimed"]:
+                raise MissionCycleConflict("cycle is terminal or already claimed")
+            db.execute("UPDATE mission_execution_cycles SET execution_claimed=1, version=version+1 WHERE cycle_id=? AND status='running' AND execution_claimed=0", (cid,))
+            return self._record(db.execute("SELECT * FROM mission_execution_cycles WHERE cycle_id=?", (cid,)).fetchone())
     def heartbeat(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         mission = self._id(mission_id, "mission_id")
