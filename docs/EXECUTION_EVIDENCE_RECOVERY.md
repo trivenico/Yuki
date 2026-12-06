@@ -51,7 +51,9 @@ failure category.
 It deliberately omits task IDs, staged bytes, exception messages, and stack
 traces. Reading and writing summaries requires the explicit
 `agent:recovery:observe` authorization action through the dedicated
-`recovery_observe_authorize` adapter.
+`recovery_observe_authorize` adapter. Marking a heartbeat-expired cycle stale
+requires the separate `agent:recovery:cycle:interrupt` action; observation
+permission alone cannot release the active-cycle uniqueness guard.
 
 The cycle report exposes the persisted cycle ID. A ledger write failure is
 surfaced to the scheduler caller rather than silently claiming the cycle was
