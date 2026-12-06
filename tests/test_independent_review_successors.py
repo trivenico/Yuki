@@ -109,6 +109,15 @@ class ReviewSuccessorProposalStoreTests(unittest.TestCase):
                 expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
             )
 
+    def test_approval_rejects_mission_identity_change(self):
+        proposal = self._create()
+        self.scope["mission_id"] = "mission-2"
+        with self.assertRaises(ReviewSuccessorConflict):
+            self.store.approve(
+                owner_id="owner-1", successor_review_id=proposal.successor_review_id,
+                expected_digest=proposal.manifest_digest, expected_version=1, confirm=True,
+            )
+
     def test_owner_approval_rejects_manifest_mutation(self):
         proposal = self._create()
         self.store._manifest_resolver = lambda owner, predecessor, refs: tuple(
