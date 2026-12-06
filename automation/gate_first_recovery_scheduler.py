@@ -44,11 +44,15 @@ class GateFirstAuthenticatedRecoveryScheduler:
             raise GateFirstRecoveryAuthorizationError(
                 "principal is not authorized for evidence recovery"
             ) from exc
-        if (not isinstance(owner_id, str) or not owner_id.strip()
-                or len(owner_id) > 200 or "\x00" in owner_id):
+        if (not isinstance(owner_id, str) or not owner_id
+                or owner_id != owner_id.strip() or len(owner_id) > 200
+                or any(ord(character) < 32 or ord(character) == 127
+                       for character in owner_id)):
             raise GateFirstRecoveryAuthorizationError(
                 "principal is not authorized for evidence recovery"
             )
+        # The resolver contract returns a canonical identity. Do not silently
+        # normalize it: doing so can collapse distinct upstream identity values.
         return self.supervisor.run_cycle(
-            owner_id=owner_id.strip(), max_tasks=max_tasks, scan_limit=scan_limit,
+            owner_id=owner_id, max_tasks=max_tasks, scan_limit=scan_limit,
         )
