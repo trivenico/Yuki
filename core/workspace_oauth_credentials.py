@@ -91,7 +91,8 @@ class WorkspaceOAuthCredentialService:
     def rotate(self, *, actor: Any, workspace_id: str, provider_id: str,
                account_id: str, expected_version: int,
                expected_refresh_token: str, access_token: str,
-               refresh_token: str | None, expires_at: int, scopes) -> int:
+               refresh_token: str | None, expires_at: int, scopes,
+               refresh_attempt_id: str | None = None) -> int:
         owner = self._require(actor, workspace_id)
         self._require_consent(actor, workspace_id, provider_id, account_id, scopes)
         return self.vault.rotate(
@@ -100,6 +101,27 @@ class WorkspaceOAuthCredentialService:
             expected_refresh_token=expected_refresh_token,
             access_token=access_token, refresh_token=refresh_token,
             expires_at=expires_at, scopes=scopes,
+            refresh_attempt_id=refresh_attempt_id,
+        )
+
+    def begin_refresh(self, *, actor: Any, workspace_id: str, provider_id: str,
+                      account_id: str, expected_version: int) -> str:
+        owner = self._require(actor, workspace_id)
+        credential = self.vault.get(owner_id=owner, provider_id=provider_id, account_id=account_id)
+        if credential is None:
+            raise ValueError("credential_not_found")
+        self._require_consent(actor, workspace_id, provider_id, account_id, credential.scopes)
+        return self.vault.begin_refresh(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+            expected_version=expected_version,
+        )
+
+    def mark_refresh_uncertain(self, *, actor: Any, workspace_id: str, provider_id: str,
+                               account_id: str, attempt_id: str) -> bool:
+        owner = self._require(actor, workspace_id)
+        return self.vault.mark_refresh_uncertain(
+            owner_id=owner, provider_id=provider_id, account_id=account_id,
+            attempt_id=attempt_id,
         )
 
     def disconnect(self, *, actor: Any, workspace_id: str, provider_id: str,
