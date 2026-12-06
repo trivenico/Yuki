@@ -77,6 +77,8 @@ class AuthenticatedEvaluationAPI:
             if any(len(values) != 1 for values in query.values()):
                 return await self._respond(send, 400, {"error": "invalid_query"})
             if path == _PREFIX and method == "POST":
+                if query:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
                 payload = await self._body(receive)
                 if set(payload) - (_ALLOWED_CREATE | {"workspace_id"}) or not _ALLOWED_CREATE <= set(payload):
                     return await self._respond(send, 400, {"error": "invalid_request"})
