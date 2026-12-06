@@ -110,10 +110,11 @@ class WorkspaceOAuthRefreshTests(unittest.TestCase):
                 actor=self.actor, workspace_id=self.workspace,
                 provider_id="provider", account_id="account",
             )
-        self.assertIsNone(self.credentials.get_for_trusted_execution(
+        current = self.credentials.get_for_trusted_execution(
             actor=self.actor, workspace_id=self.workspace,
             provider_id="provider", account_id="account",
-        ).access_token == "other.account")
+        )
+        self.assertNotEqual(current.access_token, "other.account")
 
     def test_not_due_does_not_call_provider(self):
         self.credentials.vault.rotate(
