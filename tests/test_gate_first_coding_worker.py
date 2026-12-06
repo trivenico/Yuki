@@ -151,6 +151,10 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
             agent_execution_spec_id=self.spec.spec_id,
         )
+        mission_task = self.owner_runtime.approve(
+            actor_id="alice", task_id=mission_task.task_id,
+            session_id="mission-gate-worker-session", expected_version=mission_task.version,
+        )
         self.mission_task_id = mission_task.task_id
         missions = MissionStore(
             self.store,
