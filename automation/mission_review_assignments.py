@@ -50,7 +50,7 @@ class MissionReviewAssignmentStore:
                     request_sha256 TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(snapshot_id, reviewer_agent_id),
-                    UNIQUE(mission_id, owner_id, idempotency_key)
+                    UNIQUE(mission_id, owner_id, idempotency_key, reviewer_agent_id)
                 )
             """)
             db.execute("""
