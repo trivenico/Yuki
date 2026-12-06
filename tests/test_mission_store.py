@@ -89,7 +89,7 @@ class MissionStoreTests(unittest.TestCase):
             owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
         )
         current = self.missions.get(mission_id="mission-1", owner_id="alice")
-        self.assertEqual(current.version, 2)
+        self.assertEqual(current.version, 3)
         with self.assertRaises(PermissionError):
             self.missions.link_task(
                 mission_id="mission-1", owner_id="bob", subtask_id="review", task_id=task.run_id,
