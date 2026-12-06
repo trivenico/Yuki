@@ -147,6 +147,26 @@ class RecurringJobStore:
                     action TEXT NOT NULL,
                     created_at INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS recurring_recommendation_feedback (
+                    event_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    pattern_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('accepted','rejected','deferred')),
+                    actor_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(workspace_id,idempotency_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_recurring_recommendation_feedback
+                    ON recurring_recommendation_feedback(workspace_id,pattern_id,created_at DESC);
+                CREATE TRIGGER IF NOT EXISTS recurring_recommendation_feedback_no_update
+                    BEFORE UPDATE ON recurring_recommendation_feedback BEGIN
+                    SELECT RAISE(ABORT,'recommendation feedback is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS recurring_recommendation_feedback_no_delete
+                    BEFORE DELETE ON recurring_recommendation_feedback BEGIN
+                    SELECT RAISE(ABORT,'recommendation feedback is append-only'); END;
                 CREATE INDEX IF NOT EXISTS idx_recurring_audit
                     ON recurring_schedule_audit(workspace_id,created_at DESC,event_id DESC);
                 CREATE TRIGGER IF NOT EXISTS recurring_audit_no_update
@@ -905,6 +925,86 @@ class RecurringJobStore:
             "automatic_actions_taken": 0,
         }
 
+    def record_recommendation_feedback(
+        self, *, actor: Any, workspace_id: str, schedule_id: str,
+        outcome: str, idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Append bounded operator feedback for a currently evidenced recommendation."""
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        schedule = self._schedule_id(schedule_id)
+        if outcome not in {"accepted", "rejected", "deferred"}:
+            raise ValueError("invalid_feedback_outcome")
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        categories = {
+            "handler_failed", "deadline_exceeded", "lease_expired",
+            "policy_denied", "schedule_inactive", "cancelled",
+        }
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""SELECT event_id,request_sha256,outcome
+                FROM recurring_recommendation_feedback
+                WHERE workspace_id=? AND idempotency_key=?""",
+                (workspace_id, idempotency_key)).fetchone()
+            if existing is not None:
+                expected = hashlib.sha256(
+                    f"{schedule}|{outcome}".encode("utf-8")
+                ).hexdigest()
+                if existing["request_sha256"] != expected:
+                    db.execute("ROLLBACK")
+                    raise RecurringJobConflict("idempotency key reused with different feedback")
+                db.execute("COMMIT")
+                return {"event_id": existing["event_id"], "outcome": existing["outcome"], "replayed": True}
+            rows = db.execute("""SELECT outcome_category,COUNT(*) AS count
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND schedule_id=? AND status IN ('failed','cancelled')
+                  AND finished_at>=? AND finished_at<=?
+                GROUP BY outcome_category""",
+                (workspace_id, schedule, max(0, now - 30 * 86400), now)).fetchall()
+            category = next((row["outcome_category"] for row in rows
+                             if row["outcome_category"] in categories and int(row["count"]) >= 2), None)
+            if category is None:
+                db.execute("ROLLBACK")
+                raise RecurringJobConflict("recommendation is no longer evidenced")
+            pattern_id = hashlib.sha256(
+                f"{workspace_id}|{schedule}|{category}".encode("utf-8")
+            ).hexdigest()
+            digest = hashlib.sha256(f"{schedule}|{outcome}".encode("utf-8")).hexdigest()
+            event_id = uuid.uuid4().hex
+            db.execute("""INSERT INTO recurring_recommendation_feedback
+                (event_id,workspace_id,schedule_id,pattern_id,outcome,actor_id,
+                 idempotency_key,request_sha256,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (event_id, workspace_id, schedule, pattern_id, outcome,
+                 actor_id, idempotency_key, digest, now))
+            db.execute("COMMIT")
+        return {"event_id": event_id, "outcome": outcome, "replayed": False}
+
+    def recommendation_feedback_report(
+        self, *, actor: Any, workspace_id: str, limit: int = 100,
+    ) -> dict[str, Any]:
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        with self._connect() as db:
+            rows = db.execute("""SELECT pattern_id,outcome,COUNT(*) AS count,
+                MAX(created_at) AS latest_at
+                FROM recurring_recommendation_feedback WHERE workspace_id=?
+                GROUP BY pattern_id,outcome ORDER BY latest_at DESC,pattern_id,outcome
+                LIMIT ?""", (workspace_id, limit)).fetchall()
+            totals = db.execute("""SELECT outcome,COUNT(*) AS count
+                FROM recurring_recommendation_feedback WHERE workspace_id=?
+                GROUP BY outcome ORDER BY outcome""", (workspace_id,)).fetchall()
+        return {
+            "feedback": tuple({
+                "pattern_id": row["pattern_id"], "outcome": row["outcome"],
+                "count": int(row["count"]), "latest_at": int(row["latest_at"]),
+            } for row in rows),
+            "totals": {row["outcome"]: int(row["count"]) for row in totals},
+            "interpretation": "operator_feedback_not_verified_effectiveness",
+        }
+
     def failure_pattern_report(
         self, *, actor: Any, workspace_id: str, window_days: int = 7,
         min_occurrences: int = 2, limit: int = 100,
@@ -974,7 +1074,11 @@ class RecurringJobStore:
             if category not in guidance:
                 continue
             count = int(row["occurrences"])
+            pattern_id = hashlib.sha256(
+                f"{workspace_id}|{row['schedule_id']}|{category}".encode("utf-8")
+            ).hexdigest()
             patterns.append({
+                "pattern_id": pattern_id,
                 "schedule_id": row["schedule_id"],
                 "outcome_category": category,
                 "occurrences": count,
