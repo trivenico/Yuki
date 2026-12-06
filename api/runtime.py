@@ -18,6 +18,7 @@ from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.workspace_membership import SQLiteWorkspaceMembershipStore
+from core.workspace_authorization import WorkspaceAuthorizationPolicy
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -94,6 +95,7 @@ def build_conversation_runtime(
     recovery_scan_limit: int = 1000,
     workspace_memberships: SQLiteWorkspaceMembershipStore | None = None,
     workspace_authorize: Callable[[Any, str, str | None], bool] | None = None,
+    workspace_policy: WorkspaceAuthorizationPolicy | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -143,6 +145,26 @@ def build_conversation_runtime(
         raise ValueError("workspace_memberships must share the authentication database")
     if workspace_authorize is not None and not callable(workspace_authorize):
         raise TypeError("workspace_authorize must be callable")
+    if workspace_policy is not None:
+        if not isinstance(workspace_policy, WorkspaceAuthorizationPolicy):
+            raise TypeError("workspace_policy must be a WorkspaceAuthorizationPolicy")
+        if workspace_memberships is None or workspace_policy.memberships is not workspace_memberships:
+            raise ValueError("workspace_policy must use the configured workspace_memberships store")
+        if workspace_policy.auth is not auth_service:
+            raise ValueError("workspace_policy must use the configured auth_service")
+        if workspace_authorize is not None:
+            raise ValueError("workspace_policy cannot be combined with workspace_authorize")
+        workspace_authorize = workspace_policy.authorize_user
+        if recovery_authorize is not None:
+            additional_recovery_authorize = recovery_authorize
+            recovery_authorize = lambda user, workspace_id: (
+                workspace_policy.authorize_user(user, "recovery:run", workspace_id)
+                and additional_recovery_authorize(user, workspace_id) is True
+            )
+        else:
+            recovery_authorize = lambda user, workspace_id: workspace_policy.authorize_user(
+                user, "recovery:run", workspace_id
+            )
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
