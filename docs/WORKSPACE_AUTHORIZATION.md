@@ -171,3 +171,12 @@ The host supplies a trusted authorization callback, exact binding resolver, cloc
 The runner checks cooperative shutdown between accounts. It does not start a thread, cron, queue, or timer. Because provider exchange is synchronous, heartbeats bracket rather than continuously renew during the call; provider transports must enforce bounded network timeouts. A stale cycle continues to hold its lock. An operator must verify the prior host process is stopped before resolving it; heartbeat expiry alone is not proof of process termination or provider-side token state.
 
 This is a single-workspace bounded cycle primitive, not a distributed provider quota coordinator. Hosts must add a shared provider-wide limiter when quotas span accounts/workspaces and serialize consent revocation/disconnect against refresh work. All credential access and rotation continue to recheck live consent.
+
+
+## Provider-wide OAuth refresh quota coordination
+
+`automation.provider_rate_limit_ledger.ProviderRateLimitLedger` provides a durable SQLite token bucket keyed only by configured provider ID. Deployment-owned policies define each provider's bucket capacity and refill rate. Each acquisition runs under SQLite `BEGIN IMMEDIATE`, so workers sharing the same database serialize quota consumption across processes and workspaces. The ledger stores token-bucket counters and timestamps only; it does not store credentials or provider response data.
+
+Pass the limiter to `WorkspaceOAuthRefreshCycleRunner` to acquire quota immediately before each provider exchange. A denied acquisition skips the exchange and schedules a safe pre-exchange retry through the host's bounded scheduling policy. Unknown providers fail closed. The limiter rejects invalid capacities/refill rates and protects against wall-clock rollback minting additional quota.
+
+The limiter is only distributed among workers that share the same SQLite database on a storage system with correct SQLite locking semantics. It is not a cross-region or multi-database distributed coordinator. For deployments spanning independent database files or regions, replace it with a strongly consistent shared limiter (for example, a host-managed transactional datastore) while preserving atomic acquire semantics. Provider-specific Retry-After headers and dynamic quota changes remain host responsibilities; never infer quota configuration from tenant or model input.
