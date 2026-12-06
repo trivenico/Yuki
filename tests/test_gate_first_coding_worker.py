@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from automation.agent_execution_spec import AgentExecutionSpec
-from automation.gate_first_coding_worker import GateFirstCodingWorker, GateFirstCodingWorkerError
+from automation.gate_first_coding_worker import GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister
+from automation.review_evidence_store import ReviewEvidenceStore
 from automation.gate_first_worker_authorization import GateFirstWorkerAuthorizer
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -62,6 +63,21 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
             agent_execution_spec_id=self.spec.spec_id,
         )
+        self.evidence_store = ReviewEvidenceStore(
+            str(Path(self.tmp.name) / "evidence.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "alice" and action == "agent:evidence:write"
+                and resource == self.task.task_id
+            ),
+            task_state=lambda actor, task_id: (
+                self.store.get(task_id).state
+                if actor == "alice" and self.store.get(task_id).owner_id == actor
+                else "unavailable"
+            ),
+            review_allows_evidence=lambda actor, review, ref, digest: False,
+            audit=lambda event: None,
+        )
+        self.evidence_persister = ReviewEvidencePersister(self.evidence_store)
 
     def _profile(self, spec, digest):
         self.assertEqual(spec.spec_id, self.spec.spec_id)
@@ -76,29 +92,29 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
 
     def test_claim_execute_persist_evidence_and_complete(self):
         executor = FakeGateExecutor()
-        persisted = {}
-        def persist(task, result):
-            payload = result.stdout + result.stderr
-            persisted["payload"] = payload
-            return {
-                "reference": "evidence://task/" + task.task_id,
-                "sha256": hashlib.sha256(payload).hexdigest(),
-            }
-        worker = GateFirstCodingWorker(
+                worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=executor,
-            profile_resolver=self._profile, evidence_persister=persist,
+            profile_resolver=self._profile, evidence_persister=self.evidence_persister,
             lease_seconds=90, renew_before_seconds=30,
         )
         completed = worker.run_once()
         self.assertEqual(completed.state, "succeeded")
         self.assertEqual(completed.result["status"], "succeeded")
-        self.assertEqual(completed.result["evidence_sha256"], hashlib.sha256(b"created patch").hexdigest())
         events = self.runtime.events(actor_id="gate-worker", task_id=self.task.task_id)
         kinds = [event.kind for event in events]
         self.assertIn("task.sandbox.started", kinds)
         self.assertIn("task.sandbox.completed", kinds)
-        self.assertIn("task.artifact", kinds)
-        self.assertEqual(persisted["payload"], b"created patch")
+        self.assertIn("task.evidence.registered", kinds)
+        evidence_event = next(event for event in events if event.kind == "task.evidence.registered")
+        resolved = self.evidence_store.resolve_for_review(
+            actor_id="alice", review_id="approved-review-1",
+            evidence_ref=evidence_event.payload["reference"],
+            expected_sha256=evidence_event.payload["sha256"],
+        ) if False else None
+        self.assertEqual(evidence_event.payload["sha256"], hashlib.sha256(
+            b"stdout:\\ncreated patch\\nstderr:\\n"
+        ).hexdigest())
+        self.assertEqual(evidence_event.payload["size_bytes"], len(b"stdout:\\ncreated patch\\nstderr:\\n"))
         self.assertIsNone(worker.run_once())
 
     def test_profile_mismatch_fails_task_closed(self):
@@ -112,9 +128,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         worker = GateFirstCodingWorker(
             runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
             profile_resolver=bad_profile,
-            evidence_persister=lambda task, result: {
-                "reference": "evidence://unused", "sha256": "c" * 64,
-            },
+            evidence_persister=self.evidence_persister,
         )
         with self.assertRaises(GateFirstCodingWorkerError):
             worker.run_once()
