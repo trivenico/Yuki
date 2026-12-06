@@ -32,7 +32,7 @@ class WorkspaceOAuthLifecycleTests(unittest.TestCase):
         self.actor = SimpleNamespace(user_id="owner")
         authorize = lambda actor, action, workspace: (
             getattr(actor, "user_id", None) == "owner"
-            and action == "integrations:manage" and workspace == self.workspace
+            and action in {"integrations:manage", "workspace:audit:read"} and workspace == self.workspace
         )
         vault = SQLiteOAuthCredentialVault(
             str(Path(self.temp.name) / "vault.db"), cipher=TestCipher(),
