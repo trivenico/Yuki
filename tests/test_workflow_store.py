@@ -82,6 +82,18 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(winners[0].state, "running")
         self.assertEqual(winners[0].attempts, 1)
 
+    def test_claim_paginates_past_first_hundred_unapproved_tasks(self):
+        queued = [self.create(key=f"starvation-{index}") for index in range(105)]
+        eligible = self.store.approve(
+            queued[-1].run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued[-1].version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.run_id, eligible.run_id)
+        self.assertEqual(claimed.state, "running")
+        self.assertEqual(self.store.get(queued[0].run_id).state, "queued")
+
     def test_lease_renewal_is_owner_and_version_bound(self):
         queued = self.create(key="renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
