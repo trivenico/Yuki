@@ -123,6 +123,49 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
                 actor_id="alice", mission_id="review-mission", limit=21,
             )
 
+    def test_retries_task_creation_after_crash_before_mission_link(self):
+        self.missions.create(
+            mission_id="crash-mission", plan_id="crash-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+            }]},
+        )
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda specialist, criteria: {
+                "name": "crash-safe-research",
+                "steps": [{"name": "work", "action": "emit",
+                           "argument": criteria[0], "requires_approval": True}],
+            },
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+        )
+        original_link = self.missions.link_task
+        calls = {"count": 0}
+        def fail_once(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("simulated process interruption")
+            return original_link(**kwargs)
+        self.missions.link_task = fail_once
+        with self.assertRaises(RuntimeError):
+            coordinator.prepare_ready(
+                actor_id="alice", mission_id="crash-mission", limit=1,
+            )
+        self.missions.link_task = original_link
+        result = coordinator.prepare_ready(
+            actor_id="alice", mission_id="crash-mission", limit=1,
+        )
+        self.assertEqual(result["tasks_created"], 1)
+        self.assertEqual(len(self.runtime.list_tasks(actor_id="alice")), 2)
+        linked = self.missions.list_task_links(
+            mission_id="crash-mission", owner_id="alice"
+        )
+        self.assertEqual(len(linked), 1)
+        self.assertEqual(linked[0]["task_id"], result["prepared"][0]["task_id"])
+
 
 if __name__ == "__main__":
     unittest.main()
