@@ -852,14 +852,22 @@ class WorkflowRunStore:
                     "cancelled": "task.cancelled",
                     "interrupted": "task.interrupted",
                 }.get(row["state"])
-                if kind != expected_terminal_event:
+                allow_post_success_evidence = row["state"] == "succeeded" and kind == "task.evidence.registered"
+                if kind != expected_terminal_event and not allow_post_success_evidence:
                     raise WorkflowTransitionError("cannot append events to a terminal task.")
+                if allow_post_success_evidence:
+                    prior_evidence = db.execute(
+                        "SELECT 1 FROM task_events WHERE task_id=? AND kind='task.evidence.registered' LIMIT 1",
+                        (task_id,),
+                    ).fetchone()
+                    if prior_evidence:
+                        raise WorkflowTransitionError("completed evidence has already been attached.")
                 prior_terminal = db.execute(
                     "SELECT 1 FROM task_events WHERE task_id=? AND kind IN "
                     "('task.completed', 'task.failed', 'task.cancelled', 'task.interrupted') LIMIT 1",
                     (task_id,),
                 ).fetchone()
-                if prior_terminal:
+                if prior_terminal and not allow_post_success_evidence:
                     raise WorkflowTransitionError("terminal event has already been recorded.")
             updated = db.execute(
                 "UPDATE workflow_runs SET updated_at=?, version=version+1 WHERE run_id=? AND version=?",
