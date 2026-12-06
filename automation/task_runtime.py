@@ -144,7 +144,7 @@ class TaskRuntime:
     def claim_next(
         self, *, actor_id: str, worker_id: str,
         workflow_names: tuple[str, ...] | None = None,
-    ) -> TaskRecord | None:
+    ) -> WorkflowRun | None:
         """Claim work only for an authenticated actor with the task:claim capability."""
         actor = self._actor(actor_id)
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
@@ -154,7 +154,7 @@ class TaskRuntime:
         run = self.store.claim_next(
             worker_id=worker_id.strip(), workflow_names=workflow_names,
         )
-        return self._record(run) if run is not None else None
+        return run
 
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
