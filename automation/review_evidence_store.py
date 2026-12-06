@@ -112,7 +112,7 @@ class ReviewEvidenceStore:
 
     @staticmethod
     def _identifier(value: str, field: str) -> str:
-        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", value):
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,99}", value):
             raise ReviewEvidenceInvalid(f"{field} is invalid.")
         return value
 
