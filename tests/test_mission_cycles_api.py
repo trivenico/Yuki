@@ -27,7 +27,7 @@ class MissionCycleAPITests(unittest.TestCase):
         self.ledger = MissionCycleLedger(
             store,
             authorize=lambda actor, action, mission: actor == self.user.user_id and action in {
-                "mission:cycle:start", "mission:cycle:read", "mission:cycle:recover",
+                "mission:cycle:start", "mission:cycle:read", "mission:cycle:recover", "mission:cycle:write",
             },
         )
         self.api = AuthenticatedMissionCycleAPI(
@@ -122,6 +122,26 @@ class MissionCycleAPITests(unittest.TestCase):
         self.assertEqual([item["event_type"] for item in events["items"]], ["execution_claimed", "cycle_started"])
         status, _ = self.request("GET", base + "/" + cycle_id + "/events?limit=101", token=self.session.token)
         self.assertEqual(status, 400)
+
+    def test_authenticated_alert_evaluation_listing_and_acknowledgement(self):
+        base = "/v1/missions/cycle-api-mission/cycles"
+        status, created = self.request("POST", base, token=self.session.token, headers=[(b"idempotency-key", b"cycle-api-alert-001")], payload={"max_tasks": 1})
+        self.assertEqual(status, 201)
+        cycle_id = created["cycle"]["cycle_id"]
+        self.ledger.finish(owner_id=self.user.user_id, mission_id="cycle-api-mission", cycle_id=cycle_id, status="failed", report={"ok": False}, error_code="worker_failed")
+        status, evaluated = self.request("POST", base + "/alerts/evaluate", token=self.session.token, payload={"failure_threshold": 1})
+        self.assertEqual(status, 200)
+        self.assertEqual(evaluated["opened"], 1)
+        status, listing = self.request("GET", base + "/alerts", token=self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["alerts"][0]["status"], "active")
+        alert_id = listing["alerts"][0]["alert_id"]
+        status, ack = self.request("POST", base + "/alerts/" + alert_id + "/ack", token=self.session.token, payload={})
+        self.assertEqual(status, 200)
+        self.assertEqual(ack["alert"]["status"], "acknowledged")
+        status, history = self.request("GET", base + "/alert-events", token=self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([e["transition"] for e in history["items"]], ["acknowledged", "opened"])
 
     def test_strict_payload_and_invalid_owner_mapping(self):
         base = "/v1/missions/cycle-api-mission/cycles"
