@@ -113,7 +113,7 @@ class MissionCycleNotificationOutbox:
             db.execute("UPDATE mission_cycle_notification_destinations SET enabled=0,updated_at=? WHERE owner_id=? AND mission_id=?", (now, owner_id, mission_id))
             db.execute("""UPDATE mission_cycle_notification_outbox SET status='cancelled',
                 lease_until=NULL,lease_token=NULL,last_error_code='destination_revoked',updated_at=?
-                WHERE owner_id=? AND mission_id=? AND status IN ('pending','retry')""",
+                WHERE owner_id=? AND mission_id=? AND status IN ('pending','retry','delivering')""",
                 (now, owner_id, mission_id))
             for destination_id, channel in normalized:
                 db.execute("""INSERT INTO mission_cycle_notification_destinations
