@@ -1,0 +1,153 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.mission_store import MissionConflict, MissionStore
+from automation.workflow_store import WorkflowRunStore
+
+
+class MissionStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.workflow = WorkflowRunStore(str(Path(self.tmp.name) / "workflow.sqlite3"))
+        self.missions = MissionStore(self.workflow)
+        self.plan = {
+            "subtasks": [
+                {"subtask_id": "build", "executor_agent_id": "coder", "dependencies": [],
+                 "acceptance_criteria": ["build succeeds"]},
+                {"subtask_id": "review", "executor_agent_id": "reviewer", "dependencies": ["build"],
+                 "acceptance_criteria": ["evidence verified"]},
+            ]
+        }
+        self.mission = self.missions.create(
+            mission_id="mission-1", plan_id="plan-1", owner_id="alice",
+            plan=self.plan, initial_decision_digest="a" * 64,
+        )
+
+    def create_succeeded_task(self, key="task-1"):
+        run = self.workflow.create(
+            idempotency_key=key, workflow_name="coding",
+            definition=[{"name": "execute", "action": "emit", "argument": "run", "requires_approval": True}],
+            owner_id="alice",
+        )
+        approved = self.workflow.approve(
+            run.run_id, actor_id="alice", session_id="session-" + key,
+            expected_version=run.version,
+        )
+        claimed = self.workflow.claim_next(worker_id="alice", lease_seconds=60)
+        self.assertEqual(claimed.run_id, approved.run_id)
+        return self.workflow.transition_with_event(
+            claimed.run_id, expected_version=claimed.version, to_state="succeeded",
+            event_kind="task.completed", actor_id="alice",
+            event_payload={"result": "ok"}, result={"status": "ok"},
+            expected_lease_owner="alice",
+        )
+
+    def test_create_is_idempotent_and_owner_plan_bound(self):
+        again = self.missions.create(
+            mission_id="mission-1", plan_id="plan-1", owner_id="alice", plan=self.plan,
+            initial_decision_digest="a" * 64,
+        )
+        self.assertEqual(again.version, 1)
+        self.assertEqual(again.plan_id, "plan-1")
+        with self.assertRaises(MissionConflict):
+            self.missions.create(
+                mission_id="mission-1", plan_id="plan-other", owner_id="alice", plan=self.plan,
+                initial_decision_digest="a" * 64,
+            )
+        with self.assertRaises(KeyError):
+            self.missions.get(mission_id="mission-1", owner_id="bob")
+
+    def test_plan_rejects_cycles_and_unknown_dependencies(self):
+        cyclic = {"subtasks": [
+            {"subtask_id": "a", "executor_agent_id": "coder", "dependencies": ["b"]},
+            {"subtask_id": "b", "executor_agent_id": "coder", "dependencies": ["a"]},
+        ]}
+        with self.assertRaises(ValueError):
+            self.missions.create(mission_id="cycle", plan_id="p", owner_id="alice", plan=cyclic)
+        unknown = {"subtasks": [
+            {"subtask_id": "a", "executor_agent_id": "coder", "dependencies": ["missing"]},
+        ]}
+        with self.assertRaises(ValueError):
+            self.missions.create(mission_id="unknown", plan_id="p", owner_id="alice", plan=unknown)
+
+    def test_task_link_requires_owner_and_completed_dependencies(self):
+        task = self.create_succeeded_task()
+        with self.assertRaises(MissionConflict):
+            self.missions.link_task(
+                mission_id="mission-1", owner_id="alice", subtask_id="review", task_id=task.run_id,
+            )
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        current = self.missions.get(mission_id="mission-1", owner_id="alice")
+        self.assertEqual(current.version, 2)
+        with self.assertRaises(PermissionError):
+            self.missions.link_task(
+                mission_id="mission-1", owner_id="bob", subtask_id="review", task_id=task.run_id,
+            )
+
+    def test_successor_reconciliation_is_versioned_and_idempotent(self):
+        task = self.create_succeeded_task()
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        first = self.missions.reconcile_successor(
+            owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+            expected_version=2, predecessor_decision_digest="a" * 64,
+            successor_decision_digest="b" * 64, idempotency_key="decision-b", outcome="verified",
+        )
+        self.assertTrue(first.applied)
+        self.assertEqual(first.new_version, 3)
+        replay = self.missions.reconcile_successor(
+            owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+            expected_version=2, predecessor_decision_digest="a" * 64,
+            successor_decision_digest="b" * 64, idempotency_key="decision-b", outcome="verified",
+        )
+        self.assertFalse(replay.applied)
+        self.assertEqual(replay.new_version, 3)
+        with self.assertRaises(MissionConflict):
+            self.missions.reconcile_successor(
+                owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+                expected_version=2, predecessor_decision_digest="a" * 64,
+                successor_decision_digest="c" * 64, idempotency_key="decision-b", outcome="verified",
+            )
+        self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 3)
+
+    def test_reconciliation_rejects_stale_version_and_wrong_predecessor(self):
+        task = self.create_succeeded_task()
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
+        )
+        args = dict(
+            owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+            expected_version=1, predecessor_decision_digest="a" * 64,
+            successor_decision_digest="b" * 64, idempotency_key="stale", outcome="verified",
+        )
+        with self.assertRaises(MissionConflict):
+            self.missions.reconcile_successor(**args)
+        args["expected_version"] = 2
+        args["predecessor_decision_digest"] = "c" * 64
+        with self.assertRaises(MissionConflict):
+            self.missions.reconcile_successor(**args)
+
+    def test_reconciliation_requires_source_task_success(self):
+        run = self.workflow.create(
+            idempotency_key="queued", workflow_name="coding",
+            definition=[{"name": "execute", "action": "emit", "argument": "run", "requires_approval": True}],
+            owner_id="alice",
+        )
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=run.run_id,
+        )
+        with self.assertRaises(MissionConflict):
+            self.missions.reconcile_successor(
+                owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
+                expected_version=2, predecessor_decision_digest="a" * 64,
+                successor_decision_digest="b" * 64, idempotency_key="not-succeeded", outcome="verified",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
