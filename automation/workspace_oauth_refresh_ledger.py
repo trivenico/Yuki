@@ -122,6 +122,20 @@ class WorkspaceOAuthRefreshLedger:
                 (workspace_id, provider, account, next_run_at, now))
             db.execute("COMMIT")
 
+    def get_schedule(self, *, actor: Any, workspace_id: str,
+                     provider_id: str, account_id: str) -> dict[str, Any] | None:
+        self._allowed(actor, workspace_id, "integrations:read")
+        provider, account = self._provider_account(provider_id, account_id)
+        with self._connect() as db:
+            row = db.execute("""SELECT next_run_at,consecutive_failures,last_status,updated_at
+                FROM workspace_oauth_refresh_schedule
+                WHERE workspace_id=? AND provider_id=? AND account_id=?""",
+                (workspace_id, provider, account)).fetchone()
+        if row is None:
+            return None
+        return {"next_run_at": row[0], "consecutive_failures": row[1],
+                "last_status": row[2], "updated_at": row[3]}
+
     def due(self, *, actor: Any, workspace_id: str, limit: int = 20) -> tuple[tuple[str, str, int], ...]:
         self._allowed(actor, workspace_id, "integrations:read")
         if type(limit) is not int or not 1 <= limit <= 100:
