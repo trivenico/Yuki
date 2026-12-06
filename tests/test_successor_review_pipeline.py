@@ -29,6 +29,10 @@ class Store:
         self.calls.append(("materialize", kwargs))
         return "review-task"
 
+    def get_task_id_for_review(self, **kwargs):
+        self.calls.append(("get_task_id_for_review", kwargs))
+        return "review-task"
+
     def record(self, **kwargs):
         self.calls.append(("record", kwargs))
         return self.decision
@@ -44,12 +48,23 @@ class DecisionStore(Store):
 
 class SuccessorReviewPipelineTests(unittest.TestCase):
     def setUp(self):
-        self.proposal = SimpleNamespace(successor_review_id="review-1")
+        self.proposal = SimpleNamespace(
+            successor_review_id="review-1", owner_id="owner-1",
+            status="approved_pending_task", reviewer_agent_id="reviewer-1",
+            plan_id="plan-1", subtask_id="subtask-1",
+            executor_agent_id="executor-1", supersedes_review_id="prior-review",
+            supersedes_decision_digest="a" * 64, manifest_digest="b" * 64,
+        )
         self.proposals = Store(proposal=self.proposal)
         self.materializer = Store()
         self.decisions = DecisionStore(decision=None)
         self.reconciled = []
         self.decision = SimpleNamespace(
+            owner_id="owner-1", review_id="review-1",
+            reviewer_agent_id="reviewer-1", reviewer_task_id="review-task",
+            plan_id="plan-1", subtask_id="subtask-1",
+            executor_agent_id="executor-1", supersedes_review_id="prior-review",
+            supersedes_decision_digest="a" * 64, manifest_digest="b" * 64,
             outcome="verified", decision_digest="d" * 64,
         )
         self.decisions.decision = self.decision
@@ -64,6 +79,18 @@ class SuccessorReviewPipelineTests(unittest.TestCase):
         self.assertTrue(result["reconciled"])
         self.assertEqual(result["reconciliation"], "mission-v8")
         self.assertEqual(len(self.reconciled), 1)
+
+    def test_decision_from_different_reviewer_task_is_rejected(self):
+        self.decision.reviewer_task_id = "other-task"
+        with self.assertRaises(SuccessorReviewPipelineError):
+            self.pipeline.verify_and_reconcile(owner_id="owner-1", review_id="review-1")
+        self.assertEqual(self.reconciled, [])
+
+    def test_unapproved_proposal_is_rejected_before_verification(self):
+        self.proposal.status = "pending_approval"
+        with self.assertRaises(SuccessorReviewPipelineError):
+            self.pipeline.verify_and_reconcile(owner_id="owner-1", review_id="review-1")
+        self.assertEqual(self.reconciled, [])
 
     def test_failed_or_inconclusive_decision_never_marks_mission_verified(self):
         self.decision.outcome = "inconclusive"
