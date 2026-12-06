@@ -322,11 +322,21 @@ class RecurringJobStore:
         claimed: list[RecurringOccurrence] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            expired = db.execute("""SELECT occurrence_id,schedule_id,scheduled_for,attempt
-                FROM recurring_occurrences WHERE workspace_id=? AND status='running'
-                AND lease_until<=? ORDER BY lease_until,occurrence_id LIMIT ?""",
+            expired = db.execute("""SELECT o.occurrence_id,o.schedule_id,o.scheduled_for,
+                o.attempt,s.status AS schedule_status
+                FROM recurring_occurrences o JOIN recurring_schedules s
+                  ON s.schedule_id=o.schedule_id
+                WHERE o.workspace_id=? AND o.status='running' AND o.lease_until<=?
+                ORDER BY o.lease_until,o.occurrence_id LIMIT ?""",
                 (workspace_id, now, limit)).fetchall()
             for item in expired:
+                if item["schedule_status"] != "active":
+                    db.execute("""UPDATE recurring_occurrences SET status="cancelled",
+                        lease_token=NULL,lease_until=NULL,finished_at=?,
+                        outcome_category="schedule_inactive" WHERE occurrence_id=?
+                        AND status="running" AND lease_until<=?""",
+                        (now, item["occurrence_id"], now))
+                    continue
                 if item["attempt"] >= max_attempts:
                     db.execute("""UPDATE recurring_occurrences SET status='failed',
                         lease_token=NULL,lease_until=NULL,finished_at=?,
@@ -421,7 +431,7 @@ class RecurringJobStore:
         if status not in self.TERMINAL:
             raise ValueError("invalid_terminal_status")
         if outcome_category not in {"none", "handler_failed", "deadline_exceeded",
-                                    "cancelled", "lease_expired", "policy_denied"}:
+                                    "cancelled", "lease_expired", "policy_denied", "schedule_inactive"}:
             raise ValueError("invalid_outcome_category")
         if status == "succeeded":
             if (outcome_category != "none" or not isinstance(result_bytes, bytes)
