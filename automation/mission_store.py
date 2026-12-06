@@ -282,6 +282,22 @@ class MissionStore:
             if task is None or task["owner_id"] != owner:
                 raise PermissionError("task is not owned by this mission owner")
             task_state = db.execute("SELECT state FROM workflow_runs WHERE run_id=?", (tid,)).fetchone()["state"]
+            existing_link = db.execute(
+                "SELECT mission_id, subtask_id FROM mission_task_links WHERE task_id=?",
+                (tid,),
+            ).fetchone()
+            if existing_link is not None:
+                # A retry after a committed link (including a lost response) is
+                # a no-op only when the exact task/subtask binding is still current.
+                current = db.execute(
+                    "SELECT state, source_task_id FROM mission_subtasks WHERE mission_id=? AND subtask_id=?",
+                    (mid, sid),
+                ).fetchone()
+                if (existing_link["mission_id"] == mid and existing_link["subtask_id"] == sid
+                        and current is not None and current["source_task_id"] == tid
+                        and current["state"] in ("running", "succeeded", "needs_work")):
+                    return
+                raise MissionConflict("task is already linked to a different or superseded mission subtask")
             if task_state != "queued":
                 raise MissionConflict("only queued workflow tasks can be linked to a mission subtask")
             if subtask is None or subtask["state"] not in ("pending", "needs_work"):
