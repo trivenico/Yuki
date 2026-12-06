@@ -57,7 +57,9 @@ class RecurringFailurePatternTests(unittest.TestCase):
         self.assertEqual(report["category_totals"][0]["occurrences"], 4)
         self.assertEqual(report["category_totals"][0]["affected_schedules"], 2)
         self.assertTrue(report["daily_trend"])
-        self.assertEqual(report["daily_trend"][0]["affected_schedules"], 2)
+        handler_trend = next(row for row in report["daily_trend"]
+                             if row["outcome_category"] == "handler_failed")
+        self.assertEqual(handler_trend["affected_schedules"], 2)
         self.assertEqual(report["category_totals"][1]["outcome_category"], "deadline_exceeded")
         self.assertEqual(report["category_totals"][1]["occurrences"], 1)
         self.assertEqual(report["category_totals"][2]["outcome_category"], "policy_denied")
