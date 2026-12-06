@@ -100,6 +100,28 @@ class RecurringJobStoreTests(unittest.TestCase):
             status="succeeded", result_bytes=b"fresh result",
         ))
 
+    def test_paused_schedule_does_not_reclaim_expired_occurrence(self):
+        schedule = self.create()
+        self.now[0] = 10_060
+        claim = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, lease_seconds=10,
+        )[0]
+        self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="paused",
+            expected_version=schedule["version"],
+        )
+        self.now[0] += 11
+        self.assertEqual(self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, lease_seconds=10,
+        ), ())
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        self.assertEqual(history[0]["status"], "cancelled")
+        self.assertEqual(history[0]["outcome_category"], "schedule_inactive")
+
     def test_expired_lease_exhausts_retry_budget_without_reexecution(self):
         self.create()
         self.now[0] = 10_060
