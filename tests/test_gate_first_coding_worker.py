@@ -146,11 +146,10 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         stager = ExecutionEvidenceStager(
             self.store,
             authorize=lambda actor, action, task: (
-                actor == "alice" and task == self.task.task_id
-                and (
-                    (task == self.task.task_id and action in {"agent:evidence:stage", "agent:evidence:recover"})
-                    or (task == "" and action == "agent:evidence:recover:list")
-                )
+                (actor == "alice" and task == self.task.task_id
+                 and action in {"agent:evidence:stage", "agent:evidence:recover"})
+                or (actor in {"alice", "bob"} and task == ""
+                    and action == "agent:evidence:recover:list")
             ),
             task_state=lambda actor, task: (
                 self.store.get(task).state
