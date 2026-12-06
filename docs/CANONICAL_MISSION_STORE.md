@@ -13,6 +13,8 @@ decision digest, and reconciliation idempotency records.
 - A subtask can be linked only to an owner-matched workflow task; dependencies
   must already be marked succeeded.
 - Linking a task increments the mission version.
+- `mark_source_task_succeeded()` is the owner-authorized recovery boundary for a crash between workflow completion and mission-state projection. It re-reads the exact linked task's authoritative state in a write transaction, advances only a still-running subtask whose task is durably succeeded, and treats an already-succeeded projection as an idempotent no-op.
+- Recovery rejects unlinked or superseded task IDs, non-owner access, and workflow tasks that are queued or still running; it never infers success from output or caller-supplied claims.
 - Successor reconciliation runs in one `BEGIN IMMEDIATE` transaction. It
   checks owner, mission and plan identity, expected version, predecessor active
   decision digest, and succeeded source task before updating the active decision,
