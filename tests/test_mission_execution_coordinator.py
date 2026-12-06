@@ -11,9 +11,9 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
         return MissionExecutionCoordinator(
             self.missions, self.runtime, orchestration,
             resolve_task_definition=lambda specialist, criteria: {
-                "name": "prepared-" + specialist,
+                "name": "agent-" + specialist + "-prepared",
                 "steps": [{
-                    "name": "work", "action": "emit",
+                    "name": "work", "action": "emit", "requires_approval": True,
                     "argument": "; ".join(criteria), "requires_approval": True,
                 }],
             },
@@ -50,7 +50,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
             self.missions, self.runtime,
             MissionOrchestrationService(self.missions, self.runtime),
             resolve_task_definition=lambda specialist, criteria: {
-                "name": "research-task",
+                "name": "agent-researcher-research-task",
                 "steps": [{"name": "work", "action": "emit",
                            "argument": criteria[0], "requires_approval": True}],
             },
@@ -139,7 +139,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
             self.missions, self.runtime,
             MissionOrchestrationService(self.missions, self.runtime),
             resolve_task_definition=lambda specialist, criteria: {
-                "name": "crash-safe-research",
+                "name": "agent-researcher-crash-safe-research",
                 "steps": [{"name": "work", "action": "emit",
                            "argument": criteria[0], "requires_approval": True}],
             },
