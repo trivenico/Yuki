@@ -155,9 +155,6 @@ class MissionReviewStoreTests(MissionReviewStoreFixture, unittest.TestCase):
             self.store.report(actor_id="bob", snapshot_id=self.snapshot_id)
 
 
-class MissionReviewStoreTests(MissionReviewStoreFixture, unittest.TestCase):
-    pass
-
 
 if __name__ == "__main__":
     unittest.main()
