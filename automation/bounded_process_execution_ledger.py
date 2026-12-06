@@ -236,6 +236,10 @@ class BoundedProcessExecutionLedger:
         cutoff_text = cutoff.astimezone(timezone.utc).isoformat()
         self._require_authorized(owner, "agent:process:reconcile")
         try:
+            # Never call an operator/host supervisor while holding a SQLite
+            # transaction: process inspection may be slow or cross a service
+            # boundary. Recheck the cutoff and status atomically afterwards so
+            # a concurrent heartbeat cannot be overwritten by stale evidence.
             with self._connect() as db:
                 candidates = db.execute(
                     """SELECT execution_id, status FROM bounded_process_executions
@@ -244,23 +248,26 @@ class BoundedProcessExecutionLedger:
                     ORDER BY created_at, execution_id""",
                     (owner, cutoff_text),
                 ).fetchall()
-                reconciled = 0
-                for execution_id, prior_status in candidates:
-                    try:
-                        stopped = self._confirm_process_stopped(owner, execution_id)
-                    except Exception:
-                        stopped = False
-                    if stopped is not True:
-                        continue
+            reconciled = 0
+            for execution_id, prior_status in candidates:
+                try:
+                    stopped = self._confirm_process_stopped(owner, execution_id)
+                except Exception:
+                    stopped = False
+                if stopped is not True:
+                    continue
+                with self._connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
                     cursor = db.execute(
                         """UPDATE bounded_process_executions
                         SET status='interrupted', finished_at=?,
                             failure_category='parent_interrupted'
-                        WHERE execution_id=? AND owner_id=? AND status=?""",
-                        (self._now(), execution_id, owner, prior_status),
+                        WHERE execution_id=? AND owner_id=? AND status=?
+                        AND COALESCE(heartbeat_at, created_at) < ?""",
+                        (self._now(), execution_id, owner, prior_status, cutoff_text),
                     )
                     reconciled += cursor.rowcount
-                return reconciled
+            return reconciled
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("abandoned executions could not be reconciled") from exc
 
