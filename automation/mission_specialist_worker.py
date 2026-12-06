@@ -26,6 +26,8 @@ class MissionSpecialistWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         authorize_assignment: Callable[[str, str, str, str], bool],
+        execute_bounded: Callable[[Callable[[str], str], str, int], str],
+        handler_timeout_seconds: int = 120,
     ):
         if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
             raise TypeError("concrete mission and task runtime dependencies are required")
@@ -40,8 +42,10 @@ class MissionSpecialistWorker:
         if not isinstance(handlers, Mapping) or set(handlers) != {specialist_id}:
             raise ValueError("worker must receive exactly its own specialist handler")
         handler = handlers[specialist_id]
-        if not callable(handler) or not callable(authorize_assignment):
-            raise TypeError("specialist handler and trusted assignment authorizer are required")
+        if not callable(handler) or not callable(authorize_assignment) or not callable(execute_bounded):
+            raise TypeError("specialist handler, trusted assignment authorizer and bounded executor are required")
+        if type(handler_timeout_seconds) is not int or not 1 <= handler_timeout_seconds <= 3600:
+            raise ValueError("handler_timeout_seconds must be between 1 and 3600")
         self.missions = missions
         self.runtime = runtime
         self.specialist_id = specialist_id
@@ -49,6 +53,8 @@ class MissionSpecialistWorker:
         self.service_actor_id = service_actor_id
         self.handler = handler
         self._authorize_assignment = authorize_assignment
+        self._execute_bounded = execute_bounded
+        self.handler_timeout_seconds = handler_timeout_seconds
 
     def run_once(self, *, owner_id: str, mission_id: str) -> TaskRecord | None:
         """Validate mission linkage before atomically claiming an exact task."""
@@ -97,7 +103,9 @@ class MissionSpecialistWorker:
     def _execute(self, claimed: TaskRecord) -> TaskRecord:
         try:
             argument = claimed.steps[0].get("argument", "")
-            output = self.handler(argument)
+            output = self._execute_bounded(
+                self.handler, argument, self.handler_timeout_seconds,
+            )
             current = self.runtime.get(actor_id=self.service_actor_id, task_id=claimed.task_id)
             if current.state == "cancelled":
                 return current
