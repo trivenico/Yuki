@@ -157,7 +157,8 @@ class SQLiteWorkspaceMembershipStore:
         self._identity(workspace_id, _WORKSPACE, "workspace")
         if membership_role not in {"admin", "member"}:
             raise ValueError("new membership role must be admin or member")
-        if not self._allowed(actor_id, "workspace:members:manage", workspace_id):
+        required_action = "workspace:admins:manage" if membership_role == "admin" else "workspace:members:manage"
+        if not self._allowed(actor_id, required_action, workspace_id):
             raise WorkspaceMembershipDenied("membership management is not authorized")
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).isoformat()
