@@ -9,7 +9,7 @@ from typing import Any
 from core.auth import BuiltInAuthService
 from core.workspace_oauth_authorization import WorkspaceOAuthAuthorizationService
 from core.workspace_oauth_registry import (
-    SQLiteWorkspaceOAuthRegistry, WorkspaceOAuthConsentRequired,
+    SQLiteWorkspaceOAuthRegistry,
 )
 
 _WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
