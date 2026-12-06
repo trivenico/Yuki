@@ -147,10 +147,6 @@ class WorkspaceOAuthRefreshAlertService:
                 else:
                     unchanged += 1
             db.execute("COMMIT")
-        except Exception:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
-            raise
         return {"opened": opened, "resolved": resolved, "unchanged": unchanged}
 
     def list_events(self, *, actor: Any, workspace_id: str, limit: int = 100) -> tuple[dict[str, Any], ...]:
