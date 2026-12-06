@@ -139,6 +139,8 @@ def build_conversation_runtime(
         raise TypeError("workspace_memberships must be a SQLiteWorkspaceMembershipStore")
     if (workspace_memberships is None) != (workspace_authorize is None):
         raise ValueError("workspace_memberships and workspace_authorize must be configured together")
+    if workspace_memberships is not None and workspace_memberships.database_path != auth_service.database_path:
+        raise ValueError("workspace_memberships must share the authentication database")
     if workspace_authorize is not None and not callable(workspace_authorize):
         raise TypeError("workspace_authorize must be callable")
     if mcp_runtime is not None and oauth_connections is None:
