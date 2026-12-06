@@ -99,22 +99,30 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
                 self.assertIsNone(resolver(self.principal))
 
     def test_durable_membership_store_is_the_owner_authority(self):
+        member = self.auth.create_account(
+            "workspace-member", "another secure password",
+        )
+        member_session = self.auth.authenticate(
+            "workspace-member", "another secure password",
+        )
+        member_principal = AuthenticatedRecoveryPrincipal(
+            user=member, session_token=member_session.token,
+        )
         membership = SQLiteWorkspaceMembershipStore(
             self.auth.database_path,
             authorize=lambda actor, action, workspace: actor == self.user.user_id,
         )
         workspace_id = membership.create_workspace(self.user.user_id, "Primary")
+        membership.add_member(self.user.user_id, workspace_id, member.user_id)
         resolver = AuthenticatedUserRecoveryOwnerResolver(
             auth_service=self.auth,
             owner_for_user=membership.resolve_unique_workspace_for_user,
         )
-        self.assertEqual(resolver(self.principal), workspace_id)
+        self.assertEqual(resolver(member_principal), workspace_id)
         self.assertTrue(
-            membership.revoke_member(
-                self.user.user_id, workspace_id, self.user.user_id
-            ) is False
+            membership.revoke_member(self.user.user_id, workspace_id, member.user_id)
         )
-        self.assertEqual(resolver(self.principal), workspace_id)
+        self.assertIsNone(resolver(member_principal))
 
     def test_mapping_exception_fails_closed(self):
         def fail(user_id):
