@@ -29,7 +29,7 @@ class GateFirstAuthenticatedRecoveryScheduler:
         self._resolve_owner = resolve_owner
 
     def run_cycle(self, *, principal, max_tasks: int = 20,
-                  scan_limit: int = 1000) -> GateFirstRecoveryCycleReport:
+                  scan_limit: int = 1000, should_stop=None) -> GateFirstRecoveryCycleReport:
         """Run a bounded cycle for the tenant bound to this authenticated principal.
 
         The principal is an opaque application-authenticated object. The
@@ -55,4 +55,5 @@ class GateFirstAuthenticatedRecoveryScheduler:
         # normalize it: doing so can collapse distinct upstream identity values.
         return self.supervisor.run_cycle(
             owner_id=owner_id, max_tasks=max_tasks, scan_limit=scan_limit,
+            should_stop=should_stop,
         )
