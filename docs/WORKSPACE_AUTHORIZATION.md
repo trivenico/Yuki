@@ -64,3 +64,10 @@ Workspace access denial for an item lookup intentionally returns the same not-fo
 ## Scope of workspace sharing
 
 This is an incremental migration, not a blanket conversion of all owner-scoped APIs. Conversations, inference jobs, OAuth connections, MCP policies, evaluation runs, and other personal resources remain scoped to the authenticated user until each domain has an explicit workspace data model, permission actions, migration plan, and cross-tenant tests. A workspace member does not gain access to another member's personal resources merely by joining their workspace.
+
+
+## Shared evaluation runs
+
+The authenticated evaluation API accepts an optional `workspace_id` in run-creation JSON and as a query parameter for listing or retrieving runs. The central policy grants `evaluations:read` to active workspace members and `evaluations:manage` to workspace owners/admins. Creation is therefore restricted to owners/admins; members can inspect shared run reports. Run records remain partitioned by their existing `owner_id` field, which is the authenticated user ID for personal runs and the explicitly authorized workspace ID for shared runs. The public API omits that internal partition key.
+
+Evaluation provider/model selection remains server-controlled; workspace sharing does not let callers submit provider identities, reports, or arbitrary execution settings. Without a configured workspace policy, workspace-scoped evaluation requests fail closed. Personal evaluation behavior remains unchanged.
