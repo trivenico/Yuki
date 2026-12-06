@@ -7,6 +7,8 @@ from pathlib import Path
 from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
+from automation.workspace_oauth_refresh_alerts import WorkspaceOAuthRefreshAlertService
+from automation.workspace_oauth_refresh_observability import WorkspaceOAuthRefreshObservability
 from core.auth import BuiltInAuthService
 
 
@@ -50,8 +52,18 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             str(root / "provider-limits.db"), policies={"sample": (5, 0.5)},
             clock=lambda: self.now[0],
         )
+        self.alert_service = WorkspaceOAuthRefreshAlertService(
+            observability=WorkspaceOAuthRefreshObservability(refresh_ledger=self.ledger),
+            database_path=str(root / "refresh.db"),
+            authorize=lambda actor, action, workspace: (
+                actor.user_id == self.actor.user_id and workspace == self.workspace
+                and action in {"integrations:manage", "integrations:read"}
+            ),
+            clock=lambda: self.now[0],
+        )
         self.api = AuthenticatedWorkspaceOAuthRefreshAPI(
             Downstream(), self.auth, self.ledger, rate_limiter=self.rate_limiter,
+            alert_service=self.alert_service,
         )
 
     def request(self, path, payload=None, token=None, method='POST'):
@@ -128,6 +140,22 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             self.ledger._authorize = original
         self.assertEqual(status, 200)
         self.assertEqual(body["provider_quotas"], {})
+
+    def test_alert_evaluation_is_deduplicated_and_readable(self):
+        cycle = self.ledger.start(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="sample", account_id="acct-1",
+        )
+        self.now[0] += 60
+        self.ledger.mark_stale(actor=self.actor, workspace_id=self.workspace, older_than_seconds=30)
+        evaluate = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-alerts/evaluate"
+        self.assertEqual(self.request(evaluate, token=self.token)[0], 200)
+        self.assertEqual(self.request(evaluate, token=self.token)[1]["opened"], 0)
+        listing = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-alerts"
+        status, body = self.request(listing, token=self.token, method="GET")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["alerts"][0]["alert_type"], "stale_cycles")
+        self.assertEqual(body["alerts"][0]["status"], "active")
 
     def test_requires_live_session_and_strict_payload(self):
         path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-schedules/sample/acct-1/reauthorize"
