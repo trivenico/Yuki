@@ -547,7 +547,7 @@ class RecurringJobStore:
             manual_rows = db.execute("""SELECT o.occurrence_id,o.schedule_id,s.status AS schedule_status
                 FROM recurring_occurrences o JOIN recurring_schedules s
                   ON s.schedule_id=o.schedule_id
-                WHERE o.workspace_id=? AND o.status='queued' AND o.trigger_kind='manual'
+                WHERE o.workspace_id=? AND o.status='queued' AND o.trigger_kind IN ('manual','retry')
                 ORDER BY o.started_at,o.occurrence_id LIMIT ?""",
                 (workspace_id, limit - len(claimed))).fetchall()
             for item in manual_rows:
