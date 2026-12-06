@@ -724,3 +724,25 @@ accept a mission. The authenticated host must resolve owner identity and
 decide when to invoke supervision. A cycle marked interrupted may have
 completed some tasks before the host stopped; inspect canonical workflow
 state and durable evidence before any further operator action.
+
+### MissionCycleRunner and single-invocation claims
+
+`automation.mission_cycle_runner.MissionCycleRunner` wraps the concrete
+gate-first mission supervisor with the durable cycle ledger. It starts or
+idempotently looks up the owner/mission-scoped cycle, then atomically acquires
+a one-time execution claim before invoking the supervisor. A duplicate host
+invocation using the same idempotency key cannot execute the same cycle a
+second time. The claim is durable and is not released after a process crash;
+stale-cycle recovery marks the record interrupted rather than risking replay.
+
+The runner records `completed` or `stopped` from the supervisor report. If
+supervision raises, it records a stable `supervisor_execution_failed` code
+and a minimal report, then re-raises the original exception to the host.
+Exception text is deliberately not persisted. The runner requires the ledger
+and supervisor to share the same workflow database.
+
+This is a synchronous host-invoked adapter, not a scheduler or daemon.
+Heartbeats remain an explicit host responsibility for long-running invocations;
+the runner does not spawn background threads. A process crash after the
+execution claim leaves a running record that an authorized operator can later
+mark interrupted. No task is automatically reclaimed or retried.
