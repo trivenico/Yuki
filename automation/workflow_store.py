@@ -521,6 +521,10 @@ class WorkflowRunStore:
                     WHERE run_id=? AND version=? AND state='running'
                 """, (cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
+                    self._finalize_delegation_receipt_in_transaction(
+                        db, run_id=row["run_id"], to_state="interrupted",
+                        result_json=None, error_code="lease_expired", now=cutoff,
+                    )
                     changed_row = db.execute(
                         "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
                     ).fetchone()
@@ -650,6 +654,10 @@ class WorkflowRunStore:
                     payload={"state": "interrupted", "error_code": "lease_expired",
                              "automatic_replay": False, "state_version": row["version"] + 1},
                     expected_version=row["version"] + 1, now=now,
+                )
+                self._finalize_delegation_receipt_in_transaction(
+                    db, run_id=row["run_id"], to_state="interrupted",
+                    result_json=None, error_code="lease_expired", now=now,
                 )
                 changed_row = db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
