@@ -130,6 +130,10 @@ class MissionEvidenceStore:
                 "verified_externally": False,
                 "limitations": list(result.limitations),
             })
+        latest_mission = self.missions.get(mission_id=mission_id, owner_id=actor_id)
+        latest_links = self.missions.list_task_links(mission_id=mission_id, owner_id=actor_id)
+        if latest_mission.version != mission.version or latest_links != links:
+            raise MissionEvidenceConflict("mission changed during evidence capture")
         snapshot = {
             "schema_version": 1,
             "mission_id": mission_id,
