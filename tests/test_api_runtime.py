@@ -7,6 +7,7 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.workspace_membership import SQLiteWorkspaceMembershipStore
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -57,6 +58,36 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIs(runtime.app.conversations.agent_loop_for_owner, factory)
             runtime.close()
+
+    def test_runtime_mounts_workspace_api_only_with_both_trusted_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            membership = SQLiteWorkspaceMembershipStore(
+                auth.database_path,
+                authorize=lambda actor, action, workspace: True,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                workspace_memberships=membership,
+                workspace_authorize=lambda user, action, workspace: user.role == "admin",
+            )
+            self.assertIs(runtime.app.memberships, membership)
+            runtime.close()
+
+    def test_runtime_rejects_partial_workspace_api_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            membership = SQLiteWorkspaceMembershipStore(
+                auth.database_path,
+                authorize=lambda actor, action, workspace: True,
+            )
+            with self.assertRaisesRegex(ValueError, "configured together"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    workspace_memberships=membership,
+                )
 
     def test_runtime_rejects_invalid_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
