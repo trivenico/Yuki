@@ -54,22 +54,24 @@ class AuthenticatedRecurringAutomationAPI:
         stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
         reliability = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-reliability", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
-        retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
-        cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
-        if not any((base, item, action, audit, dashboard, stale, reliability, alert_action, retry_action, cancel_action)):
+        occurrence_action = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/(retry|cancel)",
+            path,
+        )
+        if not any((base, item, action, audit, dashboard, stale, reliability, alert_action, occurrence_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
-            if cancel_action and method == "POST":
+            if occurrence_action and occurrence_action.group(3) == "cancel" and method == "POST":
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 result = await asyncio.to_thread(
                     self.store.cancel_queued_occurrence, actor=user,
-                    workspace_id=cancel_action.group(1), occurrence_id=cancel_action.group(2),
+                    workspace_id=occurrence_action.group(1), occurrence_id=occurrence_action.group(2),
                 )
                 return await self._respond(send, 200, {"occurrence": result})
-            if retry_action and method == "POST":
+            if occurrence_action and occurrence_action.group(3) == "retry" and method == "POST":
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
@@ -77,8 +79,8 @@ class AuthenticatedRecurringAutomationAPI:
                 if key is None:
                     return await self._respond(send, 400, {"error": "idempotency_key_required"})
                 result = await asyncio.to_thread(
-                    self.store.request_retry, actor=user, workspace_id=retry_action.group(1),
-                    occurrence_id=retry_action.group(2), idempotency_key=key,
+                    self.store.request_retry, actor=user, workspace_id=occurrence_action.group(1),
+                    occurrence_id=occurrence_action.group(2), idempotency_key=key,
                 )
                 return await self._respond(send, 202, {"occurrence": result})
             if alert_action:
