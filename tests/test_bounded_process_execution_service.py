@@ -103,7 +103,11 @@ class BoundedProcessExecutionServiceTests(unittest.TestCase):
             )
         row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
         self.assertEqual(row["status"], "reserved")
-        self.assertIsNone(row["pid"])
+        with self.ledger._connect() as db:
+            identity = db.execute(
+                "SELECT pid FROM bounded_process_executions WHERE execution_id='startup-timeout'"
+            ).fetchone()
+        self.assertIsNone(identity[0])
 
     def test_cancel_before_identity_registration_keeps_reservation_nonterminal(self):
         from automation.bounded_process_runner import BoundedProcessCancelled
@@ -119,7 +123,11 @@ class BoundedProcessExecutionServiceTests(unittest.TestCase):
             )
         row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
         self.assertEqual(row["status"], "reserved")
-        self.assertIsNone(row["pid"])
+        with self.ledger._connect() as db:
+            identity = db.execute(
+                "SELECT pid FROM bounded_process_executions WHERE execution_id='startup-cancel'"
+            ).fetchone()
+        self.assertIsNone(identity[0])
 
     def test_execute_requires_canonical_payload(self):
         with self.assertRaises(TypeError):
