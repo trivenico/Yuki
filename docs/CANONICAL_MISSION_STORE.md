@@ -487,3 +487,19 @@ Outcome recording does not dispatch work, alter plans, update model weights,
 change policy, approve tasks, or accept missions. Any future learning system
 must consume these observations as non-causal signals and remain separately
 evaluated and governed.
+
+
+### Descriptive recovery learning report
+
+The outcome store also exposes `learning_report(actor_id, mission_id)` and
+`GET /v1/missions/{mission_id}/recovery-learning`. The report is owner-scoped,
+bounded to the most recent 1,000 records, verifies each stored digest, and
+summarizes observed outcome counts plus simple before/after unresolved-work
+and independent-review-coverage deltas. A configurable minimum sample
+(default 3, bounded 3–100) controls only the descriptive sample indicator.
+
+This is a retrospective summary, not a predictive model, causal estimate,
+specialist ranking, or validated strategy score. Small samples are explicitly
+labelled insufficient. The report never updates policies, weights, permissions,
+plans, or execution behavior. It exposes no task output, reviewer comments,
+provider payloads, or exception text.
