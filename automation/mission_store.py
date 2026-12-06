@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import json
 import re
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 from automation.workflow_store import WorkflowRunStore
@@ -216,8 +217,7 @@ class MissionStore:
             self._digest(initial_decision_digest, "initial_decision_digest")
         canonical, subtasks = self._plan(plan)
         encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        import datetime
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM missions WHERE mission_id=?", (mid,)).fetchone()
@@ -261,8 +261,19 @@ class MissionStore:
                 raise PermissionError("mission is not available to this owner")
             if task is None or task["owner_id"] != owner:
                 raise PermissionError("task is not owned by this mission owner")
-            if subtask is None or subtask["state"] != "pending":
+            if subtask is None or subtask["state"] not in ("pending", "needs_work"):
                 raise MissionConflict("subtask is not eligible for task linkage")
+            dependencies = db.execute(
+                "SELECT dependencies_json FROM mission_subtasks WHERE mission_id=? AND subtask_id=?",
+                (mid, sid),
+            ).fetchone()
+            for dependency_id in json.loads(dependencies["dependencies_json"]):
+                dependency = db.execute(
+                    "SELECT state FROM mission_subtasks WHERE mission_id=? AND subtask_id=?",
+                    (mid, dependency_id),
+                ).fetchone()
+                if dependency is None or dependency["state"] != "succeeded":
+                    raise MissionConflict("subtask dependencies must be completed before task linkage")
             try:
                 db.execute("INSERT INTO mission_task_links VALUES (?, ?, ?, ?)", (tid, mid, sid, now))
             except sqlite3.IntegrityError as exc:
@@ -316,7 +327,12 @@ class MissionStore:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            replay = db.execute("SELECT * FROM mission_reconciliations WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            replay = db.execute(
+                "SELECT r.* FROM mission_reconciliations r "
+                "JOIN missions m ON m.mission_id=r.mission_id "
+                "WHERE r.idempotency_key=? AND m.owner_id=?",
+                (idempotency_key, owner),
+            ).fetchone()
             if replay:
                 expected = (mid, pid, sid, expected_version, predecessor, successor, outcome)
                 actual = (replay["mission_id"], replay["plan_id"], replay["subtask_id"], replay["expected_version"],
@@ -335,8 +351,14 @@ class MissionStore:
                 raise MissionConflict("mission status or version changed")
             if mission["active_decision_digest"] != predecessor:
                 raise MissionConflict("predecessor decision is no longer the active mission decision")
-            if subtask["state"] not in ("succeeded", "needs_work"):
-                raise MissionConflict("subtask is not eligible for successor reconciliation")
+            if subtask["state"] not in ("running", "needs_work") or not subtask["source_task_id"]:
+                raise MissionConflict("subtask has no eligible source execution")
+            source_task = db.execute(
+                "SELECT owner_id, state FROM workflow_runs WHERE run_id=?",
+                (subtask["source_task_id"],),
+            ).fetchone()
+            if source_task is None or source_task["owner_id"] != owner or source_task["state"] != "succeeded":
+                raise MissionConflict("source execution must be succeeded and owner-matched before review reconciliation")
             new_version = expected_version + 1
             changed = db.execute("""
                 UPDATE missions SET active_decision_digest=?, version=?, updated_at=?
