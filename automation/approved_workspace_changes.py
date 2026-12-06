@@ -327,41 +327,82 @@ class ApprovedTestRunner:
         except ToolInputError:
             self._record(principal.actor_id, "tests.run", "stale_after_approval", run_digest, test_module)
             raise
-        self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
-        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(self.root),
-               "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-        start = time.monotonic()
-        timed_out = False
-        # Spool output to disk so a noisy test cannot exhaust worker memory.
-        # On POSIX, isolate the process group and kill descendants on timeout;
-        # killing only the unittest parent can leave spawned test processes alive.
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            process = subprocess.Popen(
-                [sys.executable, "-m", "unittest", test_module, "-v"],
-                cwd=str(self.root), env=env, stdin=subprocess.DEVNULL,
-                stdout=stdout_file, stderr=stderr_file, shell=False,
-                start_new_session=(os.name == "posix"),
-            )
+        # Stage exactly the approved test module and package initializers into a
+        # private snapshot. The child never imports the mutable live workspace.
+        # This remains a trusted-code host runner, not an isolation boundary.
+        snapshot_context = tempfile.TemporaryDirectory(prefix="yuki-approved-tests-")
+        try:
+            snapshot_root = Path(snapshot_context.name)
+            snapshot_manifest = []
+            expected_by_path = {entry["path"]: entry["sha256"] for entry in source_manifest_before}
+            for item in approval_files:
+                relative = item.relative_to(self.root).as_posix()
+                payload = item.read_bytes()
+                actual_digest = hashlib.sha256(payload).hexdigest()
+                if actual_digest != expected_by_path.get(relative):
+                    raise WorkspaceChangeError("test source changed while creating the approved snapshot.")
+                destination = snapshot_root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                destination.write_bytes(payload)
+                staged_digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+                if staged_digest != actual_digest:
+                    raise WorkspaceChangeError("approved test snapshot failed digest verification.")
+                os.chmod(destination, 0o400)
+                snapshot_manifest.append({"path": relative, "sha256": staged_digest})
+            # Make the staged tree non-writable before the child is launched.
+            for directory, _subdirs, _files in os.walk(snapshot_root, topdown=False):
+                os.chmod(directory, 0o500)
+            snapshot_digest = hashlib.sha256(json.dumps(
+                snapshot_manifest, sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+            self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
+            env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(snapshot_root),
+                   "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            start = time.monotonic()
+            timed_out = False
             try:
-                process.wait(timeout=self.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                if os.name == "posix":
+                # Spool output to disk so a noisy test cannot exhaust worker memory.
+                # On POSIX, isolate the process group and kill descendants on timeout.
+                with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+                    process = subprocess.Popen(
+                        [sys.executable, "-m", "unittest", test_module, "-v"],
+                        cwd=str(snapshot_root), env=env, stdin=subprocess.DEVNULL,
+                        stdout=stdout_file, stderr=stderr_file, shell=False,
+                        start_new_session=(os.name == "posix"),
+                    )
                     try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                else:
-                    process.kill()
-                process.wait()
-            exit_code = 124 if timed_out else process.returncode
-            stdout_file.seek(0)
-            stderr_file.seek(0)
-            stdout = stdout_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
-            stderr = stderr_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
-        duration = round(time.monotonic() - start, 3)
-        self._record(principal.actor_id, "tests.run", "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed"), run_digest, test_module)
-        return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)
+                        process.wait(timeout=self.timeout_seconds)
+                    except subprocess.TimeoutExpired:
+                        timed_out = True
+                        if os.name == "posix":
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        else:
+                            process.kill()
+                        process.wait()
+                    exit_code = 124 if timed_out else process.returncode
+                    stdout_file.seek(0)
+                    stderr_file.seek(0)
+                    stdout = stdout_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+                    stderr = stderr_file.read(_MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+            except BaseException:
+                # A started event must not be the final ledger entry if launch or
+                # supervision fails before a normal result can be recorded.
+                self._record(principal.actor_id, "tests.run", "failed", run_digest, test_module)
+                raise
+            duration = round(time.monotonic() - start, 3)
+            outcome = "timed_out" if timed_out else ("succeeded" if exit_code == 0 else "failed")
+            self._record(principal.actor_id, "tests.run", outcome, run_digest, test_module)
+            return TestRunResult(test_module, exit_code, timed_out, duration, stdout, stderr)
+        except BaseException:
+            raise
+        finally:
+            # TemporaryDirectory cleanup restores owner permissions as needed
+            # before removing the private staged tree.
+            snapshot_context.cleanup()
 
     def _record(self, actor: str, action: str, outcome: str, digest: str, target: str) -> None:
         try:
