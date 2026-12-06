@@ -116,6 +116,7 @@ class SuccessorReviewMaterializer:
             raise SuccessorReviewMaterializationDenied("live mission scope is invalid")
         if (
             scope.get("owner_id") != owner
+            or scope.get("mission_id") != proposal.mission_id
             or scope.get("plan_id") != proposal.plan_id
             or scope.get("subtask_id") != proposal.subtask_id
             or scope.get("executor_agent_id") != proposal.executor_agent_id
@@ -175,6 +176,7 @@ class SuccessorReviewMaterializer:
             supersedes_decision_digest=proposal.supersedes_decision_digest,
             source_task_id=proposal.source_task_id,
             mission_version=proposal.mission_version,
+            mission_id=proposal.mission_id,
         )
         if canonical_manifest_digest(binding=binding, manifest=manifest) != proposal.manifest_digest:
             raise SuccessorReviewMaterializationDenied(
@@ -209,6 +211,8 @@ class SuccessorReviewMaterializer:
         task_argument = json.dumps({
             "kind": "independent_review_successor",
             "review_id": proposal.successor_review_id,
+            "mission_id": proposal.mission_id,
+            "mission_version": proposal.mission_version,
             "plan_id": proposal.plan_id,
             "subtask_id": proposal.subtask_id,
             "source_task_id": proposal.source_task_id,
