@@ -29,11 +29,14 @@ class ProcessExecutionConflict(ProcessExecutionLedgerError):
 class BoundedProcessExecutionLedger:
     TERMINAL = frozenset({"succeeded", "failed", "timed_out", "cancelled", "interrupted"})
 
-    def __init__(self, database_path: str, *, authorize) -> None:
+    def __init__(self, database_path: str, *, authorize, confirm_process_stopped) -> None:
         if not callable(authorize):
             raise TypeError("trusted authorize callback is required")
+        if not callable(confirm_process_stopped):
+            raise TypeError("trusted process-stop verifier is required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize_callback = authorize
+        self._confirm_process_stopped = confirm_process_stopped
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS bounded_process_executions (
@@ -234,14 +237,30 @@ class BoundedProcessExecutionLedger:
         self._require_authorized(owner, "agent:process:reconcile")
         try:
             with self._connect() as db:
-                cursor = db.execute(
-                    """UPDATE bounded_process_executions
-                    SET status='interrupted', finished_at=?, failure_category='parent_interrupted'
+                candidates = db.execute(
+                    """SELECT execution_id, status FROM bounded_process_executions
                     WHERE owner_id=? AND status IN ('reserved', 'running')
-                    AND COALESCE(heartbeat_at, created_at) < ?""",
-                    (self._now(), owner, cutoff_text),
-                )
-                return cursor.rowcount
+                    AND COALESCE(heartbeat_at, created_at) < ?
+                    ORDER BY created_at, execution_id""",
+                    (owner, cutoff_text),
+                ).fetchall()
+                reconciled = 0
+                for execution_id, prior_status in candidates:
+                    try:
+                        stopped = self._confirm_process_stopped(owner, execution_id)
+                    except Exception:
+                        stopped = False
+                    if stopped is not True:
+                        continue
+                    cursor = db.execute(
+                        """UPDATE bounded_process_executions
+                        SET status='interrupted', finished_at=?,
+                            failure_category='parent_interrupted'
+                        WHERE execution_id=? AND owner_id=? AND status=?""",
+                        (self._now(), execution_id, owner, prior_status),
+                    )
+                    reconciled += cursor.rowcount
+                return reconciled
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("abandoned executions could not be reconciled") from exc
 
