@@ -234,3 +234,18 @@ The authenticated operator routes are:
 One active alert per workspace/rule is maintained by a partial unique index. Repeated evaluations update the active observation without emitting duplicate opened events; an alert resolves when its condition falls below threshold. A later recurrence creates a new alert. Transition events are append-only at the SQLite application layer, not tamper-proof against database administrators or filesystem modification.
 
 Evaluation is an explicit bounded request and does not start a worker, timer, cron job, or notification delivery. Hosts should invoke evaluation from a managed scheduler with an authenticated service principal, then forward newly observed transitions to their chosen notification/monitoring system. Thresholds are service configuration, never request parameters. Alerting is a signal layer, not a substitute for provider-side status checks or distributed monitoring.
+
+
+### OAuth refresh notification delivery outbox
+
+Hosts may optionally construct `WorkspaceOAuthNotificationOutbox` and pass it as `workspace_oauth_notification_outbox` to `build_conversation_runtime`. It must share the configured refresh ledger database. The host supplies three trusted boundaries: workspace authorization, a workspace destination resolver, and a delivery callback.
+
+The destination resolver returns only bounded destination IDs and one of `email`, `slack`, or `webhook`. The delivery callback receives the destination ID, channel, sanitized alert event, and a stable idempotency key. It must resolve credentials from a host-managed secret store and enforce strict destination allowlists, TLS, bounded network timeouts, and SSRF protections. Do not store destination URLs, tokens, API keys, email addresses, or webhook secrets in this outbox.
+
+- `enqueue_events(actor, workspace_id, events)` accepts only persisted alert transition events belonging to that exact workspace. It re-reads and compares every event against the canonical append-only alert event table. A unique event/destination constraint makes repeated enqueue idempotent.
+- `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-notifications/dispatch` claims and delivers a bounded batch; it requires `integrations:manage`.
+- The host can also invoke `dispatch_due` directly from its managed scheduler using an authenticated service principal.
+
+Delivery is at-least-once: a process can fail after the remote provider accepts a message but before the local acknowledgement commits. The callback must honor the supplied idempotency key (event ID plus destination ID). Retry delays use bounded exponential backoff; attempts eventually move to a terminal `dead` state for operator review. Expired delivery leases can be reclaimed. Configure the host delivery timeout below the outbox lease duration; the SQLite lease is not a substitute for a distributed queue or network-level cancellation.
+
+The outbox stores only a sanitized alert payload, destination identifier, channel, status, attempt count, timestamps, and a generic failure category. It never stores provider response bodies or exception text. The runtime does not create a scheduler or send notifications until the host explicitly invokes delivery.
