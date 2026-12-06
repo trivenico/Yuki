@@ -41,9 +41,11 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsInstance(runtime.store, ConversationStore)
             conversation = runtime.app.conversations.create(owner_id="runtime-user")
             self.assertEqual(conversation["owner_id"], "runtime-user")
+            self.assertFalse(runtime.recovery_shutdown_event.is_set())
             runtime.close()
             runtime.close()
             self.assertTrue(runtime._closed)
+            self.assertTrue(runtime.recovery_shutdown_event.is_set())
 
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
