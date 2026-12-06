@@ -414,6 +414,39 @@ class RecurringJobStoreTests(unittest.TestCase):
                 occurrence_id=manual["occurrence_id"],
             )
 
+    def test_stale_occurrence_inspection_is_bounded_and_excludes_secrets(self):
+        schedule = self.create(first=10_060)
+        self.now[0] = 10_060
+        occurrence = self.store.claim_due(
+            actor=self.actor, workspace_id=self.workspace, lease_seconds=10,
+        )[0]
+        self.now[0] = 10_075
+        rows = self.store.list_stale_occurrences(
+            actor=self.actor, workspace_id=self.workspace, limit=10,
+        )
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["occurrence_id"], occurrence.occurrence_id)
+        self.assertEqual(row["stale_seconds"], 5)
+        self.assertEqual(row["status"], "running")
+        self.assertNotIn("lease_token", row)
+        self.assertNotIn("input_data", row)
+        self.assertNotIn("result_sha256", row)
+        self.assertEqual(self.store.list_stale_occurrences(
+            actor=self.actor, workspace_id=self.workspace, limit=1,
+        )[0]["schedule_status"], "active")
+
+    def test_stale_occurrence_inspection_requires_workspace_read_permission(self):
+        denied = RecurringJobStore(
+            str(Path(self.temp.name) / "stale-denied.sqlite"),
+            authorize=lambda *_: False, allowed_task_types={"research.brief"},
+            clock=lambda: self.now[0],
+        )
+        with self.assertRaises(RecurringJobDenied):
+            denied.list_stale_occurrences(
+                actor=self.actor, workspace_id=self.workspace,
+            )
+
     def test_dashboard_reports_workspace_aggregates_and_stale_leases(self):
         schedule = self.create(first=10_060)
         self.now[0] = 10_060
