@@ -62,7 +62,7 @@ class AuthenticatedRecurringAutomationAPI:
                     interval_seconds=payload["interval_seconds"],
                     first_run_at=payload["first_run_at"], idempotency_key=key,
                 )
-                return await self._respond(send, 201, {"schedule": result})
+                return await self._respond(send, 201, {"schedule": self._public_schedule(result)})
             if base and method == "GET":
                 limit = self._query_int(scope, "limit", 100, 1, 200)
                 rows = await asyncio.to_thread(
@@ -76,7 +76,7 @@ class AuthenticatedRecurringAutomationAPI:
                 )
                 return await self._respond(
                     send, 200 if result is not None else 404,
-                    {"schedule": result} if result is not None else {"error": "not_found"},
+                    {"schedule": self._public_schedule(result)} if result is not None else {"error": "not_found"},
                 )
             if action and action.group(3) == "occurrences" and method == "GET":
                 limit = self._query_int(scope, "limit", 50, 1, 200)
@@ -103,7 +103,7 @@ class AuthenticatedRecurringAutomationAPI:
                     schedule_id=schedule_id, status=status,
                     expected_version=payload["expected_version"],
                 )
-                return await self._respond(send, 200, {"schedule": result})
+                return await self._respond(send, 200, {"schedule": self._public_schedule(result)})
             return await self._respond(send, 405, {"error": "method_not_allowed"})
         except RecurringJobDenied:
             return await self._respond(send, 403, {"error": "workspace_action_denied"})
@@ -113,6 +113,12 @@ class AuthenticatedRecurringAutomationAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 503, {"error": "recurring_automation_unavailable"})
+
+    @staticmethod
+    def _public_schedule(schedule):
+        # The storage partition and creator identity are internal metadata.
+        return {key: value for key, value in schedule.items()
+                if key not in {"workspace_id", "created_by"}}
 
     async def _user(self, scope):
         token = self._header(scope, b"authorization")
