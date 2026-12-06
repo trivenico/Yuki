@@ -317,6 +317,53 @@ class TaskRuntime:
         )
         return self._record(claimed)
 
+    def claim_mission_executable_task(
+        self, *, missions, actor_id: str, owner_id: str, mission_id: str,
+        subtask_id: str, specialist_id: str, task_id: str,
+        worker_id: str, lease_seconds: int = 90,
+    ) -> TaskRecord:
+        """Claim one exact executable task through the mission's atomic gate."""
+        from automation.mission_store import MissionStore
+
+        actor = self._actor(actor_id)
+        if not isinstance(missions, MissionStore) or missions.database_path != self.store.database_path:
+            raise ValueError("mission and task stores must share the exact workflow database")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text")
+        if worker_id.strip() != actor:
+            raise PermissionError("executable worker identity must match the authenticated actor")
+        if not self._allowed(actor, "task:claim", task_id):
+            raise PermissionError("mission executable task claim is not authorized")
+        if self.execution_spec_resolver is None:
+            raise PermissionError("mission executable tasks require a trusted execution-spec registry")
+
+        def validate_spec(spec_id: str, expected_digest: str, required: tuple[str, ...]) -> tuple[bool, bool]:
+            try:
+                registered = self.execution_spec_resolver(spec_id)
+                if not isinstance(registered, AgentExecutionSpec) or registered.spec_id != spec_id:
+                    return False, True
+                actual_digest = hashlib.sha256(json.dumps(
+                    registered.to_dict(), ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")).hexdigest()
+                if registered.approval_policy == "per_action":
+                    return False, True
+                return (
+                    actual_digest == expected_digest
+                    and set(required).issubset(set(registered.capabilities)),
+                    registered.approval_policy == "required",
+                )
+            except Exception:
+                return False, True
+
+        claimed = missions._claim_assigned_executable_task(
+            mission_id=mission_id, owner_id=owner_id, subtask_id=subtask_id,
+            specialist_id=specialist_id, task_id=task_id,
+            worker_id=worker_id.strip(), spec_validator=validate_spec,
+            lease_seconds=lease_seconds,
+        )
+        return self._record(claimed)
+
     def claim_next_executable(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
         """Authorize a worker claim and select only identity-bound executable tasks."""
         actor = self._actor(actor_id)
