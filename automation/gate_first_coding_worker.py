@@ -37,8 +37,8 @@ class GateFirstCodingWorker:
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime")
-        if not isinstance(executor, GateFirstDockerSandboxExecutor):
-            raise TypeError("executor must be a GateFirstDockerSandboxExecutor")
+        if not callable(getattr(executor, "execute", None)):
+            raise TypeError("executor must provide a callable execute method")
         if not callable(profile_resolver) or not callable(evidence_persister):
             raise TypeError("trusted profile and evidence callbacks are required")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
