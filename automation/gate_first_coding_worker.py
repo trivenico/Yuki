@@ -29,7 +29,7 @@ class ReviewEvidencePersister:
         self.media_type = media_type
 
     def __call__(self, task: TaskRecord, result: SandboxExecutionResult) -> Mapping[str, str | int]:
-        content = b"stdout:\\n" + result.stdout + b"\\nstderr:\\n" + result.stderr
+        content = b"stdout:" + bytes([10]) + result.stdout + bytes([10]) + b"stderr:" + bytes([10]) + result.stderr
         evidence = self.evidence_store.register(
             actor_id=task.owner_id, source_task_id=task.task_id,
             content=content, media_type=self.media_type,
