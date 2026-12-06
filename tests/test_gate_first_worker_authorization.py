@@ -77,14 +77,7 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
             actor_id="gate-worker", worker_id="gate-worker", lease_seconds=30,
         )
         self.assertEqual(claimed.task_id, task.task_id)
-        payload = {
-            "container_id": "a" * 64,
-            "timed_out": False,
-            "output_truncated": False,
-            "cancelled": False,
-            "stdout_sha256": "b" * 64,
-            "stderr_sha256": "c" * 64,
-        }
+        payload = {"container_id": "a" * 64}
         started = self.worker_runtime.record_sandbox_lifecycle(
             actor_id="gate-worker", task_id=task.task_id,
             worker_id="gate-worker", expected_version=claimed.version,
