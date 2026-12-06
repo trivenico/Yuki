@@ -157,6 +157,11 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         self.assertEqual(body["alerts"][0]["alert_type"], "stale_cycles")
         self.assertEqual(body["alerts"][0]["status"], "active")
 
+        history = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-alert-events"
+        status, events = self.request(history, token=self.token, method="GET")
+        self.assertEqual(status, 200)
+        self.assertEqual(events["events"][0]["transition"], "opened")
+
     def test_requires_live_session_and_strict_payload(self):
         path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-schedules/sample/acct-1/reauthorize"
         status, body = self.request(path, {"expected_updated_at": 1000, "next_run_at": 1100})
