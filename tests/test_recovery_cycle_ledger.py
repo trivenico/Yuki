@@ -44,6 +44,46 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         with self.assertRaises(RecoveryCycleLedgerDenied):
             self.ledger.list_for_owner(actor_id="tenant-b")
 
+
+    def test_cycle_lifecycle_prevents_overlap_and_records_heartbeat(self):
+        cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
+        with self.assertRaises(Exception):
+            self.ledger.start_cycle(owner_id="tenant-a")
+        self.ledger.heartbeat(owner_id="tenant-a", cycle_id=cycle_id)
+        rows = self.ledger.list_for_owner(actor_id="tenant-a")
+        self.assertEqual(rows[0]["status"], "active")
+        self.assertIsNotNone(rows[0]["heartbeat_at"])
+        self.ledger.finish_cycle(
+            owner_id="tenant-a", cycle_id=cycle_id,
+            attempted_count=1, recovered_count=1, failed_count=0,
+        )
+        rows = self.ledger.list_for_owner(actor_id="tenant-a")
+        self.assertEqual(rows[0]["status"], "completed")
+        self.assertIsNotNone(rows[0]["finished_at"])
+
+    def test_stale_detection_is_owner_scoped_and_bounded(self):
+        cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE gate_first_recovery_cycles SET heartbeat_at=? WHERE cycle_id=?",
+                ("2000-01-01T00:00:00+00:00", cycle_id),
+            )
+        self.assertEqual(self.ledger.mark_stale(actor_id="tenant-a", older_than_seconds=60), 1)
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "stale")
+        self.assertEqual(row["failure_category"], "heartbeat_expired")
+
+    def test_interruption_preserves_cycle_counts(self):
+        cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
+        self.ledger.finish_cycle(
+            owner_id="tenant-a", cycle_id=cycle_id,
+            attempted_count=2, recovered_count=1, failed_count=1,
+            status="interrupted",
+        )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "interrupted")
+        self.assertEqual(row["attempted_count"], 2)
+
     def test_validates_counts_and_identity(self):
         for values in (
             {"attempted_count": 1, "recovered_count": 0, "failed_count": 0},
