@@ -197,6 +197,50 @@ class RecurringJobStoreTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
         ), ())
 
+    def test_manual_run_now_is_idempotent_and_does_not_shift_cadence(self):
+        schedule = self.create(first=10_060, interval=3600)
+        first = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="manual-1",
+        )
+        replay = self.store.request_run_now(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], idempotency_key="manual-1",
+        )
+        self.assertEqual(first["occurrence_id"], replay["occurrence_id"])
+        self.assertEqual(first["status"], "queued")
+        current = self.store.get_schedule(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        self.assertEqual(current["next_run_at"], schedule["next_run_at"])
+        claim = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        self.assertEqual(claim.occurrence_id, first["occurrence_id"])
+        self.assertEqual(claim.trigger_kind, "manual")
+        self.assertTrue(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=claim.occurrence_id, lease_token=claim.lease_token,
+            status="succeeded", result_bytes=b"manual output",
+        ))
+
+    def test_manual_run_now_requires_active_schedule_and_is_workspace_scoped(self):
+        schedule = self.create()
+        self.store.set_status(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"], status="paused",
+            expected_version=schedule["version"],
+        )
+        with self.assertRaises(RecurringJobConflict):
+            self.store.request_run_now(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=schedule["schedule_id"], idempotency_key="manual-paused",
+            )
+        with self.assertRaises(RecurringJobDenied):
+            self.store.request_run_now(
+                actor=SimpleNamespace(user_id="other"), workspace_id=self.workspace,
+                schedule_id=schedule["schedule_id"], idempotency_key="manual-other",
+            )
+
     def test_allowlist_payload_and_authorization_fail_closed(self):
         with self.assertRaises(ValueError):
             self.store.create_schedule(
