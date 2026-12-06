@@ -268,3 +268,24 @@ errors. The optional runtime integration requires both a concrete
 evidence store; host code must construct the review and human-resolution
 authorization callbacks before mounting the API. No reviewer dispatch,
 human acceptance, or background scheduling is performed by these routes.
+
+
+## Durable independent reviewer assignments
+
+`MissionReviewAssignmentStore` adds an append-only assignment ledger for
+evidence snapshots. A trusted host chooses reviewer identities; assignment
+requires `mission:review:assign`, a complete owner-authorized snapshot,
+reviewer eligibility from the configured `MissionReviewStore` policy, and
+exclusion of every specialist who contributed to the snapshot. Batches are
+bounded to ten reviewers and idempotent. Conflicting reassignments and
+idempotency-key reuse with different reviewer sets are rejected.
+
+Assignments do not create dispositions, deliver notifications, or count as
+completed reviews. The host remains responsible for dispatching review work.
+For deployments that need strict assignment enforcement, construct
+`MissionReviewStore` with `reviewer_assignment_check` wired to the assignment
+store's `is_assigned` method. In that configuration, an otherwise eligible
+reviewer cannot submit until assigned. Reviewer authorization is still
+rechecked at submission time, so revoked eligibility fails closed. Existing
+deployments that omit this optional callback retain their prior explicit
+reviewer-authorization behavior.
