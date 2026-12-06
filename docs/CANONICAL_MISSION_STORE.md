@@ -448,3 +448,42 @@ both concrete recovery services together, using the exact same mission and
 diagnosis dependencies; the configured evidence store must be the diagnosis
 service's exact evidence store. These routes only diagnose and plan. They do
 not invoke remediation, schedule workers, approve tasks, or accept missions.
+
+
+## Mission recovery outcome intelligence
+
+`automation/mission_recovery_outcomes.py` records an immutable before/after
+observation for two evidence snapshots from the same owner and mission. It
+recomputes the quality-gate projection for each snapshot and stores bounded
+summaries: evidence completeness, finding and incomplete/failed counts,
+independent-review count, review state, preserved dissent, and whether the
+human acceptance gate remains outstanding.
+
+The outcome categories are `observed_improvement`, `observed_regression`,
+`no_observed_change`, and `insufficient_data`. A directional observation
+requires complete evidence on both snapshots and a complete post-snapshot
+independent-review gate. The result explicitly declares
+`interpretation=observational_not_causal`; it never claims that the proposed
+recovery caused the change. Specialist agreement is not truth, external
+verification, or mission acceptance.
+
+Records bind both immutable snapshot IDs and SHA-256 digests, optional
+same-mission recovery plan ID, and a deterministic comparison summary. They
+are owner-scoped, idempotent, integrity-checked, and protected by
+application-level append-only SQLite triggers. Exact idempotent replay returns
+the originally recorded observation even if later reviews are added to a
+snapshot; a reused key with different source snapshots conflicts.
+
+Authenticated routes are:
+- `POST /v1/missions/{mission_id}/recovery-outcomes` with exactly
+  `before_snapshot_id`, `after_snapshot_id`, and optional `plan_id`,
+  plus `Idempotency-Key`.
+- `GET /v1/missions/{mission_id}/recovery-outcomes/{outcome_id}`.
+
+Runtime wiring is opt-in and requires the exact configured evidence and
+quality-gate instances. Supplying a plan ID additionally requires a configured
+planning store and verifies that the plan belongs to the same mission.
+Outcome recording does not dispatch work, alter plans, update model weights,
+change policy, approve tasks, or accept missions. Any future learning system
+must consume these observations as non-causal signals and remain separately
+evaluated and governed.
