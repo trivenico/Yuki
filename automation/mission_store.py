@@ -304,7 +304,7 @@ class MissionStore:
                 raise MissionConflict("mission status or version changed")
             if mission["active_decision_digest"] != predecessor:
                 raise MissionConflict("predecessor decision is no longer the active mission decision")
-            if subtask["state"] not in ("running", "needs_work"):
+            if subtask["state"] not in ("succeeded", "needs_work"):
                 raise MissionConflict("subtask is not eligible for successor reconciliation")
             new_version = expected_version + 1
             changed = db.execute("""
