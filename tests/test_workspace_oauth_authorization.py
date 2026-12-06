@@ -1,10 +1,14 @@
+import asyncio
 import hashlib
 import hmac
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthorizationAPI
+from core.auth import BuiltInAuthService
 from core.oauth_authorization_service import OAuthAuthorizationService
 from core.oauth_credential_vault import SQLiteOAuthCredentialVault
 from core.workspace_oauth_authorization import (
@@ -92,6 +96,52 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
             scopes=["read"], identity_verifier=Identity(),
         )
         self.service = WorkspaceOAuthAuthorizationService(base, self.adapter)
+
+
+    def test_authenticated_api_starts_workspace_flow_only_for_bound_principal(self):
+        auth = BuiltInAuthService(str(Path(self.temp.name) / "auth.db"), password_iterations=100_000)
+        auth.bootstrap_admin("owner", "a secure owner password")
+        session = auth.authenticate("owner", "a secure owner password")
+        calls = []
+        api = AuthenticatedWorkspaceOAuthAuthorizationAPI(
+            lambda *_: None, auth, self.registry,
+            lambda actor, workspace, provider, account: (
+                calls.append((actor.user_id, workspace, provider, account)) or self.service
+            ),
+        )
+        async def request(path, token):
+            sent = []
+            delivered = False
+            async def receive():
+                nonlocal delivered
+                if delivered:
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                delivered = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            async def send(message):
+                sent.append(message)
+            await api(
+                {"type": "http", "method": "POST", "path": path,
+                 "headers": [(b"authorization", ("Bearer " + token).encode())]},
+                receive, send,
+            )
+            return sent[0]["status"], json.loads(sent[1]["body"])
+        path = (
+            f"/v1/workspaces/{self.workspace}/integrations/oauth/providers/"
+            "provider/account/authorize"
+        )
+        status, payload = asyncio.run(request(path, session.token))
+        self.assertEqual(status, 200)
+        self.assertIn("authorization_url", payload)
+        self.assertEqual(calls, [("owner", self.workspace, "provider", "account")])
+
+        other_workspace = "ws-" + "z" * 24
+        status, payload = asyncio.run(request(
+            f"/v1/workspaces/{other_workspace}/integrations/oauth/providers/"
+            "provider/account/authorize", session.token,
+        ))
+        self.assertEqual(status, 404)
+        self.assertEqual(payload["error"], "provider_not_configured")
 
     def test_begin_binds_transaction_to_workspace_and_authenticated_session(self):
         result = self.service.begin(session_id="authenticated-session-token")
