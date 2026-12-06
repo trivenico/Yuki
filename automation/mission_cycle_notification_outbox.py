@@ -48,6 +48,29 @@ class MissionCycleNotificationOutbox:
             )""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_mission_cycle_notification_due
                 ON mission_cycle_notification_outbox(owner_id,mission_id,status,next_attempt_at,created_at)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS mission_cycle_notification_destinations (
+                owner_id TEXT NOT NULL, mission_id TEXT NOT NULL, destination_id TEXT NOT NULL,
+                channel TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id,mission_id,destination_id)
+            )""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS trg_mission_cycle_alert_enqueue
+                AFTER INSERT ON mission_cycle_alert_events
+                BEGIN
+                    INSERT OR IGNORE INTO mission_cycle_notification_outbox
+                    (outbox_id,owner_id,mission_id,event_id,alert_id,destination_id,channel,
+                     payload_json,status,attempts,next_attempt_at,created_at,updated_at)
+                    SELECT lower(hex(randomblob(16))),NEW.owner_id,NEW.mission_id,NEW.event_id,
+                        NEW.alert_id,d.destination_id,d.channel,
+                        json_object('event_id',NEW.event_id,'alert_id',NEW.alert_id,
+                            'alert_type',NEW.alert_type,'transition',NEW.transition,
+                            'observed_value',NEW.observed_value,'threshold',NEW.threshold,
+                            'occurred_at',NEW.occurred_at),
+                        'pending',0,CAST(strftime('%s','now') AS INTEGER),
+                        CAST(strftime('%s','now') AS INTEGER),CAST(strftime('%s','now') AS INTEGER)
+                    FROM mission_cycle_notification_destinations d
+                    WHERE d.owner_id=NEW.owner_id AND d.mission_id=NEW.mission_id AND d.enabled=1;
+                END""")
 
     def _connect(self):
         db = sqlite3.connect(self._path, timeout=5.0, isolation_level=None)
@@ -63,6 +86,44 @@ class MissionCycleNotificationOutbox:
             allowed = False
         if not allowed:
             raise PermissionError("mission notification action denied")
+
+    def prepare_mission(self, *, owner_id: str, mission_id: str) -> dict[str, int]:
+        """Refresh trusted destinations before a ledger transaction emits alert events."""
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
+            raise ValueError("invalid owner_id")
+        if not isinstance(mission_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", mission_id):
+            raise ValueError("invalid mission_id")
+        self._allowed(owner_id, mission_id, "mission:cycle:write")
+        destinations = self._destinations(owner_id, mission_id)
+        if not isinstance(destinations, (tuple, list)) or len(destinations) > 50:
+            raise ValueError("invalid trusted destinations")
+        normalized, seen = [], set()
+        for item in destinations:
+            if not isinstance(item, dict) or set(item) != {"destination_id", "channel"}:
+                raise ValueError("invalid trusted destination")
+            did, channel = item["destination_id"], item["channel"]
+            if not isinstance(did, str) or not self._DESTINATION.fullmatch(did) or channel not in self._CHANNELS or did in seen:
+                raise ValueError("invalid trusted destination")
+            seen.add(did)
+            normalized.append((did, channel))
+        now = int(self._clock())
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE mission_cycle_notification_destinations SET enabled=0,updated_at=? WHERE owner_id=? AND mission_id=?", (now, owner_id, mission_id))
+            for destination_id, channel in normalized:
+                db.execute("""INSERT INTO mission_cycle_notification_destinations
+                    (owner_id,mission_id,destination_id,channel,enabled,updated_at)
+                    VALUES(?,?,?,?,1,?) ON CONFLICT(owner_id,mission_id,destination_id)
+                    DO UPDATE SET channel=excluded.channel,enabled=1,updated_at=excluded.updated_at""",
+                    (owner_id, mission_id, destination_id, channel, now))
+            db.execute("COMMIT")
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+        return {"destinations": len(normalized)}
 
     def enqueue_alert_events(self, *, owner_id: str, mission_id: str,
                              event_ids: tuple[int, ...] | list[int]) -> dict[str, int]:
