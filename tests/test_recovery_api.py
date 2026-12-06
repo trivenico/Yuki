@@ -1,0 +1,96 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from api.recovery import AuthenticatedRecoveryAPI
+from core.auth import BuiltInAuthService
+
+
+class _Downstream:
+    async def __call__(self, scope, receive, send):
+        await AuthenticatedRecoveryAPI._respond(send, 404, {"error": "not_found"})
+
+
+class AuthenticatedRecoveryAPITests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.auth = BuiltInAuthService(
+            str(Path(self.tempdir.name) / "auth.sqlite"),
+            password_iterations=100_000,
+        )
+        self.auth.bootstrap_admin("admin", "a-secure-test-password")
+        self.admin = self.auth.authenticate("admin", "a-secure-test-password")
+        self.auth.create_account("regular", "a-secure-user-password")
+        self.regular = self.auth.authenticate("regular", "a-secure-user-password")
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def request(self, api, token=None, body=b""):
+        async def run():
+            sent = []
+            received = False
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            headers = []
+            if token:
+                headers.append((b"authorization", f"Bearer {token}".encode()))
+            await api(
+                {"type": "http", "method": "POST", "path": "/v1/recovery/cycles",
+                 "headers": headers, "query_string": b""},
+                receive, send,
+            )
+            return sent[0]["status"], json.loads(sent[1]["body"])
+        return asyncio.run(run())
+
+    def test_requires_authenticated_session(self):
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
+        status, body = self.request(api)
+        self.assertEqual(status, 401)
+        self.assertEqual(body, {"error": "authentication_required"})
+
+    def test_rejects_non_operator_role(self):
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
+        status, body = self.request(api, self.regular.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(body, {"error": "operator_required"})
+
+    def test_unconfigured_scheduler_is_unavailable(self):
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 503)
+        self.assertEqual(body, {"error": "recovery_unavailable"})
+
+    def test_rejects_request_supplied_owner_and_other_fields(self):
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
+        status, body = self.request(
+            api, self.admin.token, json.dumps({"owner_id": "victim"}).encode()
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(body, {"error": "empty_request_required"})
+
+    def test_revoked_session_is_rejected(self):
+        self.auth.revoke_session(self.admin.token)
+        api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 401)
+        self.assertEqual(body, {"error": "authentication_required"})
+
+    def test_rejects_invalid_server_limits(self):
+        with self.assertRaisesRegex(ValueError, "max_tasks"):
+            AuthenticatedRecoveryAPI(_Downstream(), self.auth, max_tasks=101)
+        with self.assertRaisesRegex(ValueError, "scan_limit"):
+            AuthenticatedRecoveryAPI(_Downstream(), self.auth, scan_limit=5001)
+
+
+if __name__ == "__main__":
+    unittest.main()
