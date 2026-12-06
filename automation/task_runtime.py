@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import re
 import hashlib
 import json
+import math
 from typing import Any, Callable
 
 from automation.agent_execution_spec import AgentExecutionSpec
@@ -395,6 +396,7 @@ class TaskRuntime:
         if "duration_seconds" in payload and (
             isinstance(payload["duration_seconds"], bool)
             or not isinstance(payload["duration_seconds"], (int, float))
+            or not math.isfinite(payload["duration_seconds"])
             or payload["duration_seconds"] < 0
         ):
             raise ValueError("duration_seconds is invalid.")
@@ -413,6 +415,20 @@ class TaskRuntime:
             or not run.agent_execution_spec_sha256
         ):
             raise WorkflowTransitionError("sandbox events require the current executable task lease.")
+        try:
+            lease_expiry = datetime.fromisoformat(run.lease_expires_at)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowConflict("missing or malformed lease cannot journal sandbox events.") from exc
+        if lease_expiry.tzinfo is None or lease_expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            raise WorkflowConflict("expired lease cannot journal sandbox events.")
+        if kind == "task.sandbox.started" and set(payload) - {"container_id"}:
+            raise ValueError("sandbox.started accepts only the container ID.")
+        if kind != "task.sandbox.started" and "duration_seconds" not in payload:
+            raise ValueError("terminal sandbox events require duration_seconds.")
+        if kind == "task.sandbox.completed" and ("exit_code" not in payload or payload.get("exit_code") != 0):
+            raise ValueError("sandbox.completed requires a zero exit_code.")
+        if kind in {"task.sandbox.failed", "task.sandbox.cancelled"} and "exit_code" not in payload and not payload.get("cancelled", False):
+            raise ValueError("failed sandbox events require an exit_code.")
         self.store.append_task_event(
             task_id, kind=kind, actor_id=actor,
             payload=payload, expected_version=expected_version,
