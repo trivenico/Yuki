@@ -128,5 +128,32 @@ class MissionReviewAssignmentTests(MissionReviewStoreFixture, unittest.TestCase)
             )
 
 
+    def test_trusted_coordinator_filters_contributors_and_replays_batch(self):
+        from automation.mission_review_assignments import MissionReviewAssignmentCoordinator
+        calls = []
+        coordinator = MissionReviewAssignmentCoordinator(
+            self.assignments,
+            resolve_candidates=lambda actor, mission, snapshot: (
+                calls.append((actor, mission, snapshot))
+                or ["researcher", "security-reviewer", "qa-reviewer", "security-reviewer"]
+            ),
+        )
+        first = coordinator.assign_independent_reviewers(
+            actor_id="alice", snapshot_id=self.snapshot_id,
+            required_count=2, idempotency_key="mission-review-coordinator-01",
+        )
+        self.assertFalse(first["replayed"])
+        self.assertEqual(
+            {item["reviewer_agent_id"] for item in first["assignments"]},
+            {"security-reviewer", "qa-reviewer"},
+        )
+        replay = coordinator.assign_independent_reviewers(
+            actor_id="alice", snapshot_id=self.snapshot_id,
+            required_count=2, idempotency_key="mission-review-coordinator-01",
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
