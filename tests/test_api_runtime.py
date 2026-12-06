@@ -9,6 +9,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.workspace_membership import SQLiteWorkspaceMembershipStore
 from core.workspace_authorization import build_workspace_authorization
+from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -113,6 +114,34 @@ class ConversationRuntimeTests(unittest.TestCase):
                 self.assertFalse(runtime.app.authorize_recovery(admin, "ws-" + "z" * 24))
                 self.assertTrue(runtime.app.app.authorize_action(
                     admin, "workspace:members:manage", workspace_id,
+                ))
+            finally:
+                runtime.close()
+
+    def test_runtime_wires_workspace_policy_into_income_resource_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            admin = auth.bootstrap_admin("income-admin", "a secure income password")
+            memberships, policy = build_workspace_authorization(
+                auth,
+                authorize_global=lambda user, action, workspace_id: (
+                    user.role == "admin" and action == "workspace:create" and workspace_id is None
+                ),
+            )
+            workspace_id = memberships.create_workspace(admin.user_id, "Income workspace")
+            income = SQLiteIncomeOpportunityStore(str(Path(directory) / "income.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                workspace_memberships=memberships, workspace_policy=policy,
+                income_opportunities=income,
+            )
+            try:
+                self.assertTrue(runtime.app.authorize_workspace(
+                    admin, "income:read", workspace_id,
+                ))
+                self.assertFalse(runtime.app.authorize_workspace(
+                    admin, "income:manage", "ws-" + "x" * 24,
                 ))
             finally:
                 runtime.close()
