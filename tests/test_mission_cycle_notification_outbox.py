@@ -1,0 +1,68 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.mission_cycle_ledger import MissionCycleLedger
+from automation.mission_cycle_notification_outbox import MissionCycleNotificationOutbox
+from automation.workflow_store import WorkflowRunStore
+
+
+class MissionCycleNotificationOutboxTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        store = WorkflowRunStore(str(Path(self.tmp.name) / "cycles.db"))
+        self.ledger = MissionCycleLedger(store, authorize=lambda owner, action, mission: owner == "alice" and mission == "mission-1")
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="alert-cycle-1", max_tasks=1)
+        self.ledger.finish(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], status="failed", report={}, error_code="worker_failed")
+        self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-1", failure_threshold=1)
+        self.path = store.database_path
+        self.now = [100]
+        self.calls = []
+        self.outbox = MissionCycleNotificationOutbox(
+            database_path=self.path,
+            authorize=lambda owner, action, mission: owner == "alice" and mission == "mission-1" and action in {"mission:cycle:read", "mission:cycle:write"},
+            destinations_for_mission=lambda owner, mission: [
+                {"destination_id": "ops-email", "channel": "email"},
+                {"destination_id": "ops-hook", "channel": "webhook"},
+            ],
+            deliver=self.deliver, clock=lambda: self.now[0], max_attempts=2,
+        )
+
+    def deliver(self, destination_id, channel, payload, idempotency_key):
+        self.calls.append((destination_id, channel, payload, idempotency_key))
+        return destination_id == "ops-email"
+
+    def test_enqueue_is_idempotent_and_payload_is_narrow(self):
+        event = self.ledger.list_alert_events(owner_id="alice", mission_id="mission-1")["items"][0]
+        first = self.outbox.enqueue_alert_events(owner_id="alice", mission_id="mission-1", event_ids=[event["event_id"]])
+        again = self.outbox.enqueue_alert_events(owner_id="alice", mission_id="mission-1", event_ids=[event["event_id"]])
+        self.assertEqual(first, {"queued": 2, "destinations": 2})
+        self.assertEqual(again, {"queued": 0, "destinations": 2})
+        rows = self.outbox.list_deliveries(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("report", str(rows))
+        self.assertNotIn("error_code", str(rows))
+
+    def test_dispatch_retries_and_uses_stable_idempotency_key(self):
+        event = self.ledger.list_alert_events(owner_id="alice", mission_id="mission-1")["items"][0]
+        self.outbox.enqueue_alert_events(owner_id="alice", mission_id="mission-1", event_ids=[event["event_id"]])
+        report = self.outbox.dispatch_due(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(report["delivered"], 1)
+        self.assertEqual(report["retried"], 1)
+        failed_key = next(call[3] for call in self.calls if call[0] == "ops-hook")
+        self.now[0] += 5
+        second = self.outbox.dispatch_due(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(second["dead"], 1)
+        self.assertEqual(next(call[3] for call in self.calls if call[0] == "ops-hook"), failed_key)
+
+    def test_rejects_unknown_events_and_unauthorized_access(self):
+        with self.assertRaises(ValueError):
+            self.outbox.enqueue_alert_events(owner_id="alice", mission_id="mission-1", event_ids=[9999])
+        with self.assertRaises(PermissionError):
+            self.outbox.list_deliveries(owner_id="mallory", mission_id="mission-1")
+
+
+if __name__ == "__main__":
+    unittest.main()
