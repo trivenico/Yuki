@@ -58,6 +58,30 @@ class MissionCycleLedgerTests(unittest.TestCase):
                 owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
             )
 
+
+    def test_execution_claim_is_single_winner_and_never_reclaimed(self):
+        cycle = self.ledger.start(
+            owner_id="alice", mission_id="mission-1",
+            idempotency_key="cycle-claim-1", max_tasks=2,
+        )
+        claimed = self.ledger.claim_execution(
+            owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
+        )
+        self.assertTrue(claimed["execution_claimed"])
+        with self.assertRaises(MissionCycleConflict):
+            self.ledger.claim_execution(
+                owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
+            )
+        interrupted = self.ledger.interrupt_stale(
+            owner_id="alice", mission_id="mission-1",
+            heartbeat_before="2999-01-01T00:00:00+00:00",
+        )
+        self.assertEqual(interrupted[0]["status"], "interrupted")
+        with self.assertRaises(MissionCycleConflict):
+            self.ledger.claim_execution(
+                owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"],
+            )
+
     def test_stale_recovery_marks_interrupted_without_replaying(self):
         cycle = self.ledger.start(
             owner_id="alice", mission_id="mission-1",
