@@ -101,6 +101,44 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         status, response = self.request("GET", path, self.session.token, query=b"window_days=31")
         self.assertEqual(status, 400)
 
+    def test_recommendation_feedback_endpoints_require_auth_and_idempotency(self):
+        _, created = self.create()
+        schedule_id = created["schedule"]["schedule_id"]
+        for index in (1, 2):
+            with self.store._connect() as db:
+                db.execute("""INSERT INTO recurring_occurrences
+                    (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                     started_at,heartbeat_at,finished_at,outcome_category)
+                    VALUES(?,?,?,?, 'failed',1,?,?,?,'handler_failed')""",
+                    (f"{index + 100:032x}", schedule_id, self.workspace, index,
+                     self.now[0] - 5, self.now[0] - 5, self.now[0]))
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-recommendation-feedback"
+        payload = {
+            "schedule_id": schedule_id, "outcome_category": "handler_failed",
+            "outcome": "accepted",
+        }
+        status, response = self.request(
+            "POST", path, self.session.token, payload,
+            headers=[(b"idempotency-key", b"recommendation-feedback-01")],
+        )
+        self.assertEqual(status, 201)
+        event_id = response["feedback"]["event_id"]
+        status, replay = self.request(
+            "POST", path, self.session.token, payload,
+            headers=[(b"idempotency-key", b"recommendation-feedback-01")],
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(replay["feedback"]["event_id"], event_id)
+        status, report = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(report["recommendation_feedback"]["totals"], {"accepted": 1})
+        status, _ = self.request("POST", path, self.session.token, payload)
+        self.assertEqual(status, 400)
+        self.allowed = False
+        status, _ = self.request("POST", path, self.session.token, payload,
+                                 headers=[(b"idempotency-key", b"recommendation-feedback-02")])
+        self.assertEqual(status, 403)
+
     def test_failure_pattern_endpoint_is_authenticated_bounded_and_safe(self):
         _, created = self.create()
         schedule_id = created["schedule"]["schedule_id"]
