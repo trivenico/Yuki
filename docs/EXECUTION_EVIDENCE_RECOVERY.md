@@ -393,3 +393,24 @@ authorization adapters, process reconciliation, shutdown behavior, and
 operator stale-cycle procedure are implemented and covered by integration
 tests. The existing service example is a hardening reference, not a
 copy-and-rename deployment recipe.
+
+### Owner-mapping source audit
+
+The current repository does not contain an authoritative user-to-workspace or
+user-to-tenant membership store that can safely back `owner_for_user`.
+`BuiltInAuthService` stores accounts and sessions, but its schema has no
+workspace membership or tenant ownership relation. Its role field grants
+application-wide roles; it is not a tenant membership record.
+
+`core/local_owner_identity.py` persists a random `local-*` identifier for
+local CLI conversation scoping. Its own contract explicitly says the value is
+not an authentication credential and is never accepted from network requests.
+It must not be repurposed as a hosted owner resolver or inferred from an
+authenticated user's ID.
+
+Consequently, there is no safe implementation of `owner_for_user` to wire
+today. The next prerequisite is a deliberate product decision about the
+ownership model (single local profile versus multiple workspaces/tenants),
+followed by a durable membership source and explicit provisioning/revocation
+operations. Resolver tests with a stub callback validate the adapter contract
+only; they do not establish that a real membership system exists.
