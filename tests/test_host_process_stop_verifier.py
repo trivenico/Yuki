@@ -104,6 +104,43 @@ class HostProcessStopVerifierTests(unittest.TestCase):
             composed.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
         )
 
+
+    def test_reserved_attempt_with_registered_identity_requires_host_proof(self):
+        composed = build_host_verified_process_ledger(
+            str(Path(self.tmp.name) / "reserved.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action in {
+                    "agent:process:execute", "agent:process:reconcile",
+                    "agent:process:observe",
+                }
+            ),
+            host_id="worker-host-a",
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            start_new_session=True,
+        )
+        identity = capture_process_identity(host_id="worker-host-a", pid=child.pid)
+        composed.reserve(
+            owner_id="tenant-a", execution_id="exec-reserved",
+            handler_id="handler-v1", input_bytes=b"{}",
+        )
+        composed.register_process_identity(
+            owner_id="tenant-a", execution_id="exec-reserved", identity=identity
+        )
+        cutoff = "2999-01-01T00:00:00+00:00"
+        self.assertEqual(
+            composed.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 0
+        )
+        child.kill()
+        child.wait()
+        self.assertEqual(
+            composed.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 1
+        )
+        self.assertEqual(
+            composed.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted"
+        )
+
     def test_invalid_host_configuration_rejected(self):
         with self.assertRaises(ValueError):
             HostProcessStopVerifier(ledger=self.ledger, host_id=" worker-host-a")
