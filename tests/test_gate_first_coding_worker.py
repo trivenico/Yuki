@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_execution_spec import AgentExecutionSpec
+from automation.mission_store import MissionStore
 from automation.gate_first_coding_worker import (ExecutionEvidenceRecovery, GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister)
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.execution_evidence_stager import ExecutionEvidenceStager
@@ -51,6 +52,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             approval_policy="not_requested",
         )
         self.registry = {self.spec.spec_id: self.spec}
+        self.mission_task_id = None
         self.owner_runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: actor == "alice" and action in {"task:create", "task:approve", "task:read"},
@@ -75,7 +77,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             str(Path(self.tmp.name) / "evidence.sqlite3"),
             authorize=lambda actor, action, resource: (
                 actor == "alice" and (
-                    (action == "agent:evidence:write" and resource == self.task.task_id)
+                    (action == "agent:evidence:write" and resource in {self.task.task_id, self.mission_task_id})
                     or (action == "agent:evidence:read" and resource == "approved-review-1")
                 )
             ),
@@ -93,7 +95,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.evidence_stager = ExecutionEvidenceStager(
             self.store,
             authorize=lambda actor, action, task: (
-                actor == "alice" and task == self.task.task_id
+                actor == "alice" and task in {self.task.task_id, self.mission_task_id}
                 and action in {"agent:evidence:stage", "agent:evidence:recover"}
             ),
             task_state=lambda actor, task: (
@@ -141,6 +143,48 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(evidence_event.payload["sha256"], hashlib.sha256(evidence_bytes).hexdigest())
         self.assertEqual(evidence_event.payload["size_bytes"], len(evidence_bytes))
         self.assertIsNone(worker.run_once())
+
+    def test_mission_claimed_task_runs_through_gate_first_lifecycle(self):
+        mission_task = self.owner_runtime.enqueue(
+            actor_id="alice", idempotency_key="mission-gate-worker-task",
+            name="agent-coder-implement",
+            steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        self.mission_task_id = mission_task.task_id
+        missions = MissionStore(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "alice" and action in {
+                "mission:create", "mission:task:link", "mission:task:claim",
+            },
+        )
+        missions.create(
+            mission_id="gate-worker-mission", plan_id="gate-worker-plan",
+            owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "implement", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": ["patch is produced"],
+                "required_capabilities": ["sandbox.execute"],
+            }]},
+        )
+        missions.link_task(
+            mission_id="gate-worker-mission", owner_id="alice",
+            subtask_id="implement", task_id=mission_task.task_id,
+        )
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=self.evidence_persister,
+            evidence_stager=self.evidence_stager,
+            lease_seconds=90, renew_before_seconds=30,
+        )
+        completed = worker.run_mission_once(
+            missions=missions, owner_id="alice", mission_id="gate-worker-mission",
+            subtask_id="implement", specialist_id="coder", task_id=mission_task.task_id,
+        )
+        self.assertEqual(completed.task_id, mission_task.task_id)
+        self.assertEqual(completed.state, "succeeded")
+        events = self.runtime.events(actor_id="gate-worker", task_id=mission_task.task_id)
+        self.assertIn("task.evidence.registered", [event.kind for event in events])
 
     def test_staged_output_survives_evidence_persistence_failure(self):
         stager = ExecutionEvidenceStager(
