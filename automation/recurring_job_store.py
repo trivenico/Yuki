@@ -1112,7 +1112,8 @@ class RecurringJobStore:
                     SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='succeeded' THEN 1 ELSE 0 END) AS after_ok,
                     SUM(CASE WHEN finished_at>=? AND finished_at<? AND status='failed' THEN 1 ELSE 0 END) AS after_fail
                     FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
-                      AND finished_at IS NOT NULL AND finished_at<=?""",
+                      AND finished_at IS NOT NULL AND finished_at<=?
+                      AND outcome_category!='policy_denied'""",
                     (before_start, marker, before_start, marker, marker, after_end,
                      marker, after_end, workspace_id, item["schedule_id"], now)).fetchone()
                 before_n = int(rows["before_ok"] or 0) + int(rows["before_fail"] or 0)
