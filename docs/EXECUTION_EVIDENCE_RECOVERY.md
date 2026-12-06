@@ -121,17 +121,23 @@ handler import paths, exception messages, and task output are not persisted.
 
 Reservations bind an execution identifier to one owner, handler identifier,
 and immutable input digest. Exact terminal outcome retries are idempotent;
-conflicting retries fail. The owner-scoped reconciliation operation changes
-old reserved or running attempts to `interrupted`; it never infers success
-from a missing child result. Its cutoff must be timezone-aware. The host must
-first establish that the old child process is no longer running before
-reconciling it, because a database status update alone cannot terminate or
-fence an operating-system process.
+conflicting retries fail. The owner-scoped reconciliation operation considers old reserved or
+running attempts only after a timezone-aware cutoff. It now requires an
+operator-supplied `confirm_process_stopped(owner_id, execution_id)` adapter.
+Only an exact boolean `True` from that host supervisor permits the ledger to
+mark an attempt `interrupted`; false, exceptions, and unavailable host state
+leave it untouched. A stale heartbeat is a candidate-discovery signal, never
+proof that an operating-system process died. This adapter must verify the
+execution's host-owned process identity and containment boundary, not trust a
+tenant/model assertion or the ledger's age alone.
 
 This ledger is not yet wired into `BoundedProcessRunner` or recovery
 composition. The application must supply distinct execute, observe, and
-reconcile permissions and a process supervisor that can prove child
-termination before restart reconciliation.
+reconcile permissions and a host supervisor that can verify the exact child
+and its process group are gone before restart reconciliation. The current
+runner does not yet persist process identity, so a production adapter cannot
+be implemented safely until that identity registration and host-owned
+supervisor registry are composed.
 
 ## Integration requirements and limitations
 
