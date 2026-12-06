@@ -805,3 +805,24 @@ heartbeat-age threshold, the oldest running heartbeat age, and up to 20
 aggregated machine-readable failure codes. These are operational signals,
 not automatic alerts or diagnoses. No scheduler, notification delivery,
 recovery, or replay is activated by these metrics.
+
+### Mission cycle alerting and acknowledgement
+
+Mission cycle alert evaluation is an explicit authenticated operation:
+`POST /v1/missions/{mission_id}/cycles/alerts/evaluate`. The evaluator checks
+stale heartbeats, repeated failed cycles in a rolling 24-hour window, and
+prolonged running cycles. Thresholds are bounded and may be supplied by the
+caller; defaults are 300 seconds, three failures, and 1,800 seconds.
+
+Alerts are durable and deduplicated per owner, mission, and alert type while
+active or acknowledged. Operators can list alerts with
+`GET /v1/missions/{mission_id}/cycles/alerts`, acknowledge them with
+`POST /v1/missions/{mission_id}/cycles/alerts/{alert_id}/ack`, and inspect
+append-only alert history through `GET /v1/missions/{mission_id}/cycles/alert-events`.
+Evaluation resolves an alert when its condition clears. Acknowledgement does
+not resolve an alert, and resolved alerts cannot be acknowledged.
+
+Alert evaluation never interrupts, restarts, retries, or dispatches cycle work.
+It is not scheduled automatically. Delivery notifications are not part of
+this milestone; alert state and event history remain available through the
+authenticated API.
