@@ -91,10 +91,8 @@ class GateFirstCodingRecoverySupervisor:
         except Exception:
             if cycle_id is not None:
                 try:
-                    self.cycle_ledger.finish_cycle(
+                    self.cycle_ledger.interrupt_cycle(
                         owner_id=owner, cycle_id=cycle_id,
-                        attempted_count=0, recovered_count=0, failed_count=0,
-                        status="interrupted",
                     )
                 except Exception:
                     # Preserve the original failure; operational repair can inspect
