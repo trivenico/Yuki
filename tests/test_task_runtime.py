@@ -36,12 +36,13 @@ class TaskRuntimeTests(unittest.TestCase):
                     "requires_approval": True}],
         )
         self.assertTrue(task.approval_pending)
+        self.assertIsNone(task.approved_by)
         approved = self.runtime.approve(
             actor_id="alice", task_id=task.task_id, session_id="approval-session",
             expected_version=task.version,
         )
         self.assertFalse(approved.approval_pending)
-        self.assertFalse(hasattr(approved, "approved_by"))
+        self.assertEqual(approved.approved_by, "alice")
 
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
