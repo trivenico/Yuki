@@ -252,8 +252,23 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
             composition.pipeline.decisions = DecisionReader()
             composition.pipeline.materializer = ReviewerTaskReader()
             verified = []
-            composition.pipeline.verify_evidence = lambda *args: verified.append(args) or True
+            composition.pipeline.verify_evidence = lambda *args: verified.append(args) or False
 
+            # A verifier outage, exception, or non-True result must fail closed
+            # before the canonical mission aggregate can be advanced.
+            from automation.successor_review_pipeline import SuccessorReviewPipelineError
+            with self.assertRaises(SuccessorReviewPipelineError):
+                composition.pipeline.verify_and_reconcile(
+                    owner_id="alice", review_id="review-2",
+                )
+            rejected = composition.missions.get(
+                mission_id="mission-2", owner_id="alice",
+            )
+            self.assertEqual(rejected.version, 3)
+            self.assertEqual(rejected.active_decision_digest, "a" * 64)
+            self.assertEqual(len(verified), 1)
+
+            composition.pipeline.verify_evidence = lambda *args: verified.append(args) or True
             result = composition.pipeline.verify_and_reconcile(
                 owner_id="alice", review_id="review-2",
             )
