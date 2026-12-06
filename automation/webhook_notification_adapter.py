@@ -118,7 +118,7 @@ class WebhookNotificationAdapter:
         path = parsed.path or "/"
         if (not path.startswith("/") or len(path) > 2048
                 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)
-                or "\\r" in path or "\\n" in path):
+                or "\r" in path or "\n" in path):
             raise ValueError("invalid webhook request path")
         return host, path, secret_id
 
@@ -154,13 +154,13 @@ class WebhookNotificationAdapter:
                 raw_socket.settimeout(self._timeout)
                 secure_socket = self._tls.wrap_socket(raw_socket, server_hostname=host)
                 request = (
-                    f"POST {path} HTTP/1.1\\r\\n"
-                    f"Host: {host}\\r\\n"
-                    "Content-Type: application/json\\r\\n"
-                    f"Content-Length: {len(body)}\\r\\n"
-                    f"Idempotency-Key: {idempotency_key}\\r\\n"
-                    f"X-Yuki-Signature: sha256={signature}\\r\\n"
-                    "Connection: close\\r\\n\\r\\n"
+                    f"POST {path} HTTP/1.1\r\n"
+                    f"Host: {host}\r\n"
+                    "Content-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    f"Idempotency-Key: {idempotency_key}\r\n"
+                    f"X-Yuki-Signature: sha256={signature}\r\n"
+                    "Connection: close\r\n\r\n"
                 ).encode("ascii") + body
                 secure_socket.sendall(request)
                 response = http.client.HTTPResponse(secure_socket)
