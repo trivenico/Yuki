@@ -157,7 +157,7 @@ class RecurringFailurePatternTests(unittest.TestCase):
         for index, offset in zip((60, 61, 62), (10, 20, 30)):
             self._record(index, "none", status="succeeded", finished=result["verified_at"] + offset)
         report = self.store.remediation_effectiveness_report(
-            actor=self.actor, workspace_id=self.workspace, min_sample=3,
+            actor=self.actor, workspace_id=self.workspace, min_sample=3, window_days=1,
         )
         self.assertEqual(len(report["remediations"]), 1)
         row = report["remediations"][0]
