@@ -137,8 +137,9 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
             authorize_reconciliation=lambda owner, mission: True,
             resolve_task_actor=lambda owner, mission, subtask, task, specialist: "",
         )
-        with self.assertRaises(PermissionError):
-            reconciler.reconcile(owner_id="alice", mission_id="mission-1")
+        report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(report["counts"]["rejected"], 1)
+        self.assertEqual(report["counts"]["reconciled"], 0)
 
     def test_evidence_recovery_is_not_counted_without_journal_registration(self):
         reconciler = MissionExecutionReconciler(
