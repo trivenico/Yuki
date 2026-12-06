@@ -286,13 +286,6 @@ class WorkflowRunStore:
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        if expected_lease_owner is not None and (
-            not isinstance(expected_lease_owner, str)
-            or not expected_lease_owner.strip()
-            or len(expected_lease_owner) > 200
-            or "\\x00" in expected_lease_owner
-        ):
-            raise ValueError("expected_lease_owner must be bounded non-empty text.")
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
