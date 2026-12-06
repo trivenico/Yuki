@@ -10,6 +10,8 @@ from api.workspaces import AuthenticatedWorkspaceAPI
 from api.workspace_oauth import AuthenticatedWorkspaceOAuthAPI
 from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthorizationAPI
 from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
+from api.webhook_destinations import AuthenticatedWebhookDestinationAPI
+from core.webhook_destination_registry import SQLiteWebhookDestinationRegistry
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
@@ -111,6 +113,9 @@ def build_conversation_runtime(
     workspace_oauth_provider_rate_limiter: ProviderRateLimitLedger | None = None,
     workspace_oauth_refresh_alerts: WorkspaceOAuthRefreshAlertService | None = None,
     workspace_oauth_notification_outbox: WorkspaceOAuthNotificationOutbox | None = None,
+    webhook_destinations: SQLiteWebhookDestinationRegistry | None = None,
+    webhook_secret_store: Callable[[Any, str, str, str], str] | None = None,
+    webhook_secret_delete: Callable[[str], Any] | None = None,
     workspace_oauth_authorization_service_for_provider: Callable[[Any, str, str, str], Any] | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
     evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
@@ -205,6 +210,16 @@ def build_conversation_runtime(
         or workspace_oauth_notification_outbox._path != workspace_oauth_refresh_ledger.database_path
     ):
         raise ValueError("notification outbox must share the configured refresh ledger database")
+    if webhook_destinations is not None and not isinstance(webhook_destinations, SQLiteWebhookDestinationRegistry):
+        raise TypeError("webhook_destinations must be a SQLiteWebhookDestinationRegistry")
+    if (webhook_secret_store is None) != (webhook_secret_delete is None):
+        raise ValueError("webhook secret store and delete callbacks must be configured together")
+    if webhook_secret_store is not None and (not callable(webhook_secret_store) or not callable(webhook_secret_delete)):
+        raise TypeError("webhook secret callbacks must be callable")
+    if webhook_destinations is not None and (workspace_policy is None or webhook_secret_store is None):
+        raise ValueError("webhook destination API requires central workspace policy and host secret-store callbacks")
+    if webhook_destinations is None and webhook_secret_store is not None:
+        raise ValueError("webhook secret callbacks require webhook_destinations")
     if workspace_oauth_refresh_ledger is not None and (workspace_oauth_registry is None or workspace_policy is None):
         raise ValueError("workspace OAuth refresh controls require workspace OAuth and workspace policy")
     if workspace_oauth_lifecycle is not None and workspace_oauth_lifecycle.registry is not workspace_oauth_registry:
@@ -277,6 +292,12 @@ def build_conversation_runtime(
         if workspace_memberships is not None:
             app = AuthenticatedWorkspaceAPI(
                 app, auth_service, workspace_memberships, workspace_authorize,
+            )
+        if webhook_destinations is not None:
+            app = AuthenticatedWebhookDestinationAPI(
+                app, auth_service, webhook_destinations,
+                store_secret=webhook_secret_store,
+                delete_secret=webhook_secret_delete,
             )
         if workspace_oauth_registry is not None:
             app = AuthenticatedWorkspaceOAuthAPI(
