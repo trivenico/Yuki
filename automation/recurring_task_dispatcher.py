@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from automation.recurring_job_store import RecurringJobStore, RecurringOccurrence
+from automation.recurring_execution_policy import RecurringExecutionDecision
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class RecurringTaskDispatcher:
         handlers: Mapping[str, Callable[[dict[str, Any], str], bytes]],
         authorize: Callable[[Any, str, str], bool],
         execute: Callable[[Callable, dict[str, Any], str, int], bytes],
+        policy_check: Callable[[Any, str, RecurringOccurrence], RecurringExecutionDecision],
         max_handler_seconds: int = 300,
         max_batch: int = 20,
     ) -> None:
@@ -37,8 +39,8 @@ class RecurringTaskDispatcher:
             raise TypeError("a RecurringJobStore is required")
         if not isinstance(handlers, Mapping) or not handlers:
             raise TypeError("a non-empty trusted handler mapping is required")
-        if not callable(authorize) or not callable(execute):
-            raise TypeError("trusted authorization and bounded execution callbacks are required")
+        if not callable(authorize) or not callable(execute) or not callable(policy_check):
+            raise TypeError("trusted authorization, policy and bounded execution callbacks are required")
         if type(max_handler_seconds) is not int or not 1 <= max_handler_seconds <= 3585:
             raise ValueError("max_handler_seconds must be from 1 to 3585")
         if type(max_batch) is not int or not 1 <= max_batch <= 100:
@@ -52,6 +54,7 @@ class RecurringTaskDispatcher:
         self._handlers = normalized
         self._authorize = authorize
         self._execute = execute
+        self._policy_check = policy_check
         self._max_handler_seconds = max_handler_seconds
         self._max_batch = max_batch
 
@@ -107,6 +110,22 @@ class RecurringTaskDispatcher:
                 continue
             handler = self._handlers.get(occurrence.task_type)
             if handler is None:
+                completed = self._store.finish(
+                    actor=actor, workspace_id=workspace_id,
+                    occurrence_id=occurrence.occurrence_id,
+                    lease_token=occurrence.lease_token, status="failed",
+                    outcome_category="policy_denied",
+                )
+                if completed:
+                    failed += 1
+                else:
+                    lease_lost += 1
+                continue
+            try:
+                decision = self._policy_check(actor, workspace_id, occurrence)
+            except Exception:
+                decision = None
+            if not isinstance(decision, RecurringExecutionDecision) or decision.allowed is not True:
                 completed = self._store.finish(
                     actor=actor, workspace_id=workspace_id,
                     occurrence_id=occurrence.occurrence_id,
