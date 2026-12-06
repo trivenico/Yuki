@@ -121,6 +121,57 @@ class ExecutionEvidenceStager:
             raise StagedEvidenceError("execution output could not be staged durably") from exc
         return StagedExecutionEvidence(owner, task, content, digest, len(content), now)
 
+    def list_recoverable_tasks(self, *, actor_id: str, limit: int = 50,
+                               scan_limit: int = 1000) -> tuple[str, ...]:
+        """List this owner's succeeded staged tasks for a bounded recovery cycle.
+
+        The caller must hold the dedicated list capability. Candidate scanning is
+        bounded independently from the returned batch so abandoned/failed staged
+        records cannot cause an unbounded database walk.
+        """
+        actor = self._identity(actor_id, "actor_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        if type(scan_limit) is not int or not limit <= scan_limit <= 5000:
+            raise ValueError("scan_limit must be an integer from limit to 5000")
+        if not self._allowed(actor, "agent:evidence:recover:list", ""):
+            raise StagedEvidenceDenied("staged execution evidence listing is not authorized")
+        candidates: list[tuple[str, str]] = []
+        with self._connect() as db:
+            cursor = None
+            while len(candidates) < scan_limit:
+                page_size = min(100, scan_limit - len(candidates))
+                if cursor is None:
+                    rows = db.execute(
+                        "SELECT task_id, created_at FROM execution_evidence_staging "
+                        "WHERE owner_id=? ORDER BY created_at, task_id LIMIT ?",
+                        (actor, page_size),
+                    ).fetchall()
+                else:
+                    rows = db.execute(
+                        "SELECT task_id, created_at FROM execution_evidence_staging "
+                        "WHERE owner_id=? AND (created_at, task_id) > (?, ?) "
+                        "ORDER BY created_at, task_id LIMIT ?",
+                        (actor, cursor[0], cursor[1], page_size),
+                    ).fetchall()
+                if not rows:
+                    break
+                candidates.extend((row[0], row[1]) for row in rows)
+                cursor = (rows[-1][1], rows[-1][0])
+                if len(rows) < page_size:
+                    break
+        recoverable: list[str] = []
+        for task_id, _created_at in candidates:
+            try:
+                state = self._task_state(actor, task_id)
+            except Exception:
+                state = "unavailable"
+            if state == "succeeded":
+                recoverable.append(task_id)
+                if len(recoverable) >= limit:
+                    break
+        return tuple(recoverable)
+
     def get_for_succeeded_task(self, *, actor_id: str, task_id: str) -> StagedExecutionEvidence:
         actor = self._identity(actor_id, "actor_id")
         task = self._identity(task_id, "task_id")
