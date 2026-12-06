@@ -21,7 +21,8 @@ class FakeGateExecutor:
     def execute(self, *, task, worker_id, execution_spec, profile,
                 cancellation_check, lifecycle_callback):
         self.assertions = (task.task_id, worker_id, execution_spec.spec_id, profile.spec_id)
-        self.assertFalse(cancellation_check())
+        if cancellation_check():
+            raise AssertionError("task unexpectedly cancelled")
         container_id = "a" * 64
         lifecycle_callback("task.sandbox.started", container_id, None)
         if self.fail:
@@ -65,14 +66,14 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             agent_execution_spec_id=self.spec.spec_id,
         )
         self.task = self.store.approve(
-            self.task.task_id, actor_id="alice", session_id="test-session",
+            self.task.run_id, actor_id="alice", session_id="test-session",
             expected_version=self.task.version,
         )
         self.evidence_store = ReviewEvidenceStore(
             str(Path(self.tmp.name) / "evidence.sqlite3"),
             authorize=lambda actor, action, resource: (
                 actor == "alice" and action == "agent:evidence:write"
-                and resource == self.task.task_id
+                and resource == self.task.run_id
             ),
             task_state=lambda actor, task_id: (
                 self.store.get(task_id).state
@@ -107,7 +108,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         completed = worker.run_once()
         self.assertEqual(completed.state, "succeeded")
         self.assertEqual(completed.result["status"], "succeeded")
-        events = self.runtime.events(actor_id="gate-worker", task_id=self.task.task_id)
+        events = self.runtime.events(actor_id="gate-worker", task_id=self.task.run_id)
         kinds = [event.kind for event in events]
         self.assertIn("task.sandbox.started", kinds)
         self.assertIn("task.sandbox.completed", kinds)
@@ -128,7 +129,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         stager = ExecutionEvidenceStager(
             self.store,
             authorize=lambda actor, action, task: (
-                actor == "alice" and task == self.task.task_id
+                actor == "alice" and task == self.task.run_id
                 and action in {"agent:evidence:stage", "agent:evidence:recover"}
             ),
             task_state=lambda actor, task: (
@@ -148,9 +149,9 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         )
         with self.assertRaises(GateFirstCodingWorkerError):
             worker.run_once()
-        self.assertEqual(self.store.get(self.task.task_id).state, "succeeded")
+        self.assertEqual(self.store.get(self.task.run_id).state, "succeeded")
         staged = stager.get_for_succeeded_task(
-            actor_id="alice", task_id=self.task.task_id,
+            actor_id="alice", task_id=self.task.run_id,
         )
         expected = b"stdout:" + bytes([10]) + b"created patch" + bytes([10]) + b"stderr:" + bytes([10])
         self.assertEqual(staged.content, expected)
@@ -160,11 +161,11 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             runtime=self.runtime, actor_id="gate-worker",
             evidence_stager=stager, evidence_persister=self.evidence_persister,
         )
-        recovered_task = recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        recovered_task = recovery.recover(owner_id="alice", task_id=self.task.run_id)
         self.assertEqual(recovered_task.state, "succeeded")
         evidence_events = [
             event for event in self.runtime.events(
-                actor_id="gate-worker", task_id=self.task.task_id,
+                actor_id="gate-worker", task_id=self.task.run_id,
             ) if event.kind == "task.evidence.registered"
         ]
         self.assertEqual(len(evidence_events), 1)
@@ -174,11 +175,11 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             evidence_ref=receipt["reference"], expected_sha256=receipt["sha256"],
         )
         self.assertEqual(resolved.content, expected)
-        replayed = recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        replayed = recovery.recover(owner_id="alice", task_id=self.task.run_id)
         self.assertEqual(replayed.version, recovered_task.version)
         self.assertEqual(
             len([event for event in self.runtime.events(
-                actor_id="gate-worker", task_id=self.task.task_id,
+                actor_id="gate-worker", task_id=self.task.run_id,
             ) if event.kind == "task.evidence.registered"]),
             1,
         )
@@ -197,8 +198,8 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             worker.run_once()
         # Execution itself succeeded; invalid evidence binding is surfaced as
         # a reconciliation gap, never attached to this task.
-        self.assertEqual(self.store.get(self.task.task_id).state, "succeeded")
-        events = self.store.list_task_events(self.task.task_id)
+        self.assertEqual(self.store.get(self.task.run_id).state, "succeeded")
+        events = self.store.list_task_events(self.task.run_id)
         self.assertNotIn("task.evidence.registered", [event.kind for event in events])
 
     def test_profile_mismatch_fails_task_closed(self):
@@ -216,7 +217,7 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         )
         with self.assertRaises(GateFirstCodingWorkerError):
             worker.run_once()
-        failed = self.store.get(self.task.task_id)
+        failed = self.store.get(self.task.run_id)
         self.assertEqual(failed.state, "failed")
 
 
