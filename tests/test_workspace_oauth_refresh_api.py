@@ -32,7 +32,7 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             authorize=lambda actor, action, workspace: (
                 actor.user_id == self.actor.user_id
                 and workspace == self.workspace
-                and action in {"integrations:manage", "integrations:read"}
+                and action in {"integrations:manage", "integrations:read", "workspace:audit:read"}
             ),
             clock=lambda: self.now[0],
             reauthorization_check=lambda actor, workspace, provider, account: (
