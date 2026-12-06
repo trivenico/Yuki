@@ -57,6 +57,11 @@ class BoundedProcessExecutionService:
             payload, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")
+        # Enforce the runner's byte limit before hashing/reserving the attempt.
+        # This prevents oversized requests from creating durable reservations
+        # that can never be executed by the configured runner.
+        if len(input_bytes) > self.runner.max_payload_bytes:
+            raise ValueError("handler payload exceeds configured size limit")
         self.ledger.reserve(
             owner_id=owner_id,
             execution_id=execution_id,
@@ -85,16 +90,21 @@ class BoundedProcessExecutionService:
                 on_process_started=register_before_start,
             )
         except BoundedProcessTimedOut:
-            self.ledger.finish(
-                owner_id=owner_id, execution_id=execution_id,
-                status="timed_out", failure_category="deadline_exceeded",
-            )
+            if execution_started:
+                self.ledger.finish(
+                    owner_id=owner_id, execution_id=execution_id,
+                    status="timed_out", failure_category="deadline_exceeded",
+                )
+            # Before identity registration, retain the reservation for
+            # conservative host-side reconciliation; never claim a terminal
+            # outcome without a durable running transition.
             raise
         except BoundedProcessCancelled:
-            self.ledger.finish(
-                owner_id=owner_id, execution_id=execution_id,
-                status="cancelled", failure_category="cancelled",
-            )
+            if execution_started:
+                self.ledger.finish(
+                    owner_id=owner_id, execution_id=execution_id,
+                    status="cancelled", failure_category="cancelled",
+                )
             raise
         except Exception:
             # A startup/registration failure can leave the reservation in
