@@ -52,9 +52,12 @@ class MissionGateFirstWorkerSupervisor:
 
     def run_cycle(
         self, *, owner_id: str, mission_id: str, max_tasks: int = 10,
+        should_stop: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         if type(max_tasks) is not int or not 1 <= max_tasks <= 50:
             raise ValueError("max_tasks must be between 1 and 50")
+        if should_stop is not None and not callable(should_stop):
+            raise TypeError("should_stop must be a trusted callable")
         try:
             allowed = self._authorize(owner_id, mission_id)
         except Exception as exc:
@@ -86,9 +89,23 @@ class MissionGateFirstWorkerSupervisor:
         links = self.missions.list_task_links(
             mission_id=mission_id, owner_id=owner_id,
         )
+        stopped = None
         for link in links:
             if counts["attempted"] >= max_tasks:
                 break
+            if should_stop is not None:
+                try:
+                    stop_requested = should_stop()
+                except Exception:
+                    # A broken cancellation signal must never authorize more work.
+                    stopped = "stop_check_unavailable"
+                    break
+                if stop_requested is True:
+                    stopped = "operator_requested"
+                    break
+                if stop_requested is not False:
+                    stopped = "invalid_stop_signal"
+                    break
             counts["examined"] += 1
             subtask = by_id.get(link["subtask_id"])
             specialist_id = link["executor_agent_id"]
@@ -143,7 +160,7 @@ class MissionGateFirstWorkerSupervisor:
             else:
                 counts["pending"] += 1
 
-        return self._report(owner_id, mission_id, counts, stopped=None)
+        return self._report(owner_id, mission_id, counts, stopped=stopped)
 
     def _report(
         self, owner_id: str, mission_id: str, counts: dict[str, int], *,
