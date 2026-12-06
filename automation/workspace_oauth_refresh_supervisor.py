@@ -6,6 +6,7 @@ and invokes bounded cycles from its scheduler.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, Callable, Iterable
 
 from core.workspace_oauth_refresh import WorkspaceOAuthRefreshService
@@ -59,7 +60,7 @@ class WorkspaceOAuthRefreshSupervisor:
         try:
             if self._authorize(actor, workspace_id) is not True:
                 raise PermissionError("workspace refresh denied")
-            bindings = tuple(self._resolve(actor, workspace_id))
+            bindings = tuple(islice(iter(self._resolve(actor, workspace_id)), max_accounts + 1))
         except PermissionError:
             raise
         except Exception:
