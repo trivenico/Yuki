@@ -458,7 +458,7 @@ class RecurringJobStore:
                     raise RecurringJobError("retry occurrence record is missing")
                 db.execute("COMMIT")
                 return dict(saved)
-            source = db.execute("""SELECT o.schedule_id,o.status,o.outcome_category,
+            source = db.execute("""SELECT o.schedule_id,o.status,o.outcome_category,o.trigger_kind,
                 s.status AS schedule_status
                 FROM recurring_occurrences o JOIN recurring_schedules s
                   ON s.schedule_id=o.schedule_id
@@ -466,6 +466,8 @@ class RecurringJobStore:
                 (workspace_id, occurrence_id)).fetchone()
             if source is None or source["status"] != "failed":
                 raise RecurringJobConflict("source occurrence is not retryable")
+            if source["trigger_kind"] == "retry":
+                raise RecurringJobConflict("retry occurrences cannot be retried again")
             if source["outcome_category"] not in {"handler_failed", "deadline_exceeded", "lease_expired"}:
                 raise RecurringJobConflict("source outcome is not eligible for retry")
             if source["schedule_status"] != "active":
