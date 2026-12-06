@@ -40,7 +40,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:claim", "task:complete", "task:fail", "task:cancel"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -78,6 +78,20 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["execution"], "text-only")
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
+
+    def test_worker_claim_requires_runtime_task_claim_permission(self):
+        task_id = self.create_task()
+        denied_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, _task: actor == "worker-service" and action != "task:claim",
+        )
+        worker = SpecialistTaskWorker(
+            denied_runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: "must not execute"},
+        )
+        with self.assertRaisesRegex(PermissionError, "task claim is not authorized"):
+            worker.run_once()
+        self.assertEqual(self.store.get(task_id).state, "queued")
 
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
