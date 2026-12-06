@@ -55,7 +55,7 @@ class AuthenticatedRecurringAutomationAPI:
         reliability = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-reliability", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         occurrence_action = re.fullmatch(
-            rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/(retry|cancel)",
+            rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{{32}})/(retry|cancel)",
             path,
         )
         if not any((base, item, action, audit, dashboard, stale, reliability, alert_action, occurrence_action)):
