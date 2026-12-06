@@ -70,6 +70,27 @@ class AuthenticatedWorkspaceAPI:
                     self.memberships.list_active_memberships, user.user_id, user.user_id
                 )
                 return await self._respond(send, 200, {"workspace_ids": list(ids)})
+            audit_match = re.fullmatch(re.escape(_PREFIX) + r"/(ws-[A-Za-z0-9_-]{20,80})/audit", path)
+            if audit_match is not None and method == "GET":
+                workspace_id = audit_match.group(1)
+                if not await self._authorized(user, "workspace:audit:read", workspace_id):
+                    return await self._respond(send, 403, {"error": "workspace_action_denied"})
+                events = await asyncio.to_thread(
+                    self.memberships.list_audit_events, user.user_id, workspace_id
+                )
+                return await self._respond(send, 200, {"events": list(events)})
+            disable_match = re.fullmatch(re.escape(_PREFIX) + r"/(ws-[A-Za-z0-9_-]{20,80})", path)
+            if disable_match is not None and method == "DELETE":
+                workspace_id = disable_match.group(1)
+                if not await self._authorized(user, "workspace:disable", workspace_id):
+                    return await self._respond(send, 403, {"error": "workspace_action_denied"})
+                disabled = await asyncio.to_thread(
+                    self.memberships.disable_workspace, user.user_id, workspace_id
+                )
+                return await self._respond(
+                    send, 200 if disabled else 404,
+                    {"workspace_disabled": True} if disabled else {"error": "not_found"},
+                )
             match = re.fullmatch(re.escape(_PREFIX) + r"/(ws-[A-Za-z0-9_-]{20,80})/members(?:/([^/]+))?", path)
             if match is None:
                 return await self._respond(send, 404, {"error": "not_found"})
