@@ -90,5 +90,29 @@ class MissionQualityGateTests(MissionReviewStoreFixture, unittest.TestCase):
         self.assertFalse(resolved["mission_accepted"])
 
 
+    def test_incomplete_evidence_blocks_review_progression(self):
+        self.missions.create(
+            mission_id="quality-incomplete-mission",
+            plan_id="quality-incomplete-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "pending-work", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["complete the work"],
+            }]},
+        )
+        captured = self.evidence.capture(
+            actor_id="alice", mission_id="quality-incomplete-mission",
+            idempotency_key="quality-incomplete-snapshot",
+        )
+        report = self.gate.report(
+            actor_id="alice", snapshot_id=captured["snapshot_id"],
+        )
+        self.assertEqual(report["quality_gate_status"], "evidence_incomplete")
+        self.assertEqual(
+            report["next_action"], "complete_or_reconcile_remaining_subtasks",
+        )
+        self.assertEqual(report["incomplete_subtasks"], ["pending-work"])
+        self.assertFalse(report["mission_accepted"])
+
+
 if __name__ == "__main__":
     unittest.main()
