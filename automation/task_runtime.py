@@ -295,6 +295,28 @@ class TaskRuntime:
         )
         return self._record(run)
 
+    def claim_mission_task(
+        self, *, missions, actor_id: str, owner_id: str, mission_id: str,
+        subtask_id: str, specialist_id: str, task_id: str, worker_id: str,
+        lease_seconds: int = 60,
+    ) -> TaskRecord:
+        """Claim a task only while its durable mission assignment remains eligible."""
+        from automation.mission_store import MissionStore
+
+        actor = self._actor(actor_id)
+        if not isinstance(missions, MissionStore) or missions.database_path != self.store.database_path:
+            raise ValueError("mission and task stores must share the exact workflow database")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be bounded non-empty text")
+        if not self._allowed(actor, "task:claim", task_id):
+            raise PermissionError("task claim is not authorized")
+        claimed = missions._claim_assigned_task(
+            mission_id=mission_id, owner_id=owner_id, subtask_id=subtask_id,
+            specialist_id=specialist_id, task_id=task_id,
+            worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+        )
+        return self._record(claimed)
+
     def claim_next_executable(self, *, actor_id: str, worker_id: str, lease_seconds: int = 60) -> TaskRecord | None:
         """Authorize a worker claim and select only identity-bound executable tasks."""
         actor = self._actor(actor_id)
