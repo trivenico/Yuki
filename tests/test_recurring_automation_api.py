@@ -262,6 +262,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
     def test_occurrence_history_and_audit_are_safe_and_scoped(self):
         _, body = self.create()
         schedule = body["schedule"]
+        self.now[0] = schedule["next_run_at"]
         occurrence = self.store.claim_due(
             actor=self.admin, workspace_id=self.workspace, limit=1,
         )[0]
