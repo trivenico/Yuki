@@ -42,7 +42,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
                 "owner_id": owner, "mission_id": "mission-1", "plan_id": "plan-1", "subtask_id": "build",
                 "review_id": review, "decision_digest": "a" * 64,
                 "outcome": "failed", "evidence_refs": ("old-evidence",),
-                "executor_agent_id": "builder", "source_task_id": "task-source", "mission_id": "mission-1",
+                "executor_agent_id": "builder", "source_task_id": "task-source",
                 "mission_version": 4, "source_task_state": "succeeded",
             },
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
