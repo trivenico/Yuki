@@ -346,6 +346,10 @@ class SQLiteWorkspaceMembershipStore:
     def list_active_memberships(self, actor_id: str, user_id: str) -> tuple[str, ...]:
         self._identity(actor_id, _USER, "actor")
         self._identity(user_id, _USER, "user")
+        # This endpoint is self-service only. A future administrative directory
+        # must use a distinct action with explicit target-scoped authorization.
+        if actor_id != user_id:
+            raise WorkspaceMembershipDenied("users may only list their own memberships")
         if not self._allowed(actor_id, "workspace:members:read", None):
             raise WorkspaceMembershipDenied("membership listing is not authorized")
         with self._connect() as db:
