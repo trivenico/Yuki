@@ -270,7 +270,7 @@ class ApprovedTestRunnerTests(unittest.TestCase):
             "class T(unittest.TestCase):\n"
             " def test_snapshot(self):\n"
             "  self.assertEqual(application_module.VALUE, 42)\n"
-            "  self.assertEqual(pathlib.Path.cwd(), pathlib.Path(__file__).resolve().parent)\n",
+            "  self.assertTrue(pathlib.Path.cwd().samefile(pathlib.Path(__file__).resolve().parent))\n",
             encoding="utf-8",
         )
         result = self.runner().run(principal=self.principal, test_module="test_sample")
