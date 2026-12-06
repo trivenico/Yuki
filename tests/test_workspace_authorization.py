@@ -27,7 +27,7 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
         self.policy = WorkspaceAuthorizationPolicy(
             self.auth, self.store,
             authorize_global=lambda user, action, workspace: (
-                user.role == "admin" and action == "workspace:create" and workspace is None
+                (user.role == "admin" or user.user_id == self.other_admin.user_id) and action == "workspace:create" and workspace is None
             ),
         )
         self.workspace_a = self.store.create_workspace(self.global_admin.user_id, "Workspace A")
