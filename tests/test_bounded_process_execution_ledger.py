@@ -94,6 +94,18 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ProcessExecutionConflict):
             self.ledger.reserve(**{**args, "input_bytes": b"different"})
 
+    def test_reservation_retry_cannot_replay_started_or_terminal_execution(self):
+        args = dict(
+            owner_id="tenant-a", execution_id="exec-no-replay",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.reserve(**args)
+        self.ledger.mark_running(
+            owner_id="tenant-a", execution_id="exec-no-replay"
+        )
+        with self.assertRaises(ProcessExecutionConflict):
+            self.ledger.reserve(**args)
+
     def test_cross_owner_identifier_collision_does_not_disclose_record(self):
         self.ledger.reserve(
             owner_id="tenant-a", execution_id="shared-id",
