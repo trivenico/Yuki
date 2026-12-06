@@ -9,6 +9,7 @@ import hashlib
 import re
 from typing import Any, Callable
 
+from automation.agent_execution_spec import AgentExecutionSpec
 from automation.mission_orchestration import MissionOrchestrationService
 from automation.mission_store import MissionStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
@@ -190,7 +191,7 @@ class MissionExecutionCoordinator:
                             "trusted execution specification is unavailable"
                         ) from exc
                     if (
-                        execution_spec is None
+                        not isinstance(execution_spec, AgentExecutionSpec)
                         or execution_spec.spec_id != spec_id
                         or not set(required).issubset(set(execution_spec.capabilities))
                     ):
