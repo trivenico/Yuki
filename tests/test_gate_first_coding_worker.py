@@ -432,5 +432,111 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(failed.state, "failed")
 
 
+
+    def test_gate_first_mission_supervisor_cooperative_stop_is_fail_closed(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice", idempotency_key="supervised-gate-first-stop",
+            name="agent-coder-implement",
+            steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        task = self.owner_runtime.approve(
+            actor_id="alice", task_id=task.task_id,
+            session_id="supervised-gate-first-stop-session", expected_version=task.version,
+        )
+        self.mission_task_id = task.task_id
+        missions = MissionStore(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "alice" and action in {
+                "mission:create", "mission:read", "mission:task:link",
+                "mission:task:claim", "mission:task:complete",
+            },
+        )
+        missions.create(
+            mission_id="supervised-gate-first-stop", plan_id="supervised-gate-first-stop-plan",
+            owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "implement", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": ["patch is produced"],
+                "required_capabilities": ["sandbox.execute"],
+            }]},
+        )
+        missions.link_task(
+            mission_id="supervised-gate-first-stop", owner_id="alice",
+            subtask_id="implement", task_id=task.task_id,
+        )
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=self.evidence_persister,
+            evidence_stager=self.evidence_stager,
+        )
+        supervisor = build_gate_first_mission_supervisor(
+            missions=missions, workers={"coder": worker},
+            evidence_stager=self.evidence_stager,
+            authorize_supervision=lambda owner, mission: owner == "alice",
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
+        )
+        report = supervisor.run_cycle(
+            owner_id="alice", mission_id="supervised-gate-first-stop",
+            max_tasks=1, should_stop=lambda: True,
+        )
+        self.assertEqual(report["stopped"], "operator_requested")
+        self.assertEqual(report["counts"]["attempted"], 0)
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
+    def test_gate_first_mission_supervisor_stop_callback_failure_prevents_claim(self):
+        # A failed cancellation/stop signal is not interpreted as permission to continue.
+        task = self.owner_runtime.enqueue(
+            actor_id="alice", idempotency_key="supervised-gate-first-stop-error",
+            name="agent-coder-implement",
+            steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        task = self.owner_runtime.approve(
+            actor_id="alice", task_id=task.task_id,
+            session_id="supervised-gate-first-stop-error-session", expected_version=task.version,
+        )
+        self.mission_task_id = task.task_id
+        missions = MissionStore(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "alice" and action in {
+                "mission:create", "mission:read", "mission:task:link",
+                "mission:task:claim", "mission:task:complete",
+            },
+        )
+        missions.create(
+            mission_id="supervised-gate-first-stop-error", plan_id="supervised-gate-first-stop-error-plan",
+            owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "implement", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": ["patch is produced"],
+                "required_capabilities": ["sandbox.execute"],
+            }]},
+        )
+        missions.link_task(
+            mission_id="supervised-gate-first-stop-error", owner_id="alice",
+            subtask_id="implement", task_id=task.task_id,
+        )
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=self.evidence_persister,
+            evidence_stager=self.evidence_stager,
+        )
+        supervisor = build_gate_first_mission_supervisor(
+            missions=missions, workers={"coder": worker},
+            evidence_stager=self.evidence_stager,
+            authorize_supervision=lambda owner, mission: owner == "alice",
+            authorize_reconciliation=lambda owner, mission: owner == "alice",
+        )
+        def unavailable_stop():
+            raise RuntimeError("stop source unavailable")
+        report = supervisor.run_cycle(
+            owner_id="alice", mission_id="supervised-gate-first-stop-error",
+            max_tasks=1, should_stop=unavailable_stop,
+        )
+        self.assertEqual(report["stopped"], "stop_check_unavailable")
+        self.assertEqual(report["counts"]["attempted"], 0)
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
 if __name__ == "__main__":
     unittest.main()
