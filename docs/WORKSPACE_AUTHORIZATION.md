@@ -180,3 +180,10 @@ This is a single-workspace bounded cycle primitive, not a distributed provider q
 Pass the limiter to `WorkspaceOAuthRefreshCycleRunner` to acquire quota immediately before each provider exchange. A denied acquisition skips the exchange and schedules a safe pre-exchange retry through the host's bounded scheduling policy. Unknown providers fail closed. The limiter rejects invalid capacities/refill rates and protects against wall-clock rollback minting additional quota.
 
 The limiter is only distributed among workers that share the same SQLite database on a storage system with correct SQLite locking semantics. It is not a cross-region or multi-database distributed coordinator. For deployments spanning independent database files or regions, replace it with a strongly consistent shared limiter (for example, a host-managed transactional datastore) while preserving atomic acquire semantics. Provider-specific Retry-After headers and dynamic quota changes remain host responsibilities; never infer quota configuration from tenant or model input.
+
+
+## OAuth refresh operational health
+
+`automation.workspace_oauth_refresh_observability.WorkspaceOAuthRefreshObservability` provides an aggregate workspace health snapshot for authenticated operators with `integrations:read`. It reports scheduled and currently due accounts as counts, active and stale cycle counts, and completed/failed cycle totals over the preceding 24 hours. It deliberately omits account IDs, provider response bodies, exception strings, access tokens, refresh tokens, and credential metadata.
+
+The snapshot is a point-in-time operational view, not a durable metrics exporter or alerting system. Hosts should export these bounded aggregate values to their approved metrics backend and configure alerts for stale cycles, rising failure counts, and due work backlog. Avoid labels containing workspace IDs, account IDs, or other tenant-identifying values in shared metrics systems; use controlled tenant-aware dashboards instead. Quota utilization metrics should be added only from an authoritative limiter snapshot, not inferred from refresh outcomes.
