@@ -159,7 +159,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
             actor_id="alice", mission_id="crash-mission", limit=1,
         )
         self.assertEqual(result["tasks_created"], 1)
-        self.assertEqual(len(self.runtime.list_tasks(actor_id="alice")), 2)
+        self.assertEqual(len(self.workflow.list_runs(limit=100)), 2)
         linked = self.missions.list_task_links(
             mission_id="crash-mission", owner_id="alice"
         )
