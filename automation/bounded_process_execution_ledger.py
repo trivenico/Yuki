@@ -1,0 +1,254 @@
+"""Durable, owner-scoped lifecycle for bounded child-process executions.
+
+The ledger stores identity, hashes, timestamps, and coarse outcomes only. It
+never stores payloads, credentials, handler paths, or child exception text.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import sqlite3
+import uuid
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+
+class ProcessExecutionLedgerError(RuntimeError):
+    """A durable process execution lifecycle operation failed."""
+
+
+class ProcessExecutionDenied(PermissionError):
+    """The actor cannot access the requested process execution."""
+
+
+class ProcessExecutionConflict(ProcessExecutionLedgerError):
+    """An execution identifier was reused with different immutable input."""
+
+
+class BoundedProcessExecutionLedger:
+    TERMINAL = frozenset({"succeeded", "failed", "timed_out", "cancelled", "interrupted"})
+
+    def __init__(self, database_path: str, *, authorize) -> None:
+        if not callable(authorize):
+            raise TypeError("trusted authorize callback is required")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self._authorize = authorize
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS bounded_process_executions (
+                    execution_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    handler_id TEXT NOT NULL,
+                    input_sha256 TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    heartbeat_at TEXT,
+                    finished_at TEXT,
+                    result_sha256 TEXT,
+                    failure_category TEXT NOT NULL DEFAULT 'none'
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_bounded_process_owner_created
+                ON bounded_process_executions(owner_id, created_at DESC, execution_id DESC)
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_bounded_process_status_heartbeat
+                ON bounded_process_executions(status, heartbeat_at)
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0)
+        try:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _identity(value: str, name: str) -> str:
+        if (not isinstance(value, str) or not value or value != value.strip()
+                or len(value) > 200
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+            raise ValueError(f"{name} must be canonical bounded text")
+        return value
+
+    def _authorize(self, actor: str, action: str) -> None:
+        try:
+            allowed = self.__authorize_callback(actor, action, "")
+        except Exception:
+            allowed = False
+        if allowed is not True:
+            raise ProcessExecutionDenied("process execution access is not authorized")
+
+    @property
+    def __authorize_callback(self):
+        return self._authorize_callback
+
+    @_authorize.setter
+    def _authorize(self, callback):
+        self._authorize_callback = callback
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _digest(value: bytes, name: str) -> str:
+        if not isinstance(value, bytes) or not value:
+            raise ValueError(f"{name} must be non-empty bytes")
+        return hashlib.sha256(value).hexdigest()
+
+    def reserve(self, *, owner_id: str, execution_id: str, handler_id: str,
+                input_bytes: bytes) -> str:
+        owner = self._identity(owner_id, "owner_id")
+        execution = self._identity(execution_id, "execution_id")
+        handler = self._identity(handler_id, "handler_id")
+        if len(execution) > 128 or len(handler) > 128:
+            raise ValueError("execution and handler identifiers must be bounded")
+        digest = self._digest(input_bytes, "input_bytes")
+        self._authorize(owner, "agent:process:execute")
+        now = self._now()
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT owner_id, handler_id, input_sha256, status "
+                    "FROM bounded_process_executions WHERE execution_id=?",
+                    (execution,),
+                ).fetchone()
+                if row:
+                    if row[:3] != (owner, handler, digest):
+                        raise ProcessExecutionConflict(
+                            "execution identifier conflicts with immutable input"
+                        )
+                    return execution
+                db.execute(
+                    """INSERT INTO bounded_process_executions
+                    (execution_id, owner_id, handler_id, input_sha256, status, created_at)
+                    VALUES (?, ?, ?, ?, 'reserved', ?)""",
+                    (execution, owner, handler, digest, now),
+                )
+            return execution
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("process execution could not be reserved") from exc
+
+    def mark_running(self, *, owner_id: str, execution_id: str) -> None:
+        owner = self._identity(owner_id, "owner_id")
+        execution = self._identity(execution_id, "execution_id")
+        self._authorize(owner, "agent:process:execute")
+        now = self._now()
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE bounded_process_executions
+                    SET status='running', started_at=COALESCE(started_at, ?), heartbeat_at=?
+                    WHERE execution_id=? AND owner_id=? AND status='reserved'""",
+                    (now, now, execution, owner),
+                )
+                if cursor.rowcount != 1:
+                    row = db.execute(
+                        "SELECT status FROM bounded_process_executions "
+                        "WHERE execution_id=? AND owner_id=?",
+                        (execution, owner),
+                    ).fetchone()
+                    if row and row[0] == "running":
+                        return
+                    raise ProcessExecutionLedgerError("reserved process execution was not found")
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("process execution could not start") from exc
+
+    def heartbeat(self, *, owner_id: str, execution_id: str) -> None:
+        owner = self._identity(owner_id, "owner_id")
+        execution = self._identity(execution_id, "execution_id")
+        self._authorize(owner, "agent:process:execute")
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE bounded_process_executions SET heartbeat_at=?
+                    WHERE execution_id=? AND owner_id=? AND status='running'""",
+                    (self._now(), execution, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise ProcessExecutionLedgerError("running process execution was not found")
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("process execution heartbeat failed") from exc
+
+    def finish(self, *, owner_id: str, execution_id: str, status: str,
+               result_bytes: bytes | None = None, failure_category: str = "none") -> None:
+        owner = self._identity(owner_id, "owner_id")
+        execution = self._identity(execution_id, "execution_id")
+        if status not in self.TERMINAL:
+            raise ValueError("invalid terminal process execution status")
+        if failure_category not in {"none", "handler_failed", "deadline_exceeded",
+                                    "cancelled", "child_exit", "parent_interrupted"}:
+            raise ValueError("invalid process execution failure category")
+        if status == "succeeded":
+            if failure_category != "none":
+                raise ValueError("successful execution cannot have a failure category")
+            result_digest = self._digest(result_bytes, "result_bytes")
+        else:
+            if result_bytes is not None:
+                raise ValueError("failed execution cannot store a result digest")
+            if failure_category == "none":
+                raise ValueError("failed execution requires a failure category")
+            result_digest = None
+        self._authorize(owner, "agent:process:execute")
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE bounded_process_executions
+                    SET status=?, finished_at=?, result_sha256=?, failure_category=?
+                    WHERE execution_id=? AND owner_id=? AND status='running'""",
+                    (status, self._now(), result_digest, failure_category, execution, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise ProcessExecutionLedgerError("running process execution was not found")
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("process execution outcome could not be recorded") from exc
+
+    def reconcile_abandoned(self, *, actor_id: str, older_than: str) -> int:
+        """Mark all old running attempts interrupted; never infer success."""
+        owner = self._identity(actor_id, "actor_id")
+        if not isinstance(older_than, str) or not older_than:
+            raise ValueError("older_than must be an ISO timestamp")
+        self._authorize(owner, "agent:process:reconcile")
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE bounded_process_executions
+                    SET status='interrupted', finished_at=?, failure_category='parent_interrupted'
+                    WHERE owner_id=? AND status='running' AND heartbeat_at < ?""",
+                    (self._now(), owner, older_than),
+                )
+                return cursor.rowcount
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("abandoned executions could not be reconciled") from exc
+
+    def list_for_owner(self, *, actor_id: str, limit: int = 50) -> tuple[dict, ...]:
+        owner = self._identity(actor_id, "actor_id")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        self._authorize(owner, "agent:process:observe")
+        try:
+            with self._connect() as db:
+                rows = db.execute(
+                    """SELECT execution_id, handler_id, input_sha256, status, created_at,
+                    started_at, heartbeat_at, finished_at, result_sha256, failure_category
+                    FROM bounded_process_executions WHERE owner_id=?
+                    ORDER BY created_at DESC, execution_id DESC LIMIT ?""",
+                    (owner, limit),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError("process executions could not be read") from exc
+        fields = ("execution_id", "handler_id", "input_sha256", "status", "created_at",
+                  "started_at", "heartbeat_at", "finished_at", "result_sha256", "failure_category")
+        return tuple(dict(zip(fields, row)) for row in rows)
