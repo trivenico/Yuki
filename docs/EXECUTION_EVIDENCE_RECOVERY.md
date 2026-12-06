@@ -246,3 +246,53 @@ principal mismatch, role denial, and mapping failures.
 This is a persistence and recovery primitive, not a claim that a production
 reconciliation scheduler, retention worker, or fully wired application
 composition is already deployed.
+
+## Application lifecycle integration gate
+
+The current ASGI ConversationRuntime owns conversation-resource startup and
+shutdown only. It does not own a recovery scheduler, and the recovery
+composition factory intentionally does not start threads, timers, queue
+consumers, or background tasks. Do not start recovery from the ASGI lifespan
+until the host has an explicit deployment-level scheduler contract.
+
+There are two distinct invocation modes, and they must not be conflated:
+
+- **Operator-triggered cycle:** a short-lived authenticated user principal may
+  be resolved by AuthenticatedUserRecoveryOwnerResolver immediately before a
+  bounded cycle. The session is revalidated at invocation time.
+- **Background service cycle:** a long-running scheduler must not retain or
+  periodically reuse a human bearer token. It requires a separately provisioned
+  workload identity, explicit execute/observe/interrupt/resolve permissions,
+  and an operator-owned mapping from that workload identity to exactly one
+  tenant or an explicitly enumerated tenant scope. No such workload identity
+  or authoritative tenant-membership registry is currently composed by
+  ConversationRuntime.
+
+Before enabling background recovery, the host integration must provide all of
+the following:
+
+1. An authoritative tenant/workspace membership resolver backed by the
+   application's real membership source. Account role alone is not tenant
+   membership and must not be treated as it.
+2. A workload identity and narrowly scoped authorization policy for scheduled
+   execution. A user session token is not a durable scheduler credential.
+3. A single scheduler owner per deployment scope, with durable cycle fencing
+   retained across process restarts. Multiple ASGI workers must not each start
+   an independent loop.
+4. Bounded cadence, per-cycle task and scan limits, heartbeat policy, and
+   cooperative cancellation. Shutdown must stop new cycles, signal the active
+   cycle, await its bounded completion, and leave an interrupted/stale cycle
+   fenced if completion cannot be confirmed.
+5. Startup reconciliation that verifies the prior host process group is gone
+   before resolving abandoned process records or stale cycle locks. A stale
+   heartbeat alone is not proof that the worker stopped.
+6. Explicit operator procedures and audit events for stale-cycle inspection
+   and resolution. Recovery must not silently clear a stale lock on startup.
+7. Integration tests covering duplicate scheduler startup, concurrent ASGI
+   workers, session/workload identity revocation, shutdown during a task,
+   process crash, restart reconciliation, and tenant isolation.
+
+Until these prerequisites are supplied by the host deployment, keep recovery
+as an explicitly invoked bounded library operation. Do not add a placeholder
+background task, infer tenant ownership from user_id, or claim that ASGI
+startup/shutdown integration is complete.
