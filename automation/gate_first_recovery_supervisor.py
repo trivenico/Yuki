@@ -17,6 +17,7 @@ class GateFirstRecoveryCycleReport:
     recovered_task_ids: tuple[str, ...]
     failed_task_ids: tuple[str, ...]
     cycle_id: str | None = None
+    status: str = "completed"
 
     @property
     def attempted_count(self) -> int:
@@ -33,6 +34,10 @@ class GateFirstRecoveryCycleReport:
     @property
     def idle(self) -> bool:
         return self.attempted_count == 0
+
+    @property
+    def interrupted(self) -> bool:
+        return self.status == "interrupted"
 
 
 class GateFirstCodingRecoverySupervisor:
@@ -54,8 +59,8 @@ class GateFirstCodingRecoverySupervisor:
         self.cycle_ledger = cycle_ledger
 
     def run_cycle(self, *, owner_id: str, max_tasks: int = 20,
-                  scan_limit: int = 1000) -> GateFirstRecoveryCycleReport:
-        """Recover at most max_tasks records; failures remain eligible for retry."""
+                  scan_limit: int = 1000, should_stop=None) -> GateFirstRecoveryCycleReport:
+        """Run a bounded batch; stop cooperatively between tasks when requested."""
         if (not isinstance(owner_id, str) or not owner_id
                 or owner_id != owner_id.strip() or len(owner_id) > 200
                 or any(ord(character) < 32 or ord(character) == 127
@@ -64,16 +69,24 @@ class GateFirstCodingRecoverySupervisor:
         owner = owner_id
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100")
+        if should_stop is not None and not callable(should_stop):
+            raise TypeError("should_stop must be a callable cancellation probe")
         cycle_id = self.cycle_ledger.start_cycle(owner_id=owner) if self.cycle_ledger is not None else None
+        recovered: list[str] = []
+        failed: list[str] = []
+        attempted: list[str] = []
+        status = "completed"
         try:
             task_ids = self.evidence_stager.list_recoverable_tasks(
                 actor_id=owner, limit=max_tasks, scan_limit=scan_limit,
             )
-            recovered: list[str] = []
-            failed: list[str] = []
             for task_id in task_ids:
+                if should_stop is not None and should_stop() is True:
+                    status = "interrupted"
+                    break
                 if cycle_id is not None:
                     self.cycle_ledger.heartbeat(owner_id=owner, cycle_id=cycle_id)
+                attempted.append(task_id)
                 try:
                     result = self.recovery.recover(owner_id=owner, task_id=task_id)
                     if getattr(result, "state", None) != "succeeded":
@@ -87,24 +100,23 @@ class GateFirstCodingRecoverySupervisor:
             if cycle_id is not None:
                 self.cycle_ledger.finish_cycle(
                     owner_id=owner, cycle_id=cycle_id,
-                    attempted_count=len(task_ids), recovered_count=len(recovered),
-                    failed_count=len(failed),
+                    attempted_count=len(attempted), recovered_count=len(recovered),
+                    failed_count=len(failed), status=status,
                 )
         except Exception:
             if cycle_id is not None:
                 try:
-                    self.cycle_ledger.interrupt_cycle(
-                        owner_id=owner, cycle_id=cycle_id,
-                    )
+                    self.cycle_ledger.interrupt_cycle(owner_id=owner, cycle_id=cycle_id)
                 except Exception:
-                    # Preserve the original failure; operational repair can inspect
-                    # the still-active record and mark it stale after its heartbeat expires.
+                    # Preserve the original failure; an operator can inspect and
+                    # explicitly resolve the stale record after its heartbeat expires.
                     pass
             raise
         return GateFirstRecoveryCycleReport(
             owner_id=owner,
-            attempted_task_ids=task_ids,
+            attempted_task_ids=tuple(attempted),
             recovered_task_ids=tuple(recovered),
             failed_task_ids=tuple(failed),
             cycle_id=cycle_id,
+            status=status,
         )
