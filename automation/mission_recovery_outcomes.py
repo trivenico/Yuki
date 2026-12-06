@@ -16,6 +16,7 @@ from uuid import uuid4
 from automation.mission_evidence_store import MissionEvidenceStore
 from automation.mission_quality_gate import MissionQualityGateService
 from automation.mission_recovery_planning import MissionRecoveryPlanningEngine
+from automation.agent_coordinator import SpecialistAgentCoordinator
 
 _KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
@@ -34,6 +35,7 @@ class MissionRecoveryOutcomeStore:
         self, evidence: MissionEvidenceStore, quality_gate: MissionQualityGateService, *,
         authorize: Callable[[str, str, str], bool],
         planning: MissionRecoveryPlanningEngine | None = None,
+        specialist_coordinator: SpecialistAgentCoordinator | None = None,
     ):
         if not isinstance(evidence, MissionEvidenceStore):
             raise TypeError("a concrete MissionEvidenceStore is required")
@@ -46,7 +48,10 @@ class MissionRecoveryOutcomeStore:
             or planning.database_path != evidence.database_path
         ):
             raise ValueError("planning store must share the configured evidence database")
+        if specialist_coordinator is not None and not isinstance(specialist_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("specialist_coordinator must be a SpecialistAgentCoordinator")
         self.evidence, self.quality_gate, self.planning = evidence, quality_gate, planning
+        self.specialist_coordinator = specialist_coordinator
         self.database_path, self._authorize = evidence.database_path, authorize
         with self._connect() as db:
             db.execute("""
@@ -530,6 +535,69 @@ class MissionRecoveryOutcomeStore:
             "participants": participants,
             "interpretation": "authoritative_assignment_and_workflow_state_counts_not_quality_scores",
             "ranking": False,
+            "automatic_reassignment": False,
+            "policy_updates": 0,
+        }
+
+
+    def specialist_capability_coverage_report(
+        self, *, actor_id: str, mission_id: str,
+    ) -> dict[str, Any]:
+        """Compare explicit task requirements with registered specialist declarations.
+
+        Registry declarations are metadata, not proof of competence or task
+        success. Both mission authorization and coordinator agent:read policy
+        are enforced by their respective stores.
+        """
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(mission_id, str) or not _ID.fullmatch(mission_id):
+            raise ValueError("mission_id is invalid")
+        if self.specialist_coordinator is None:
+            raise RuntimeError("specialist capability registry is not configured")
+        self._require(actor_id, "mission:recovery:outcome:read", mission_id)
+        mission = self.evidence.missions.get(mission_id=mission_id, owner_id=actor_id)
+        agents = self.specialist_coordinator.list_agents(actor_id=actor_id)
+        by_id = {item["agent_id"]: item for item in agents}
+        rows = []
+        for subtask in mission.plan["subtasks"]:
+            specialist_id = subtask["executor_agent_id"]
+            required = tuple(sorted(subtask.get("required_capabilities", ())))
+            agent = by_id.get(specialist_id)
+            declared = tuple(sorted(agent["capabilities"])) if agent and agent["enabled"] else ()
+            covered = tuple(item for item in required if item in declared)
+            missing = tuple(item for item in required if item not in declared)
+            if agent is None or not agent["enabled"]:
+                status = "specialist_unavailable"
+            elif not required:
+                status = "requirements_not_declared"
+            elif missing:
+                status = "capability_gap"
+            else:
+                status = "declared_capabilities_cover_requirements"
+            rows.append({
+                "subtask_id": subtask["subtask_id"],
+                "specialist_id": specialist_id,
+                "required_capabilities": required,
+                "declared_capabilities": declared,
+                "covered_capabilities": covered,
+                "missing_capabilities": missing,
+                "status": status,
+                "declaration_is_verified_competence": False,
+            })
+        total_required = sum(len(item["required_capabilities"]) for item in rows)
+        total_covered = sum(len(item["covered_capabilities"]) for item in rows)
+        return {
+            "mission_id": mission_id,
+            "subtask_count": len(rows),
+            "subtasks_with_declared_requirements": sum(bool(item["required_capabilities"]) for item in rows),
+            "required_capability_count": total_required,
+            "covered_capability_count": total_covered,
+            "missing_capability_count": total_required - total_covered,
+            "coverage_ratio": (total_covered / total_required) if total_required else None,
+            "subtasks": rows,
+            "interpretation": "registry_declarations_compared_with_explicit_plan_requirements_not_verified_competence",
+            "automatic_rerouting": False,
             "automatic_reassignment": False,
             "policy_updates": 0,
         }
