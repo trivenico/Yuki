@@ -176,6 +176,27 @@ class MissionExecutionCoordinator:
                     self._resolve(specialist, tuple(assigned["acceptance_criteria"])),
                     specialist,
                 )
+                if required:
+                    spec_id = envelope["agent_execution_spec_id"]
+                    resolver = self.runtime.execution_spec_resolver
+                    if not isinstance(spec_id, str) or resolver is None:
+                        raise MissionCoordinationError(
+                            "capability-constrained mission tasks require a trusted execution specification"
+                        )
+                    try:
+                        execution_spec = resolver(spec_id)
+                    except Exception as exc:
+                        raise MissionCoordinationError(
+                            "trusted execution specification is unavailable"
+                        ) from exc
+                    if (
+                        execution_spec is None
+                        or execution_spec.spec_id != spec_id
+                        or not set(required).issubset(set(execution_spec.capabilities))
+                    ):
+                        raise MissionCoordinationError(
+                            "trusted execution specification does not declare every required capability"
+                        )
             except Exception as exc:
                 raise MissionCoordinationError("trusted specialist task definition is unavailable") from exc
             if registry_revision is not None:
