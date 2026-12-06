@@ -275,3 +275,17 @@ The adapter does not support arbitrary SMTP hosts, plaintext SMTP, caller-provid
 #### Combining delivery channels
 
 Use `automation.notification_delivery_router.NotificationDeliveryRouter` as the outbox `deliver` callback to combine the reviewed adapters. Its channel-to-handler map is fixed by trusted host configuration; event data cannot choose an import path or handler. For example, configure `{"slack": slack_adapter, "email": email_adapter}` and pass the router to `WorkspaceOAuthNotificationOutbox`. Unconfigured channels fail closed. A webhook adapter is intentionally not supplied until its URL resolution, DNS/IP policy, redirect handling, and network egress controls are implemented and reviewed.
+
+## Notification delivery adapters
+
+The OAuth refresh notification outbox stores opaque destination IDs and sanitized alert events only. Delivery adapters are injected by trusted host composition; the router never accepts handler paths or endpoint URLs from event payloads.
+
+- Slack uses a fixed HTTPS API host/path, a host-resolved secret reference, bounded response reads, and a deterministic provider client message ID.
+- Email uses host-configured SMTP destinations, an explicit SMTP hostname allowlist, TLS (STARTTLS or implicit TLS), and a host-resolved secret reference.
+- Webhooks use an explicit DNS hostname allowlist, HTTPS on port 443 only, no URL credentials/query/fragment, DNS resolution followed by public-IP validation and direct connection to the validated address, TLS hostname verification, bounded socket/response limits, no redirect following, and an HMAC-SHA256 signature over the exact JSON body.
+- Webhook URLs and secret references must come from a trusted host-owned destination resolver. Tenant/model input cannot provide or modify them. The resolver's configured hostname allowlist is an additional egress boundary; hosts should maintain it as a narrow list of approved destinations.
+- All adapters return success only for provider-accepted responses. Provider responses and credentials are not surfaced in errors or outbox status.
+- The outbox remains at-least-once. Its idempotency key is passed downstream; receivers should deduplicate it. SMTP cannot guarantee exactly-once delivery, and provider-side idempotency semantics vary.
+
+No adapter starts a scheduler or sends notifications during construction. The host must explicitly compose the adapters into NotificationDeliveryRouter and invoke the outbox dispatcher from a managed, bounded worker. Production hosts should also enforce outbound network policy at the infrastructure layer; application DNS/IP checks are defense in depth, not a replacement for network egress controls.
+
