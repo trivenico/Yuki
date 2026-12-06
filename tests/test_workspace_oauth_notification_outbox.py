@@ -91,6 +91,28 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.outbox.dispatch_due(actor=self.actor, workspace_id=self.workspace, limit=101)
 
+    def test_exhausted_retries_move_to_dead_letter(self):
+        failing = WorkspaceOAuthNotificationOutbox(
+            database_path=self.path,
+            authorize=lambda actor, action, workspace: actor is self.actor and workspace == self.workspace,
+            destinations_for_workspace=lambda actor, workspace: [
+                {"destination_id": "dead-letter-test", "channel": "webhook"},
+            ],
+            deliver=lambda *args: False,
+            clock=lambda: self.now[0],
+            max_attempts=2,
+        )
+        failing.enqueue_events(actor=self.actor, workspace_id=self.workspace, events=[self.event()])
+        first = failing.dispatch_due(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(first["retried"], 1)
+        self.now[0] += 5
+        second = failing.dispatch_due(actor=self.actor, workspace_id=self.workspace)
+        self.assertEqual(second["dead"], 1)
+        row = failing.list_deliveries(actor=self.actor, workspace_id=self.workspace)[0]
+        self.assertEqual(row["status"], "dead")
+        self.assertEqual(row["last_error_category"], "delivery_failed")
+        self.assertNotIn("secret", row)
+
     def test_rejects_untrusted_or_duplicate_destinations(self):
         bad = WorkspaceOAuthNotificationOutbox(
             database_path=self.path,
