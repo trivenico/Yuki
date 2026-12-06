@@ -173,3 +173,29 @@ hosts must implement this adapter with enforced execution deadlines and the
 appropriate process/resource isolation; a thread timeout that leaves the handler
 running is not sufficient. Tests may inject an inline executor solely to verify
 worker state transitions.
+
+
+## Mission worker supervision and crash recovery
+
+`MissionWorkerSupervisor` runs a finite, host-invoked cycle over a fixed mapping
+of specialist IDs to `MissionSpecialistWorker` instances. It verifies that every
+worker uses the exact configured MissionStore and TaskRuntime, requires a
+trusted mission-level supervision authorization callback, and enforces a
+1–100 task budget with cooperative stop checks between worker invocations.
+
+At cycle start it reconciles already-succeeded linked workflow tasks whose
+mission subtask is still running. This repairs the crash window after durable
+workflow completion without rerunning the specialist handler. During execution,
+only the worker registered for the exact assigned specialist can claim that
+task; successful workflow state is then reflected into the mission aggregate
+through the existing owner-authorized transactional success method. Failed and
+cancelled tasks remain visible as execution outcomes and are not automatically
+retried or approved.
+
+The report contains bounded aggregate counts, mission version/status, and
+remaining ready subtask IDs. It omits task outputs and exception details.
+Cooperative stop does not terminate an in-flight handler. The supervisor creates
+no background scheduler, queue, or API endpoint; the host must invoke it under
+its managed lifecycle and provide the mandatory bounded execution adapter
+described above. Independent evidence capture, review, and human acceptance
+remain separate stages.
