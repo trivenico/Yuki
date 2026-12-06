@@ -112,6 +112,23 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(deleted["schedule"]["status"], "deleted")
 
+    def test_skip_next_requires_version_and_updates_schedule(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        path = (f"/v1/workspaces/{self.workspace}/automation/recurring/"
+                f"{schedule['schedule_id']}/skip-next")
+        status, skipped = self.request(
+            "POST", path, self.session.token,
+            {"expected_version": schedule["version"]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(skipped["schedule"]["next_run_at"], schedule["next_run_at"] + 3600)
+        status, stale = self.request(
+            "POST", path, self.session.token,
+            {"expected_version": schedule["version"]},
+        )
+        self.assertEqual(status, 409)
+
     def test_rejects_untrusted_task_type_fields_and_missing_idempotency(self):
         payload = {"task_type": "shell.exec", "input_data": {}, "interval_seconds": 60,
                    "first_run_at": self.now[0] + 60}
