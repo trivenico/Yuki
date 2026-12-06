@@ -26,3 +26,4 @@ jobs:
           python -m unittest discover -s tests -p "test_execution_evidence_stager.py" -v
           python -m unittest discover -s tests -p "test_gate_first_coding_worker.py" -v
           python -m unittest discover -s tests -p "test_gate_first_recovery_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_gate_first_recovery_scheduler.py" -v
