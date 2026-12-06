@@ -223,12 +223,15 @@ class BoundedProcessRunner:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
-            process.join(self.termination_grace_seconds)
-            try:
-                os.killpg(process.pid, 0)
-                group_exists = True
-            except ProcessLookupError:
-                group_exists = False
+            grace_deadline = time.monotonic() + self.termination_grace_seconds
+            group_exists = True
+            while time.monotonic() < grace_deadline:
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    group_exists = False
+                    break
+                time.sleep(min(self.poll_interval_seconds, 0.02))
             if group_exists:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
