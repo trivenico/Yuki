@@ -83,6 +83,19 @@ class AuthenticatedRecoveryAPITests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(body, {"error": "recovery_not_authorized"})
 
+    def test_authorization_adapter_exception_fails_closed(self):
+        scheduler = object.__new__(GateFirstAuthenticatedRecoveryScheduler)
+        def broken_authorizer(user):
+            raise RuntimeError("sensitive adapter failure")
+        api = AuthenticatedRecoveryAPI(
+            _Downstream(), self.auth, scheduler,
+            authorize_recovery=broken_authorizer,
+        )
+        status, body = self.request(api, self.admin.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(body, {"error": "recovery_not_authorized"})
+        self.assertNotIn("sensitive", json.dumps(body))
+
     def test_unconfigured_scheduler_is_unavailable(self):
         api = AuthenticatedRecoveryAPI(_Downstream(), self.auth)
         status, body = self.request(api, self.admin.token)
