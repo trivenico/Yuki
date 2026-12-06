@@ -685,3 +685,16 @@ The supervisor then remains a finite host-invoked cycle. The factory does not
 derive tenant ownership from an HTTP payload, start background work, or expose
 an authenticated endpoint; an application must separately compose its
 authenticated principal-to-owner policy and any managed scheduler.
+
+### Cooperative cancellation for gate-first mission cycles
+
+The gate-first mission supervisor accepts an optional host-owned
+`should_stop` callback. It is checked immediately before each new task claim;
+a literal `True` stops the cycle without claiming another task. A callback
+exception or any non-boolean result also stops further claims
+(`stop_check_unavailable` or `invalid_stop_signal`). The callback is not
+serialized from mission/task input and is not passed into the sandbox as an
+authority source. A stop request does not revoke or forcibly terminate a task
+already claimed; active-task cancellation remains governed by the worker's
+lease guard and sandbox lifecycle. Reconciliation of already-completed work
+still runs before new claims so durable successes are not lost.
