@@ -359,29 +359,32 @@ class MissionCycleLedger:
             next_cursor = {"before_started_at": page[-1]["started_at"], "before_cycle_id": page[-1]["cycle_id"]}
         return {"items": [self._record(row) for row in page], "has_more": has_more, "next_cursor": next_cursor}
 
-    def summary(self, *, owner_id: str, mission_id: str) -> dict[str, Any]:
+    def summary(self, *, owner_id: str, mission_id: str, stale_after_seconds: int = 300) -> dict[str, Any]:
         owner = self._owner(owner_id)
         mission = self._id(mission_id, "mission_id")
+        if type(stale_after_seconds) is not int or not 30 <= stale_after_seconds <= 86400:
+            raise ValueError("stale_after_seconds must be between 30 and 86400")
         self._require(owner, "mission:cycle:read", mission)
+        now = datetime.now(timezone.utc)
+        from datetime import timedelta
+        cutoff = (now - timedelta(seconds=stale_after_seconds)).isoformat()
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT status, COUNT(*) AS count FROM mission_execution_cycles "
-                "WHERE owner_id=? AND mission_id=? GROUP BY status",
-                (owner, mission),
-            ).fetchall()
-            latest = db.execute(
-                "SELECT started_at, status FROM mission_execution_cycles "
-                "WHERE owner_id=? AND mission_id=? ORDER BY started_at DESC, cycle_id DESC LIMIT 1",
-                (owner, mission),
-            ).fetchone()
+            rows = db.execute("SELECT status, COUNT(*) AS count FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? GROUP BY status", (owner, mission)).fetchall()
+            latest = db.execute("SELECT started_at, status FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? ORDER BY started_at DESC, cycle_id DESC LIMIT 1", (owner, mission)).fetchone()
+            stale = db.execute("SELECT COUNT(*) AS count FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND heartbeat_at<?", (owner, mission, "running", cutoff)).fetchone()["count"]
+            oldest = db.execute("SELECT heartbeat_at FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? ORDER BY heartbeat_at ASC LIMIT 1", (owner, mission, "running")).fetchone()
+            failures = db.execute("SELECT error_code, COUNT(*) AS count FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND error_code IS NOT NULL GROUP BY error_code ORDER BY count DESC, error_code ASC LIMIT 20", (owner, mission)).fetchall()
         counts = {state: 0 for state in sorted(_STATUSES)}
         for row in rows:
             counts[row["status"]] = row["count"]
         total = sum(counts.values())
+        oldest_age = max(0, int((now - datetime.fromisoformat(oldest["heartbeat_at"])).total_seconds())) if oldest else None
         return {
             "total_cycles": total, "by_status": counts,
-            "running_cycles": counts["running"],
-            "terminal_cycles": total - counts["running"],
+            "running_cycles": counts["running"], "terminal_cycles": total - counts["running"],
+            "stale_running_cycles": stale, "stale_after_seconds": stale_after_seconds,
+            "oldest_running_heartbeat_age_seconds": oldest_age,
+            "failure_codes": [{"code": row["error_code"], "count": row["count"]} for row in failures],
             "latest_cycle": ({"started_at": latest["started_at"], "status": latest["status"]} if latest else None),
             "automatic_recovery": False, "automatic_replay": False,
         }
