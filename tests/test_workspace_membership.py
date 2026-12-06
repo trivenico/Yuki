@@ -87,6 +87,29 @@ class WorkspaceMembershipStoreTests(unittest.TestCase):
                 self.owner.user_id, workspace_id, self.member.user_id
             )
 
+    def test_ownership_transfer_is_atomic_and_audited(self):
+        workspace_id = self.store.create_workspace(self.owner.user_id, "Yuki Team")
+        self.store.add_member(self.owner.user_id, workspace_id, self.member.user_id, "admin")
+        self.store.transfer_ownership(self.owner.user_id, workspace_id, self.member.user_id)
+        with sqlite3.connect(self.auth.database_path) as db:
+            roles = dict(db.execute(
+                "SELECT user_id,membership_role FROM workspace_memberships WHERE workspace_id=? AND status='active'",
+                (workspace_id,),
+            ).fetchall())
+        self.assertEqual(roles[self.owner.user_id], "admin")
+        self.assertEqual(roles[self.member.user_id], "owner")
+        events = self.store.list_audit_events(self.owner.user_id, workspace_id)
+        self.assertIn("workspace.ownership_transferred", {event["action"] for event in events})
+        with self.assertRaises(WorkspaceMembershipDenied):
+            self.store.transfer_ownership(self.owner.user_id, workspace_id, self.other.user_id)
+
+    def test_ownership_transfer_rejects_nonmember_and_same_owner(self):
+        workspace_id = self.store.create_workspace(self.owner.user_id, "Yuki Team")
+        with self.assertRaises(WorkspaceMembershipConflict):
+            self.store.transfer_ownership(self.owner.user_id, workspace_id, self.other.user_id)
+        with self.assertRaises(WorkspaceMembershipConflict):
+            self.store.transfer_ownership(self.owner.user_id, workspace_id, self.owner.user_id)
+
     def test_last_active_owner_cannot_be_revoked(self):
         workspace_id = self.store.create_workspace(self.owner.user_id, "Yuki Team")
         with self.assertRaises(WorkspaceMembershipConflict):
