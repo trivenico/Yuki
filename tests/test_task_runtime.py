@@ -121,6 +121,10 @@ class TaskRuntimeTests(unittest.TestCase):
             steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
             agent_execution_spec_id=spec.spec_id,
         )
+        task = owner_runtime.approve(
+            actor_id="alice", task_id=task.task_id, session_id="mission-exec-session",
+            expected_version=task.version,
+        )
         missions.link_task(
             mission_id="mission-exec-1", owner_id="alice",
             subtask_id="implement", task_id=task.task_id,
