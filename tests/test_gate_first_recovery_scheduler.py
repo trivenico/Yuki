@@ -56,6 +56,25 @@ class RecoverySchedulerTests(unittest.TestCase):
         self.assertEqual(report.recovered_task_ids, ("task-a",))
         self.assertEqual(self.recovery.calls, [("tenant-a", "task-a")])
 
+    def test_graceful_shutdown_stops_before_next_recovery_task(self):
+        principal = object()
+        scheduler = GateFirstAuthenticatedRecoveryScheduler(
+            supervisor=self.supervisor,
+            resolve_owner=lambda candidate: "tenant-a" if candidate is principal else None,
+        )
+        report = scheduler.run_cycle(principal=principal, should_stop=lambda: True)
+        self.assertTrue(report.interrupted)
+        self.assertEqual(report.status, "interrupted")
+        self.assertEqual(report.attempted_task_ids, ())
+        self.assertEqual(self.recovery.calls, [])
+
+    def test_shutdown_probe_must_return_boolean(self):
+        scheduler = GateFirstAuthenticatedRecoveryScheduler(
+            supervisor=self.supervisor, resolve_owner=lambda principal: "tenant-a",
+        )
+        with self.assertRaises(TypeError):
+            scheduler.run_cycle(principal=object(), should_stop=lambda: 1)
+
     def test_untrusted_or_unmapped_principal_fails_closed(self):
         scheduler = GateFirstAuthenticatedRecoveryScheduler(
             supervisor=self.supervisor,
