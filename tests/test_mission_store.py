@@ -93,6 +93,9 @@ class MissionStoreTests(unittest.TestCase):
         self.missions.link_task(
             mission_id="mission-1", owner_id="alice", subtask_id="build", task_id=task.run_id,
         )
+        self.missions.mark_source_task_succeeded(
+            owner_id="alice", mission_id="mission-1", subtask_id="build", task_id=task.run_id,
+        )
         first = self.missions.reconcile_successor(
             owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
             expected_version=2, predecessor_decision_digest="a" * 64,
