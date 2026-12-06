@@ -164,11 +164,19 @@ class ExecutionEvidenceStager:
                 ).fetchall()
             if len(rows) < scan_limit:
                 remaining = scan_limit - len(rows)
-                wrapped = db.execute(
-                    "SELECT task_id, created_at FROM execution_evidence_staging "
-                    "WHERE owner_id=? ORDER BY created_at, task_id LIMIT ?",
-                    (actor, remaining),
-                ).fetchall()
+                if cursor is None:
+                    wrapped = db.execute(
+                        "SELECT task_id, created_at FROM execution_evidence_staging "
+                        "WHERE owner_id=? ORDER BY created_at, task_id LIMIT ?",
+                        (actor, remaining),
+                    ).fetchall()
+                else:
+                    wrapped = db.execute(
+                        "SELECT task_id, created_at FROM execution_evidence_staging "
+                        "WHERE owner_id=? AND (created_at, task_id) <= (?, ?) "
+                        "ORDER BY created_at, task_id LIMIT ?",
+                        (actor, cursor[0], cursor[1], remaining),
+                    ).fetchall()
                 rows.extend(wrapped)
 
             last_scanned = None
