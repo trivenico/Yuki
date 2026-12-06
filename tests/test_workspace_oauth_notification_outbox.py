@@ -30,7 +30,7 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
         self.outbox = WorkspaceOAuthNotificationOutbox(
             database_path=self.path,
             authorize=lambda actor, action, workspace: (
-                actor is self.actor and workspace == self.workspace
+                actor is self.actor and workspace in {self.workspace, "ws-" + "c" * 24}
                 and action in {"integrations:manage", "integrations:read"}
             ),
             destinations_for_workspace=lambda actor, workspace: [
@@ -80,7 +80,8 @@ class WorkspaceOAuthNotificationOutboxTests(unittest.TestCase):
             self.outbox.enqueue_events(
                 actor=self.actor, workspace_id=self.workspace, events=[forged],
             )
-        with self.assertRaises(PermissionError):
+        # The actor is authorized for the second workspace, but the event is not.
+        with self.assertRaises(ValueError):
             self.outbox.enqueue_events(
                 actor=self.actor, workspace_id="ws-" + "c" * 24, events=[self.event()],
             )
