@@ -11,6 +11,12 @@ from automation.specialist_worker import (
 )
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from automation.signed_delegation import (
+    DelegationExecutionReceiptStore, DelegationReplayStore,
+    Ed25519DelegationSigner, SignedDelegationStore,
+    build_worker_delegation_verifier,
+)
+from automation.agent_identity_registry import AgentIdentityRegistry
 
 
 class FakeProvider:
@@ -127,6 +133,88 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertNotIn("secret", str(result.result))
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.failed")
+
+    def test_signed_delegation_is_verified_and_reserved_before_handler_execution(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        db = str(Path(self.tmp.name) / "yuki.sqlite3")
+        private_key = Ed25519PrivateKey.generate()
+        signer = Ed25519DelegationSigner(
+            issuer_id="code-review", key_id="code-review-key-v1",
+            private_key=private_key,
+        )
+        identities = AgentIdentityRegistry(
+            db, authorize=lambda actor, owner, action:
+                actor == owner == "alice" and action in {
+                    "agent:identity:register", "agent:identity:activate",
+                },
+        )
+        identities.register(
+            owner_id="alice", agent_id="code-review", key_id="code-review-key-v1",
+            public_key=private_key.public_key(), actor_id="alice", confirm=True,
+        )
+        identities.activate(
+            owner_id="alice", agent_id="code-review", key_id="code-review-key-v1",
+            actor_id="alice", confirm=True,
+        )
+        envelope_store = SignedDelegationStore(db)
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, db,
+            [SpecialistAgent(
+                "code-review", "Code review", frozenset({"coding"}), "emit",
+                permissions=frozenset({"agent:review:execute"}),
+            )],
+            authorize=lambda actor, action, _plan: actor == "alice" and action in {
+                "agent:plan", "agent:dispatch", "agent:read"
+            },
+            delegation_signer_for_owner=lambda owner: signer if owner == "alice" else None,
+            delegation_store=envelope_store,
+            require_signed_delegation=True,
+        )
+        plan = coordinator.submit(
+            actor_id="alice", idempotency_key="signed-worker-task",
+            subtasks=[SubtaskSpec(
+                "implement", "Review signed task", ("coding",),
+                requires_approval=False,
+                required_permissions=("agent:review:execute",),
+            )],
+        )
+        plan = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = plan.subtasks[0].task_id
+        self.assertIsNotNone(task_id)
+
+        replay_store = DelegationReplayStore(db)
+        receipts = DelegationExecutionReceiptStore(db)
+        verify = build_worker_delegation_verifier(
+            envelope_store=envelope_store,
+            identity_registry=identities,
+            replay_store=replay_store,
+            execution_receipts=receipts,
+            owner_for_task=lambda _task_id: "alice",
+            permission_scope_for_task=lambda _task_id: ("agent:review:execute",),
+        )
+        invoked = []
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda argument: invoked.append(argument) or "verified"},
+            verify_delegation=verify, require_signed_delegation=True,
+            execution_receipts=receipts,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(invoked, ["Review signed task"])
+        receipt = receipts.get(owner_id="alice", task_id=task_id)
+        self.assertEqual(receipt["state"], "completed")
+        self.assertEqual(receipt["worker_id"], "worker-a")
+
+    def test_signed_delegation_required_worker_fails_closed_without_verifier(self):
+        with self.assertRaisesRegex(ValueError, "signed_delegation_verifier_and_receipts_required"):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+                handlers={"code-review": lambda _: "must not run"},
+                require_signed_delegation=True,
+            )
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
