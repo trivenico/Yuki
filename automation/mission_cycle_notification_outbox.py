@@ -141,7 +141,7 @@ class MissionCycleNotificationOutbox:
         self._allowed(owner_id, mission_id, "mission:cycle:write")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 to 100")
-        report = {"claimed": 0, "delivered": 0, "retry": 0, "dead": 0, "lease_lost": 0}
+        report = {"claimed": 0, "delivered": 0, "retried": 0, "dead": 0, "lease_lost": 0}
         for _ in range(limit):
             now, token = int(self._clock()), uuid.uuid4().hex
             db = self._connect()
@@ -190,7 +190,7 @@ class MissionCycleNotificationOutbox:
                     AND lease_token=?""",
                     (state, attempt, due, error, finished, row["outbox_id"], token)).rowcount
                 if changed:
-                    report[state] += 1
+                    report["retried" if state == "retry" else state] += 1
                 else:
                     report["lease_lost"] += 1
                 db.execute("COMMIT")
