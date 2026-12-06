@@ -58,6 +58,13 @@ class MissionExecutionReconciler:
         if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
             raise PermissionError("trusted task actor resolution returned an invalid principal")
 
+        try:
+            task_actor = self._resolve_task_actor(owner_id, mission_id)
+        except Exception as exc:
+            raise PermissionError("trusted task actor resolution is unavailable") from exc
+        if not isinstance(task_actor, str) or not task_actor.strip() or len(task_actor) > 200:
+            raise PermissionError("trusted task actor resolution returned an invalid principal")
+
         # These owner-scoped reads independently enforce mission authorization.
         links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
         subtasks = self.missions.list_subtasks(mission_id=mission_id, owner_id=owner_id)
@@ -98,7 +105,7 @@ class MissionExecutionReconciler:
                     # succeeded task. Re-read durable state after it returns.
                     self._recover_evidence(owner_id, link["task_id"])
                     counts["evidence_recovered"] += 1
-                    events = self.runtime.events(actor_id=owner_id, task_id=link["task_id"])
+                    events = self.runtime.events(actor_id=task_actor, task_id=link["task_id"])
                     registered = any(
                         event.kind == "task.evidence.registered" for event in events
                     )
