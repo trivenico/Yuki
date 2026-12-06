@@ -108,6 +108,18 @@ class AuthenticatedWorkspaceAPITests(unittest.TestCase):
         self.assertIn("membership.granted", actions)
         self.assertIn("membership.revoked", actions)
 
+    def test_owner_transfer_endpoint_changes_authority(self):
+        workspace_id = self.store.create_workspace(self.admin.user_id, "Team")
+        self.store.add_member(self.admin.user_id, workspace_id, self.member.user_id, "admin")
+        status, body = self.request(
+            "POST", f"/v1/workspaces/{workspace_id}/owner", self.admin_session.token,
+            {"user_id": self.member.user_id},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"ownership_transferred": True})
+        with self.assertRaises(Exception):
+            self.store.transfer_ownership(self.admin.user_id, workspace_id, self.admin.user_id)
+
     def test_workspace_disable_endpoint_revokes_owner_resolution(self):
         workspace_id = self.store.create_workspace(self.admin.user_id, "Disabled")
         status, body = self.request(
