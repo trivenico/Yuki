@@ -85,6 +85,7 @@ class MissionWorkerSupervisorTests(MissionReviewStoreFixture, unittest.TestCase)
         )
         self.assertEqual(report["counts"]["attempted"], 0)
         self.assertEqual(report["counts"]["reconciled"], 1)
+        self.assertFalse(report["idle"])
         self.assertEqual(
             self.missions.list_subtasks(
                 mission_id="supervised-recovery", owner_id="alice",
