@@ -6,7 +6,6 @@ providing handlers that enforce their own execution deadline/resource boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import time
 from typing import Any, Callable, Mapping
 
 from automation.recurring_job_store import RecurringJobStore, RecurringOccurrence
@@ -30,7 +29,7 @@ class RecurringTaskDispatcher:
         store: RecurringJobStore,
         handlers: Mapping[str, Callable[[dict[str, Any], str], bytes]],
         authorize: Callable[[Any, str, str], bool],
-        clock: Callable[[], float] = time.time,
+        execute: Callable[[Callable, dict[str, Any], str, int], bytes],
         max_handler_seconds: int = 300,
         max_batch: int = 20,
     ) -> None:
@@ -38,8 +37,8 @@ class RecurringTaskDispatcher:
             raise TypeError("a RecurringJobStore is required")
         if not isinstance(handlers, Mapping) or not handlers:
             raise TypeError("a non-empty trusted handler mapping is required")
-        if not callable(authorize) or not callable(clock):
-            raise TypeError("trusted authorization and clock callbacks are required")
+        if not callable(authorize) or not callable(execute):
+            raise TypeError("trusted authorization and bounded execution callbacks are required")
         if type(max_handler_seconds) is not int or not 1 <= max_handler_seconds <= 3600:
             raise ValueError("max_handler_seconds must be from 1 to 3600")
         if type(max_batch) is not int or not 1 <= max_batch <= 100:
@@ -52,7 +51,7 @@ class RecurringTaskDispatcher:
         self._store = store
         self._handlers = normalized
         self._authorize = authorize
-        self._clock = clock
+        self._execute = execute
         self._max_handler_seconds = max_handler_seconds
         self._max_batch = max_batch
 
@@ -111,15 +110,12 @@ class RecurringTaskDispatcher:
                 else:
                     lease_lost += 1
                 continue
-            started = self._clock()
             try:
-                result = handler(dict(occurrence.input_data), occurrence.occurrence_id)
-                elapsed = self._clock() - started
-                if elapsed > self._max_handler_seconds:
-                    status = "failed"
-                    category = "deadline_exceeded"
-                    payload = None
-                elif not isinstance(result, bytes) or not result or len(result) > 4 * 1024 * 1024:
+                result = self._execute(
+                    handler, dict(occurrence.input_data),
+                    occurrence.occurrence_id, self._max_handler_seconds,
+                )
+                if not isinstance(result, bytes) or not result or len(result) > 4 * 1024 * 1024:
                     status = "failed"
                     category = "handler_failed"
                     payload = None
@@ -127,6 +123,10 @@ class RecurringTaskDispatcher:
                     status = "succeeded"
                     category = "none"
                     payload = result
+            except TimeoutError:
+                status = "failed"
+                category = "deadline_exceeded"
+                payload = None
             except Exception:
                 status = "failed"
                 category = "handler_failed"
