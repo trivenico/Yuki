@@ -601,7 +601,7 @@ class RecurringJobStore:
             rows = db.execute("""SELECT occurrence_id,scheduled_for,status,attempt,
                 started_at,heartbeat_at,finished_at,outcome_category,result_sha256,trigger_kind
                 FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
-                ORDER BY scheduled_for DESC LIMIT ?""",
+                ORDER BY started_at DESC,occurrence_id DESC LIMIT ?""",
                 (workspace_id, schedule, limit)).fetchall()
         return tuple(dict(row) for row in rows)
 
