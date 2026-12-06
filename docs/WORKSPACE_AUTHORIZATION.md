@@ -80,3 +80,12 @@ The central policy defines `integrations:read` for active workspace members and 
 The service stores workspace credentials in the existing encrypted OAuth vault under a distinct `workspace:` owner namespace. The vault's AEAD associated data binds ciphertext to that namespace, provider, account, and token kind. This keeps personal owner IDs and workspace IDs cryptographically and logically distinct. The service validates canonical workspace IDs and calls the trusted authorization callback on every store, retrieval, rotation, and disconnect. Callback exceptions and unknown memberships fail closed.
 
 This is the credential access primitive, not a complete shared-integration product flow. OAuth authorization initiation/callback, safe member-visible connection metadata, workspace consent records, audit events, and trusted workload execution identity are not yet wired to this service. Do not expose `get_for_trusted_execution` directly as a member-facing API or model tool. Only a trusted integration runtime should receive credentials after owner/admin authorization and its own workload authorization.
+
+
+## Workspace OAuth consent and metadata registry
+
+`core.workspace_oauth_registry.SQLiteWorkspaceOAuthRegistry` stores workspace-scoped consent records, non-secret connection metadata, and append-only audit events. Connection registration requires an active consent record whose approved scopes cover every requested connection scope. Workspace members with `integrations:read` can list safe metadata; granting/revoking consent and registering connections require `integrations:manage`. Audit reads use `workspace:audit:read`.
+
+Consent revocation marks the consent revoked and removes the visible connection metadata in one SQLite transaction. Audit rows record consent grants/revocations and connection registration; database triggers reject ordinary UPDATE/DELETE attempts. This is application-level append-only protection, not tamper-proof storage against a database administrator.
+
+Important integration boundary: this registry does not itself delete encrypted vault credentials or perform provider-side token revocation. The host OAuth lifecycle must coordinate consent revocation with local credential deletion and, where supported, a single-attempt provider revocation. Until that orchestration is wired and tested, do not expose consent revocation as a complete credential-revocation guarantee.
