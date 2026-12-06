@@ -422,7 +422,10 @@ only; they do not establish that a real membership system exists.
 `build_conversation_runtime()`. The endpoint is `POST /v1/recovery/cycles`.
 It is mounted but returns `recovery_unavailable` until the host application
 injects a `GateFirstAuthenticatedRecoveryScheduler` built with trusted
-authorization, task-state, evidence, audit, and principal-to-owner adapters.
+authorization, task-state, evidence, audit, and principal-to-owner adapters,
+and a separate `recovery_authorize` callback. The callback is an explicit
+application policy decision for the recovery action; an admin/operator role
+alone is not sufficient. Missing or failing authorization fails closed.
 
 The endpoint revalidates the bearer session, permits only the `admin` and
 `operator` application roles, and passes an
