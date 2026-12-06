@@ -299,3 +299,35 @@ callback. It fails if the requested independent reviewer count cannot be
 filled. Exact batch retries return the persisted assignments without resolving
 a new roster. This coordinator records assignments only; it does not launch
 workers or synthesize review decisions.
+
+
+## Evidence-bound mission remediation proposals
+
+`automation/mission_remediation_store.py` records bounded, immutable
+remediation proposals against an exact evidence snapshot and mission version.
+The supported categories are fixed: `missing_evidence`,
+`execution_failed`, and `review_rework`. A proposal is accepted only when
+the target subtask is present in the corresponding incomplete/failed snapshot
+list, or is currently in the canonical `needs_work` state. The mission version
+must still match the snapshot at proposal time.
+
+A proposal stores the snapshot digest, mission version, target subtask, and
+trusted assigned specialist. It does not accept task definitions, prompts,
+commands, handler names, or arbitrary execution payloads from the caller.
+Proposal creation is owner-scoped, authorized, and idempotent.
+
+A separate human decision ledger records `approved` or `rejected`. The
+decision actor must differ from the proposal author and pass both the
+configured mission authorization callback and explicit human-approver callback.
+Before recording a decision, the store rechecks the immutable snapshot digest,
+mission version, and remediation justification. A stale proposal cannot be
+approved. A proposal receives at most one terminal decision; exact retries are
+idempotent and conflicting retries fail.
+
+Approval is not execution authorization by itself: no task is created, queued,
+approved in the workflow engine, or dispatched by this store. A later executor
+must independently revalidate current mission state, authorization, task
+policy, and the exact proposal decision before materializing work. Rejected
+proposals remain auditable. Proposal and decision rows have SQLite
+application-level append-only triggers; these are not tamper-proof against a
+database administrator.
