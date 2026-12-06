@@ -113,11 +113,21 @@ class WorkspaceOAuthNotificationOutbox:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for payload in payloads:
-                exists = db.execute("""SELECT 1 FROM workspace_oauth_refresh_alert_events
+                exists = db.execute("""SELECT alert_id,alert_type,transition,
+                    observed_value,threshold,created_at
+                    FROM workspace_oauth_refresh_alert_events
                     WHERE event_id=? AND workspace_id=?""",
                     (payload["event_id"], workspace_id)).fetchone()
                 if exists is None:
                     raise ValueError("alert event not found in workspace")
+                persisted = {
+                    "event_id": payload["event_id"], "alert_id": exists[0],
+                    "alert_type": exists[1], "transition": exists[2],
+                    "observed_value": exists[3], "threshold": exists[4],
+                    "created_at": exists[5],
+                }
+                if payload != persisted:
+                    raise ValueError("alert event payload does not match persisted event")
                 encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 for destination_id, channel in normalized:
                     cursor = db.execute("""INSERT OR IGNORE INTO workspace_oauth_notification_outbox
@@ -158,7 +168,7 @@ class WorkspaceOAuthNotificationOutbox:
         for outbox_id, destination_id, channel, encoded, attempts in claims:
             payload = json.loads(encoded)
             try:
-                ok = self._deliver(destination_id, channel, payload, payload["event_id"]) is True
+                ok = self._deliver(destination_id, channel, payload, payload["event_id"] + ":" + destination_id) is True
             except Exception:
                 ok = False
             completed_at = int(self._clock())
