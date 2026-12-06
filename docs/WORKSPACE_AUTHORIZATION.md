@@ -34,3 +34,22 @@ Pass policy.authorize_user as the workspace API's workspace_authorize callback. 
 Global account roles do not grant workspace membership authority. Workspace membership roles do not grant global account permissions. Hosts may add stricter checks around these defaults, but should not bypass the policy's workspace binding.
 
 The membership store independently selects the admin-grant action based on the requested membership role. This prevents a caller from bypassing the API check and using the lower-privilege member-management action to grant an admin role.
+
+## Runtime wiring
+
+For a production runtime, prefer the composition factory so the store's own mutation callback is the same policy used by the HTTP APIs:
+
+    memberships, workspace_policy = build_workspace_authorization(
+        auth_service,
+        authorize_global=host_authorize_global_action,
+    )
+    runtime = build_conversation_runtime(
+        config,
+        auth_service=auth_service,
+        agent_loop=agent_loop,
+        workspace_memberships=memberships,
+        workspace_policy=workspace_policy,
+        recovery_scheduler=recovery_scheduler,
+    )
+
+The runtime binds the policy to workspace administration and recovery. If an additional host recovery approval callback is supplied, it is ANDed with the policy decision; it cannot widen access. The policy must reference the exact configured auth service and membership store. The legacy callback-only runtime configuration remains available for existing deployments, but does not automatically acquire these centralized policy guarantees.
