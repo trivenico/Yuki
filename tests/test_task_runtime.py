@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from automation.agent_execution_spec import AgentExecutionSpec
+from automation.mission_store import MissionStore, MissionConflict
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
 
@@ -88,6 +89,101 @@ class TaskRuntimeTests(unittest.TestCase):
                 name="coding-task", steps=self.steps,
                 agent_execution_spec_id="coding-spec-v1",
             )
+    def _mission_executable_fixture(self, *, required=("sandbox.execute",), spec_caps=("sandbox.execute",)):
+        spec = AgentExecutionSpec(
+            spec_id="mission-coder-v1", role="coder",
+            instructions="Execute the approved coding task in the gate-first sandbox",
+            capabilities=tuple(spec_caps), approval_policy="not_requested",
+        )
+        registry = {spec.spec_id: spec}
+        owner_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "alice" and action in self.grants,
+            execution_spec_resolver=registry.get,
+        )
+        missions = MissionStore(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "alice" and action in {
+                "mission:create", "mission:task:link", "mission:task:claim",
+            },
+        )
+        missions.create(
+            mission_id="mission-exec-1", plan_id="plan-exec-1", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "implement", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": ["approved change"],
+                "required_capabilities": list(required),
+            }]},
+        )
+        task = owner_runtime.enqueue(
+            actor_id="alice", idempotency_key="mission-exec-task",
+            name="agent-coder-implement",
+            steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
+            agent_execution_spec_id=spec.spec_id,
+        )
+        missions.link_task(
+            mission_id="mission-exec-1", owner_id="alice",
+            subtask_id="implement", task_id=task.task_id,
+        )
+        worker_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: actor == "gate-worker" and action == "task:claim",
+            execution_spec_resolver=registry.get,
+        )
+        return missions, worker_runtime, task, spec
+
+    def test_mission_executable_claim_validates_exact_assignment_and_spec(self):
+        missions, runtime, task, spec = self._mission_executable_fixture()
+        claimed = runtime.claim_mission_executable_task(
+            missions=missions, actor_id="gate-worker", owner_id="alice",
+            mission_id="mission-exec-1", subtask_id="implement",
+            specialist_id="coder", task_id=task.task_id,
+            worker_id="gate-worker",
+        )
+        self.assertEqual(claimed.task_id, task.task_id)
+        self.assertEqual(claimed.state, "running")
+        self.assertEqual(claimed.lease_owner, "gate-worker")
+        self.assertEqual(claimed.agent_execution_spec_id, spec.spec_id)
+        with self.assertRaises(MissionConflict):
+            runtime.claim_mission_executable_task(
+                missions=missions, actor_id="gate-worker", owner_id="alice",
+                mission_id="mission-exec-1", subtask_id="implement",
+                specialist_id="coder", task_id=task.task_id,
+                worker_id="gate-worker",
+            )
+
+    def test_mission_executable_claim_fails_closed_on_capability_gap(self):
+        missions, runtime, task, _ = self._mission_executable_fixture(
+            required=("sandbox.execute", "workspace.write"),
+            spec_caps=("sandbox.execute",),
+        )
+        with self.assertRaises(MissionConflict):
+            runtime.claim_mission_executable_task(
+                missions=missions, actor_id="gate-worker", owner_id="alice",
+                mission_id="mission-exec-1", subtask_id="implement",
+                specialist_id="coder", task_id=task.task_id,
+                worker_id="gate-worker",
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
+    def test_mission_executable_claim_rejects_wrong_specialist_and_owner(self):
+        missions, runtime, task, _ = self._mission_executable_fixture()
+        with self.assertRaises(MissionConflict):
+            runtime.claim_mission_executable_task(
+                missions=missions, actor_id="gate-worker", owner_id="alice",
+                mission_id="mission-exec-1", subtask_id="implement",
+                specialist_id="reviewer", task_id=task.task_id,
+                worker_id="gate-worker",
+            )
+        with self.assertRaises(PermissionError):
+            runtime.claim_mission_executable_task(
+                missions=missions, actor_id="gate-worker", owner_id="mallory",
+                mission_id="mission-exec-1", subtask_id="implement",
+                specialist_id="coder", task_id=task.task_id,
+                worker_id="gate-worker",
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "queued")
+
     def test_executable_claim_skips_generic_workflows_and_requires_authorization(self):
         generic = self.runtime.enqueue(
             actor_id="alice", idempotency_key="generic-before-coder",
