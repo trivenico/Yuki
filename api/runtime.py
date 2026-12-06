@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
 from api.recovery import AuthenticatedRecoveryAPI
+from api.workspaces import AuthenticatedWorkspaceAPI
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
@@ -16,6 +17,7 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.workspace_membership import SQLiteWorkspaceMembershipStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -90,6 +92,8 @@ def build_conversation_runtime(
     recovery_authorize: Callable[[Any], bool] | None = None,
     recovery_max_tasks: int = 20,
     recovery_scan_limit: int = 1000,
+    workspace_memberships: SQLiteWorkspaceMembershipStore | None = None,
+    workspace_authorize: Callable[[Any, str, str | None], bool] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -131,6 +135,12 @@ def build_conversation_runtime(
         raise TypeError("recovery_scheduler must be a GateFirstAuthenticatedRecoveryScheduler")
     if recovery_authorize is not None and not callable(recovery_authorize):
         raise TypeError("recovery_authorize must be callable")
+    if workspace_memberships is not None and not isinstance(workspace_memberships, SQLiteWorkspaceMembershipStore):
+        raise TypeError("workspace_memberships must be a SQLiteWorkspaceMembershipStore")
+    if (workspace_memberships is None) != (workspace_authorize is None):
+        raise ValueError("workspace_memberships and workspace_authorize must be configured together")
+    if workspace_authorize is not None and not callable(workspace_authorize):
+        raise TypeError("workspace_authorize must be callable")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -153,6 +163,10 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
         )
+        if workspace_memberships is not None:
+            app = AuthenticatedWorkspaceAPI(
+                app, auth_service, workspace_memberships, workspace_authorize,
+            )
         app = AuthenticatedRecoveryAPI(
             app, auth_service, recovery_scheduler,
             max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
