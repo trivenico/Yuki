@@ -89,6 +89,45 @@ class RecurringFailurePatternTests(unittest.TestCase):
                 actor=self.actor, workspace_id=self.workspace, min_occurrences=1,
             )
 
+    def test_feedback_is_append_only_idempotent_and_bound_to_evidence(self):
+        for index in (1, 2):
+            self._record(index, "handler_failed")
+        first = self.store.record_recommendation_feedback(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            outcome="accepted", idempotency_key="feedback-key-0001",
+        )
+        replay = self.store.record_recommendation_feedback(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+            outcome="accepted", idempotency_key="feedback-key-0001",
+        )
+        self.assertEqual(first["event_id"], replay["event_id"])
+        self.assertFalse(first["replayed"])
+        self.assertTrue(replay["replayed"])
+        report = self.store.recommendation_feedback_report(
+            actor=self.actor, workspace_id=self.workspace,
+        )
+        self.assertEqual(report["totals"], {"accepted": 1})
+        self.assertEqual(report["interpretation"], "operator_feedback_not_verified_effectiveness")
+        with self.assertRaises(Exception):
+            self.store.record_recommendation_feedback(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=self.schedule["schedule_id"], outcome_category="handler_failed",
+                outcome="rejected", idempotency_key="feedback-key-0001",
+            )
+        with self.assertRaises(Exception):
+            self.store.record_recommendation_feedback(
+                actor=self.actor, workspace_id=self.workspace,
+                schedule_id=self.schedule["schedule_id"], outcome_category="deadline_exceeded",
+                outcome="accepted", idempotency_key="feedback-key-0002",
+            )
+        with self.store._connect() as db:
+            with self.assertRaises(Exception):
+                db.execute("UPDATE recurring_recommendation_feedback SET outcome='rejected'")
+            with self.assertRaises(Exception):
+                db.execute("DELETE FROM recurring_recommendation_feedback")
+
     def test_authorization_fails_closed(self):
         self.allowed = False
         with self.assertRaises(PermissionError):
