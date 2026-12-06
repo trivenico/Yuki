@@ -210,7 +210,10 @@ def build_conversation_runtime(
         if device_pairing is not None:
             app = AuthenticatedInferenceAPI(app, auth_service, device_pairing, inference_jobs)
         if income_opportunities is not None:
-            app = AuthenticatedIncomeOpportunityAPI(app, auth_service, income_opportunities)
+            app = AuthenticatedIncomeOpportunityAPI(
+                app, auth_service, income_opportunities,
+                authorize_workspace=income_authorize,
+            )
         if oauth_connections is not None:
             app = AuthenticatedOAuthConnectionAPI(
                 app, auth_service, oauth_connections,
