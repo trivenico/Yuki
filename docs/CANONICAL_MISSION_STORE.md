@@ -24,13 +24,12 @@ decision digest, and reconciliation idempotency records.
 
 This store is a persistence primitive, not a complete production mission
 service. The application must still supply authenticated owner authorization,
-create/link missions from its trusted planner and task-enqueue flow, update
-subtask lifecycle from authoritative task events, and wire successor proposals
-and immutable decisions to this store. In particular, the existing successor
-proposal schema still does not persist a stable `mission_id`; therefore the
-current pipeline must not yet call this store as though its proposal data were
-fully bound to a mission. That binding and end-to-end composition are required
-before claiming production-ready successor reconciliation.
+create/link missions from its trusted planner and task-enqueue flow, and update
+subtask lifecycle from authoritative task events. Successor proposals and
+immutable decisions now persist `mission_id`, and the composition routes
+verified decisions through this store. Deployment still depends on trusted live
+scope adapters supplying the authoritative mission identity and on the
+application wiring task lifecycle events to the mission aggregate.
 
 Do not expose `MissionStore` directly to model-generated arguments. Route
 operations through authenticated application services and trusted adapters.
