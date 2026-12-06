@@ -601,6 +601,7 @@ class MissionStore:
             row = db.execute("""
                 SELECT m.owner_id, m.status, s.state, l.task_id,
                        w.owner_id AS task_owner, w.state AS task_state,
+                       w.agent_execution_spec_id,
                        s.source_task_id AS current_source_task_id
                 FROM missions m
                 JOIN mission_subtasks s ON s.mission_id=m.mission_id AND s.subtask_id=?
@@ -613,30 +614,31 @@ class MissionStore:
             if (row["status"] != "active" or row["task_id"] != tid
                     or row["current_source_task_id"] != tid or row["task_state"] != "succeeded"):
                 raise MissionConflict("linked workflow task has not authoritatively succeeded")
-            evidence_event = db.execute("""
-                SELECT payload_json FROM task_events
-                WHERE task_id=? AND kind='task.evidence.registered'
-                ORDER BY sequence DESC LIMIT 1
-            """, (tid,)).fetchone()
-            if evidence_event is None:
-                raise MissionConflict("linked executable task has no registered durable evidence")
-            try:
-                evidence_payload = json.loads(evidence_event["payload_json"])
-            except (TypeError, ValueError) as exc:
-                raise MissionConflict("linked task evidence registration is malformed") from exc
-            if (
-                not isinstance(evidence_payload, dict)
-                or not isinstance(evidence_payload.get("reference"), str)
-                or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_payload["reference"])
-                or not isinstance(evidence_payload.get("sha256"), str)
-                or not re.fullmatch(r"[0-9a-f]{64}", evidence_payload["sha256"])
-                or evidence_payload.get("media_type") not in {
-                    "text/plain", "text/markdown", "application/json",
-                }
-                or type(evidence_payload.get("size_bytes")) is not int
-                or not 1 <= evidence_payload["size_bytes"] <= 2 * 1024 * 1024
-            ):
-                raise MissionConflict("linked task evidence registration is invalid")
+            if row["agent_execution_spec_id"] is not None:
+                evidence_event = db.execute("""
+                    SELECT payload_json FROM task_events
+                    WHERE task_id=? AND kind='task.evidence.registered'
+                    ORDER BY sequence DESC LIMIT 1
+                """, (tid,)).fetchone()
+                if evidence_event is None:
+                    raise MissionConflict("linked executable task has no registered durable evidence")
+                try:
+                    evidence_payload = json.loads(evidence_event["payload_json"])
+                except (TypeError, ValueError) as exc:
+                    raise MissionConflict("linked task evidence registration is malformed") from exc
+                if (
+                    not isinstance(evidence_payload, dict)
+                    or not isinstance(evidence_payload.get("reference"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", evidence_payload["reference"])
+                    or not isinstance(evidence_payload.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", evidence_payload["sha256"])
+                    or evidence_payload.get("media_type") not in {
+                        "text/plain", "text/markdown", "application/json",
+                    }
+                    or type(evidence_payload.get("size_bytes")) is not int
+                    or not 1 <= evidence_payload["size_bytes"] <= 2 * 1024 * 1024
+                ):
+                    raise MissionConflict("linked task evidence registration is invalid")
             if row["state"] not in ("running", "succeeded"):
                 raise MissionConflict("subtask is not eligible to record source task success")
             if row["state"] == "running":
