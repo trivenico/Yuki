@@ -361,3 +361,35 @@ This coordinator never approves, claims, executes, retries, or completes the
 task, and never accepts caller-supplied commands, handler paths, or task
 definitions. The task's normal workflow approval and execution gates remain
 mandatory. Mission acceptance remains a separate human decision.
+
+
+## Mission recovery intelligence
+
+`automation/mission_recovery_intelligence.py` adds a read-only, rule-based
+diagnosis layer over the canonical mission orchestration projection and
+optional immutable evidence snapshots. It classifies observable states such
+as execution failure, unavailable task records, workflow/mission
+reconciliation gaps, dependency blockage, review rework, pending approval,
+cancellation, and work not yet started.
+
+Each finding includes the assigned specialist, observed orchestration state,
+fixed category, severity, unmet dependencies, and a bounded recommended next
+action. The engine does not inspect exception text, task output, credentials,
+or arbitrary provider payloads. It does not claim root cause: every finding
+marks `root_cause_verified=false`. Recommendations are hypotheses for
+operator triage, not verified diagnoses.
+
+Diagnoses are immutable, owner-scoped, SHA-256 integrity checked, and
+idempotently persisted in the same SQLite database as the mission aggregate.
+When a snapshot is supplied, it must belong to the requested mission and
+match the current mission version. An optional quality-gate dependency adds
+the current snapshot review status and next action; it does not change review
+or acceptance state.
+
+The authorization callback must grant `mission:recovery:diagnose` for
+creation and `mission:recovery:read` for retrieval. The engine performs no
+task creation, retry, approval, dispatch, state transition, or mission
+acceptance. All consequential recovery remains behind the separate
+remediation proposal, human decision, and approval-gated task preparation
+boundaries. SQLite append-only triggers are application-level protections,
+not tamper-proof against a database administrator.
