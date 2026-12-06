@@ -272,3 +272,31 @@ create or approve independent reviews. A failure between task completion and
 evidence registration leaves a succeeded task with an explicit evidence gap;
 it is not silently converted to failed or retried as executable work. Operators
 must reconcile that state through a separate evidence-recovery process.
+
+### Independent successor-review pipeline orchestration
+
+The gate-first branch now carries the owner-authorized successor proposal store,
+canonical evidence-manifest contract, approval-gated reviewer-task materializer,
+immutable successor decision store, and deterministic evidence-byte verifier.
+`SuccessorReviewPipeline` coordinates these components but deliberately does
+not manufacture their trusted dependencies.
+
+Production composition must supply authoritative callbacks for predecessor
+decision and mission scope, reviewer eligibility, owner permissions, fresh
+evidence manifest resolution, reviewer-task identity/state, evidence-store
+membership, and mission reconciliation. Those callbacks must read trusted
+server-side records; model-supplied assessment fields are never authority.
+
+The pipeline verifies the stored bytes and approved manifest before invoking
+the mission reconciliation callback. It invokes reconciliation only when the
+immutable reviewer decision outcome is exactly `verified`; a byte-valid
+`failed` or `inconclusive` decision is returned without marking the mission
+verified. Any verifier exception, non-boolean success, or reconciliation
+failure is surfaced as an error. The mission reconciler must implement its own
+transactional compare-and-swap/idempotency against the current mission version.
+
+This is an orchestration boundary and regression-tested contract, not yet a
+production composition factory: no default callback or permissive policy is
+provided. Do not enable it in production until a concrete owner/mission/reviewer
+registry adapter and transactional mission reconciler are integrated and
+tested end-to-end.
