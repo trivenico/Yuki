@@ -31,6 +31,7 @@ jobs:
           python -m unittest discover -s tests -p "test_workspace_membership.py" -v
           python -m unittest discover -s tests -p "test_workspace_api.py" -v
           python -m unittest discover -s tests -p "test_workspace_authorization.py" -v
+          python -m unittest discover -s tests -p "test_workspace_oauth_credentials.py" -v
           python -m unittest discover -s tests -p "test_authenticated_evaluation_api.py" -v
           python -m unittest discover -s tests -p "test_evaluation_run_store.py" -v
           python -m unittest discover -s tests -p "test_income_api.py" -v
