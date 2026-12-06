@@ -12,7 +12,7 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.allowed = {"tenant-a"}
+        self.allowed = {"tenant-a", "tenant-b"}
         self.ledger = RecoveryCycleLedger(
             str(Path(self.tmp.name) / "workflow.sqlite3"),
             authorize=lambda actor, action, resource: (
@@ -33,12 +33,12 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         self.assertEqual(rows[0]["failed_count"], 1)
         self.assertEqual(rows[0]["failure_category"], "recovery_failed")
         self.assertNotIn("task_id", rows[0])
-        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-b"), ())
+        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-c"), ())
 
     def test_rejects_unauthorized_record_and_read(self):
         with self.assertRaises(RecoveryCycleLedgerDenied):
             self.ledger.record(
-                owner_id="tenant-b", attempted_count=0,
+                owner_id="tenant-c", attempted_count=0,
                 recovered_count=0, failed_count=0,
             )
         with self.assertRaises(RecoveryCycleLedgerDenied):
