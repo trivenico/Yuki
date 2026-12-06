@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from automation.mission_evidence_store import MissionEvidenceStore
 from automation.mission_quality_gate import MissionQualityGateService
+from automation.mission_recovery_planning import MissionRecoveryPlanningEngine
 
 _KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
@@ -32,6 +33,7 @@ class MissionRecoveryOutcomeStore:
     def __init__(
         self, evidence: MissionEvidenceStore, quality_gate: MissionQualityGateService, *,
         authorize: Callable[[str, str, str], bool],
+        planning: MissionRecoveryPlanningEngine | None = None,
     ):
         if not isinstance(evidence, MissionEvidenceStore):
             raise TypeError("a concrete MissionEvidenceStore is required")
@@ -39,7 +41,12 @@ class MissionRecoveryOutcomeStore:
             raise TypeError("quality gate must use the exact configured evidence store")
         if quality_gate.database_path != evidence.database_path or not callable(authorize):
             raise ValueError("outcome dependencies must share a database and trusted authorization")
-        self.evidence, self.quality_gate = evidence, quality_gate
+        if planning is not None and (
+            not isinstance(planning, MissionRecoveryPlanningEngine)
+            or planning.database_path != evidence.database_path
+        ):
+            raise ValueError("planning store must share the configured evidence database")
+        self.evidence, self.quality_gate, self.planning = evidence, quality_gate, planning
         self.database_path, self._authorize = evidence.database_path, authorize
         with self._connect() as db:
             db.execute("""
@@ -172,6 +179,29 @@ class MissionRecoveryOutcomeStore:
         if after_snapshot["mission_version"] <= before_snapshot["mission_version"]:
             raise MissionRecoveryOutcomeConflict("after snapshot must reflect a later mission version")
         self._require(actor_id, "mission:recovery:outcome:record", mission_id)
+        if plan_id is not None:
+            if self.planning is None:
+                raise ValueError("a configured planning store is required when plan_id is supplied")
+            plan_record = self.planning.get(actor_id=actor_id, plan_id=plan_id)
+            if plan_record["plan"]["mission_id"] != mission_id:
+                raise MissionRecoveryOutcomeConflict("recovery plan belongs to another mission")
+        with self._connect() as db:
+            prior = db.execute("""
+                SELECT outcome_id,before_snapshot_id,after_snapshot_id,plan_id,
+                       outcome_json,outcome_sha256
+                FROM mission_recovery_outcomes
+                WHERE mission_id=? AND owner_id=? AND idempotency_key=?
+            """, (mission_id, actor_id, idempotency_key)).fetchone()
+        if prior is not None:
+            if (prior["before_snapshot_id"] != before_snapshot_id
+                    or prior["after_snapshot_id"] != after_snapshot_id
+                    or prior["plan_id"] != plan_id):
+                raise MissionRecoveryOutcomeConflict("outcome idempotency key conflicts with another observation")
+            encoded_prior = prior["outcome_json"]
+            if hashlib.sha256(encoded_prior.encode("utf-8")).hexdigest() != prior["outcome_sha256"]:
+                raise ValueError("mission recovery outcome integrity check failed")
+            return {"outcome_id": prior["outcome_id"], "outcome": json.loads(encoded_prior),
+                    "outcome_sha256": prior["outcome_sha256"], "replayed": True}
         before_report = self._summary(self.quality_gate.report(
             actor_id=actor_id, snapshot_id=before_snapshot_id,
         ))
