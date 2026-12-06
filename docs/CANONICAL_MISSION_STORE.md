@@ -60,3 +60,29 @@ Supported dispositions are `agree`, `disagree`, and `needs_more_evidence`. Each 
 The aggregate status is descriptive only: disagreement is surfaced as `conflicting_assessments`; a request for more evidence is surfaced separately; one review is labelled `single_independent_review_no_approval_granted`; multiple agreeing reviewers are labelled `reviewers_agree_no_approval_granted`. There is no majority-vote score, confidence-weighted truth claim, automatic adjudication, or approval grant. Every report retains `approval_granted=false` and `human_review_required=true`. The trusted host must separately route any approval through the existing authorized review workflow.
 
 The review store shares the mission evidence SQLite database. Append-only SQLite triggers protect against ordinary application mutation, but do not provide tamper-proof storage against a database administrator. This is a persistence primitive; no public API, reviewer scheduler, or automatic specialist invocation is added by this change.
+
+
+## Independent specialist reviews and human conflict resolution
+
+`MissionEvidenceStore` captures immutable, owner-scoped snapshots of completed
+specialist task results. `MissionReviewStore` records independent specialist
+assessments against those snapshots. Reviews are observations, not votes,
+approvals, or proof of external truth. Contributors cannot review their own
+snapshot, and review references are constrained to task/subtask identifiers
+inside the snapshot.
+
+`MissionConflictResolutionStore` records a separate human disposition when
+the snapshot has conflicting assessments or an additional-evidence request.
+A human may select one review for a downstream workflow, request more evidence,
+or defer. Selection never deletes or edits dissenting reviews. Both review and
+resolution records are append-only at the application/SQLite-trigger layer;
+this is not tamper-proof against a database administrator.
+
+The resolution store requires two independent trusted callbacks: mission
+authorization for the requested action and a human-approver authorization
+decision bound to the exact actor, mission, and snapshot. Callback failures
+deny the operation. Resolution records are idempotent and preserve the
+selected review identifier and human rationale. Reports explicitly state that
+dissent is preserved, source reviews are unchanged, external verification is
+not established, and no general approval is granted. Any consequential
+workflow approval remains a separate host-controlled authorization boundary.
