@@ -28,7 +28,7 @@ class MissionReviewStoreFixture:
             self.workflow,
             authorize=lambda actor, action, resource: actor == "alice" and action in {
                 "mission:create", "mission:read", "mission:task:link",
-                "mission:task:complete",
+                "mission:task:claim", "mission:task:complete",
             },
         )
         self.missions.create(
