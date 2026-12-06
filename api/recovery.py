@@ -24,6 +24,7 @@ class AuthenticatedRecoveryAPI:
         max_tasks: int = 20,
         scan_limit: int = 1000,
         should_stop=None,
+        authorize_recovery=None,
     ) -> None:
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
@@ -37,7 +38,10 @@ class AuthenticatedRecoveryAPI:
             raise ValueError("scan_limit must be an integer from 1 to 5000")
         self.app = app
         self.auth = auth_service
+        if authorize_recovery is not None and not callable(authorize_recovery):
+            raise TypeError("authorize_recovery must be callable")
         self.scheduler = scheduler
+        self.authorize_recovery = authorize_recovery
         self.max_tasks = max_tasks
         if should_stop is not None and not callable(should_stop):
             raise TypeError("should_stop must be callable")
@@ -63,10 +67,16 @@ class AuthenticatedRecoveryAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
         if payload:
             return await self._respond(send, 400, {"error": "empty_request_required"})
-        if self.scheduler is None:
+        if self.scheduler is None or self.authorize_recovery is None:
             return await self._respond(
                 send, 503, {"error": "recovery_unavailable"}
             )
+        try:
+            authorized = await asyncio.to_thread(self.authorize_recovery, user)
+        except Exception:
+            authorized = False
+        if authorized is not True:
+            return await self._respond(send, 403, {"error": "recovery_not_authorized"})
         try:
             # The resolver revalidates this session and resolves its owner using
             # the host application's trusted mapping. No request owner is used.
