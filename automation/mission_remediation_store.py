@@ -228,10 +228,6 @@ class MissionRemediationStore:
         )
         if snapshot_record["snapshot_sha256"] != proposal["snapshot_sha256"]:
             raise MissionRemediationConflict("proposal evidence digest changed")
-        self._target_state(
-            owner_id=owner, snapshot=snapshot_record["snapshot"],
-            subtask_id=proposal["subtask_id"], category=proposal["category"],
-        )
         request = {
             "proposal_id": proposal_id, "decision": decision,
             "rationale": rationale,
@@ -254,6 +250,33 @@ class MissionRemediationStore:
             """, (proposal_id,)).fetchone()
             if prior:
                 raise MissionRemediationConflict("proposal already has a human decision")
+            # Recheck the mission and remediation predicate inside the same
+            # write transaction as the immutable decision insert. This closes
+            # the stale-version race between validation and persistence.
+            current = db.execute("""
+                SELECT m.version,m.status,s.state,s.executor_agent_id
+                FROM missions m JOIN mission_subtasks s
+                  ON s.mission_id=m.mission_id
+                WHERE m.mission_id=? AND m.owner_id=? AND s.subtask_id=?
+            """, (mission_id, owner, proposal["subtask_id"])).fetchone()
+            snapshot = snapshot_record["snapshot"]
+            if (
+                current is None or current["version"] != proposal["mission_version"]
+                or current["version"] != snapshot["mission_version"]
+                or current["status"] != "active"
+                or current["executor_agent_id"] != proposal["specialist_id"]
+            ):
+                raise MissionRemediationConflict("proposal is stale against current mission state")
+            justified = (
+                proposal["category"] == "missing_evidence"
+                and proposal["subtask_id"] in snapshot["incomplete_subtasks"]
+                or proposal["category"] == "execution_failed"
+                and proposal["subtask_id"] in snapshot["failed_subtasks"]
+                or proposal["category"] == "review_rework"
+                and current["state"] == "needs_work"
+            )
+            if not justified:
+                raise MissionRemediationConflict("remediation is no longer justified")
             decision_id = uuid4().hex
             db.execute("""
                 INSERT INTO mission_remediation_decisions
