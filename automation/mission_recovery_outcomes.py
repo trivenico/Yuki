@@ -354,6 +354,7 @@ class MissionRecoveryOutcomeStore:
             if snapshot.get("mission_id") != mission_id:
                 raise ValueError("stored snapshot mission binding is invalid")
             snapshot_ids.append(row["snapshot_id"])
+            contributors_in_snapshot = set()
             for finding in snapshot.get("findings", []):
                 specialist = finding.get("specialist")
                 if not isinstance(specialist, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}", specialist):
@@ -364,7 +365,9 @@ class MissionRecoveryOutcomeStore:
                     "review_dispositions": {"agree": 0, "disagree": 0, "needs_more_evidence": 0},
                 })
                 item["evidence_contributions"] += 1
-                item["distinct_snapshots"] += 1
+                contributors_in_snapshot.add(specialist)
+            for specialist in contributors_in_snapshot:
+                activity[specialist]["distinct_snapshots"] += 1
         review_total = 0
         if snapshot_ids:
             with self._connect() as db:
