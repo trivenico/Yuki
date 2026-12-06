@@ -1,0 +1,99 @@
+"""Authenticated operator endpoint for explicitly invoked recovery cycles."""
+from __future__ import annotations
+
+from typing import Any
+
+from automation.gate_first_recovery_scheduler import (
+    GateFirstAuthenticatedRecoveryScheduler,
+    GateFirstRecoveryAuthorizationError,
+)
+from core.auth import BuiltInAuthService
+
+
+class AuthenticatedRecoveryAPI:
+    """Expose one bounded recovery action; never accept tenant identity from HTTP."""
+
+    def __init__(
+        self,
+        app: Any,
+        auth_service: BuiltInAuthService,
+        scheduler: GateFirstAuthenticatedRecoveryScheduler | None = None,
+        *,
+        max_tasks: int = 20,
+        scan_limit: int = 1000,
+    ) -> None:
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService")
+        if scheduler is not None and not isinstance(
+            scheduler, GateFirstAuthenticatedRecoveryScheduler
+        ):
+            raise TypeError("scheduler must be a GateFirstAuthenticatedRecoveryScheduler")
+        if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
+            raise ValueError("max_tasks must be an integer from 1 to 100")
+        if type(scan_limit) is not int or not 1 <= scan_limit <= 5000:
+            raise ValueError("scan_limit must be an integer from 1 to 5000")
+        self.app = app
+        self.auth = auth_service
+        self.scheduler = scheduler
+        self.max_tasks = max_tasks
+        self.scan_limit = scan_limit
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("path") != "/v1/recovery/cycles":
+            await self.app(scope, receive, send)
+            return
+        if scope.get("method", "GET").upper() != "POST":
+            return await self.app._respond(send, 405, {"error": "method_not_allowed"})
+        user, token = await self._principal(scope)
+        if user is None:
+            return await self.app._respond(
+                send, 401, {"error": "authentication_required"}
+            )
+        if user.role not in {"admin", "operator"}:
+            return await self.app._respond(send, 403, {"error": "operator_required"})
+        if self.scheduler is None:
+            return await self.app._respond(
+                send, 503, {"error": "recovery_unavailable"}
+            )
+        try:
+            payload = await self.app._body(receive)
+            if payload:
+                return await self.app._respond(send, 400, {"error": "empty_request_required"})
+            # The resolver revalidates this session and resolves its owner using
+            # the host application's trusted mapping. No request owner is used.
+            from automation.authenticated_user_recovery_owner_resolver import (
+                AuthenticatedRecoveryPrincipal,
+            )
+            principal = AuthenticatedRecoveryPrincipal(user=user, session_token=token)
+            report = await __import__("asyncio").to_thread(
+                self.scheduler.run_cycle,
+                principal=principal,
+                max_tasks=self.max_tasks,
+                scan_limit=self.scan_limit,
+            )
+        except GateFirstRecoveryAuthorizationError:
+            return await self.app._respond(send, 403, {"error": "recovery_not_authorized"})
+        except (ValueError, TypeError):
+            return await self.app._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self.app._respond(send, 503, {"error": "recovery_unavailable"})
+        return await self.app._respond(send, 200, {
+            "cycle_id": report.cycle_id,
+            "status": report.status,
+            "attempted": report.attempted_count,
+            "recovered": report.recovered_count,
+            "failed": report.failed_count,
+            "idle": report.idle,
+        })
+
+    async def _principal(self, scope):
+        headers = {
+            key.lower(): value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and isinstance(value, bytes)
+        }
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, separator, token = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None, None
+        user = await __import__("asyncio").to_thread(self.auth.resolve_session, token)
+        return user, token if user is not None else None
