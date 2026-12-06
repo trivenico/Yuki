@@ -15,7 +15,7 @@ class MissionOrchestrationTests(MissionReviewStoreTests):
         self.assertEqual(report["automatic_actions_taken"], 0)
         self.assertEqual(report["execution_mode"], "read_only_orchestration_projection")
         self.assertEqual(before.version, after.version)
-        self.assertFalse(report["human_approval_required_for_consequential_actions"] is False)
+        self.assertTrue(report["human_approval_required_for_consequential_actions"])
 
     def test_dependency_readiness_is_derived_from_authoritative_subtask_state(self):
         self.missions.create(
