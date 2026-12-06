@@ -76,6 +76,12 @@ class AuthenticatedIncomeOpportunityAPI:
             user = await self._user(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+            raw_query = scope.get("query_string", b"")
+            if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
+                return await self._respond(send, 400, {"error": "invalid_query"})
+            query = parse_qs(raw_query.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+            if any(len(values) != 1 for values in query.values()):
+                return await self._respond(send, 400, {"error": "invalid_query"})
             if path == prefix:
                 if method == "POST":
                     payload = await self._body(receive)
@@ -90,16 +96,7 @@ class AuthenticatedIncomeOpportunityAPI:
                     item = await asyncio.to_thread(self.opportunities.create, owner_id, **payload)
                     return await self._respond(send, 201, {"opportunity": self._public(item)})
                 if method == "GET":
-                    raw_query = scope.get("query_string", b"")
-                    if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
-                        return await self._respond(send, 400, {"error": "invalid_query"})
-                    query = parse_qs(
-                        raw_query.decode("ascii"),
-                        keep_blank_values=True, strict_parsing=True,
-                    )
-                    if set(query) - {"status", "platform_id", "limit", "workspace_id"} or any(
-                        len(values) != 1 for values in query.values()
-                    ):
+                    if set(query) - {"status", "platform_id", "limit", "workspace_id"}:
                         return await self._respond(send, 400, {"error": "invalid_query"})
                     owner_id = await self._scope(user, query.get("workspace_id", [None])[0], "income:read", send)
                     if owner_id is None:
