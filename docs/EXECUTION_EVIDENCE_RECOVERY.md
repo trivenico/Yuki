@@ -150,10 +150,19 @@ unexecuted and the parent tears down the child process group. The callback can
 register the identity in the ledger and transition the reserved record to
 running before releasing execution.
 
-This handshake is opt-in through the paired operator-owned `host_id` and
-`on_process_started` arguments. It is not yet a composed application service:
-callers that omit both retain the generic bounded runner behavior, and the
-recovery scheduler is not yet wired to this process runner.
+`BoundedProcessExecutionService` now composes the runner and durable ledger.
+Its operator-owned handler registry maps stable handler IDs to paths already
+present in the runner allowlist. It reserves the owner/handler/input digest,
+registers the captured process identity, marks the record running, and only
+then releases the child. It records bounded success digests and coarse failure
+categories. A repeated execution ID cannot be used to replay an execution that
+has advanced beyond reservation.
+
+The service is a tested library boundary, not yet the deployed recovery
+scheduler. The scheduler still uses its existing in-process recovery path;
+application authentication, host identity provisioning, service lifecycle,
+and process-stop verification remain host-application responsibilities.
+
 
 This ledger is not yet wired into `BoundedProcessRunner` or recovery
 composition. The application must supply distinct execute, observe, and
