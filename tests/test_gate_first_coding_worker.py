@@ -64,6 +64,10 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             steps=[{"name": "execute", "action": "emit", "argument": "approved"}],
             agent_execution_spec_id=self.spec.spec_id,
         )
+        self.task = self.store.approve(
+            self.task.task_id, actor_id="alice", session_id="test-session",
+            expected_version=self.task.version,
+        )
         self.evidence_store = ReviewEvidenceStore(
             str(Path(self.tmp.name) / "evidence.sqlite3"),
             authorize=lambda actor, action, resource: (
