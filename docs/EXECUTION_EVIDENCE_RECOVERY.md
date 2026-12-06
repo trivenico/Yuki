@@ -338,6 +338,39 @@ usage, so a hosted multi-tenant scheduler must not be assumed to be the
 deployment target.
 
 ### Recommended first deployment scope
+### Current release decision
+
+For the current MVP, keep gate-first recovery as an explicitly invoked library
+operation; do not ship an unattended systemd worker yet. A single-host Linux
+service is the preferred future deployment experiment, but the repository does
+not yet have a trusted local operator-to-owner mapping or a workload identity
+bootstrap contract. The existing `local-operator` and
+`yuki-worker-service` strings are authorization labels inside the local
+specialist runtime, not proof of OS identity or authority to operate
+gate-first recovery.
+
+The first supported integration must therefore be an application-owned
+operator action that:
+
+1. authenticates the operator using the existing session service and
+   revalidates that session at recovery time;
+2. resolves the operator to one canonical owner through an explicit
+   application-owned mapping (never `user_id == owner_id` by assumption);
+3. constructs the recovery scheduler with trusted authorization, task-state,
+   evidence-vault and audit adapters;
+4. invokes one bounded cycle with fixed server-side task and scan limits;
+5. returns only the bounded cycle summary and cycle ID, not evidence bytes or
+   internal exception details; and
+6. exposes stale-cycle marking/resolution only through separate, audited
+   operator permissions.
+
+No such endpoint or UI action is currently wired. The authenticated owner
+resolver is an adapter requiring a real `owner_for_user` mapping callback;
+it is not itself a tenant-membership database. Until the application supplies
+that mapping and the operator action is integration-tested, the recovery
+scheduler must remain unavailable to end users. Hosted multi-tenant scheduling
+and unattended local scheduling are both deferred.
+
 
 Evaluate a **single-host Linux systemd recovery worker** as the first
 operational target, but do not deploy it yet. This is the narrowest target
