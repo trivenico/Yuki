@@ -59,6 +59,19 @@ class BoundedProcessExecutionServiceTests(unittest.TestCase):
         self.assertEqual(identity[2], identity[4])
         self.assertEqual(identity[2], identity[5])
 
+    def test_terminal_execution_id_cannot_be_replayed(self):
+        self.service.execute(
+            owner_id="tenant-a", execution_id="execution-replay",
+            handler_id="echo-v1", payload={"one": 1},
+        )
+        with self.assertRaisesRegex(Exception, "already advanced"):
+            self.service.execute(
+                owner_id="tenant-a", execution_id="execution-replay",
+                handler_id="echo-v1", payload={"one": 1},
+            )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "succeeded")
+
     def test_rejects_unregistered_handler_id_without_creating_execution(self):
         with self.assertRaisesRegex(ValueError, "trusted operator registry"):
             self.service.execute(
