@@ -93,7 +93,7 @@ class WorkspaceOAuthAPITests(unittest.TestCase):
             {"provider_id": "sample", "account_id": "acct-1", "scopes": ["read", "write"]},
             self.session.token,
         )
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 201, body)
         self.assertTrue(body["consent_granted"])
         status, body = self.request("GET", base + "/connections", token=self.session.token)
         self.assertEqual(status, 200)
