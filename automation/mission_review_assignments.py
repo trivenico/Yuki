@@ -138,8 +138,9 @@ class MissionReviewAssignmentStore:
                     raise MissionReviewAssignmentConflict("assignment idempotency key conflict")
                 rows = db.execute("""
                     SELECT reviewer_agent_id,assignment_id FROM mission_review_assignments
-                    WHERE snapshot_id=? AND owner_id=? ORDER BY reviewer_agent_id
-                """, (snapshot_id, actor)).fetchall()
+                    WHERE snapshot_id=? AND owner_id=? AND idempotency_key=?
+                    ORDER BY reviewer_agent_id
+                """, (snapshot_id, actor, idempotency_key)).fetchall()
                 return {"assignments": [dict(row) for row in rows], "replayed": True}
             for reviewer in reviewers:
                 existing = db.execute("""
