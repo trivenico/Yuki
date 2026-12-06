@@ -844,3 +844,6 @@ When the host configures `mission_cycle_notification_outbox` alongside the missi
 - `POST /v1/missions/{mission_id}/cycles/alerts/notifications/dispatch` with optional `{"limit":N}` to explicitly invoke bounded delivery.
 
 The API resolves owner identity from the authenticated session and the trusted host resolver. The outbox independently enforces mission read/write authorization. If no outbox is configured, these routes fail closed with a service-unavailable response. Enqueue is separate from alert evaluation and acknowledgement; the host may explicitly enqueue the resulting event IDs. Dispatch is never triggered by a read or enqueue request.
+
+
+Alert transitions can now enqueue notification intents transactionally. Before alert evaluation or acknowledgement, the authenticated API refreshes the mission's trusted destination IDs/channels through the host resolver. An SQLite trigger on the immutable alert-event ledger inserts one pending outbox row per enabled destination in the same transaction as the alert event. A failed alert transaction therefore cannot leave a notification intent without its corresponding event, or vice versa. Destination refresh is a separate preflight transaction; it does not dispatch messages. The explicit dispatch endpoint remains the only delivery path.
