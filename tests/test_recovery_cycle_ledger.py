@@ -5,6 +5,7 @@ from pathlib import Path
 from automation.recovery_cycle_ledger import (
     RecoveryCycleLedger,
     RecoveryCycleLedgerDenied,
+    RecoveryCycleAlreadyActive,
 )
 
 
@@ -47,7 +48,7 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
 
     def test_cycle_lifecycle_prevents_overlap_and_records_heartbeat(self):
         cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
-        with self.assertRaises(Exception):
+        with self.assertRaises(RecoveryCycleAlreadyActive):
             self.ledger.start_cycle(owner_id="tenant-a")
         self.ledger.heartbeat(owner_id="tenant-a", cycle_id=cycle_id)
         rows = self.ledger.list_for_owner(actor_id="tenant-a")
