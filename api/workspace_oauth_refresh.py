@@ -1,0 +1,126 @@
+"""Authenticated operator controls for quarantined workspace OAuth refreshes."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from core.auth import BuiltInAuthService
+from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
+
+_WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
+_PROVIDER = r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}"
+
+
+class AuthenticatedWorkspaceOAuthRefreshAPI:
+    """Expose narrowly scoped recovery controls; credentials remain host-owned."""
+
+    def __init__(self, app: Any, auth_service: BuiltInAuthService,
+                 ledger: WorkspaceOAuthRefreshLedger):
+        if not isinstance(auth_service, BuiltInAuthService):
+            raise TypeError("auth_service must be a BuiltInAuthService")
+        if not isinstance(ledger, WorkspaceOAuthRefreshLedger):
+            raise TypeError("refresh ledger is required")
+        self.app, self.auth, self.ledger = app, auth_service, ledger
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "/")
+        stale = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-cycles/([0-9a-f]{{32}})/resolve",
+            path,
+        )
+        reauth = re.fullmatch(
+            rf"/v1/workspaces/({_WORKSPACE})/integrations/oauth/refresh-schedules/({_PROVIDER})/({_PROVIDER})/reauthorize",
+            path,
+        )
+        if stale is None and reauth is None:
+            await self.app(scope, receive, send)
+            return
+        try:
+            token = self._token(scope)
+            if token is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            actor = await asyncio.to_thread(self.auth.resolve_session, token)
+            if actor is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            if scope.get("method", "").upper() != "POST":
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+            payload = await self._body(receive)
+            if stale is not None:
+                workspace_id, cycle_id = stale.groups()
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                await asyncio.to_thread(
+                    self.ledger.resolve_stale, actor=actor,
+                    workspace_id=workspace_id, cycle_id=cycle_id,
+                )
+                return await self._respond(send, 200, {
+                    "resolved": True, "automatic_retry": False,
+                    "reauthorization_required": True,
+                })
+            workspace_id, provider_id, account_id = reauth.groups()
+            if set(payload) != {"expected_updated_at", "next_run_at"}:
+                return await self._respond(send, 400, {"error": "invalid_request"})
+            if (type(payload["expected_updated_at"]) is not int
+                    or type(payload["next_run_at"]) is not int):
+                return await self._respond(send, 400, {"error": "invalid_request"})
+            await asyncio.to_thread(
+                self.ledger.reschedule_after_reauthorization,
+                actor=actor, workspace_id=workspace_id, provider_id=provider_id,
+                account_id=account_id,
+                expected_updated_at=payload["expected_updated_at"],
+                next_run_at=payload["next_run_at"],
+            )
+            return await self._respond(send, 200, {
+                "rescheduled": True, "fresh_authorization_confirmed": True,
+            })
+        except PermissionError:
+            return await self._respond(send, 403, {"error": "workspace_action_denied"})
+        except ValueError:
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 409, {"error": "refresh_recovery_conflict"})
+
+    @staticmethod
+    def _token(scope):
+        values = [v for k, v in scope.get("headers", [])
+                  if isinstance(k, bytes) and k.lower() == b"authorization" and isinstance(v, bytes)]
+        if len(values) != 1:
+            return None
+        scheme, sep, token = values[0].decode("latin-1").partition(" ")
+        return token if sep and scheme.lower() == "bearer" and 20 <= len(token) <= 256 else None
+
+    @staticmethod
+    async def _body(receive):
+        chunks = bytearray()
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                raise ValueError("invalid_body")
+            chunks.extend(message.get("body", b""))
+            if len(chunks) > 4096:
+                raise ValueError("body_too_large")
+            if not message.get("more_body", False):
+                break
+        value = json.loads(chunks.decode("utf-8")) if chunks else {}
+        if not isinstance(value, dict):
+            raise ValueError("invalid_body")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode()),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]})
+        await send({"type": "http.response.body", "body": body})
