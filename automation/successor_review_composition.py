@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from automation.independent_review_successors import ReviewSuccessorProposalStore
+from automation.mission_store import MissionStore
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.successor_review_decisions import SuccessorReviewDecisionStore
 from automation.successor_review_evidence_verifier import SuccessorReviewEvidenceVerifier
@@ -32,7 +33,7 @@ class SuccessorReviewComposition:
         decision_authorize, decision_review_scope, reviewer_task_state,
         decision_audit,
         evidence_authorize, evidence_task_state, review_allows_evidence,
-        evidence_audit, verification_live_scope, reconcile_verified,
+        evidence_audit, verification_live_scope, mission_authorize,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime")
@@ -72,12 +73,13 @@ class SuccessorReviewComposition:
             "review_allows_evidence": review_allows_evidence,
             "evidence_audit": evidence_audit,
             "verification_live_scope": verification_live_scope,
-            "reconcile_verified": reconcile_verified,
+            "mission_authorize": mission_authorize,
         }
         missing = [name for name, callback in callbacks.items() if not callable(callback)]
         if missing:
             raise TypeError("trusted composition callbacks are required: " + ", ".join(missing))
 
+        self.missions = MissionStore(runtime.store, authorize=mission_authorize)
         self.proposals = ReviewSuccessorProposalStore(
             proposal_database_path, authorize=proposal_authorize,
             predecessor_scope=predecessor_scope, reviewer_eligible=reviewer_eligible,
@@ -105,5 +107,34 @@ class SuccessorReviewComposition:
         )
         self.pipeline = SuccessorReviewPipeline(
             self.proposals, self.materializer, self.decisions,
-            self.evidence_verifier, reconcile_verified=reconcile_verified,
+            self.evidence_verifier, reconcile_verified=self._reconcile_verified,
+        )
+
+    def _reconcile_verified(self, *, owner_id: str, proposal, decision):
+        """Commit a verified successor directly through the canonical mission CAS."""
+        if (
+            getattr(proposal, "owner_id", None) != owner_id
+            or getattr(decision, "owner_id", None) != owner_id
+            or getattr(proposal, "mission_id", None) != getattr(decision, "mission_id", None)
+            or getattr(proposal, "plan_id", None) != getattr(decision, "plan_id", None)
+            or getattr(proposal, "subtask_id", None) != getattr(decision, "subtask_id", None)
+            or getattr(proposal, "supersedes_decision_digest", None) != getattr(decision, "supersedes_decision_digest", None)
+            or getattr(decision, "outcome", None) != "verified"
+        ):
+            raise PermissionError("verified decision is not bound to the approved mission scope")
+        mission = self.missions.get(mission_id=proposal.mission_id, owner_id=owner_id)
+        if (
+            mission.plan_id != proposal.plan_id
+            or mission.version != proposal.mission_version
+            or mission.active_decision_digest != proposal.supersedes_decision_digest
+        ):
+            raise RuntimeError("canonical mission version or predecessor decision changed")
+        return self.missions.reconcile_successor(
+            owner_id=owner_id, mission_id=proposal.mission_id,
+            plan_id=proposal.plan_id, subtask_id=proposal.subtask_id,
+            expected_version=proposal.mission_version,
+            predecessor_decision_digest=proposal.supersedes_decision_digest,
+            successor_decision_digest=decision.decision_digest,
+            idempotency_key=f"successor:{proposal.successor_review_id}:{decision.decision_digest}",
+            outcome="verified",
         )
