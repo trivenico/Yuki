@@ -348,6 +348,37 @@ class BoundedProcessExecutionLedger:
         except sqlite3.Error as exc:
             raise ProcessExecutionLedgerError("abandoned executions could not be reconciled") from exc
 
+    def get_process_identity_for_reconciliation(
+        self, *, actor_id: str, execution_id: str
+    ):
+        """Return internal host identity only to an authorized reconciler."""
+        owner = self._identity(actor_id, "actor_id")
+        execution = self._identity(execution_id, "execution_id")
+        self._require_authorized(owner, "agent:process:reconcile")
+        try:
+            with self._connect() as db:
+                row = db.execute(
+                    """SELECT host_id, boot_id, pid, start_ticks,
+                    process_group_id, session_id
+                    FROM bounded_process_executions
+                    WHERE owner_id=? AND execution_id=?""",
+                    (owner, execution),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise ProcessExecutionLedgerError(
+                "process identity could not be read for reconciliation"
+            ) from exc
+        if not row or any(value is None for value in row):
+            return None
+        from automation.process_identity import ProcessIdentity
+        try:
+            return ProcessIdentity(
+                host_id=row[0], boot_id=row[1], pid=row[2], start_ticks=row[3],
+                process_group_id=row[4], session_id=row[5],
+            )
+        except (TypeError, ValueError):
+            return None
+
     def list_for_owner(self, *, actor_id: str, limit: int = 50) -> tuple[dict, ...]:
         owner = self._identity(actor_id, "actor_id")
         if type(limit) is not int or not 1 <= limit <= 200:
