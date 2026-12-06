@@ -33,7 +33,7 @@ class MissionStoreTests(unittest.TestCase):
             owner_id="alice",
         )
 
-    def complete_task(self, task, key="task-1"):
+    def complete_task(self, task, key="task-1", *, register_evidence=True):
         approved = self.workflow.approve(
             task.run_id, actor_id="alice", session_id="session-" + key,
             expected_version=task.version,
@@ -46,14 +46,15 @@ class MissionStoreTests(unittest.TestCase):
             event_payload={"result": "ok"}, result={"status": "ok"},
             expected_lease_owner="alice",
         )
-        self.workflow.append_task_event(
-            completed.run_id, kind="task.evidence.registered", actor_id="gate-worker",
-            payload={
-                "reference": "e" * 32, "sha256": "a" * 64,
-                "media_type": "text/plain", "size_bytes": 12,
-            },
-            expected_version=completed.version,
-        )
+        if register_evidence:
+            self.workflow.append_task_event(
+                completed.run_id, kind="task.evidence.registered", actor_id="gate-worker",
+                payload={
+                    "reference": "e" * 32, "sha256": "a" * 64,
+                    "media_type": "text/plain", "size_bytes": 12,
+                },
+                expected_version=completed.version,
+            )
         return self.workflow.get(completed.run_id)
 
     def test_create_is_idempotent_and_owner_plan_bound(self):
@@ -180,6 +181,23 @@ class MissionStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.missions.get(mission_id="mission-1", owner_id="alice").version, 2)
 
+
+    def test_task_success_recovery_requires_registered_evidence(self):
+        task = self.create_task("missing-evidence")
+        self.missions.link_task(
+            mission_id="mission-1", owner_id="alice",
+            subtask_id="build", task_id=task.run_id,
+        )
+        self.complete_task(task, "missing-evidence", register_evidence=False)
+        with self.assertRaises(MissionConflict):
+            self.missions.mark_source_task_succeeded(
+                owner_id="alice", mission_id="mission-1",
+                subtask_id="build", task_id=task.run_id,
+            )
+        self.assertEqual(
+            self.missions.list_subtasks(mission_id="mission-1", owner_id="alice")[0]["state"],
+            "running",
+        )
 
     def test_task_success_recovery_rejects_failed_workflow_task(self):
         task = self.create_task("failed-task")
