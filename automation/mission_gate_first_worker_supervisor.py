@@ -103,22 +103,10 @@ class MissionGateFirstWorkerSupervisor:
             if worker is None:
                 counts["pending"] += 1
                 continue
-            try:
-                candidate = self.runtime.get(
-                    actor_id=worker.actor_id, task_id=link["task_id"],
-                )
-            except Exception:
-                counts["rejected"] += 1
-                continue
-            if (
-                candidate.owner_id != owner_id
-                or candidate.agent_execution_spec_id is None
-                or not candidate.name.startswith(f"agent-{specialist_id}-")
-            ):
-                counts["rejected"] += 1
-                continue
-            if candidate.state != "queued":
-                continue
+            # Do not pre-read queued task state with the worker actor:
+            # gate-first authorization intentionally grants task reads only
+            # after a valid lease. The atomic mission-aware claim below is the
+            # authority for owner, state, approval, assignment, spec and digest.
             try:
                 result = worker.run_mission_once(
                     missions=self.missions, owner_id=owner_id,
