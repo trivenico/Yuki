@@ -249,6 +249,18 @@ class SQLiteWebhookDestinationRegistry:
             return None
         return WebhookDestination(**dict(row))
 
+    def resolve_for_trusted_delivery(self, *, workspace_id: str, destination_id: str) -> dict[str, str] | None:
+        """Host-only resolver for the delivery adapter; never expose as an API/tool."""
+        self._validate_identity(workspace_id, _WORKSPACE, "workspace_id")
+        destination_id = self._validate_identity(destination_id, _ID, "destination_id")
+        with self._connect() as db:
+            row = db.execute("""SELECT endpoint_url,secret_ref FROM webhook_destinations
+                WHERE workspace_id=? AND destination_id=? AND status='active'""",
+                (workspace_id, destination_id)).fetchone()
+        if row is None:
+            return None
+        return {"url": row["endpoint_url"], "secret_id": row["secret_ref"]}
+
     def list_audit(self, *, actor, workspace_id: str, limit: int = 100):
         self._require(actor, "workspace:audit:read", workspace_id)
         if type(limit) is not int or not 1 <= limit <= 500:
