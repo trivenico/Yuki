@@ -81,9 +81,13 @@ class GateFirstCodingRecoverySupervisor:
                 actor_id=owner, limit=max_tasks, scan_limit=scan_limit,
             )
             for task_id in task_ids:
-                if should_stop is not None and should_stop() is True:
-                    status = "interrupted"
-                    break
+                if should_stop is not None:
+                    stop_requested = should_stop()
+                    if type(stop_requested) is not bool:
+                        raise TypeError("should_stop must return a boolean")
+                    if stop_requested:
+                        status = "interrupted"
+                        break
                 if cycle_id is not None:
                     self.cycle_ledger.heartbeat(owner_id=owner, cycle_id=cycle_id)
                 attempted.append(task_id)
