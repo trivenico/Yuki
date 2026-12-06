@@ -41,8 +41,13 @@ scheduler identity. The host application must provide and operate those pieces.
 ## Recovery-cycle observability
 
 The trusted composition installs `RecoveryCycleLedger` in the workflow database.
-Each finite cycle writes an owner-scoped summary containing its cycle ID,
-timestamp, attempted/recovered/failed counts, and a coarse failure category.
+Each finite cycle reserves one owner-scoped active record before work begins,
+updates its heartbeat between tasks, and records terminal status and timestamps.
+A partial unique index prevents overlapping active cycles for one owner. The
+ledger can mark cycles stale after a bounded heartbeat age; stale detection is
+an explicit operator/scheduler action, not an automatic background thread.
+Completed summaries include attempted/recovered/failed counts and a coarse
+failure category.
 It deliberately omits task IDs, staged bytes, exception messages, and stack
 traces. Reading and writing summaries requires the explicit
 `agent:recovery:observe` authorization action through the dedicated
@@ -50,8 +55,12 @@ traces. Reading and writing summaries requires the explicit
 
 The cycle report exposes the persisted cycle ID. A ledger write failure is
 surfaced to the scheduler caller rather than silently claiming the cycle was
-recorded. This is a durable operational summary, not a replacement for
-security audit events or a full metrics/alerting backend.
+recorded. Interrupted cycles retain their recorded counts; stale cycles are marked with
+a `heartbeat_expired` category. A stale cycle must be investigated before an
+operator starts replacement work. This is a durable operational lifecycle
+primitive, not a replacement for security audit events or a full
+metrics/alerting backend. Hard execution deadlines still require a cancellable
+worker/process boundary; the ledger heartbeat alone cannot terminate work.
 
 ## Integration requirements and limitations
 
