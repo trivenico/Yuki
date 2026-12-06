@@ -68,6 +68,20 @@ class SQLiteWorkspaceMembershipStore:
                 CREATE INDEX IF NOT EXISTS idx_workspace_memberships_user_active
                 ON workspace_memberships(user_id,status,workspace_id)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS workspace_membership_audit (
+                    event_id TEXT PRIMARY KEY,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    workspace_id TEXT NOT NULL,
+                    target_user_id TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_workspace_membership_audit_workspace
+                ON workspace_membership_audit(workspace_id,created_at,event_id)
+            """)
 
     def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=5.0)
@@ -87,6 +101,12 @@ class SQLiteWorkspaceMembershipStore:
         if not isinstance(value, str) or not pattern.fullmatch(value):
             raise ValueError(f"invalid {label}")
         return value
+
+    def _audit(self, db, actor_id, action, workspace_id, target_user_id, created_at):
+        db.execute(
+            "INSERT INTO workspace_membership_audit VALUES(?,?,?,?,?,?)",
+            (secrets.token_urlsafe(18), actor_id, action, workspace_id, target_user_id, created_at),
+        )
 
     def create_workspace(self, actor_id: str, display_name: str) -> str:
         self._identity(actor_id, _USER, "actor")
@@ -112,6 +132,7 @@ class SQLiteWorkspaceMembershipStore:
                 "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,NULL)",
                 (workspace_id, actor_id, "owner", "active", actor_id, now),
             )
+            self._audit(db, actor_id, "workspace.created", workspace_id, actor_id, now)
         return workspace_id
 
     def add_member(self, actor_id: str, workspace_id: str, user_id: str,
@@ -158,6 +179,7 @@ class SQLiteWorkspaceMembershipStore:
                     "INSERT INTO workspace_memberships VALUES(?,?,?,?,?,?,NULL)",
                     (workspace_id, user_id, membership_role, "active", actor_id, now),
                 )
+            self._audit(db, actor_id, "membership.granted", workspace_id, user_id, now)
 
     def revoke_member(self, actor_id: str, workspace_id: str, user_id: str) -> bool:
         self._identity(actor_id, _USER, "actor")
@@ -192,6 +214,8 @@ class SQLiteWorkspaceMembershipStore:
                    WHERE workspace_id=? AND user_id=?""",
                 (datetime.now(timezone.utc).isoformat(), workspace_id, user_id),
             )
+            self._audit(db, actor_id, "membership.revoked", workspace_id, user_id,
+                        datetime.now(timezone.utc).isoformat())
             return True
 
     def disable_workspace(self, actor_id: str, workspace_id: str) -> bool:
