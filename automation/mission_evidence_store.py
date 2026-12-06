@@ -89,6 +89,10 @@ class MissionEvidenceStore:
         }
         findings = []
         incomplete = []
+        linked_subtasks = {link["subtask_id"] for link in links}
+        for subtask_id in assignments:
+            if subtask_id not in linked_subtasks:
+                incomplete.append(subtask_id)
         for link in links:
             task = self.runtime.get(actor_id=actor_id, task_id=link["task_id"])
             if task.owner_id != actor_id:
