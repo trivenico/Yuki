@@ -46,10 +46,15 @@ class WorkspaceOAuthNotificationOutbox:
                 event_id TEXT NOT NULL, destination_id TEXT NOT NULL, channel TEXT NOT NULL,
                 payload_json TEXT NOT NULL, status TEXT NOT NULL,
                 attempts INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL,
-                lease_until INTEGER, last_error_category TEXT,
+                lease_until INTEGER, lease_token TEXT, last_error_category TEXT,
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                 UNIQUE(event_id,destination_id)
             )""")
+            columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(workspace_oauth_notification_outbox)"
+            )}
+            if "lease_token" not in columns:
+                db.execute("ALTER TABLE workspace_oauth_notification_outbox ADD COLUMN lease_token TEXT")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_oauth_notification_due
                 ON workspace_oauth_notification_outbox(workspace_id,status,next_attempt_at,created_at)""")
 
@@ -144,31 +149,38 @@ class WorkspaceOAuthNotificationOutbox:
         self._allowed(actor, workspace_id, "integrations:manage")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 to 100")
-        now = int(self._clock())
-        claims = []
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            rows = db.execute("""SELECT outbox_id,destination_id,channel,payload_json,attempts
-                FROM workspace_oauth_notification_outbox
-                WHERE workspace_id=? AND attempts<? AND next_attempt_at<=?
-                  AND (status IN ('pending','retry') OR (status='delivering' AND lease_until<=?))
-                ORDER BY created_at,outbox_id LIMIT ?""",
-                (workspace_id, self._max_attempts, now, now, limit)).fetchall()
-            for row in rows:
-                lease_until = now + self._lease_seconds
-                changed = db.execute("""UPDATE workspace_oauth_notification_outbox
-                    SET status='delivering',lease_until=?,updated_at=?
-                    WHERE outbox_id=? AND (status IN ('pending','retry') OR
-                    (status='delivering' AND lease_until<=?))""",
-                    (lease_until, now, row[0], now)).rowcount
-                if changed:
-                    claims.append(row)
-            db.execute("COMMIT")
-        delivered = retried = dead = 0
-        for outbox_id, destination_id, channel, encoded, attempts in claims:
+        claimed = delivered = retried = dead = lease_lost = 0
+        for _ in range(limit):
+            now = int(self._clock())
+            token = uuid.uuid4().hex
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("""SELECT outbox_id,destination_id,channel,payload_json,attempts
+                    FROM workspace_oauth_notification_outbox
+                    WHERE workspace_id=? AND attempts<? AND next_attempt_at<=?
+                      AND (status IN ('pending','retry') OR
+                           (status='delivering' AND lease_until<=?))
+                    ORDER BY created_at,outbox_id LIMIT 1""",
+                    (workspace_id, self._max_attempts, now, now)).fetchone()
+                if row is not None:
+                    changed = db.execute("""UPDATE workspace_oauth_notification_outbox
+                        SET status='delivering',lease_until=?,lease_token=?,updated_at=?
+                        WHERE outbox_id=? AND (status IN ('pending','retry') OR
+                        (status='delivering' AND lease_until<=?))""",
+                        (now + self._lease_seconds, token, now, row[0], now)).rowcount
+                    if changed != 1:
+                        row = None
+                db.execute("COMMIT")
+            if row is None:
+                break
+            claimed += 1
+            outbox_id, destination_id, channel, encoded, attempts = row
             payload = json.loads(encoded)
             try:
-                ok = self._deliver(destination_id, channel, payload, payload["event_id"] + ":" + destination_id) is True
+                ok = self._deliver(
+                    destination_id, channel, payload,
+                    payload["event_id"] + ":" + destination_id,
+                ) is True
             except Exception:
                 ok = False
             completed_at = int(self._clock())
@@ -176,25 +188,37 @@ class WorkspaceOAuthNotificationOutbox:
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if ok:
-                    db.execute("""UPDATE workspace_oauth_notification_outbox
-                        SET status='delivered',attempts=attempts+1,lease_until=NULL,
+                    changed = db.execute("""UPDATE workspace_oauth_notification_outbox
+                        SET status='delivered',attempts=attempts+1,lease_until=NULL,lease_token=NULL,
                             last_error_category=NULL,updated_at=?
-                        WHERE outbox_id=? AND status='delivering' AND lease_until=?""",
-                        (completed_at, outbox_id, now + self._lease_seconds))
-                    delivered += 1
+                        WHERE outbox_id=? AND status='delivering' AND lease_token=?""",
+                        (completed_at, outbox_id, token)).rowcount
+                    if changed:
+                        delivered += 1
+                    else:
+                        lease_lost += 1
                 elif attempts + 1 >= self._max_attempts:
-                    db.execute("""UPDATE workspace_oauth_notification_outbox
-                        SET status='dead',attempts=attempts+1,lease_until=NULL,
+                    changed = db.execute("""UPDATE workspace_oauth_notification_outbox
+                        SET status='dead',attempts=attempts+1,lease_until=NULL,lease_token=NULL,
                             last_error_category='delivery_failed',updated_at=?
-                        WHERE outbox_id=? AND status='delivering' AND lease_until=?""",
-                        (completed_at, outbox_id, now + self._lease_seconds))
-                    dead += 1
+                        WHERE outbox_id=? AND status='delivering' AND lease_token=?""",
+                        (completed_at, outbox_id, token)).rowcount
+                    if changed:
+                        dead += 1
+                    else:
+                        lease_lost += 1
                 else:
-                    db.execute("""UPDATE workspace_oauth_notification_outbox
+                    changed = db.execute("""UPDATE workspace_oauth_notification_outbox
                         SET status='retry',attempts=attempts+1,next_attempt_at=?,lease_until=NULL,
-                            last_error_category='delivery_failed',updated_at=?
-                        WHERE outbox_id=? AND status='delivering' AND lease_until=?""",
-                        (next_attempt, completed_at, outbox_id, now + self._lease_seconds))
-                    retried += 1
+                            lease_token=NULL,last_error_category='delivery_failed',updated_at=?
+                        WHERE outbox_id=? AND status='delivering' AND lease_token=?""",
+                        (next_attempt, completed_at, outbox_id, token)).rowcount
+                    if changed:
+                        retried += 1
+                    else:
+                        lease_lost += 1
                 db.execute("COMMIT")
-        return {"claimed": len(claims), "delivered": delivered, "retried": retried, "dead": dead}
+        return {
+            "claimed": claimed, "delivered": delivered, "retried": retried,
+            "dead": dead, "lease_lost": lease_lost,
+        }
