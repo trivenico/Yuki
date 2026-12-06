@@ -1,6 +1,8 @@
 """Authenticated operator endpoint for explicitly invoked recovery cycles."""
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 
 from automation.gate_first_recovery_scheduler import (
@@ -43,14 +45,14 @@ class AuthenticatedRecoveryAPI:
             await self.app(scope, receive, send)
             return
         if scope.get("method", "GET").upper() != "POST":
-            return await self.app._respond(send, 405, {"error": "method_not_allowed"})
+            return await self._respond(send, 405, {"error": "method_not_allowed"})
         user, token = await self._principal(scope)
         if user is None:
             return await self.app._respond(
                 send, 401, {"error": "authentication_required"}
             )
         if user.role not in {"admin", "operator"}:
-            return await self.app._respond(send, 403, {"error": "operator_required"})
+            return await self._respond(send, 403, {"error": "operator_required"})
         if self.scheduler is None:
             return await self.app._respond(
                 send, 503, {"error": "recovery_unavailable"}
@@ -58,25 +60,25 @@ class AuthenticatedRecoveryAPI:
         try:
             payload = await self.app._body(receive)
             if payload:
-                return await self.app._respond(send, 400, {"error": "empty_request_required"})
+                return await self._respond(send, 400, {"error": "empty_request_required"})
             # The resolver revalidates this session and resolves its owner using
             # the host application's trusted mapping. No request owner is used.
             from automation.authenticated_user_recovery_owner_resolver import (
                 AuthenticatedRecoveryPrincipal,
             )
             principal = AuthenticatedRecoveryPrincipal(user=user, session_token=token)
-            report = await __import__("asyncio").to_thread(
+            report = await asyncio.to_thread(
                 self.scheduler.run_cycle,
                 principal=principal,
                 max_tasks=self.max_tasks,
                 scan_limit=self.scan_limit,
             )
         except GateFirstRecoveryAuthorizationError:
-            return await self.app._respond(send, 403, {"error": "recovery_not_authorized"})
+            return await self._respond(send, 403, {"error": "recovery_not_authorized"})
         except (ValueError, TypeError):
-            return await self.app._respond(send, 400, {"error": "invalid_request"})
+            return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
-            return await self.app._respond(send, 503, {"error": "recovery_unavailable"})
+            return await self._respond(send, 503, {"error": "recovery_unavailable"})
         return await self.app._respond(send, 200, {
             "cycle_id": report.cycle_id,
             "status": report.status,
@@ -95,5 +97,20 @@ class AuthenticatedRecoveryAPI:
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None
-        user = await __import__("asyncio").to_thread(self.auth.resolve_session, token)
+        user = await asyncio.to_thread(self.auth.resolve_session, token)
         return user, token if user is not None else None
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
