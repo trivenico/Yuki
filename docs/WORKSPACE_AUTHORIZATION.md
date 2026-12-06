@@ -244,6 +244,7 @@ The destination resolver returns only bounded destination IDs and one of `email`
 
 - `enqueue_events(actor, workspace_id, events)` accepts only persisted alert transition events belonging to that exact workspace. It re-reads and compares every event against the canonical append-only alert event table. A unique event/destination constraint makes repeated enqueue idempotent.
 - `POST /v1/workspaces/{workspace_id}/integrations/oauth/refresh-notifications/dispatch` claims and delivers a bounded batch; it requires `integrations:manage`.
+- `GET /v1/workspaces/{workspace_id}/integrations/oauth/refresh-notifications` returns bounded delivery status and dead-letter metadata without exposing payloads or secrets; it requires `integrations:read`.
 - The host can also invoke `dispatch_due` directly from its managed scheduler using an authenticated service principal.
 
 Delivery is at-least-once: a process can fail after the remote provider accepts a message but before the local acknowledgement commits. The callback must honor the supplied idempotency key (event ID plus destination ID). Retry delays use bounded exponential backoff; attempts eventually move to a terminal `dead` state for operator review. Expired delivery leases can be reclaimed. Configure the host delivery timeout below the outbox lease duration; the SQLite lease is not a substitute for a distributed queue or network-level cancellation.
