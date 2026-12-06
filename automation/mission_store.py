@@ -434,7 +434,7 @@ class MissionStore:
         specialist = self._id(specialist_id, "specialist_id")
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
             raise ValueError("task_id must be a workflow run identifier")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be bounded non-empty text")
         if not callable(spec_validator):
             raise ValueError("trusted execution spec validator is required")
