@@ -53,9 +53,24 @@ class WorkspaceOAuthRefreshLedger:
                 cycle_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL,
                 account_id TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL,
                 heartbeat_at INTEGER NOT NULL, finished_at INTEGER,
-                outcome_category TEXT NOT NULL DEFAULT 'none',
-                UNIQUE(workspace_id,provider_id,account_id,status)
+                outcome_category TEXT NOT NULL DEFAULT 'none'
             )""")
+            schema = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workspace_oauth_refresh_cycles'").fetchone()[0]
+            if 'UNIQUE(workspace_id,provider_id,account_id,status)' in schema:
+                db.execute("ALTER TABLE workspace_oauth_refresh_cycles RENAME TO workspace_oauth_refresh_cycles_legacy")
+                db.execute("""CREATE TABLE workspace_oauth_refresh_cycles (
+                    cycle_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL,
+                    heartbeat_at INTEGER NOT NULL, finished_at INTEGER,
+                    outcome_category TEXT NOT NULL DEFAULT 'none'
+                )""")
+                db.execute("""INSERT INTO workspace_oauth_refresh_cycles
+                    SELECT cycle_id,workspace_id,provider_id,account_id,status,started_at,
+                    heartbeat_at,finished_at,outcome_category FROM workspace_oauth_refresh_cycles_legacy""")
+                db.execute("DROP TABLE workspace_oauth_refresh_cycles_legacy")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_oauth_refresh_active
+                ON workspace_oauth_refresh_cycles(workspace_id,provider_id,account_id)
+                WHERE status IN ('active','stale')""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_oauth_refresh_due
                 ON workspace_oauth_refresh_schedule(next_run_at,workspace_id)""")
 
@@ -169,7 +184,11 @@ class WorkspaceOAuthRefreshLedger:
                 SET status='completed',finished_at=?,outcome_category=?
                 WHERE cycle_id=? AND workspace_id=? AND status='active'""",
                 (now, outcome_category, cycle_id, workspace_id))
-            failures = 0 if outcome_category in {"not_due"} else 1 if outcome_category != "none" else 0
+            if outcome_category in {"uncertain", "permanent", "interrupted"}:
+                # Never automatically retry an ambiguous token exchange. Operator
+                # resolution or a fresh authorization must explicitly reschedule it.
+                next_run_at = 9223372036854775807
+            failures = 0 if outcome_category in {"none", "not_due"} else 1
             db.execute("""UPDATE workspace_oauth_refresh_schedule SET next_run_at=?,
                 consecutive_failures=CASE WHEN ?=0 THEN 0 ELSE consecutive_failures+1 END,
                 last_status=?,updated_at=?
