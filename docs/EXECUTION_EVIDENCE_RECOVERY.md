@@ -141,9 +141,19 @@ inspection fails closed. It does not kill processes.
 `BoundedProcessExecutionLedger.register_process_identity()` now persists this
 identity in additive nullable SQLite columns and rejects conflicting retries.
 The registration is owner-authorized and limited to a reserved execution.
-However, the runner does not yet perform the required two-phase handshake or
-call this method before handler execution; existing ledger lifecycle callers
-must not treat this as proof that every running record has an OS identity.
+The runner now supports an opt-in two-phase startup: the child creates its
+dedicated session and signals readiness, then blocks before importing the
+allowlisted handler. The parent captures the Linux process identity and invokes
+a trusted `on_process_started` callback; only after that callback returns does
+the parent release the child's start gate. A callback failure leaves the handler
+unexecuted and the parent tears down the child process group. The callback can
+register the identity in the ledger and transition the reserved record to
+running before releasing execution.
+
+This handshake is opt-in through the paired operator-owned `host_id` and
+`on_process_started` arguments. It is not yet a composed application service:
+callers that omit both retain the generic bounded runner behavior, and the
+recovery scheduler is not yet wired to this process runner.
 
 This ledger is not yet wired into `BoundedProcessRunner` or recovery
 composition. The application must supply distinct execute, observe, and
