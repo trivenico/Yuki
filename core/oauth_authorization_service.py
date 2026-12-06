@@ -87,7 +87,7 @@ class OAuthAuthorizationService:
     def authorization_scopes(self) -> tuple[str, ...]:
         return self._authorization_scopes
 
-    def exchange_refresh_token(self, *, refresh_token: str) -> dict:
+    def exchange_refresh_token(self, *, refresh_token: str, requested_scopes=None) -> dict:
         """Exchange one refresh token using this provider's pinned transport/config.
 
         This method never retries. Callers must durably fence the attempt before
@@ -95,6 +95,10 @@ class OAuthAuthorizationService:
         """
         if not isinstance(refresh_token, str) or not 1 <= len(refresh_token) <= 8192:
             raise OAuthAuthorizationServiceError("invalid_refresh_token")
+        scope_ceiling = self._authorization_scopes if requested_scopes is None else tuple(requested_scopes)
+        if (not scope_ceiling or len(scope_ceiling) > 64
+                or not set(scope_ceiling).issubset(set(self._authorization_scopes))):
+            raise OAuthAuthorizationServiceError("invalid_refresh_scopes")
         try:
             document = self._transport.request_form(
                 self._token_endpoint,
@@ -106,7 +110,7 @@ class OAuthAuthorizationService:
             )
             grant = validate_oauth_token_response(
                 document,
-                requested_scopes=self._authorization_scopes,
+                requested_scopes=scope_ceiling,
                 expected_issuer=self._issuer,
                 expected_resource=self._resource,
             )
