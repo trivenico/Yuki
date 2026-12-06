@@ -46,9 +46,10 @@ class AuthenticatedRecurringAutomationAPI:
         action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|run-now|occurrences)", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
         dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
+        stale = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-stale", path)
         retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         cancel_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/cancel", path)
-        if not any((base, item, action, audit, dashboard, retry_action, cancel_action)):
+        if not any((base, item, action, audit, dashboard, stale, retry_action, cancel_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -73,6 +74,13 @@ class AuthenticatedRecurringAutomationAPI:
                     occurrence_id=retry_action.group(2), idempotency_key=key,
                 )
                 return await self._respond(send, 202, {"occurrence": result})
+            if stale and method == "GET":
+                limit = self._query_int(scope, "limit", 50, 1, 200)
+                rows = await asyncio.to_thread(
+                    self.store.list_stale_occurrences, actor=user,
+                    workspace_id=stale.group(1), limit=limit,
+                )
+                return await self._respond(send, 200, {"stale_occurrences": rows})
             if dashboard and method == "GET":
                 result = await asyncio.to_thread(
                     self.store.dashboard, actor=user, workspace_id=dashboard.group(1),
