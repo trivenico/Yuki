@@ -141,6 +141,65 @@ class OAuthCredentialVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthCredentialError, "access_token_decryption_failed"):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-2")
 
+
+    def test_durable_refresh_attempt_fences_duplicate_and_marks_completion(self):
+        self.store()
+        attempt = self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1,
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "refresh_outcome_uncertain"):
+            self.vault.begin_refresh(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1,
+            )
+        version = self.vault.rotate(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1, expected_refresh_token="refresh.token-1",
+            access_token="access.token-2", refresh_token="refresh.token-2",
+            expires_at=3000, scopes=["jobs:read"], refresh_attempt_id=attempt,
+        )
+        self.assertEqual(version, 2)
+        next_attempt = self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=2,
+        )
+        self.assertNotEqual(attempt, next_attempt)
+
+    def test_uncertain_refresh_generation_cannot_be_replayed(self):
+        self.store()
+        attempt = self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1,
+        )
+        self.assertTrue(self.vault.mark_refresh_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            attempt_id=attempt,
+        ))
+        with self.assertRaisesRegex(OAuthCredentialError, "refresh_outcome_uncertain"):
+            self.vault.begin_refresh(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1,
+            )
+
+    def test_disconnect_clears_refresh_quarantine_for_reauthorization(self):
+        self.store()
+        attempt = self.vault.begin_refresh(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            expected_version=1,
+        )
+        self.vault.mark_refresh_uncertain(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            attempt_id=attempt,
+        )
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.store()
+        self.assertEqual(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ).version, 1)
+
     def test_disconnect_deletes_credentials_and_is_idempotent(self):
         self.store()
         self.assertTrue(self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
