@@ -20,13 +20,11 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         self.path = store.database_path
         self.now = [100]
         self.calls = []
+        self.destinations = [{"destination_id": "ops-email", "channel": "email"}, {"destination_id": "ops-hook", "channel": "webhook"}]
         self.outbox = MissionCycleNotificationOutbox(
             database_path=self.path,
             authorize=lambda owner, action, mission: owner == "alice" and action in {"mission:cycle:read", "mission:cycle:write"},
-            destinations_for_mission=lambda owner, mission: [
-                {"destination_id": "ops-email", "channel": "email"},
-                {"destination_id": "ops-hook", "channel": "webhook"},
-            ],
+            destinations_for_mission=lambda owner, mission: self.destinations,
             deliver=self.deliver, clock=lambda: self.now[0], max_attempts=2,
         )
 
@@ -75,6 +73,19 @@ class MissionCycleNotificationOutboxTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row["status"] == "pending" for row in rows))
         self.assertNotIn("secret_failure_detail", str(rows))
+
+    def test_revoked_destination_cancels_queued_delivery(self):
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-auto", idempotency_key="alert-cycle-revoke", max_tasks=1)
+        self.ledger.finish(owner_id="alice", mission_id="mission-auto", cycle_id=cycle["cycle_id"], status="failed", report={}, error_code="worker_failed")
+        self.outbox.prepare_mission(owner_id="alice", mission_id="mission-auto")
+        self.ledger.evaluate_alerts(owner_id="alice", mission_id="mission-auto", failure_threshold=1)
+        self.destinations = []
+        self.outbox.prepare_mission(owner_id="alice", mission_id="mission-auto")
+        report = self.outbox.dispatch_due(owner_id="alice", mission_id="mission-auto")
+        self.assertEqual(report["claimed"], 0)
+        rows = self.outbox.list_deliveries(owner_id="alice", mission_id="mission-auto")
+        self.assertEqual({row["status"] for row in rows}, {"cancelled"})
+        self.assertEqual(self.calls, [])
 
     def test_rejects_unknown_events_and_unauthorized_access(self):
         with self.assertRaises(ValueError):
