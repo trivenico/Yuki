@@ -42,7 +42,7 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
             "The artifact satisfies the approved criterion.",
         ),)
         binding = proposal_manifest_binding(
-            owner_id="owner-1", plan_id="plan-1", subtask_id="build",
+            owner_id="owner-1", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
             executor_agent_id="builder", reviewer_agent_id="reviewer",
             evidence_refs=("evidence-1",), supersedes_review_id="review-old",
             supersedes_decision_digest="a" * 64, source_task_id="source-task",
@@ -52,7 +52,7 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
             owner_id="owner-1", successor_review_id="review-successor",
             manifest_digest=canonical_manifest_digest(binding=binding, manifest=self.manifest),
             evidence_manifest=self.manifest, evidence_refs=("evidence-1",),
-            plan_id="plan-1", subtask_id="build", executor_agent_id="builder",
+            mission_id="mission-1", plan_id="plan-1", subtask_id="build", executor_agent_id="builder",
             reviewer_agent_id="reviewer", supersedes_review_id="review-old",
             supersedes_decision_digest="a" * 64, source_task_id="source-task",
             mission_version=7,
@@ -63,10 +63,10 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
         )
         self.decision = SimpleNamespace(
             owner_id="owner-1", review_id="review-successor",
-            manifest_digest=self.proposal.manifest_digest, assessments=(assessment,),
+            mission_id="mission-1", manifest_digest=self.proposal.manifest_digest, assessments=(assessment,),
         )
         self.scope = {
-            "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
+            "owner_id": "owner-1", "mission_id": "mission-1", "plan_id": "plan-1", "subtask_id": "build",
             "executor_agent_id": "builder", "source_task_id": "source-task",
             "mission_version": 7, "source_task_state": "succeeded",
             "evidence_manifest": self.manifest,
@@ -102,6 +102,20 @@ class SuccessorReviewEvidenceVerifierTests(unittest.TestCase):
             live_scope=lambda owner, proposal: self.scope,
         )
         self.assertTrue(verifier("owner-1", self.proposal, self.decision))
+
+    def test_rejects_cross_mission_proposal_decision_or_live_scope(self):
+        wrong_decision = SimpleNamespace(**{**self.decision.__dict__, "mission_id": "mission-2"})
+        verifier = SuccessorReviewEvidenceVerifier(
+            FakeEvidenceStore(self.content), live_scope=lambda owner, proposal: self.scope,
+        )
+        with self.assertRaises(SuccessorReviewEvidenceVerificationError):
+            verifier("owner-1", self.proposal, wrong_decision)
+        changed = dict(self.scope, mission_id="mission-2")
+        verifier = SuccessorReviewEvidenceVerifier(
+            FakeEvidenceStore(self.content), live_scope=lambda owner, proposal: changed,
+        )
+        with self.assertRaises(SuccessorReviewEvidenceVerificationError):
+            verifier("owner-1", self.proposal, self.decision)
 
     def test_rejects_changed_mission_version(self):
         changed = dict(self.scope, mission_version=8)
