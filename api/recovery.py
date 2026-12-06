@@ -23,6 +23,7 @@ class AuthenticatedRecoveryAPI:
         *,
         max_tasks: int = 20,
         scan_limit: int = 1000,
+        should_stop=None,
     ) -> None:
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
@@ -38,7 +39,10 @@ class AuthenticatedRecoveryAPI:
         self.auth = auth_service
         self.scheduler = scheduler
         self.max_tasks = max_tasks
+        if should_stop is not None and not callable(should_stop):
+            raise TypeError("should_stop must be callable")
         self.scan_limit = scan_limit
+        self.should_stop = should_stop
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http" or scope.get("path") != "/v1/recovery/cycles":
@@ -75,6 +79,7 @@ class AuthenticatedRecoveryAPI:
                 principal=principal,
                 max_tasks=self.max_tasks,
                 scan_limit=self.scan_limit,
+                should_stop=self.should_stop,
             )
         except GateFirstRecoveryAuthorizationError:
             return await self._respond(send, 403, {"error": "recovery_not_authorized"})
