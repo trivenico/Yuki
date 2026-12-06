@@ -384,6 +384,26 @@ class TaskRuntime:
                            "stdout_sha256", "stderr_sha256"}
         if set(payload) - allowed_payload:
             raise ValueError("sandbox lifecycle payload contains unsupported fields.")
+        container_id = payload.get("container_id")
+        if not isinstance(container_id, str) or not re.fullmatch(r"[0-9a-f]{64}", container_id):
+            raise ValueError("sandbox lifecycle requires a full container ID.")
+        for field in ("timed_out", "output_truncated", "cancelled"):
+            if field in payload and type(payload[field]) is not bool:
+                raise ValueError(f"{field} must be a boolean.")
+        if "exit_code" in payload and (type(payload["exit_code"]) is not int or not -1 <= payload["exit_code"] <= 255):
+            raise ValueError("exit_code is invalid.")
+        if "duration_seconds" in payload and (
+            isinstance(payload["duration_seconds"], bool)
+            or not isinstance(payload["duration_seconds"], (int, float))
+            or payload["duration_seconds"] < 0
+        ):
+            raise ValueError("duration_seconds is invalid.")
+        for field in ("stdout_sha256", "stderr_sha256"):
+            if field in payload and (
+                not isinstance(payload[field], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", payload[field])
+            ):
+                raise ValueError(f"{field} must be a lowercase SHA-256 digest.")
         run = self.store.get(task_id)
         if run is None:
             raise KeyError("task not found.")
