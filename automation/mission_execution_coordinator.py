@@ -62,15 +62,23 @@ class MissionExecutionCoordinator:
             raise PermissionError(message)
 
     @staticmethod
-    def _definition(value: Any) -> dict[str, Any]:
+    def _definition(value: Any, specialist: str) -> dict[str, Any]:
         if not isinstance(value, dict) or set(value) - {"name", "steps", "agent_execution_spec_id"}:
             raise ValueError("trusted task resolver returned an invalid definition envelope")
         name, steps = value.get("name"), value.get("steps")
         spec_id = value.get("agent_execution_spec_id")
-        if not isinstance(name, str) or not name.strip() or len(name) > 100:
-            raise ValueError("trusted task name is invalid")
-        if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
-            raise ValueError("trusted task steps must contain 1-20 entries")
+        if (
+            not isinstance(name, str) or not name.startswith(f"agent-{specialist}-")
+            or len(name) > 100 or not name.strip()
+        ):
+            raise ValueError("trusted task name must bind the exact assigned specialist")
+        if (
+            not isinstance(steps, list) or len(steps) != 1
+            or not isinstance(steps[0], dict)
+            or steps[0].get("action") != "emit"
+            or steps[0].get("requires_approval") is not True
+        ):
+            raise ValueError("specialist tasks require one approval-gated emit step")
         if spec_id is not None and (
             not isinstance(spec_id, str) or not spec_id.strip() or len(spec_id) > 200
         ):
