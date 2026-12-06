@@ -1,5 +1,6 @@
 """Tests for approval-gated successor review task materialization."""
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +95,46 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
         )
         self.assertEqual(task.task_id, again.task_id)
         self.assertEqual(1, len(self.runtime.list_tasks(actor_id="owner-1", limit=10)))
+
+    def test_recovers_task_enqueue_when_materialization_mapping_commit_fails(self):
+        # Task creation and the materialization index live in separate SQLite
+        # transactions. Simulate a crash/failure after enqueue but before the
+        # index commit, then prove the stable runtime idempotency key repairs it.
+        with sqlite3.connect(self.db) as db:
+            db.execute("""
+                CREATE TRIGGER fail_materialization_mapping
+                BEFORE INSERT ON successor_review_task_materializations
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated mapping-store failure');
+                END
+            """)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.materializer.materialize(
+                owner_id="owner-1", successor_review_id=self.proposal.successor_review_id,
+            )
+        first_tasks = self.runtime.list_tasks(actor_id="owner-1", limit=10)
+        self.assertEqual(len(first_tasks), 1)
+        first_task_id = first_tasks[0].task_id
+
+        with sqlite3.connect(self.db) as db:
+            db.execute("DROP TRIGGER fail_materialization_mapping")
+
+        recovered = self.materializer.materialize(
+            owner_id="owner-1", successor_review_id=self.proposal.successor_review_id,
+        )
+        self.assertEqual(recovered.task_id, first_task_id)
+        self.assertEqual(
+            len(self.runtime.list_tasks(actor_id="owner-1", limit=10)), 1,
+        )
+        self.assertEqual(
+            self.materializer.get_task_id_for_review(
+                owner_id="owner-1",
+                successor_review_id=self.proposal.successor_review_id,
+                manifest_digest=self.proposal.manifest_digest,
+            ),
+            first_task_id,
+        )
 
     def test_rejects_changed_mission_identity_before_enqueue(self):
         self.scope["mission_id"] = "mission-2"
