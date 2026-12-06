@@ -6,6 +6,7 @@ from pathlib import Path
 from automation.agent_execution_spec import AgentExecutionSpec
 from automation.gate_first_coding_worker import GateFirstCodingWorker, GateFirstCodingWorkerError, ReviewEvidencePersister
 from automation.review_evidence_store import ReviewEvidenceStore
+from automation.execution_evidence_stager import ExecutionEvidenceStager
 from automation.gate_first_worker_authorization import GateFirstWorkerAuthorizer
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -118,6 +119,38 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.assertEqual(evidence_event.payload["sha256"], hashlib.sha256(evidence_bytes).hexdigest())
         self.assertEqual(evidence_event.payload["size_bytes"], len(evidence_bytes))
         self.assertIsNone(worker.run_once())
+
+    def test_staged_output_survives_evidence_persistence_failure(self):
+        stager = ExecutionEvidenceStager(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and task == self.task.task_id
+                and action in {"agent:evidence:stage", "agent:evidence:recover"}
+            ),
+            task_state=lambda actor, task: (
+                self.store.get(task).state
+                if actor == "alice" and self.store.get(task).owner_id == actor
+                else "unavailable"
+            ),
+        )
+
+        def unavailable_persister(task, result):
+            raise RuntimeError("simulated evidence vault outage")
+
+        worker = GateFirstCodingWorker(
+            runtime=self.runtime, actor_id="gate-worker", executor=FakeGateExecutor(),
+            profile_resolver=self._profile, evidence_persister=unavailable_persister,
+            evidence_stager=stager,
+        )
+        with self.assertRaises(GateFirstCodingWorkerError):
+            worker.run_once()
+        self.assertEqual(self.store.get(self.task.task_id).state, "succeeded")
+        staged = stager.get_for_succeeded_task(
+            actor_id="alice", task_id=self.task.task_id,
+        )
+        expected = b"stdout:" + bytes([10]) + b"created patch" + bytes([10]) + b"stderr:" + bytes([10])
+        self.assertEqual(staged.content, expected)
+        self.assertEqual(staged.sha256, hashlib.sha256(expected).hexdigest())
 
     def test_evidence_receipt_must_bind_to_exact_source_task(self):
         worker = GateFirstCodingWorker(
