@@ -13,6 +13,7 @@ import json
 import multiprocessing
 import os
 import signal
+import sys
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -136,6 +137,10 @@ class BoundedProcessRunner:
             raise ValueError("host_id and on_process_started must be supplied together")
         if host_id is not None and (not isinstance(host_id, str) or not host_id or host_id != host_id.strip()):
             raise ValueError("host_id must be canonical operator-owned text")
+        if host_id is not None and not sys.platform.startswith("linux"):
+            raise NotImplementedError(
+                "durable process identity registration currently requires Linux procfs"
+            )
         if on_process_started is not None and not callable(on_process_started):
             raise TypeError("on_process_started must be callable")
         if type(payload) is not dict:
