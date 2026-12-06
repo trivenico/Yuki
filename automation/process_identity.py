@@ -84,9 +84,13 @@ def process_group_is_stopped(identity: ProcessIdentity, *, host_id: str) -> bool
             return False
         if _boot_id() != identity.boot_id:
             return False
-        if type(identity.pid) is not int or identity.pid <= 1:
+        if (type(identity.pid) is not int or identity.pid <= 1
+                or type(identity.start_ticks) is not int or identity.start_ticks <= 0
+                or type(identity.process_group_id) is not int
+                or type(identity.session_id) is not int):
             return False
-        if identity.process_group_id != identity.pid or identity.session_id != identity.pid:
+        if (identity.process_group_id != identity.pid
+                or identity.session_id != identity.pid):
             return False
         try:
             current_start = _process_start_ticks(identity.pid)
