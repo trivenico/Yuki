@@ -30,7 +30,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.authorize = lambda actor, action, workspace: (
             self.allowed and actor.user_id == self.admin.user_id
             and workspace == self.workspace
-            and action in {"automation:read", "automation:manage", "workspace:audit:read"}
+            and action in {"automation:read", "automation:manage", "automation:run", "workspace:audit:read"}
         )
         self.store = RecurringJobStore(
             str(root / "recurring.db"), authorize=self.authorize,
