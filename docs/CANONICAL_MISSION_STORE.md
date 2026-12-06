@@ -164,3 +164,12 @@ responsible for supplying a service actor with narrowly scoped task permissions,
 a trusted assignment authorizer, worker lifecycle supervision, lease-duration
 sizing, and any process/provider timeouts. This service is not automatically
 scheduled or exposed as an API endpoint.
+
+
+Mission specialist handlers are invoked only through a mandatory host-supplied
+`execute_bounded(handler, input, timeout_seconds)` adapter. The worker itself
+does not pretend a synchronous Python callback is interruptible. Production
+hosts must implement this adapter with enforced execution deadlines and the
+appropriate process/resource isolation; a thread timeout that leaves the handler
+running is not sufficient. Tests may inject an inline executor solely to verify
+worker state transitions.
