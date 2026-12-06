@@ -8,6 +8,7 @@ from api.conversations import YukiConversationAPI
 from api.recovery import AuthenticatedRecoveryAPI
 from api.workspaces import AuthenticatedWorkspaceAPI
 from api.workspace_oauth import AuthenticatedWorkspaceOAuthAPI
+from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthorizationAPI
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
@@ -101,6 +102,7 @@ def build_conversation_runtime(
     workspace_policy: WorkspaceAuthorizationPolicy | None = None,
     workspace_oauth_registry: SQLiteWorkspaceOAuthRegistry | None = None,
     workspace_oauth_lifecycle: WorkspaceOAuthLifecycleService | None = None,
+    workspace_oauth_authorization_service_for_provider: Callable[[Any, str, str, str], Any] | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
     evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
 ) -> ConversationRuntime:
@@ -172,6 +174,11 @@ def build_conversation_runtime(
         raise ValueError("workspace OAuth lifecycle must use the configured registry")
     if workspace_oauth_registry is not None and workspace_policy is None:
         raise ValueError("workspace OAuth API requires the central workspace_policy")
+    if workspace_oauth_authorization_service_for_provider is not None:
+        if workspace_oauth_registry is None:
+            raise ValueError("workspace OAuth authorization requires workspace OAuth registry and lifecycle")
+        if not callable(workspace_oauth_authorization_service_for_provider):
+            raise TypeError("workspace OAuth authorization resolver must be callable")
     if income_authorize is not None and not callable(income_authorize):
         raise TypeError("income_authorize must be callable")
     if evaluation_authorize is not None and not callable(evaluation_authorize):
@@ -238,6 +245,11 @@ def build_conversation_runtime(
             app = AuthenticatedWorkspaceOAuthAPI(
                 app, auth_service, workspace_oauth_registry, workspace_oauth_lifecycle,
             )
+            if workspace_oauth_authorization_service_for_provider is not None:
+                app = AuthenticatedWorkspaceOAuthAuthorizationAPI(
+                    app, auth_service, workspace_oauth_registry,
+                    workspace_oauth_authorization_service_for_provider,
+                )
         app = AuthenticatedRecoveryAPI(
             app, auth_service, recovery_scheduler,
             max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
