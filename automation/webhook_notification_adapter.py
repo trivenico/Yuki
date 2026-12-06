@@ -90,7 +90,7 @@ class WebhookNotificationAdapter:
             raise ValueError("invalid alert metrics")
         return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
-    def _validated_target(self, destination_id: str) -> tuple[str, str]:
+    def _validated_target(self, destination_id: str) -> tuple[str, str, str]:
         if not isinstance(destination_id, str) or not self._DESTINATION.fullmatch(destination_id):
             raise ValueError("invalid destination identifier")
         destination = self._destination(destination_id)
@@ -120,12 +120,12 @@ class WebhookNotificationAdapter:
                 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)
                 or "\\r" in path or "\\n" in path):
             raise ValueError("invalid webhook request path")
-        return host, path
+        return host, path, secret_id
 
     def deliver(self, destination_id: str, payload: dict[str, Any], idempotency_key: str) -> bool:
         if not isinstance(idempotency_key, str) or not self._IDEMPOTENCY.fullmatch(idempotency_key):
             raise ValueError("invalid idempotency key")
-        host, path = self._validated_target(destination_id)
+        host, path, secret_id = self._validated_target(destination_id)
         body = self._message(payload)
         # Resolve once, reject the entire answer if any record is non-public, and
         # connect directly to a validated address to prevent DNS rebinding.
@@ -141,7 +141,6 @@ class WebhookNotificationAdapter:
             if not address.is_global or address.is_multicast or address.is_reserved or address.is_unspecified:
                 raise WebhookNotificationDeliveryError("webhook resolved to a non-public address")
             safe_addresses.append(str(address))
-        secret_id = self._destination(destination_id)["secret_id"]
         secret = self._secret(secret_id)
         if not isinstance(secret, str) or not secret or len(secret) > 4096:
             raise WebhookNotificationDeliveryError("webhook credential unavailable")
