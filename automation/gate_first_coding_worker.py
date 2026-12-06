@@ -1,0 +1,172 @@
+"""Trusted composition for one gate-first coding worker.
+
+This is an integration primitive: production callers must supply operator-owned
+spec/profile registries and an immutable evidence persistence implementation.
+No model-controlled value is treated as authority.
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+from typing import Callable, Mapping
+
+from automation.agent_execution_spec import AgentExecutionSpec
+from automation.task_lease_guard import TaskLeaseGuard
+from automation.task_runtime import TaskRecord, TaskRuntime
+from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor
+from core.sandbox_executor import SandboxExecutionResult, SandboxExecutionProfile
+
+
+class GateFirstCodingWorkerError(RuntimeError):
+    """The worker could not safely complete an executable task."""
+
+
+class GateFirstCodingWorker:
+    """Claim, execute, persist evidence, and finalize one approved coding task."""
+
+    def __init__(
+        self,
+        *,
+        runtime: TaskRuntime,
+        actor_id: str,
+        executor: GateFirstDockerSandboxExecutor,
+        profile_resolver: Callable[[AgentExecutionSpec, str], SandboxExecutionProfile],
+        evidence_persister: Callable[[TaskRecord, SandboxExecutionResult], Mapping[str, str]],
+        lease_seconds: int = 90,
+        renew_before_seconds: int = 30,
+    ) -> None:
+        if not isinstance(runtime, TaskRuntime):
+            raise TypeError("runtime must be a TaskRuntime")
+        if not isinstance(executor, GateFirstDockerSandboxExecutor):
+            raise TypeError("executor must be a GateFirstDockerSandboxExecutor")
+        if not callable(profile_resolver) or not callable(evidence_persister):
+            raise TypeError("trusted profile and evidence callbacks are required")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            raise ValueError("actor_id must be bounded non-empty text")
+        if type(lease_seconds) is not int or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 30 and 3600")
+        if type(renew_before_seconds) is not int or not 1 <= renew_before_seconds < lease_seconds:
+            raise ValueError("renew_before_seconds must be less than lease_seconds")
+        if runtime.execution_spec_resolver is None:
+            raise ValueError("a trusted execution-spec resolver is required")
+        self.runtime = runtime
+        self.actor_id = actor_id.strip()
+        self.executor = executor
+        self.profile_resolver = profile_resolver
+        self.evidence_persister = evidence_persister
+        self.lease_seconds = lease_seconds
+        self.renew_before_seconds = renew_before_seconds
+
+    def run_once(self) -> TaskRecord | None:
+        task = self.runtime.claim_next_executable(
+            actor_id=self.actor_id,
+            worker_id=self.actor_id,
+            lease_seconds=self.lease_seconds,
+        )
+        if task is None:
+            return None
+        try:
+            spec = self.runtime.execution_spec_resolver(task.agent_execution_spec_id)
+            if not isinstance(spec, AgentExecutionSpec) or spec.spec_id != task.agent_execution_spec_id:
+                raise GateFirstCodingWorkerError("trusted execution spec resolution failed")
+            digest = hashlib.sha256(
+                __import__("json").dumps(
+                    spec.to_dict(), ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            if digest != task.agent_execution_spec_sha256:
+                raise GateFirstCodingWorkerError("execution spec digest changed after claim")
+            profile = self.profile_resolver(spec, digest)
+            if not isinstance(profile, SandboxExecutionProfile) or profile.spec_id != spec.spec_id:
+                raise GateFirstCodingWorkerError("trusted sandbox profile resolution failed")
+
+            guard = TaskLeaseGuard(
+                self.runtime, actor_id=self.actor_id, task_id=task.task_id,
+                worker_id=self.actor_id, expected_owner_id=task.owner_id,
+                lease_seconds=self.lease_seconds,
+                renew_before_seconds=self.renew_before_seconds,
+            )
+            current = task
+            started_at = time.monotonic()
+
+            def lifecycle(kind: str, container_id: str, result: SandboxExecutionResult | None) -> None:
+                nonlocal current
+                elapsed = max(0.0, time.monotonic() - started_at)
+                if kind == "task.sandbox.started":
+                    payload = {"container_id": container_id}
+                else:
+                    cancelled = kind == "task.sandbox.cancelled" or (result is not None and result.cancelled)
+                    payload = {
+                        "container_id": container_id,
+                        "duration_seconds": result.duration_seconds if result is not None else elapsed,
+                        "exit_code": result.exit_code if result is not None else -1,
+                        "timed_out": result.timed_out if result is not None else False,
+                        "output_truncated": result.output_truncated if result is not None else False,
+                        "cancelled": cancelled,
+                    }
+                    if result is not None:
+                        payload["stdout_sha256"] = hashlib.sha256(result.stdout).hexdigest()
+                        payload["stderr_sha256"] = hashlib.sha256(result.stderr).hexdigest()
+                current = self.runtime.record_sandbox_lifecycle(
+                    actor_id=self.actor_id, task_id=task.task_id,
+                    worker_id=self.actor_id, expected_version=current.version,
+                    kind=kind, payload=payload,
+                )
+
+            result = self.executor.execute(
+                task=task, worker_id=self.actor_id, execution_spec=spec,
+                profile=profile, cancellation_check=guard,
+                lifecycle_callback=lifecycle,
+            )
+            evidence = self.evidence_persister(task, result)
+            if not isinstance(evidence, Mapping):
+                raise GateFirstCodingWorkerError("evidence persister returned an invalid receipt")
+            reference = evidence.get("reference")
+            evidence_sha256 = evidence.get("sha256")
+            if (
+                not isinstance(reference, str) or not reference.strip() or len(reference) > 2000
+                or not isinstance(evidence_sha256, str)
+                or len(evidence_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in evidence_sha256)
+            ):
+                raise GateFirstCodingWorkerError("evidence persister receipt is invalid")
+            current = self.runtime.record_artifact(
+                actor_id=self.actor_id, task_id=task.task_id,
+                expected_version=current.version, artifact_type="sandbox_execution",
+                reference=reference,
+                metadata={
+                    "sha256": evidence_sha256,
+                    "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
+                    "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
+                    "container_id": result.container_id,
+                },
+            )
+            return self.runtime.complete(
+                actor_id=self.actor_id, task_id=task.task_id,
+                expected_version=current.version, worker_id=self.actor_id,
+                result={
+                    "status": "succeeded",
+                    "evidence_reference": reference,
+                    "evidence_sha256": evidence_sha256,
+                    "container_id": result.container_id,
+                    "exit_code": result.exit_code,
+                    "duration_seconds": result.duration_seconds,
+                },
+            )
+        except Exception as exc:
+            try:
+                latest = self.runtime.get(actor_id=self.actor_id, task_id=task.task_id)
+                if latest.state == "running" and latest.lease_owner == self.actor_id:
+                    self.runtime.fail(
+                        actor_id=self.actor_id, task_id=task.task_id,
+                        expected_version=latest.version, worker_id=self.actor_id,
+                        error_code="gate_first_execution_failed",
+                    )
+            except Exception:
+                # Lease loss or a failed journal write is left for the durable
+                # recovery/reconciliation path; never claim a successful finish.
+                pass
+            if isinstance(exc, GateFirstCodingWorkerError):
+                raise
+            raise GateFirstCodingWorkerError("gate-first coding task failed") from exc
