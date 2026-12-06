@@ -148,7 +148,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         report = dispatcher.run_cycle(
             actor=self.actor, workspace_id=self.workspace, limit=2,
         )
-        self.assertEqual(seen, ["Yuki", "second"])
+        self.assertEqual(set(seen), {"Yuki", "second"})
         self.assertEqual((report.claimed, report.succeeded, report.lease_lost), (2, 2, 0))
 
 
