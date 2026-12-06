@@ -304,15 +304,22 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
+            signed_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_delegations'"
+            ).fetchone()
             signed_filter = ""
             if require_signed_delegation:
-                signed_table = db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_delegations'"
-                ).fetchone()
                 if signed_table is None:
                     return None
                 signed_filter = (
                     " AND EXISTS (SELECT 1 FROM signed_delegations sd "
+                    "WHERE sd.task_id=workflow_runs.run_id)"
+                )
+            elif signed_table is not None:
+                # Unsigned workers must never pick up delegated work and bypass
+                # the signature verifier simply because they are not strict mode.
+                signed_filter = (
+                    " AND NOT EXISTS (SELECT 1 FROM signed_delegations sd "
                     "WHERE sd.task_id=workflow_runs.run_id)"
                 )
             offset = 0
