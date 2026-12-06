@@ -17,6 +17,7 @@ from typing import Any, Callable
 from automation.workflow_store import WorkflowRunStore
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_PLAN_BYTES = 128 * 1024
 _MAX_SUBTASKS = 200
@@ -263,7 +264,10 @@ class MissionStore:
 
     def link_task(self, *, mission_id: str, owner_id: str, subtask_id: str, task_id: str) -> None:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
-        sid, tid = self._id(subtask_id, "subtask_id"), self._id(task_id, "task_id")
+        sid = self._id(subtask_id, "subtask_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a workflow run identifier")
+        tid = task_id
         self._require(owner, "mission:task:link", mid)
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
@@ -305,7 +309,9 @@ class MissionStore:
         owner = self._owner(owner_id)
         mid = self._id(mission_id, "mission_id")
         sid = self._id(subtask_id, "subtask_id")
-        tid = self._id(task_id, "task_id")
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a workflow run identifier")
+        tid = task_id
         self._require(owner, "mission:task:complete", mid)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
