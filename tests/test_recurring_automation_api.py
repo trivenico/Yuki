@@ -88,7 +88,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(evaluated["evaluation"]["opened"], 0)
         status, active = self.request(
-            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/active",
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/alerts",
             self.session.token,
         )
         self.assertEqual(status, 200)
@@ -108,7 +108,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         status, response = self.request(
-            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/active",
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/alerts",
             self.session.token,
         )
         self.assertEqual(status, 403)
