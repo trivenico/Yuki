@@ -210,6 +210,13 @@ or model output.
 The adapter fails closed on revoked/expired sessions, user mismatch,
 unauthorized roles, mapping errors, or malformed owner IDs. It does not create
 a tenant-membership database, grant the recovery role, or expose a public API.
+
+The existing `core/local_owner_identity.py` is not a substitute for this
+mapping: it creates a private identifier for local CLI conversation storage
+and explicitly is not an authentication credential or a network identity.
+Likewise, `ConversationApplicationRuntime.owner_id` is an optional local
+conversation-store scope, not an authoritative tenant-membership registry.
+Neither is wired into this recovery adapter.
 The host application must explicitly provision the appropriate account role
 and supply the real membership resolver. Tests cover session revocation,
 principal mismatch, role denial, and mapping failures.
