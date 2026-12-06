@@ -20,7 +20,7 @@ _EVENT_KINDS = frozenset({
     "task.created", "task.approved", "task.progress", "task.artifact",
     "task.completed", "task.failed", "task.cancelled", "task.interrupted",
     "task.sandbox.started", "task.sandbox.completed",
-    "task.sandbox.failed", "task.sandbox.cancelled",
+    "task.sandbox.failed", "task.sandbox.cancelled", "task.evidence.registered",
 })
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
@@ -359,6 +359,35 @@ class TaskRuntime:
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version)
+        return self._record(self.store.get(task_id))
+
+    def record_completed_evidence(
+        self, *, actor_id: str, task_id: str, expected_version: int,
+        reference: str, sha256: str, media_type: str, size_bytes: int,
+    ) -> TaskRecord:
+        """Attach immutable evidence metadata after the source task succeeded."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:evidence:attach", task_id):
+            raise PermissionError("completed evidence attachment is not authorized.")
+        if not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", reference):
+            raise ValueError("evidence reference is invalid.")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError("evidence digest is invalid.")
+        if media_type not in {"text/plain", "text/markdown", "application/json"}:
+            raise ValueError("evidence media type is unsupported.")
+        if type(size_bytes) is not int or not 1 <= size_bytes <= 2 * 1024 * 1024:
+            raise ValueError("evidence size is invalid.")
+        run = self.store.get(task_id)
+        if run is None:
+            raise KeyError("task not found.")
+        if run.state != "succeeded":
+            raise WorkflowTransitionError("evidence can only be attached after task success.")
+        self.store.append_task_event(
+            task_id, kind="task.evidence.registered", actor_id=actor,
+            payload={"reference": reference, "sha256": sha256,
+                     "media_type": media_type, "size_bytes": size_bytes},
+            expected_version=expected_version,
+        )
         return self._record(self.store.get(task_id))
 
     def record_sandbox_lifecycle(
