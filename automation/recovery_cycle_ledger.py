@@ -162,6 +162,24 @@ class RecoveryCycleLedger:
         except sqlite3.Error as exc:
             raise RecoveryCycleLedgerError("recovery cycle could not be finished") from exc
 
+    def interrupt_cycle(self, *, owner_id: str, cycle_id: str) -> None:
+        owner = self._owner(owner_id)
+        self._authorize_owner(owner)
+        if not isinstance(cycle_id, str) or not cycle_id or len(cycle_id) > 64:
+            raise ValueError("cycle_id must be bounded text")
+        try:
+            with self._connect() as db:
+                cursor = db.execute(
+                    """UPDATE gate_first_recovery_cycles
+                    SET status='interrupted', failure_category='cycle_interrupted', finished_at=?
+                    WHERE cycle_id=? AND owner_id=? AND status='active'""",
+                    (self._now(), cycle_id, owner),
+                )
+                if cursor.rowcount != 1:
+                    raise RecoveryCycleLedgerError("active recovery cycle was not found")
+        except sqlite3.Error as exc:
+            raise RecoveryCycleLedgerError("recovery cycle interruption could not be recorded") from exc
+
     def mark_stale(self, *, actor_id: str, older_than_seconds: int) -> int:
         owner = self._owner(actor_id)
         self._authorize_owner(owner)
