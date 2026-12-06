@@ -72,8 +72,10 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
         self.evidence_store = ReviewEvidenceStore(
             str(Path(self.tmp.name) / "evidence.sqlite3"),
             authorize=lambda actor, action, resource: (
-                actor == "alice" and action == "agent:evidence:write"
-                and resource == self.task.task_id
+                actor == "alice" and (
+                    (action == "agent:evidence:write" and resource == self.task.task_id)
+                    or (action == "agent:evidence:read" and resource == "approved-review-1")
+                )
             ),
             task_state=lambda actor, task_id: (
                 self.store.get(task_id).state
