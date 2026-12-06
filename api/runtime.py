@@ -9,7 +9,9 @@ from api.recovery import AuthenticatedRecoveryAPI
 from api.workspaces import AuthenticatedWorkspaceAPI
 from api.workspace_oauth import AuthenticatedWorkspaceOAuthAPI
 from api.workspace_oauth_authorization import AuthenticatedWorkspaceOAuthAuthorizationAPI
+from api.workspace_oauth_refresh import AuthenticatedWorkspaceOAuthRefreshAPI
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
+from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -102,6 +104,7 @@ def build_conversation_runtime(
     workspace_policy: WorkspaceAuthorizationPolicy | None = None,
     workspace_oauth_registry: SQLiteWorkspaceOAuthRegistry | None = None,
     workspace_oauth_lifecycle: WorkspaceOAuthLifecycleService | None = None,
+    workspace_oauth_refresh_ledger: WorkspaceOAuthRefreshLedger | None = None,
     workspace_oauth_authorization_service_for_provider: Callable[[Any, str, str, str], Any] | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
     evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
@@ -170,6 +173,10 @@ def build_conversation_runtime(
         workspace_oauth_lifecycle, WorkspaceOAuthLifecycleService
     ):
         raise TypeError("workspace_oauth_lifecycle must be a WorkspaceOAuthLifecycleService")
+    if workspace_oauth_refresh_ledger is not None and not isinstance(workspace_oauth_refresh_ledger, WorkspaceOAuthRefreshLedger):
+        raise TypeError("workspace_oauth_refresh_ledger must be a WorkspaceOAuthRefreshLedger")
+    if workspace_oauth_refresh_ledger is not None and (workspace_oauth_registry is None or workspace_policy is None):
+        raise ValueError("workspace OAuth refresh controls require workspace OAuth and workspace policy")
     if workspace_oauth_lifecycle is not None and workspace_oauth_lifecycle.registry is not workspace_oauth_registry:
         raise ValueError("workspace OAuth lifecycle must use the configured registry")
     if workspace_oauth_registry is not None and workspace_policy is None:
@@ -245,6 +252,10 @@ def build_conversation_runtime(
             app = AuthenticatedWorkspaceOAuthAPI(
                 app, auth_service, workspace_oauth_registry, workspace_oauth_lifecycle,
             )
+            if workspace_oauth_refresh_ledger is not None:
+                app = AuthenticatedWorkspaceOAuthRefreshAPI(
+                    app, auth_service, workspace_oauth_refresh_ledger,
+                )
             if workspace_oauth_authorization_service_for_provider is not None:
                 app = AuthenticatedWorkspaceOAuthAuthorizationAPI(
                     app, auth_service, workspace_oauth_registry,
