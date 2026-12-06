@@ -234,7 +234,8 @@ class MissionExecutionCoordinator:
                 "task_id": task.task_id,
                 "task_state": task.state,
                 "registry_revision": registry_revision,
-            }        latest = self.orchestration.report(actor_id=actor_id, mission_id=mission_id)
+            })
+        latest = self.orchestration.report(actor_id=actor_id, mission_id=mission_id)
         return {
             "mission_id": mission_id,
             "prepared": prepared,
