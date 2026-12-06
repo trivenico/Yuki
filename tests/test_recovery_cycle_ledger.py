@@ -7,6 +7,7 @@ from automation.recovery_cycle_ledger import (
     RecoveryCycleLedger,
     RecoveryCycleLedgerDenied,
     RecoveryCycleAlreadyActive,
+    RecoveryCycleLedgerError,
 )
 
 
@@ -109,7 +110,10 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
             self.ledger.resolve_stale(actor_id="tenant-b", cycle_id=cycle_id)
         self.ledger.resolve_stale(actor_id="tenant-a", cycle_id=cycle_id)
         self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-a")[0]["status"], "interrupted")
-        self.assertTrue(self.ledger.start_cycle(owner_id="tenant-a"))
+        with self.assertRaises(RecoveryCycleLedgerError):
+            self.ledger.heartbeat(owner_id="tenant-a", cycle_id=cycle_id)
+        replacement_cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
+        self.assertNotEqual(replacement_cycle_id, cycle_id)
 
     def test_interruption_preserves_cycle_counts(self):
         cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
