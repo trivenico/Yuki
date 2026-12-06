@@ -48,6 +48,16 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         self.assertIsNone(resolver(self.principal))
         self.assertEqual(calls, [])
 
+    def test_disabled_account_session_is_rejected_before_owner_mapping(self):
+        calls = []
+        resolver = AuthenticatedUserRecoveryOwnerResolver(
+            auth_service=self.auth,
+            owner_for_user=lambda user_id: calls.append(user_id) or "tenant-a",
+        )
+        self.assertTrue(self.auth.disable_user(self.user.user_id))
+        self.assertIsNone(resolver(self.principal))
+        self.assertEqual(calls, [])
+
     def test_principal_user_must_match_current_session_user(self):
         other = self.auth.create_account(
             "other-user", "another secure password",
