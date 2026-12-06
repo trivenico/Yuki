@@ -72,6 +72,33 @@ class ExecutionEvidenceStagerTests(unittest.TestCase):
             ("task-1",),
         )
 
+    def test_bounded_recovery_scan_rotates_past_non_succeeded_tasks(self):
+        self.stager.stage(owner_id="alice", task_id="task-1", content=b"older")
+        self.stager.stage(owner_id="alice", task_id="task-2", content=b"newer")
+        # The oldest record remains running and must not starve a later
+        # succeeded task when the scheduler is restricted to one scan row.
+        self.states[("alice", "task-2")] = "succeeded"
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(
+                actor_id="alice", limit=1, scan_limit=1,
+            ),
+            (),
+        )
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(
+                actor_id="alice", limit=1, scan_limit=1,
+            ),
+            ("task-2",),
+        )
+        # The cursor wraps without becoming stuck at the end of the table.
+        self.states[("alice", "task-1")] = "succeeded"
+        self.assertEqual(
+            self.stager.list_recoverable_tasks(
+                actor_id="alice", limit=1, scan_limit=1,
+            ),
+            ("task-1",),
+        )
+
     def test_recoverable_task_listing_requires_dedicated_permission(self):
         self.allowed = False
         with self.assertRaises(StagedEvidenceDenied):
