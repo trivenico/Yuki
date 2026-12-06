@@ -74,6 +74,24 @@ must not expose it as a caller-controlled request field. It cannot stop a recove
 deadlines still require a cancellable worker/process boundary; the ledger
 heartbeat alone cannot terminate work.
 
+## Bounded process runner foundation
+
+`automation/bounded_process_runner.py` provides a spawn-based primitive for
+running a trusted importable `module:callable` handler with a parent-owned
+deadline, bounded JSON input/output, cooperative parent cancellation, and
+terminate-then-kill cleanup. Child exceptions are reduced to a generic failure
+envelope; exception text and tracebacks are not sent to the parent.
+
+This primitive is not yet wired into `ExecutionEvidenceRecovery` or the
+authenticated scheduler. It does not itself provide tenant authorization,
+durable cycle fencing, OS resource limits, filesystem/network isolation, or
+a security sandbox. Handler paths and payloads must be selected by trusted
+application configuration, never by model or tenant request data. Production
+integration must compose the handler's trusted stores/adapters inside the
+child process and add OS/container restrictions, worker identity, durable
+outcome reconciliation, and crash/restart tests before claiming in-flight
+recovery can be safely terminated.
+
 ## Integration requirements and limitations
 
 - `ExecutionEvidenceStager` and `ReviewEvidenceStore` must use durable,
