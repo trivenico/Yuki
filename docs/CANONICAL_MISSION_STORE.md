@@ -641,3 +641,28 @@ by the execution environment and its trusted policy adapters.
 Mission task preparation validates explicit capability requirements against the enabled specialist registry and the trusted execution specification. The registry revision is rechecked immediately before task enqueue; this is an optimistic concurrency guard, not a transaction spanning registry mutation and workflow task creation. A residual time-of-check/time-of-use window remains.
 
 The legacy `MissionSpecialistWorker` is text-only and is not a gate-first executable worker. It now refuses to claim mission subtasks that declare `required_capabilities`, even when the task is otherwise linked and approved. Such tasks remain queued until a gate-first mission worker path can independently validate mission assignment, the current capability contract, and the trusted execution-spec digest at claim time. No automatic fallback or approval is performed.
+
+## Bounded gate-first mission execution
+
+`MissionGateFirstWorkerSupervisor` composes already-linked executable
+mission tasks with operator-configured `GateFirstCodingWorker` instances and
+the durable `MissionExecutionReconciler`. It is a finite, explicit
+host-invoked cycle, not a scheduler or daemon.
+
+Before considering a task, the supervisor checks the canonical subtask state,
+dependency completion, exact assigned specialist, owner-matched workflow task,
+and executable-spec identity. The gate-first worker then performs the atomic
+mission-aware claim, trusted spec/digest and capability checks, lease-fenced
+sandbox lifecycle, and evidence handoff. After success, the supervisor asks
+the reconciler to reread durable workflow evidence and advance the exact
+mission link. A later cycle can recover the crash window without rerunning the
+task.
+
+The supervisor consumes only tasks already materialized and linked by the
+mission coordinator. It does not create tasks, approve work, retry failed
+attempts, reassign specialists, or accept missions. Missing workers, failed
+preflight, stale assignments, and unavailable evidence remain pending or
+rejected for host/operator review. The host must supply trusted authorization,
+worker identities, spec/profile resolvers, evidence persistence and recovery
+adapters. No authenticated API route or deployed background scheduler is
+implied by this integration primitive.
