@@ -953,12 +953,21 @@ class RecurringJobStore:
                 ORDER BY occurrences DESC,latest_at DESC,schedule_id,outcome_category
                 LIMIT ?""",
                 (workspace_id, since, now, min_occurrences, limit)).fetchall()
-            totals = db.execute("""SELECT outcome_category,COUNT(*) AS occurrences
+            totals = db.execute("""SELECT outcome_category,COUNT(*) AS occurrences,
+                COUNT(DISTINCT schedule_id) AS affected_schedules
                 FROM recurring_occurrences
                 WHERE workspace_id=? AND status IN ('failed','cancelled')
                   AND finished_at>=? AND finished_at<=?
                 GROUP BY outcome_category ORDER BY occurrences DESC,outcome_category""",
                 (workspace_id, since, now)).fetchall()
+            daily = db.execute("""SELECT strftime('%Y-%m-%d',finished_at,'unixepoch') AS day,
+                outcome_category,COUNT(*) AS occurrences,
+                COUNT(DISTINCT schedule_id) AS affected_schedules
+                FROM recurring_occurrences
+                WHERE workspace_id=? AND status IN ('failed','cancelled')
+                  AND finished_at>=? AND finished_at<=?
+                GROUP BY day,outcome_category ORDER BY day,outcome_category
+                LIMIT 180""", (workspace_id, since, now)).fetchall()
         patterns = []
         for row in rows:
             category = row["outcome_category"]
@@ -979,7 +988,13 @@ class RecurringJobStore:
             "category_totals": tuple({
                 "outcome_category": row["outcome_category"],
                 "occurrences": int(row["occurrences"]),
+                "affected_schedules": int(row["affected_schedules"]),
             } for row in totals if row["outcome_category"] in guidance),
+            "daily_trend": tuple({
+                "day": row["day"], "outcome_category": row["outcome_category"],
+                "occurrences": int(row["occurrences"]),
+                "affected_schedules": int(row["affected_schedules"]),
+            } for row in daily if row["outcome_category"] in guidance),
             "repeated_patterns": tuple(patterns),
             "automatic_actions_taken": 0,
         }
