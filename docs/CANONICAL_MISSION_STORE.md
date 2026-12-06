@@ -289,3 +289,13 @@ reviewer cannot submit until assigned. Reviewer authorization is still
 rechecked at submission time, so revoked eligibility fails closed. Existing
 deployments that omit this optional callback retain their prior explicit
 reviewer-authorization behavior.
+
+
+`MissionReviewAssignmentCoordinator` can build the roster from a trusted
+host candidate resolver. It inspects at most 50 candidates, excludes snapshot
+contributors, existing assignees, and reviewers who already submitted, and
+selects only candidates that pass the review store's current eligibility
+callback. It fails if the requested independent reviewer count cannot be
+filled. Exact batch retries return the persisted assignments without resolving
+a new roster. This coordinator records assignments only; it does not launch
+workers or synthesize review decisions.
