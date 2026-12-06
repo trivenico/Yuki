@@ -110,6 +110,21 @@ class MissionEvidenceStoreTests(unittest.TestCase):
         self.assertEqual(result["snapshot"]["findings"], [])
         self.assertEqual(result["snapshot"]["incomplete_subtasks"], ["research"])
 
+    def test_unlinked_mission_subtasks_are_reported_incomplete(self):
+        self.missions.create(
+            mission_id="mission-unlinked", plan_id="plan-unlinked", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "security-review", "executor_agent_id": "security",
+                "dependencies": [], "acceptance_criteria": ["review complete"],
+            }]},
+        )
+        result = self.evidence.capture(
+            actor_id="alice", mission_id="mission-unlinked",
+            idempotency_key="capture-unlinked-01",
+        )
+        self.assertEqual(result["snapshot"]["status"], "incomplete")
+        self.assertEqual(result["snapshot"]["incomplete_subtasks"], ["security-review"])
+
     def test_snapshot_read_is_owner_scoped_and_integrity_checked(self):
         self.complete()
         result = self.evidence.capture(
