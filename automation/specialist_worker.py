@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
@@ -375,12 +373,8 @@ class SpecialistTaskWorker:
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
-                if receipt_context is not None:
-                    self.execution_receipts.finish(
-                        owner_id=receipt_context[0], task_id=claimed.run_id,
-                        envelope_sha256=receipt_context[1], state="interrupted",
-                        finished_at=datetime.now(timezone.utc), error_code="task_cancelled",
-                    )
+                # TaskRuntime.cancel finalized any signed execution receipt in the
+                # same transaction as the cancellation event.
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
@@ -393,17 +387,6 @@ class SpecialistTaskWorker:
                 expected_version=claimed.version, worker_id=self.worker_id,
                 result=envelope,
             )
-            if receipt_context is not None:
-                encoded_result = json.dumps(
-                    envelope, sort_keys=True, separators=(",", ":"),
-                    ensure_ascii=False, allow_nan=False,
-                ).encode("utf-8")
-                self.execution_receipts.finish(
-                    owner_id=receipt_context[0], task_id=claimed.run_id,
-                    envelope_sha256=receipt_context[1], state="completed",
-                    finished_at=datetime.now(timezone.utc),
-                    result_sha256=hashlib.sha256(encoded_result).hexdigest(),
-                )
             return completed
         except Exception:
             # Redact provider/handler details; never persist secrets or prompt contents
@@ -416,12 +399,6 @@ class SpecialistTaskWorker:
                 expected_version=current.version, worker_id=self.worker_id,
                 error_code="specialist_handler_failed",
             )
-            if receipt_context is not None:
-                self.execution_receipts.finish(
-                    owner_id=receipt_context[0], task_id=claimed.run_id,
-                    envelope_sha256=receipt_context[1], state="failed",
-                    finished_at=datetime.now(timezone.utc), error_code="specialist_handler_failed",
-                )
             return failed
 
     @staticmethod
