@@ -171,6 +171,13 @@ def build_conversation_runtime(
         raise ValueError("recurring automation API requires the central workspace_policy")
     if recurring_job_store is not None and recurring_job_store._authorize != workspace_policy.authorize_user:
         raise ValueError("recurring_job_store must use the configured central workspace policy")
+    if recurring_alert_service is not None:
+        if not isinstance(recurring_alert_service, RecurringAlertService):
+            raise TypeError("recurring_alert_service must be a RecurringAlertService")
+        if recurring_job_store is None or recurring_alert_service._store is not recurring_job_store:
+            raise ValueError("recurring alerts require the configured recurring_job_store")
+        if recurring_alert_service._authorize != workspace_policy.authorize_user:
+            raise ValueError("recurring alerts must use the configured central workspace policy")
     if workspace_memberships is not None and not isinstance(workspace_memberships, SQLiteWorkspaceMembershipStore):
         raise TypeError("workspace_memberships must be a SQLiteWorkspaceMembershipStore")
     if workspace_memberships is None and (
