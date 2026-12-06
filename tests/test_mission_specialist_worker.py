@@ -2,10 +2,10 @@ import unittest
 
 from automation.mission_specialist_worker import MissionSpecialistWorker
 from automation.mission_orchestration import MissionOrchestrationService
-from test_mission_review_store import MissionReviewStoreTests
+from test_mission_review_store import MissionReviewStoreFixture
 
 
-class MissionSpecialistWorkerTests(MissionReviewStoreTests):
+class MissionSpecialistWorkerTests(MissionReviewStoreFixture, unittest.TestCase):
     def _queued_task(self, *, mission_id, specialist="researcher", name=None):
         task = self.runtime.enqueue(
             actor_id="alice",
