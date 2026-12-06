@@ -4,7 +4,7 @@ import unittest
 from automation.mission_conflict_resolution import (
     MissionConflictResolutionStore, MissionResolutionConflict,
 )
-from tests.test_mission_review_store import MissionReviewStoreTests
+from test_mission_review_store import MissionReviewStoreTests
 
 
 class MissionConflictResolutionTests(MissionReviewStoreTests):
