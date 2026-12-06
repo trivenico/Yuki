@@ -22,7 +22,7 @@ class AuthenticatedRecoveryPrincipal:
 
 
 class AuthenticatedUserRecoveryOwnerResolver:
-    """Revalidate a session, require recovery permission, then resolve its owner."""
+    """Revalidate a session, enforce an allowed role, then resolve its owner."""
 
     def __init__(
         self,
