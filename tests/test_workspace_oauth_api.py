@@ -54,7 +54,13 @@ class WorkspaceOAuthAPITests(unittest.TestCase):
         vault = SQLiteOAuthCredentialVault(
             str(root / "vault.db"), cipher=Cipher(), hmac_key=b"h" * 32,
         )
-        credentials = WorkspaceOAuthCredentialService(vault, authorize=authorize)
+        credentials = WorkspaceOAuthCredentialService(
+            vault, authorize=authorize,
+            consent_check=lambda actor, workspace, provider, account, scopes: self.registry.has_active_consent(
+                actor=actor, workspace_id=workspace, provider_id=provider,
+                account_id=account, scopes=scopes,
+            ),
+        )
         lifecycle = WorkspaceOAuthLifecycleService(credentials, self.registry)
         self.api = AuthenticatedWorkspaceOAuthAPI(
             Downstream(), self.auth, self.registry, lifecycle,
