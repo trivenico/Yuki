@@ -87,6 +87,7 @@ def build_conversation_runtime(
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
     recovery_scheduler: GateFirstAuthenticatedRecoveryScheduler | None = None,
+    recovery_authorize: Callable[[Any], bool] | None = None,
     recovery_max_tasks: int = 20,
     recovery_scan_limit: int = 1000,
 ) -> ConversationRuntime:
@@ -128,6 +129,8 @@ def build_conversation_runtime(
         recovery_scheduler, GateFirstAuthenticatedRecoveryScheduler
     ):
         raise TypeError("recovery_scheduler must be a GateFirstAuthenticatedRecoveryScheduler")
+    if recovery_authorize is not None and not callable(recovery_authorize):
+        raise TypeError("recovery_authorize must be callable")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -154,6 +157,7 @@ def build_conversation_runtime(
             app, auth_service, recovery_scheduler,
             max_tasks=recovery_max_tasks, scan_limit=recovery_scan_limit,
             should_stop=recovery_shutdown_event.is_set,
+            authorize_recovery=recovery_authorize,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
