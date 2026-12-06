@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
 from automation.gate_first_recovery_scheduler import (
@@ -10,6 +11,8 @@ from automation.gate_first_recovery_scheduler import (
     GateFirstRecoveryAuthorizationError,
 )
 from core.auth import BuiltInAuthService
+
+_WORKSPACE_ID = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
 
 
 class AuthenticatedRecoveryAPI:
@@ -65,14 +68,15 @@ class AuthenticatedRecoveryAPI:
             payload = await self._body(receive)
         except ValueError:
             return await self._respond(send, 400, {"error": "invalid_request"})
-        if payload:
-            return await self._respond(send, 400, {"error": "empty_request_required"})
+        if set(payload) != {"workspace_id"} or not isinstance(payload.get("workspace_id"), str) or not _WORKSPACE_ID.fullmatch(payload["workspace_id"]):
+            return await self._respond(send, 400, {"error": "workspace_selection_required"})
+        workspace_id = payload["workspace_id"]
         if self.scheduler is None or self.authorize_recovery is None:
             return await self._respond(
                 send, 503, {"error": "recovery_unavailable"}
             )
         try:
-            authorized = await asyncio.to_thread(self.authorize_recovery, user)
+            authorized = await asyncio.to_thread(self.authorize_recovery, user, workspace_id)
         except Exception:
             authorized = False
         if authorized is not True:
@@ -83,7 +87,7 @@ class AuthenticatedRecoveryAPI:
             from automation.authenticated_user_recovery_owner_resolver import (
                 AuthenticatedRecoveryPrincipal,
             )
-            principal = AuthenticatedRecoveryPrincipal(user=user, session_token=token)
+            principal = AuthenticatedRecoveryPrincipal(user=user, session_token=token, workspace_id=workspace_id)
             report = await asyncio.to_thread(
                 self.scheduler.run_cycle,
                 principal=principal,
