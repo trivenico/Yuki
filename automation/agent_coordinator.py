@@ -7,7 +7,6 @@ engine's approval policy. Workers remain responsible for execution.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -382,21 +381,12 @@ class SpecialistAgentCoordinator:
             self.agents[agent_id] = updated
             return updated
 
-    @contextmanager
-    def capability_snapshot(self, *, actor_id: str):
-        """Hold a SQLite write reservation while yielding a versioned registry snapshot.
-
-        Registry mutations use the same database and therefore cannot commit
-        while this context is open, including mutations from other processes
-        sharing this SQLite file. Keep the context short; it is intended to
-        bracket one bounded mission task materialization.
-        """
+    def capability_snapshot(self, *, actor_id: str) -> dict:
+        """Return a versioned, internally consistent registry metadata snapshot."""
         if not self._allowed(actor_id, "agent:read", ""):
             raise PermissionError("agent registry access is not authorized.")
-        connection = self._connect()
-        db = connection.__enter__()
-        try:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect() as db:
+            db.execute("BEGIN")
             revision_row = db.execute(
                 "SELECT revision FROM specialist_registry_revision WHERE singleton=1"
             ).fetchone()
@@ -415,11 +405,19 @@ class SpecialistAgentCoordinator:
                 }
                 for agent in (self._agent_from_row(row) for row in rows)
             )
-            yield {"revision": int(revision_row["revision"]), "agents": agents}
-            connection.__exit__(None, None, None)
-        except BaseException as exc:
-            connection.__exit__(type(exc), exc, exc.__traceback__)
-            raise
+            return {"revision": int(revision_row["revision"]), "agents": agents}
+
+    def registry_revision(self, *, actor_id: str) -> int:
+        """Read the current registry revision under the same authorization."""
+        if not self._allowed(actor_id, "agent:read", ""):
+            raise PermissionError("agent registry access is not authorized.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT revision FROM specialist_registry_revision WHERE singleton=1"
+            ).fetchone()
+        if row is None:
+            raise AgentPlanError("specialist registry revision is unavailable.")
+        return int(row["revision"])
 
     def list_agents(self, *, actor_id: str) -> tuple[dict, ...]:
         """Return sanitized registry metadata; permissions are not disclosed."""
