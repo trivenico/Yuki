@@ -208,6 +208,42 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.mark_expired_running_as_interrupted(now=datetime.now())
 
+    def test_expired_signed_task_and_receipt_recover_atomically(self):
+        database = str(Path(self.tmp.name) / "workflows.sqlite3")
+        receipts = DelegationExecutionReceiptStore(database)
+        run = self.store.create(
+            idempotency_key="signed-expired-task", workflow_name="release-check",
+            definition=[{"name": "review", "action": "emit", "argument": "check", "requires_approval": False}],
+        )
+        running = self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="worker-a", lease_seconds=1,
+        )
+        envelope = DelegationEnvelope(
+            schema_version=1, issuer_id="review-agent", recipient_id="review-agent",
+            owner_id="alice", task_id=run.run_id, action_id="emit",
+            permission_scope=("task:execute",), payload_sha256="b" * 64,
+            idempotency_key="signed-expired-task", audience="yuki-specialist-worker",
+            issued_at=datetime.now(timezone.utc).isoformat(),
+            expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            nonce="m" * 32, key_id="review-key-v1", signature="t" * 86,
+        )
+        receipts.begin(envelope, worker_id="worker-a", started_at=datetime.now(timezone.utc))
+        expired = self.store.recover_expired_with_events(
+            actor_id="recovery-service", limit=10,
+        )
+        # Force expiry using the store's deterministic expiry API if the one-second
+        # lease has not elapsed yet.
+        if not expired:
+            expired = self.store.mark_expired_running_as_interrupted(
+                now=datetime.now(timezone.utc) + timedelta(seconds=5),
+            )
+        self.assertEqual(len(expired), 1)
+        self.assertEqual(expired[0].state, "interrupted")
+        receipt = receipts.get(owner_id="alice", task_id=run.run_id)
+        self.assertEqual(receipt["state"], "interrupted")
+        self.assertEqual(receipt["error_code"], "lease_expired")
+
     def test_definition_validation_happens_before_persistence(self):
         with self.assertRaises(ValueError):
             self.store.create(
