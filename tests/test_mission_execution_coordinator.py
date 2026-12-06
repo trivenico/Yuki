@@ -1,6 +1,7 @@
 import unittest
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_execution_spec import AgentExecutionSpec
 from automation.mission_execution_coordinator import MissionCoordinationError, MissionExecutionCoordinator
 from automation.mission_orchestration import MissionOrchestrationService
 from test_mission_review_store import MissionReviewStoreFixture
@@ -119,6 +120,54 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestC
         self.assertEqual(
             MissionOrchestrationService(self.missions, self.runtime).report(
                 actor_id="alice", mission_id="capability-gate-mission",
+            )["ready_subtasks"],
+            ["research"],
+        )
+
+    def test_required_capabilities_must_be_bound_to_trusted_execution_spec(self):
+        self.missions.create(
+            mission_id="spec-capability-mission", plan_id="spec-capability-plan",
+            owner_id="alice", plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+                "required_capabilities": ["research", "citation-management"],
+            }]},
+        )
+        registry = SpecialistAgentCoordinator(
+            self.runtime, str(self.tmp.name) + "/spec-capability-registry.sqlite3",
+            [SpecialistAgent(
+                agent_id="researcher", name="Researcher",
+                capabilities=frozenset({"research", "citation-management"}),
+                action="emit",
+            )],
+            authorize=lambda actor, action, resource: actor == "alice" and action == "agent:read",
+        )
+        spec = AgentExecutionSpec(
+            spec_id="research-spec", role="researcher",
+            instructions="Produce a source-backed research artifact.",
+            capabilities=("research",),
+        )
+        self.runtime.execution_spec_resolver = lambda spec_id: spec if spec_id == spec.spec_id else None
+        coordinator = MissionExecutionCoordinator(
+            self.missions, self.runtime,
+            MissionOrchestrationService(self.missions, self.runtime),
+            resolve_task_definition=lambda specialist, criteria: {
+                "name": "agent-researcher-spec-bound",
+                "steps": [{"name": "work", "action": "emit",
+                           "argument": criteria[0], "requires_approval": True}],
+                "agent_execution_spec_id": "research-spec",
+            },
+            authorize_coordination=lambda *args: True,
+            policy_check=lambda *args: True,
+            specialist_coordinator=registry,
+        )
+        with self.assertRaisesRegex(MissionCoordinationError, "does not declare every required capability"):
+            coordinator.prepare_ready(
+                actor_id="alice", mission_id="spec-capability-mission", limit=1,
+            )
+        self.assertEqual(
+            MissionOrchestrationService(self.missions, self.runtime).report(
+                actor_id="alice", mission_id="spec-capability-mission",
             )["ready_subtasks"],
             ["research"],
         )
