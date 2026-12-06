@@ -233,14 +233,20 @@ class MissionRecoveryOutcomeStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("""
-                SELECT outcome_id,outcome_json,outcome_sha256 FROM mission_recovery_outcomes
+                SELECT outcome_id,before_snapshot_id,after_snapshot_id,plan_id,
+                       outcome_json,outcome_sha256 FROM mission_recovery_outcomes
                 WHERE mission_id=? AND owner_id=? AND idempotency_key=?
             """, (mission_id, actor_id, idempotency_key)).fetchone()
             if existing:
-                if existing["outcome_sha256"] != digest:
+                if (existing["before_snapshot_id"] != before_snapshot_id
+                        or existing["after_snapshot_id"] != after_snapshot_id
+                        or existing["plan_id"] != plan_id):
                     raise MissionRecoveryOutcomeConflict("outcome idempotency key conflicts with another observation")
-                return {"outcome_id": existing["outcome_id"], "outcome": json.loads(existing["outcome_json"]),
-                        "outcome_sha256": digest, "replayed": True}
+                prior_json = existing["outcome_json"]
+                if hashlib.sha256(prior_json.encode("utf-8")).hexdigest() != existing["outcome_sha256"]:
+                    raise ValueError("mission recovery outcome integrity check failed")
+                return {"outcome_id": existing["outcome_id"], "outcome": json.loads(prior_json),
+                        "outcome_sha256": existing["outcome_sha256"], "replayed": True}
             outcome_id = uuid4().hex
             db.execute("""
                 INSERT INTO mission_recovery_outcomes
