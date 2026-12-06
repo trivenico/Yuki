@@ -88,6 +88,36 @@ class AuthenticatedWorkspaceAPITests(unittest.TestCase):
             self.store.resolve_unique_workspace_for_user(self.member.user_id)
         )
 
+    def test_audit_endpoint_records_grant_and_revocation(self):
+        workspace_id = self.store.create_workspace(self.admin.user_id, "Audited")
+        member_path = f"/v1/workspaces/{workspace_id}/members"
+        self.request(
+            "POST", member_path, self.admin_session.token,
+            {"user_id": self.member.user_id},
+        )
+        self.request(
+            "DELETE", member_path + "/" + self.member.user_id,
+            self.admin_session.token,
+        )
+        status, body = self.request(
+            "GET", f"/v1/workspaces/{workspace_id}/audit", self.admin_session.token,
+        )
+        self.assertEqual(status, 200)
+        actions = [event["action"] for event in body["events"]]
+        self.assertIn("workspace.created", actions)
+        self.assertIn("membership.granted", actions)
+        self.assertIn("membership.revoked", actions)
+
+    def test_workspace_disable_endpoint_revokes_owner_resolution(self):
+        workspace_id = self.store.create_workspace(self.admin.user_id, "Disabled")
+        status, body = self.request(
+            "DELETE", f"/v1/workspaces/{workspace_id}", self.admin_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(
+            self.store.resolve_unique_workspace_for_user(self.admin.user_id)
+        )
+
     def test_missing_session_is_rejected(self):
         async def run():
             sent = []
