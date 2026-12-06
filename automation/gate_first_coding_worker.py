@@ -31,6 +31,11 @@ class ReviewEvidencePersister:
 
     def __call__(self, task: TaskRecord, result: SandboxExecutionResult) -> Mapping[str, str | int]:
         content = b"stdout:" + bytes([10]) + result.stdout + bytes([10]) + b"stderr:" + bytes([10]) + result.stderr
+        return self.persist_content(task, content)
+
+    def persist_content(self, task: TaskRecord, content: bytes) -> Mapping[str, str | int]:
+        if not isinstance(content, bytes) or not content or len(content) > 2 * 1024 * 1024:
+            raise ValueError("execution evidence content must be bounded non-empty bytes")
         evidence = self.evidence_store.register(
             actor_id=task.owner_id, source_task_id=task.task_id,
             content=content, media_type=self.media_type,
