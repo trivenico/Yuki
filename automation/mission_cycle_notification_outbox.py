@@ -21,7 +21,7 @@ class MissionCycleNotificationOutbox:
     def __init__(
         self, *, database_path: str,
         authorize: Callable[[str, str, str], bool],
-        destinations_for_mission: Callable[[str, str, str], Any],
+        destinations_for_mission: Callable[[str, str], Any],
         deliver: Callable[[str, str, dict[str, Any], str], bool],
         clock: Callable[[], int], max_attempts: int = 8, lease_seconds: int = 60,
     ) -> None:
