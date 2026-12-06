@@ -56,6 +56,7 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    approval_pending: bool
 
 
 class TaskRuntime:
