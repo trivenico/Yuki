@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,7 +149,7 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
         status, payload = asyncio.run(request(path, session.token))
         self.assertEqual(status, 200)
         self.assertIn("authorization_url", payload)
-        self.assertEqual(calls, [("owner", self.workspace, "provider", "account")])
+        self.assertEqual(calls, [(authenticated.user_id, self.workspace, "provider", "account")])
 
         other_workspace = "ws-" + "z" * 24
         status, payload = asyncio.run(request(
@@ -168,7 +169,7 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
         version = self.adapter.store(
             owner_id="workspace:" + self.workspace, provider_id="provider",
             account_id="account", access_token="access-token-123",
-            refresh_token=None, expires_at=9999999999, scopes=["read"],
+            refresh_token=None, expires_at=int(time.time()) + 3600, scopes=["read"],
         )
         self.assertEqual(version, 1)
         self.assertIsNotNone(self.adapter.credentials.vault.get(
@@ -184,7 +185,7 @@ class WorkspaceOAuthAuthorizationTests(unittest.TestCase):
             self.adapter.store(
                 owner_id="owner", provider_id="provider", account_id="account",
                 access_token="access-token-123", refresh_token=None,
-                expires_at=9999999999, scopes=["read"],
+                expires_at=int(time.time()) + 3600, scopes=["read"],
             )
 
     def test_revoked_consent_blocks_workspace_token_persistence(self):
