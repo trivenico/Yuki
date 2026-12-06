@@ -167,9 +167,12 @@ class MissionReviewAssignmentStore:
 
     def get_idempotent_replay(
         self, *, actor_id: str, snapshot_id: str, idempotency_key: str,
+        expected_count: int,
     ) -> dict | None:
         if not isinstance(idempotency_key, str) or not _KEY.fullmatch(idempotency_key):
             raise ValueError("idempotency_key is invalid")
+        if type(expected_count) is not int or not 1 <= expected_count <= 10:
+            raise ValueError("expected_count must be between 1 and 10")
         snapshot = self.evidence.get(actor_id=actor_id, snapshot_id=snapshot_id)["snapshot"]
         self._require(actor_id, snapshot["mission_id"])
         with self._connect() as db:
@@ -182,6 +185,8 @@ class MissionReviewAssignmentStore:
             """, (snapshot["mission_id"], actor_id, snapshot_id, idempotency_key)).fetchall()
         if not rows:
             return None
+        if len(rows) != expected_count:
+            raise MissionReviewAssignmentConflict("assignment idempotency key reused with a different reviewer count")
         return {
             "assignments": [
                 {"assignment_id": row["assignment_id"], "reviewer_agent_id": row["reviewer_agent_id"]}
@@ -240,7 +245,7 @@ class MissionReviewAssignmentCoordinator:
         self.assignments._require(actor_id, mission_id)
         replay = self.assignments.get_idempotent_replay(
             actor_id=actor_id, snapshot_id=snapshot_id,
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key, expected_count=required_count,
         )
         if replay is not None:
             return replay
