@@ -8,6 +8,8 @@ from automation.gate_first_coding_worker import (ExecutionEvidenceRecovery, Gate
 from automation.review_evidence_store import ReviewEvidenceStore
 from automation.execution_evidence_stager import ExecutionEvidenceStager
 from automation.gate_first_worker_authorization import GateFirstWorkerAuthorizer
+from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
+from automation.gate_first_recovery_supervisor import GateFirstCodingRecoverySupervisor
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResult
@@ -145,11 +147,15 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             self.store,
             authorize=lambda actor, action, task: (
                 actor == "alice" and task == self.task.task_id
-                and action in {"agent:evidence:stage", "agent:evidence:recover"}
+                and (
+                    (task == self.task.task_id and action in {"agent:evidence:stage", "agent:evidence:recover"})
+                    or (task == "" and action == "agent:evidence:recover:list")
+                )
             ),
             task_state=lambda actor, task: (
                 self.store.get(task).state
-                if actor == "alice" and self.store.get(task).owner_id == actor
+                if actor == "alice" and self.store.get(task) is not None
+                and self.store.get(task).owner_id == actor
                 else "unavailable"
             ),
         )
@@ -176,8 +182,32 @@ class GateFirstCodingWorkerTests(unittest.TestCase):
             runtime=self.runtime, actor_id="gate-worker",
             evidence_stager=stager, evidence_persister=self.evidence_persister,
         )
-        recovered_task = recovery.recover(owner_id="alice", task_id=self.task.task_id)
+        supervisor = GateFirstCodingRecoverySupervisor(
+            evidence_stager=stager, recovery=recovery,
+        )
+        authenticated_alice = object()
+        authenticated_bob = object()
+        scheduler = GateFirstAuthenticatedRecoveryScheduler(
+            supervisor=supervisor,
+            resolve_owner=lambda principal: (
+                "alice" if principal is authenticated_alice
+                else "bob" if principal is authenticated_bob
+                else None
+            ),
+        )
+        report = scheduler.run_cycle(principal=authenticated_alice)
+        self.assertEqual(report.recovered_task_ids, (self.task.task_id,))
+        self.assertEqual(report.failed_task_ids, ())
+        recovered_task = self.runtime.get(
+            actor_id="gate-worker", task_id=self.task.task_id,
+        )
         self.assertEqual(recovered_task.state, "succeeded")
+        # A different authenticated tenant sees no recoverable work, and a
+        # direct attempt with a known foreign task ID is rejected by recovery.
+        foreign_report = scheduler.run_cycle(principal=authenticated_bob)
+        self.assertTrue(foreign_report.idle)
+        with self.assertRaises(GateFirstCodingWorkerError):
+            recovery.recover(owner_id="bob", task_id=self.task.task_id)
         evidence_events = [
             event for event in self.runtime.events(
                 actor_id="gate-worker", task_id=self.task.task_id,
