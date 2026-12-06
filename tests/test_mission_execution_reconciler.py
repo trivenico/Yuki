@@ -73,7 +73,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: owner == "alice",
-            resolve_task_actor=lambda owner, mission: "gate-worker",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
         )
         first = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
         self.assertEqual(first["counts"]["reconciled"], 1)
@@ -106,18 +106,18 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
 
     def test_recovers_staged_evidence_then_reconciles(self):
         calls = []
-        def recover(owner_id, task_id):
-            calls.append((owner_id, task_id))
-            return self._register_evidence("gate-worker", task_id)
+        def recover(owner_id, task_actor, task_id):
+            calls.append((owner_id, task_actor, task_id))
+            return self._register_evidence(task_actor, task_id)
 
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: True,
-            resolve_task_actor=lambda owner, mission: "alice",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
             recover_evidence=recover,
         )
         report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
-        self.assertEqual(calls, [("alice", self.task.run_id)])
+        self.assertEqual(calls, [("alice", "gate-worker", self.task.run_id)])
         self.assertEqual(report["counts"]["evidence_recovered"], 1)
         self.assertEqual(report["counts"]["reconciled"], 1)
 
@@ -135,7 +135,7 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
             authorize_reconciliation=lambda owner, mission: True,
-            resolve_task_actor=lambda owner, mission: "",
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "",
         )
         with self.assertRaises(PermissionError):
             reconciler.reconcile(owner_id="alice", mission_id="mission-1")
