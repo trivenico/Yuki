@@ -1,0 +1,125 @@
+"""Mission-scoped specialist worker with pre-claim assignment verification.
+
+Only explicitly linked, owner-matched, approved ordinary tasks are eligible.
+The worker claims an exact task ID so unrelated queued work is never consumed.
+"""
+from __future__ import annotations
+
+from typing import Callable, Mapping
+
+from automation.mission_store import MissionStore
+from automation.specialist_result import SpecialistResult
+from automation.task_runtime import TaskRuntime, TaskRecord
+from automation.workflow_store import WorkflowConflict
+
+
+class MissionSpecialistWorker:
+    """Execute at most one approved task assigned to this specialist in a mission."""
+
+    def __init__(
+        self,
+        missions: MissionStore,
+        runtime: TaskRuntime,
+        *,
+        specialist_id: str,
+        worker_id: str,
+        service_actor_id: str,
+        handlers: Mapping[str, Callable[[str], str]],
+        authorize_assignment: Callable[[str, str, str, str], bool],
+    ):
+        if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
+            raise TypeError("concrete mission and task runtime dependencies are required")
+        if missions.database_path != runtime.store.database_path:
+            raise ValueError("mission and workflow stores must share one database")
+        for value, label in (
+            (specialist_id, "specialist_id"), (worker_id, "worker_id"),
+            (service_actor_id, "service_actor_id"),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
+                raise ValueError(f"{label} must be bounded non-empty text")
+        if not isinstance(handlers, Mapping) or set(handlers) != {specialist_id}:
+            raise ValueError("worker must receive exactly its own specialist handler")
+        handler = handlers[specialist_id]
+        if not callable(handler) or not callable(authorize_assignment):
+            raise TypeError("specialist handler and trusted assignment authorizer are required")
+        self.missions = missions
+        self.runtime = runtime
+        self.specialist_id = specialist_id
+        self.worker_id = worker_id
+        self.service_actor_id = service_actor_id
+        self.handler = handler
+        self._authorize_assignment = authorize_assignment
+
+    def run_once(self, *, owner_id: str, mission_id: str) -> TaskRecord | None:
+        """Validate mission linkage before atomically claiming an exact task."""
+        try:
+            allowed = self._authorize_assignment(
+                owner_id, mission_id, self.specialist_id, self.worker_id
+            )
+        except Exception as exc:
+            raise PermissionError("mission worker assignment is unavailable") from exc
+        if allowed is not True:
+            raise PermissionError("mission worker assignment is not authorized")
+
+        links = self.missions.list_task_links(mission_id=mission_id, owner_id=owner_id)
+        for link in links:
+            if link["executor_agent_id"] != self.specialist_id:
+                continue
+            task_id = link["task_id"]
+            try:
+                candidate = self.runtime.get(actor_id=self.service_actor_id, task_id=task_id)
+            except KeyError:
+                continue
+            if candidate.owner_id != owner_id:
+                raise PermissionError("linked task owner does not match mission owner")
+            if not candidate.name.startswith(f"agent-{self.specialist_id}-"):
+                raise PermissionError("linked task specialist identity does not match assignment")
+            if (
+                candidate.state != "queued"
+                or not candidate.approved_by
+                or len(candidate.steps) != 1
+                or candidate.steps[0].get("action") != "emit"
+                or candidate.steps[0].get("requires_approval") is not True
+                or candidate.agent_execution_spec_id is not None
+            ):
+                continue
+            try:
+                claimed = self.runtime.claim_task(
+                    actor_id=self.service_actor_id,
+                    task_id=task_id,
+                    worker_id=self.worker_id,
+                )
+            except WorkflowConflict:
+                # Another worker or an approval/state transition won the race.
+                continue
+            return self._execute(claimed)
+        return None
+
+    def _execute(self, claimed: TaskRecord) -> TaskRecord:
+        try:
+            argument = claimed.steps[0].get("argument", "")
+            output = self.handler(argument)
+            current = self.runtime.get(actor_id=self.service_actor_id, task_id=claimed.task_id)
+            if current.state == "cancelled":
+                return current
+            if current.state != "running" or current.lease_owner != self.worker_id:
+                raise RuntimeError("task lease is no longer owned by this worker")
+            if not isinstance(output, str) or not output.strip():
+                raise ValueError("specialist returned an empty result")
+            envelope = SpecialistResult(
+                specialist=self.specialist_id, output=output[:12000]
+            ).to_payload()
+            return self.runtime.complete(
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
+                expected_version=claimed.version, worker_id=self.worker_id,
+                result=envelope,
+            )
+        except Exception:
+            current = self.runtime.get(actor_id=self.service_actor_id, task_id=claimed.task_id)
+            if current.state != "running" or current.lease_owner != self.worker_id:
+                raise
+            return self.runtime.fail(
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
+                expected_version=current.version, worker_id=self.worker_id,
+                error_code="specialist_handler_failed",
+            )
