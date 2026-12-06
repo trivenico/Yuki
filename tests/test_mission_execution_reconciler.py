@@ -140,6 +140,33 @@ class MissionExecutionReconcilerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             reconciler.reconcile(owner_id="alice", mission_id="mission-1")
 
+    def test_evidence_recovery_is_not_counted_without_journal_registration(self):
+        reconciler = MissionExecutionReconciler(
+            self.missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: True,
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: "gate-worker",
+            recover_evidence=lambda owner, actor, task: None,
+        )
+        report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(report["counts"]["evidence_recovered"], 0)
+        self.assertEqual(report["counts"]["pending_evidence"], 1)
+        self.assertEqual(report["counts"]["reconciled"], 0)
+
+    def test_task_actor_resolution_is_bound_to_exact_mission_assignment(self):
+        resolved = []
+        reconciler = MissionExecutionReconciler(
+            self.missions, self.runtime,
+            authorize_reconciliation=lambda owner, mission: True,
+            resolve_task_actor=lambda owner, mission, subtask, task, specialist: (
+                resolved.append((owner, mission, subtask, task, specialist)) or "gate-worker"
+            ),
+        )
+        report = reconciler.reconcile(owner_id="alice", mission_id="mission-1")
+        self.assertEqual(report["counts"]["pending_evidence"], 1)
+        self.assertEqual(resolved, [(
+            "alice", "mission-1", "build", self.task.run_id, "coder",
+        )])
+
     def test_reconciliation_authorization_fails_closed(self):
         reconciler = MissionExecutionReconciler(
             self.missions, self.runtime,
