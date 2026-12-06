@@ -223,6 +223,22 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(receipt["state"], "completed")
         self.assertEqual(receipt["worker_id"], "worker-a")
 
+    def test_signed_only_worker_does_not_claim_unsigned_tasks(self):
+        task_id = self.create_task()
+        database = str(Path(self.tmp.name) / "yuki.sqlite3")
+        SignedDelegationStore(database)
+        receipts = DelegationExecutionReceiptStore(database)
+        invoked = []
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: invoked.append(True) or "should not run"},
+            verify_delegation=lambda _task, _agent: ("alice", "a" * 64),
+            require_signed_delegation=True, execution_receipts=receipts,
+        )
+        self.assertIsNone(worker.run_once())
+        self.assertEqual(invoked, [])
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_signed_delegation_required_worker_fails_closed_without_verifier(self):
         with self.assertRaisesRegex(ValueError, "signed_delegation_verifier_and_receipts_required"):
             SpecialistTaskWorker(
