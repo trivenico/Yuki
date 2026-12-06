@@ -24,6 +24,7 @@ class WebhookNotificationDeliveryError(RuntimeError):
 class WebhookNotificationAdapter:
     _DESTINATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
     _SECRET = _DESTINATION
+    _HOST = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     _IDEMPOTENCY = re.compile(r"^[0-9a-f]{32}:[A-Za-z0-9_.:-]{1,128}$")
 
     def __init__(
@@ -44,7 +45,7 @@ class WebhookNotificationAdapter:
         for host in allowed_hosts:
             if not isinstance(host, str) or not host or host != host.lower() or host.endswith("."):
                 raise ValueError("invalid webhook host allowlist")
-            if any(c in host for c in "/:@?#") or len(host) > 253:
+            if not self._HOST.fullmatch(host):
                 raise ValueError("invalid webhook host allowlist")
             normalized.add(host)
         if type(timeout_seconds) not in (int, float) or not 1 <= timeout_seconds <= 30:
