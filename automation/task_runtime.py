@@ -332,7 +332,7 @@ class TaskRuntime:
             raise ValueError("worker_id must be bounded non-empty text")
         if worker_id.strip() != actor:
             raise PermissionError("executable worker identity must match the authenticated actor")
-        if not self._allowed(actor, "task:claim", task_id):
+        if not self._allowed(actor, "task:claim", ""):
             raise PermissionError("mission executable task claim is not authorized")
         if self.execution_spec_resolver is None:
             raise PermissionError("mission executable tasks require a trusted execution-spec registry")
