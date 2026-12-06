@@ -20,6 +20,7 @@ from automation.gate_first_recovery_supervisor import (
     GateFirstCodingRecoverySupervisor,
 )
 from automation.review_evidence_store import ReviewEvidenceStore
+from automation.recovery_cycle_ledger import RecoveryCycleLedger
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -98,9 +99,14 @@ def build_gate_first_recovery_scheduler(
         evidence_stager=stager,
         evidence_persister=persister,
     )
+    cycle_ledger = RecoveryCycleLedger(
+        workflow_store.database_path,
+        authorize=staging_authorize,
+    )
     supervisor = GateFirstCodingRecoverySupervisor(
         evidence_stager=stager,
         recovery=recovery,
+        cycle_ledger=cycle_ledger,
     )
     return GateFirstAuthenticatedRecoveryScheduler(
         supervisor=supervisor,
