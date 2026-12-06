@@ -64,13 +64,17 @@ class BoundedProcessExecutionService:
             input_bytes=input_bytes,
         )
 
+        execution_started = False
+
         def register_before_start(identity) -> None:
+            nonlocal execution_started
             self.ledger.register_process_identity(
                 owner_id=owner_id, execution_id=execution_id, identity=identity
             )
             self.ledger.mark_running(
                 owner_id=owner_id, execution_id=execution_id
             )
+            execution_started = True
 
         try:
             result = self.runner.run(
@@ -96,10 +100,7 @@ class BoundedProcessExecutionService:
             # A startup/registration failure can leave the reservation in
             # 'reserved'. Do not invent a terminal outcome without a durable
             # running transition; stale reconciliation requires host proof.
-            rows = self.ledger.list_for_owner(actor_id=owner_id, limit=200)
-            row = next((item for item in rows
-                        if item["execution_id"] == execution_id), None)
-            if row is not None and row["status"] == "running":
+            if execution_started:
                 self.ledger.finish(
                     owner_id=owner_id, execution_id=execution_id,
                     status="failed", failure_category="handler_failed",
