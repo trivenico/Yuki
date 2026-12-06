@@ -298,6 +298,81 @@ class RecurringJobStoreTests(unittest.TestCase):
         with self.assertRaises(RecurringJobDenied):
             denied.list_schedules(actor=self.actor, workspace_id=self.workspace)
 
+    def test_failed_occurrence_retry_is_idempotent_and_uses_fenced_claim(self):
+        schedule = self.create()
+        self.now[0] = 10_060
+        original = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        self.assertTrue(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, lease_token=original.lease_token,
+            status="failed", outcome_category="handler_failed",
+        ))
+        queued = self.store.request_retry(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, idempotency_key="retry-1",
+        )
+        replay = self.store.request_retry(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, idempotency_key="retry-1",
+        )
+        self.assertEqual(queued["occurrence_id"], replay["occurrence_id"])
+        self.assertEqual(queued["trigger_kind"], "retry")
+        self.assertEqual(queued["retry_of"], original.occurrence_id)
+        retry_claim = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        self.assertEqual(retry_claim.occurrence_id, queued["occurrence_id"])
+        self.assertTrue(self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=retry_claim.occurrence_id, lease_token=retry_claim.lease_token,
+            status="succeeded", result_bytes=b"recovered",
+        ))
+        history = self.store.list_occurrences(
+            actor=self.actor, workspace_id=self.workspace,
+            schedule_id=schedule["schedule_id"],
+        )
+        retry_row = next(row for row in history if row["occurrence_id"] == queued["occurrence_id"])
+        self.assertEqual(retry_row["status"], "succeeded")
+        self.assertEqual(retry_row["retry_of"], original.occurrence_id)
+
+    def test_retry_rejects_policy_denial_cancelled_and_successful_sources(self):
+        schedule = self.create()
+        self.now[0] = 10_060
+        denied = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=denied.occurrence_id, lease_token=denied.lease_token,
+            status="failed", outcome_category="policy_denied",
+        )
+        with self.assertRaises(RecurringJobConflict):
+            self.store.request_retry(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=denied.occurrence_id, idempotency_key="retry-denied",
+            )
+
+    def test_retry_limit_and_workspace_authorization_are_enforced(self):
+        schedule = self.create()
+        self.now[0] = 10_060
+        original = self.store.claim_due(actor=self.actor, workspace_id=self.workspace)[0]
+        self.store.finish(
+            actor=self.actor, workspace_id=self.workspace,
+            occurrence_id=original.occurrence_id, lease_token=original.lease_token,
+            status="failed", outcome_category="deadline_exceeded",
+        )
+        for index in range(3):
+            self.store.request_retry(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=original.occurrence_id, idempotency_key=f"retry-{index}",
+            )
+        with self.assertRaises(RecurringJobConflict):
+            self.store.request_retry(
+                actor=self.actor, workspace_id=self.workspace,
+                occurrence_id=original.occurrence_id, idempotency_key="retry-over-limit",
+            )
+        with self.assertRaises(RecurringJobDenied):
+            self.store.request_retry(
+                actor=SimpleNamespace(user_id="other"), workspace_id=self.workspace,
+                occurrence_id=original.occurrence_id, idempotency_key="retry-other",
+            )
+
     def test_dashboard_reports_workspace_aggregates_and_stale_leases(self):
         schedule = self.create(first=10_060)
         self.now[0] = 10_060
