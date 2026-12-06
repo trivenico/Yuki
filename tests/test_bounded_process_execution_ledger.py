@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,7 +133,8 @@ class BoundedProcessExecutionLedgerTests(unittest.TestCase):
             authorize=lambda actor, action, resource: True,
             confirm_process_stopped=verify_after_heartbeat,
         )
-        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        time.sleep(0.02)
+        cutoff = datetime.now(timezone.utc).isoformat()
         self.assertEqual(
             verifier.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 0
         )
