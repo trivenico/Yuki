@@ -40,6 +40,7 @@ class WorkspaceOAuthCredentialTests(unittest.TestCase):
         self.allowed = {("owner", "integrations:manage"), ("admin", "integrations:manage")}
         self.service = WorkspaceOAuthCredentialService(
             vault,
+            consent_check=lambda actor, workspace, provider, account, scopes: True,
             authorize=lambda actor, action, workspace: (
                 (actor.user_id, action) in self.allowed
                 and workspace == "ws-" + "a" * 24
@@ -93,6 +94,7 @@ class WorkspaceOAuthCredentialTests(unittest.TestCase):
     def test_authorization_callback_failure_fails_closed(self):
         denied = WorkspaceOAuthCredentialService(
             self.service.vault, authorize=lambda *_: (_ for _ in ()).throw(RuntimeError()),
+            consent_check=lambda *_: True,
         )
         with self.assertRaises(WorkspaceOAuthCredentialAccessDenied):
             denied.store(
