@@ -111,6 +111,8 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
             )
 
     def test_specialist_activity_reports_contributions_and_reviews_without_ranking(self):
+        self.submit("security-reviewer", "agree", "activity-security-01")
+        self.submit("qa-reviewer", "agree", "activity-qa-000001")
         report = self.outcomes.specialist_activity_report(
             actor_id="alice", mission_id="review-mission", min_sample=3,
         )
