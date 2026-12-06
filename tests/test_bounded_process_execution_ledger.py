@@ -1,0 +1,119 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from automation.bounded_process_execution_ledger import (
+    BoundedProcessExecutionLedger,
+    ProcessExecutionConflict,
+    ProcessExecutionDenied,
+    ProcessExecutionLedgerError,
+)
+
+
+class BoundedProcessExecutionLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.allowed = {"tenant-a", "tenant-b"}
+        self.ledger = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "workflow.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor in self.allowed and action in {
+                    "agent:process:execute", "agent:process:observe",
+                    "agent:process:reconcile",
+                }
+            ),
+        )
+
+    def test_reserve_start_finish_and_owner_scoped_read(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-1",
+            handler_id="recovery-v1", input_bytes=b'{"task":"task-1"}',
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-1")
+        self.ledger.heartbeat(owner_id="tenant-a", execution_id="exec-1")
+        self.ledger.finish(
+            owner_id="tenant-a", execution_id="exec-1",
+            status="succeeded", result_bytes=b'{"recovered":true}',
+        )
+        rows = self.ledger.list_for_owner(actor_id="tenant-a")
+        self.assertEqual(rows[0]["status"], "succeeded")
+        self.assertIsNotNone(rows[0]["result_sha256"])
+        self.assertNotIn("task_id", rows[0])
+        self.assertEqual(self.ledger.list_for_owner(actor_id="tenant-b"), ())
+
+    def test_reservation_is_idempotent_only_for_exact_immutable_input(self):
+        args = dict(
+            owner_id="tenant-a", execution_id="exec-2",
+            handler_id="recovery-v1", input_bytes=b"same",
+        )
+        self.assertEqual(self.ledger.reserve(**args), "exec-2")
+        self.assertEqual(self.ledger.reserve(**args), "exec-2")
+        with self.assertRaises(ProcessExecutionConflict):
+            self.ledger.reserve(**{**args, "input_bytes": b"different"})
+
+    def test_cross_owner_identifier_collision_does_not_disclose_record(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="shared-id",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        with self.assertRaises(ProcessExecutionConflict):
+            self.ledger.reserve(
+                owner_id="tenant-b", execution_id="shared-id",
+                handler_id="recovery-v1", input_bytes=b"payload",
+            )
+
+    def test_reconcile_marks_abandoned_running_attempt_interrupted(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-3",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-3")
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        self.assertEqual(
+            self.ledger.reconcile_abandoned(actor_id="tenant-a", older_than=cutoff), 1
+        )
+        row = self.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "interrupted")
+        self.assertEqual(row["failure_category"], "parent_interrupted")
+        self.assertIsNone(row["result_sha256"])
+        with self.assertRaises(ProcessExecutionLedgerError):
+            self.ledger.heartbeat(owner_id="tenant-a", execution_id="exec-3")
+
+    def test_terminal_outcome_requires_result_or_failure_category(self):
+        self.ledger.reserve(
+            owner_id="tenant-a", execution_id="exec-4",
+            handler_id="recovery-v1", input_bytes=b"payload",
+        )
+        self.ledger.mark_running(owner_id="tenant-a", execution_id="exec-4")
+        with self.assertRaises(ValueError):
+            self.ledger.finish(
+                owner_id="tenant-a", execution_id="exec-4",
+                status="succeeded", result_bytes=None,
+            )
+        with self.assertRaises(ValueError):
+            self.ledger.finish(
+                owner_id="tenant-a", execution_id="exec-4",
+                status="failed", failure_category="none",
+            )
+
+    def test_authorization_failure_and_invalid_identity_fail_closed(self):
+        denied = BoundedProcessExecutionLedger(
+            str(Path(self.tmp.name) / "denied.sqlite3"),
+            authorize=lambda actor, action, resource: False,
+        )
+        with self.assertRaises(ProcessExecutionDenied):
+            denied.reserve(
+                owner_id="tenant-a", execution_id="exec-5",
+                handler_id="recovery-v1", input_bytes=b"payload",
+            )
+        with self.assertRaises(ValueError):
+            self.ledger.reserve(
+                owner_id=" tenant-a", execution_id="exec-6",
+                handler_id="recovery-v1", input_bytes=b"payload",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
