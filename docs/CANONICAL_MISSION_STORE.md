@@ -243,3 +243,28 @@ and no agents are dispatched. The service requires the exact same evidence,
 review, and resolution store instances and shared SQLite database. The host
 still owns reviewer scheduling, new-evidence preparation, and the separate
 authorized mission-acceptance workflow.
+
+
+## Authenticated mission evidence API
+
+`api/mission_quality.py` exposes owner-scoped evidence operations through a
+live built-in bearer session:
+
+- `POST /v1/missions/{mission_id}/evidence-snapshots` captures a snapshot.
+  The request body must be empty and an `Idempotency-Key` header is required.
+  New captures return 201; exact retries return 200. The response contains
+  snapshot identity, digest, status, and bounded completeness metadata only.
+- `GET /v1/missions/{mission_id}/evidence-snapshots/{snapshot_id}` returns the
+  owner-authorized immutable snapshot.
+- `GET /v1/missions/{mission_id}/evidence-snapshots/{snapshot_id}/quality`
+  returns the read-only quality gate projection. The mission path is checked
+  against the snapshot's canonical mission identity.
+
+The API derives owner identity exclusively from the authenticated session.
+It does not accept owner IDs, reviewer IDs, approvals, task IDs, or output
+payloads from the request. It uses no-store/nosniff headers and sanitized
+errors. The optional runtime integration requires both a concrete
+`MissionEvidenceStore` and a `MissionQualityGateService` using that exact
+evidence store; host code must construct the review and human-resolution
+authorization callbacks before mounting the API. No reviewer dispatch,
+human acceptance, or background scheduling is performed by these routes.
