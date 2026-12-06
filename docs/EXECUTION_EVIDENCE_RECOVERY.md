@@ -435,6 +435,9 @@ are fixed by trusted server configuration and bounded at construction.
 The response contains only the durable cycle ID, status, and bounded counts.
 It does not expose task IDs, staged output, exception text, or stack traces.
 No scheduler thread or recurring job is started. The API action is synchronous
-and finite; graceful application shutdown continues to own only the resources
-that the host runtime explicitly composes. Until the host supplies a genuine
+and finite. `ConversationRuntime.close()` sets a thread-safe shutdown signal
+that the supervisor checks between tasks, so an in-flight cycle stops
+cooperatively and records an interrupted outcome. This does not forcibly
+terminate a task already being recovered; host shutdown must still allow the
+bounded in-flight operation to finish. Until the host supplies a genuine
 owner mapping and all recovery adapters, the endpoint remains unavailable.
