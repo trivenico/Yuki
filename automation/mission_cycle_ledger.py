@@ -415,8 +415,17 @@ class MissionCycleLedger:
         prolonged_cutoff = (now_dt - __import__("datetime").timedelta(seconds=prolonged_after_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            running_heartbeats = db.execute(
+                "SELECT heartbeat_at FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=?",
+                (owner, mission, "running"),
+            ).fetchall()
+            stale_ages = [
+                max(0, int((now_dt - datetime.fromisoformat(row["heartbeat_at"])).total_seconds()))
+                for row in running_heartbeats
+                if row["heartbeat_at"] < stale_cutoff
+            ]
             metrics = {
-                "stale_heartbeat": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND heartbeat_at<?", (owner, mission, "running", stale_cutoff)).fetchone()[0], stale_after_seconds),
+                "stale_heartbeat": (max(stale_ages, default=0), stale_after_seconds),
                 "repeated_failures": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND finished_at>=?", (owner, mission, "failed", failure_cutoff)).fetchone()[0], failure_threshold),
                 "prolonged_execution": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND started_at<?", (owner, mission, "running", prolonged_cutoff)).fetchone()[0], 1),
             }
