@@ -354,5 +354,207 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 )
 
 
+    def test_persisted_stores_drive_full_successor_review_to_mission_reconciliation(self):
+        """Exercise real SQLite stores across proposal, evidence, task, decision and verify."""
+        import hashlib
+        from automation.successor_review_decisions import SuccessorCriterionAssessment
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflow = WorkflowRunStore(str(root / "workflow.sqlite3"))
+            runtime = TaskRuntime(workflow, authorize=lambda *args: True)
+            audit = lambda event: None
+            state = {
+                "review_id": None,
+                "evidence_membership": set(),
+                "reviewer_task_id": None,
+                "manifest": None,
+            }
+            scope = {
+                "owner_id": "alice", "mission_id": "mission-live",
+                "plan_id": "plan-live", "subtask_id": "build",
+                "executor_agent_id": "coder", "source_task_id": None,
+                "mission_version": None, "source_task_state": "succeeded",
+            }
+
+            composition = SuccessorReviewComposition(
+                runtime=runtime,
+                proposal_database_path=str(root / "proposals.sqlite3"),
+                materializer_database_path=str(root / "materializer.sqlite3"),
+                decision_database_path=str(root / "decisions.sqlite3"),
+                evidence_database_path=str(root / "evidence.sqlite3"),
+                proposal_authorize=lambda actor, action, resource: actor == "alice",
+                predecessor_scope=lambda owner, review: {
+                    **scope, "review_id": review, "decision_digest": "a" * 64,
+                    "outcome": "failed", "evidence_refs": ("old-evidence",),
+                },
+                reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer",
+                proposal_manifest_resolver=lambda owner, predecessor, refs: state["manifest"],
+                proposal_audit=audit,
+                materializer_authorize=lambda actor, action, resource: actor == "alice",
+                materializer_live_scope=lambda owner, proposal: dict(scope),
+                reviewer_info=lambda owner, reviewer: {
+                    "agent_id": reviewer, "enabled": True,
+                    "capabilities": ["review"], "action": "emit",
+                },
+                materializer_manifest_resolver=lambda owner, proposal: proposal.evidence_manifest,
+                evidence_available=lambda owner, review, ref, digest: (
+                    composition.evidence.has_for_review(
+                        actor_id=owner, review_id=review,
+                        evidence_ref=ref, expected_sha256=digest,
+                    )
+                ),
+                decision_authorize=lambda actor, action, resource: actor == "reviewer",
+                decision_review_scope=lambda reviewer, review: {
+                    "owner_id": "alice", "review_id": review,
+                    "reviewer_agent_id": reviewer,
+                    "reviewer_task_id": state["reviewer_task_id"],
+                    "plan_id": "plan-live", "mission_id": "mission-live",
+                    "subtask_id": "build", "executor_agent_id": "coder",
+                    "supersedes_review_id": "review-old",
+                    "supersedes_decision_digest": "a" * 64,
+                    "predecessor_decision_digest": "a" * 64,
+                    "predecessor_outcome": "failed",
+                    "predecessor_evidence_refs": ("old-evidence",),
+                    "successor_evidence_refs": ("fresh-evidence",),
+                    "source_task_id": scope["source_task_id"],
+                    "mission_version": scope["mission_version"],
+                    "manifest_digest": state["manifest_digest"],
+                    "evidence_manifest": state["manifest"],
+                },
+                reviewer_task_state=lambda reviewer, task_id: (
+                    workflow.get(task_id).state if workflow.get(task_id) else "missing"
+                ),
+                decision_audit=audit,
+                evidence_authorize=lambda actor, action, resource: actor == "alice",
+                evidence_task_state=lambda actor, task_id: (
+                    workflow.get(task_id).state if workflow.get(task_id) else "missing"
+                ),
+                review_allows_evidence=lambda actor, review, ref, digest: (
+                    (actor, review, ref, digest) in state["evidence_membership"]
+                ),
+                evidence_audit=audit,
+                verification_live_scope=lambda owner, proposal: {
+                    **scope, "evidence_manifest": proposal.evidence_manifest,
+                },
+                mission_authorize=lambda *args: True,
+            )
+
+            plan = {"subtasks": [{
+                "subtask_id": "build", "executor_agent_id": "coder",
+                "dependencies": [], "acceptance_criteria": [
+                    "The delivered artifact satisfies the approved acceptance criterion."
+                ],
+            }]}
+            composition.missions.create(
+                mission_id="mission-live", plan_id="plan-live", owner_id="alice",
+                plan=plan, initial_decision_digest="a" * 64,
+            )
+
+            source = workflow.create(
+                idempotency_key="source-build", workflow_name="coding",
+                definition=[{"name": "execute", "action": "emit", "argument": "artifact",
+                             "requires_approval": True}],
+                owner_id="alice",
+            )
+            composition.missions.link_task(
+                mission_id="mission-live", owner_id="alice",
+                subtask_id="build", task_id=source.run_id,
+            )
+            approved_source = workflow.approve(
+                source.run_id, actor_id="alice", session_id="source-approval",
+                expected_version=source.version,
+            )
+            claimed_source = workflow.claim_next(worker_id="alice", lease_seconds=60)
+            workflow.transition_with_event(
+                claimed_source.run_id, expected_version=claimed_source.version,
+                to_state="succeeded", event_kind="task.completed", actor_id="alice",
+                event_payload={"result": "artifact"}, result={"status": "ok"},
+                expected_lease_owner="alice",
+            )
+            composition.missions.mark_source_task_succeeded(
+                owner_id="alice", mission_id="mission-live",
+                subtask_id="build", task_id=source.run_id,
+            )
+            scope["source_task_id"] = source.run_id
+            scope["mission_version"] = composition.missions.get(
+                mission_id="mission-live", owner_id="alice",
+            ).version
+
+            evidence_bytes = b"verified artifact from succeeded source task"
+            evidence = composition.evidence.register(
+                actor_id="alice", source_task_id=source.run_id,
+                content=evidence_bytes, media_type="text/plain",
+            )
+            state["manifest"] = ((
+                "criterion-1", evidence.evidence_ref, evidence.sha256,
+                "The delivered artifact satisfies the approved acceptance criterion.",
+            ),)
+            pending = composition.proposals.create(
+                owner_id="alice", supersedes_review_id="review-old",
+                executor_agent_id="coder", reviewer_agent_id="reviewer",
+                evidence_refs=(evidence.evidence_ref,),
+                idempotency_key="successor-live-1", confirm=True,
+            )
+            state["review_id"] = pending.successor_review_id
+            state["evidence_membership"].add((
+                "alice", pending.successor_review_id,
+                evidence.evidence_ref, evidence.sha256,
+            ))
+            state["manifest_digest"] = pending.manifest_digest
+            proposal = composition.proposals.approve(
+                owner_id="alice", successor_review_id=pending.successor_review_id,
+                expected_digest=pending.manifest_digest,
+                expected_version=pending.version, confirm=True,
+            )
+
+            reviewer_task = composition.materializer.materialize(
+                owner_id="alice", successor_review_id=proposal.successor_review_id,
+            )
+            state["reviewer_task_id"] = reviewer_task.task_id
+            approved_reviewer = workflow.approve(
+                reviewer_task.task_id, actor_id="alice",
+                session_id="reviewer-approval", expected_version=reviewer_task.version,
+            )
+            claimed_reviewer = workflow.claim_next(worker_id="reviewer", lease_seconds=60)
+            self.assertEqual(claimed_reviewer.run_id, approved_reviewer.run_id)
+            workflow.transition_with_event(
+                claimed_reviewer.run_id, expected_version=claimed_reviewer.version,
+                to_state="succeeded", event_kind="task.completed", actor_id="reviewer",
+                event_payload={"result": "review complete"}, result={"status": "ok"},
+                expected_lease_owner="reviewer",
+            )
+
+            decision = composition.decisions.record(
+                reviewer_agent_id="reviewer", review_id=proposal.successor_review_id,
+                assessments=(SuccessorCriterionAssessment(
+                    "criterion-1", "verified", (evidence.evidence_ref,),
+                    "The artifact satisfies the acceptance criterion.",
+                    "The delivered artifact satisfies the approved acceptance criterion.",
+                ),),
+            )
+            self.assertEqual(
+                composition.decisions.get(
+                    owner_id="alice", review_id=proposal.successor_review_id,
+                ),
+                decision,
+            )
+            result = composition.pipeline.verify_and_reconcile(
+                owner_id="alice", review_id=proposal.successor_review_id,
+            )
+            self.assertTrue(result["reconciled"])
+            self.assertEqual(result["reconciliation"].new_version, scope["mission_version"] + 1)
+            replay = composition.pipeline.verify_and_reconcile(
+                owner_id="alice", review_id=proposal.successor_review_id,
+            )
+            self.assertFalse(replay["reconciliation"].applied)
+            self.assertEqual(
+                composition.missions.get(
+                    mission_id="mission-live", owner_id="alice",
+                ).active_decision_digest,
+                decision.decision_digest,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
