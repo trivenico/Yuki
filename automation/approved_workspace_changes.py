@@ -351,7 +351,6 @@ class ApprovedTestRunner:
         snapshot_context = tempfile.TemporaryDirectory(prefix="yuki-approved-tests-")
         try:
             snapshot_root = Path(snapshot_context.name)
-            snapshot_manifest = []
             expected_by_path = {entry["path"]: entry["sha256"] for entry in source_manifest_before}
             for item in snapshot_files:
                 relative = item.relative_to(self.root).as_posix()
@@ -366,13 +365,9 @@ class ApprovedTestRunner:
                 if staged_digest != actual_digest:
                     raise WorkspaceChangeError("approved test snapshot failed digest verification.")
                 os.chmod(destination, 0o400)
-                snapshot_manifest.append({"path": relative, "sha256": staged_digest})
             # Make the staged tree non-writable before the child is launched.
             for directory, _subdirs, _files in os.walk(snapshot_root, topdown=False):
                 os.chmod(directory, 0o500)
-            snapshot_digest = hashlib.sha256(json.dumps(
-                snapshot_manifest, sort_keys=True, separators=(",", ":"),
-            ).encode("utf-8")).hexdigest()
             self._record(principal.actor_id, "tests.run", "started", run_digest, test_module)
             env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(snapshot_root),
                    "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
