@@ -927,11 +927,13 @@ class RecurringJobStore:
 
     def record_recommendation_feedback(
         self, *, actor: Any, workspace_id: str, schedule_id: str,
-        outcome: str, idempotency_key: str,
+        outcome_category: str, outcome: str, idempotency_key: str,
     ) -> dict[str, Any]:
         """Append bounded operator feedback for a currently evidenced recommendation."""
         actor_id = self._allowed(actor, workspace_id, "automation:manage")
         schedule = self._schedule_id(schedule_id)
+        if outcome_category not in {"handler_failed", "deadline_exceeded", "lease_expired", "policy_denied", "schedule_inactive", "cancelled"}:
+            raise ValueError("invalid_outcome_category")
         if outcome not in {"accepted", "rejected", "deferred"}:
             raise ValueError("invalid_feedback_outcome")
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
@@ -956,21 +958,17 @@ class RecurringJobStore:
                     raise RecurringJobConflict("idempotency key reused with different feedback")
                 db.execute("COMMIT")
                 return {"event_id": existing["event_id"], "outcome": existing["outcome"], "replayed": True}
-            rows = db.execute("""SELECT outcome_category,COUNT(*) AS count
-                FROM recurring_occurrences
-                WHERE workspace_id=? AND schedule_id=? AND status IN ('failed','cancelled')
-                  AND finished_at>=? AND finished_at<=?
-                GROUP BY outcome_category""",
-                (workspace_id, schedule, max(0, now - 30 * 86400), now)).fetchall()
-            category = next((row["outcome_category"] for row in rows
-                             if row["outcome_category"] in categories and int(row["count"]) >= 2), None)
-            if category is None:
+            row = db.execute("""SELECT COUNT(*) AS count FROM recurring_occurrences
+                WHERE workspace_id=? AND schedule_id=? AND outcome_category=?
+                  AND status IN ('failed','cancelled') AND finished_at>=? AND finished_at<=?""",
+                (workspace_id, schedule, outcome_category, max(0, now - 30 * 86400), now)).fetchone()
+            if outcome_category not in categories or int(row["count"]) < 2:
                 db.execute("ROLLBACK")
                 raise RecurringJobConflict("recommendation is no longer evidenced")
             pattern_id = hashlib.sha256(
-                f"{workspace_id}|{schedule}|{category}".encode("utf-8")
+                f"{workspace_id}|{schedule}|{outcome_category}".encode("utf-8")
             ).hexdigest()
-            digest = hashlib.sha256(f"{schedule}|{outcome}".encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{schedule}|{outcome_category}|{outcome}".encode("utf-8")).hexdigest()
             event_id = uuid.uuid4().hex
             db.execute("""INSERT INTO recurring_recommendation_feedback
                 (event_id,workspace_id,schedule_id,pattern_id,outcome,actor_id,
@@ -979,7 +977,7 @@ class RecurringJobStore:
                 (event_id, workspace_id, schedule, pattern_id, outcome,
                  actor_id, idempotency_key, digest, now))
             db.execute("COMMIT")
-        return {"event_id": event_id, "outcome": outcome, "replayed": False}
+        return {"event_id": event_id, "pattern_id": pattern_id, "outcome": outcome, "replayed": False}
 
     def recommendation_feedback_report(
         self, *, actor: Any, workspace_id: str, limit: int = 100,
