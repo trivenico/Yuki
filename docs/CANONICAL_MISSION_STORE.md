@@ -210,3 +210,14 @@ required by its configured adapters. The mission owner authorization callback
 must separately permit the owner-scoped `mission:task:complete` reconciliation
 operation. These are host configuration responsibilities, not inferred from
 worker IDs.
+
+
+The final claim boundary is transactional: `TaskRuntime.claim_mission_task`
+authorizes the worker's `task:claim` capability, then
+`MissionStore._claim_assigned_task` rechecks mission ownership, active mission
+status, exact task/subtask/specialist linkage, approval digest, workflow type,
+and every dependency state inside the same `BEGIN IMMEDIATE` transaction
+that acquires the workflow lease. This closes the race where a predecessor
+could be invalidated by review after an earlier readiness read but before a
+dependent specialist task was claimed. The host mission authorization adapter
+must allow `mission:task:claim` for the trusted mission owner.
