@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from typing import Any, Callable
 
 from automation.mission_cycle_ledger import MissionCycleConflict, MissionCycleLedger
+from automation.mission_cycle_notification_outbox import MissionCycleNotificationOutbox
 from core.auth import BuiltInAuthService
 
 _MISSION = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
@@ -24,6 +25,7 @@ class AuthenticatedMissionCycleAPI:
         self, app: Any, auth_service: BuiltInAuthService,
         ledger: MissionCycleLedger,
         resolve_owner: Callable[[Any, str], str],
+        notification_outbox: MissionCycleNotificationOutbox | None = None,
     ) -> None:
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
@@ -31,7 +33,12 @@ class AuthenticatedMissionCycleAPI:
             raise TypeError("ledger must be a MissionCycleLedger")
         if not callable(resolve_owner):
             raise TypeError("a trusted authenticated-user-to-owner resolver is required")
+        if notification_outbox is not None and not isinstance(notification_outbox, MissionCycleNotificationOutbox):
+            raise TypeError("notification_outbox must be a MissionCycleNotificationOutbox")
+        if notification_outbox is not None and notification_outbox._path != ledger.database_path:
+            raise ValueError("notification outbox must share the mission cycle database")
         self.app, self.auth, self.ledger, self._resolve_owner = app, auth_service, ledger, resolve_owner
+        self.notification_outbox = notification_outbox
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -50,13 +57,16 @@ class AuthenticatedMissionCycleAPI:
         alert_evaluate = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/evaluate", path)
         alert_ack = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/([0-9a-f]{32})/ack", path)
         alert_events = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alert-events", path)
-        if not any((create, summary, recover, read, events, alerts, alert_evaluate, alert_ack, alert_events)):
+        notification_enqueue = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/notifications/enqueue", path)
+        notification_list = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/notifications", path)
+        notification_dispatch = re.fullmatch(rf"/v1/missions/({_MISSION})/cycles/alerts/notifications/dispatch", path)
+        if not any((create, summary, recover, read, events, alerts, alert_evaluate, alert_ack, alert_events, notification_enqueue, notification_list, notification_dispatch)):
             await self.app(scope, receive, send)
             return
         user = await self._user(scope)
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
-        mission_id = (create or summary or recover or read or events or alerts or alert_evaluate or alert_ack or alert_events).group(1)
+        mission_id = (create or summary or recover or read or events or alerts or alert_evaluate or alert_ack or alert_events or notification_enqueue or notification_list or notification_dispatch).group(1)
         try:
             owner_id = await asyncio.to_thread(self._resolve_owner, user, mission_id)
             if not isinstance(owner_id, str) or not owner_id.strip():
@@ -93,6 +103,39 @@ class AuthenticatedMissionCycleAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 result = await asyncio.to_thread(self.ledger.acknowledge_alert, owner_id=owner_id, mission_id=mission_id, alert_id=alert_ack.group(2))
                 return await self._respond(send, 200, {"alert": result})
+            if notification_enqueue and method == "POST":
+                if self.notification_outbox is None:
+                    return await self._respond(send, 503, {"error": "notification_delivery_unconfigured"})
+                payload = await self._body(receive)
+                if set(payload) != {"event_ids"} or not isinstance(payload["event_ids"], list):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.notification_outbox.enqueue_alert_events,
+                    owner_id=owner_id, mission_id=mission_id, event_ids=payload["event_ids"],
+                )
+                return await self._respond(send, 202, result)
+            if notification_list and method == "GET":
+                if self.notification_outbox is None:
+                    return await self._respond(send, 503, {"error": "notification_delivery_unconfigured"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                rows = await asyncio.to_thread(
+                    self.notification_outbox.list_deliveries, owner_id=owner_id,
+                    mission_id=mission_id, limit=int(query.get("limit", ["100"])[0]),
+                )
+                return await self._respond(send, 200, {"deliveries": list(rows)})
+            if notification_dispatch and method == "POST":
+                if self.notification_outbox is None:
+                    return await self._respond(send, 503, {"error": "notification_delivery_unconfigured"})
+                payload = await self._body(receive)
+                if set(payload) - {"limit"} or ("limit" in payload and type(payload["limit"]) is not int):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                result = await asyncio.to_thread(
+                    self.notification_outbox.dispatch_due, owner_id=owner_id,
+                    mission_id=mission_id, limit=payload.get("limit", 20),
+                )
+                return await self._respond(send, 200, result)
             if alert_events and method == "GET":
                 query = parse_qs(scope.get("query_string", b"").decode("ascii"), strict_parsing=True)
                 if set(query) - {"limit", "before_event_id"} or any(len(v) != 1 for v in query.values()):
