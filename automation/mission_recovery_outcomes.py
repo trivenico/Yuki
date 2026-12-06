@@ -262,6 +262,65 @@ class MissionRecoveryOutcomeStore:
             return {"outcome_id": outcome_id, "outcome": outcome,
                     "outcome_sha256": digest, "replayed": False}
 
+
+    def learning_report(
+        self, *, actor_id: str, mission_id: str, min_sample: int = 3,
+    ) -> dict[str, Any]:
+        """Return descriptive, owner-scoped historical outcome aggregates only."""
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("actor_id is invalid")
+        if not isinstance(mission_id, str) or not _ID.fullmatch(mission_id):
+            raise ValueError("mission_id is invalid")
+        if type(min_sample) is not int or not 3 <= min_sample <= 100:
+            raise ValueError("min_sample must be between 3 and 100")
+        self._require(actor_id, "mission:recovery:outcome:read", mission_id)
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT outcome_json,outcome_sha256 FROM mission_recovery_outcomes
+                WHERE mission_id=? AND owner_id=? ORDER BY created_at,outcome_id
+                LIMIT 1000
+            """, (mission_id, actor_id)).fetchall()
+        counts = {
+            "observed_improvement": 0, "observed_regression": 0,
+            "no_observed_change": 0, "insufficient_data": 0,
+        }
+        before_issues = after_issues = review_before = review_after = 0
+        measured = 0
+        for row in rows:
+            encoded = row["outcome_json"]
+            if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != row["outcome_sha256"]:
+                raise ValueError("mission recovery outcome integrity check failed")
+            item = json.loads(encoded)
+            category = item.get("category")
+            if category not in counts:
+                raise ValueError("stored recovery outcome category is invalid")
+            counts[category] += 1
+            if category != "insufficient_data":
+                before_issues += len(item["before"]["incomplete_subtasks"]) + len(item["before"]["failed_subtasks"])
+                after_issues += len(item["after"]["incomplete_subtasks"]) + len(item["after"]["failed_subtasks"])
+                review_before += min(item["before"]["review_count"], item["before"]["required_reviews"])
+                review_after += min(item["after"]["review_count"], item["after"]["required_reviews"])
+                measured += 1
+        total = len(rows)
+        return {
+            "mission_id": mission_id,
+            "sample_count": total,
+            "minimum_sample": min_sample,
+            "confidence": "insufficient_sample" if total < min_sample else "descriptive_sample_available",
+            "outcome_counts": counts,
+            "observed_improvement_share": (counts["observed_improvement"] / total) if total else None,
+            "observed_regression_share": (counts["observed_regression"] / total) if total else None,
+            "mean_unresolved_item_delta": ((after_issues - before_issues) / measured) if measured else None,
+            "mean_independent_review_coverage_delta": ((review_after - review_before) / measured) if measured else None,
+            "interpretation": "descriptive_historical_observation_not_causal_or_predictive",
+            "policy_updates": 0,
+            "automatic_actions_taken": 0,
+            "approval_granted": False,
+            "mission_accepted": False,
+            "externally_verified": False,
+            "truncated": total == 1000,
+        }
+
     def get(self, *, actor_id: str, outcome_id: str) -> dict[str, Any]:
         if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
             raise ValueError("actor_id is invalid")
