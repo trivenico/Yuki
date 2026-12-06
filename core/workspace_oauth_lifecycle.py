@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from core.workspace_oauth_credentials import WorkspaceOAuthCredentialService
-from core.workspace_oauth_registry import SQLiteWorkspaceOAuthRegistry
+from core.workspace_oauth_registry import (
+    SQLiteWorkspaceOAuthRegistry, WorkspaceOAuthConsentRequired,
+)
 
 
 @dataclass(frozen=True)
@@ -43,10 +45,14 @@ class WorkspaceOAuthLifecycleService:
         provider_id: str, account_id: str,
     ) -> WorkspaceOAuthDisconnectResult:
         # Read only inside the trusted service boundary; never return token data.
-        credential = self.credentials.get_for_trusted_execution(
-            actor=actor, workspace_id=workspace_id,
-            provider_id=provider_id, account_id=account_id,
-        )
+        try:
+            credential = self.credentials.get_for_trusted_execution(
+                actor=actor, workspace_id=workspace_id,
+                provider_id=provider_id, account_id=account_id,
+            )
+        except WorkspaceOAuthConsentRequired:
+            # Consent may already have been revoked during a prior partial saga.
+            credential = None
         attempted = credential is not None and self._provider_revoker is not None
         remote_revoked = False
         if attempted:
