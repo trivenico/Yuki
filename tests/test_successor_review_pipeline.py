@@ -50,8 +50,8 @@ class SuccessorReviewPipelineTests(unittest.TestCase):
     def setUp(self):
         self.proposal = SimpleNamespace(
             successor_review_id="review-1", owner_id="owner-1",
-            status="approved_pending_task", reviewer_agent_id="reviewer-1",
-            plan_id="plan-1", subtask_id="subtask-1",
+            status="approved_pending_task", reviewer_agent_id="reviewer-1", mission_id="mission-1",
+            plan_id="plan-1", mission_id="mission-1", subtask_id="subtask-1",
             executor_agent_id="executor-1", supersedes_review_id="prior-review",
             supersedes_decision_digest="a" * 64, manifest_digest="b" * 64,
         )
@@ -82,6 +82,12 @@ class SuccessorReviewPipelineTests(unittest.TestCase):
 
     def test_decision_from_different_reviewer_task_is_rejected(self):
         self.decision.reviewer_task_id = "other-task"
+        with self.assertRaises(SuccessorReviewPipelineError):
+            self.pipeline.verify_and_reconcile(owner_id="owner-1", review_id="review-1")
+        self.assertEqual(self.reconciled, [])
+
+    def test_decision_from_different_mission_is_rejected(self):
+        self.decision.mission_id = "mission-2"
         with self.assertRaises(SuccessorReviewPipelineError):
             self.pipeline.verify_and_reconcile(owner_id="owner-1", review_id="review-1")
         self.assertEqual(self.reconciled, [])
