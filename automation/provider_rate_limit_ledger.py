@@ -66,6 +66,35 @@ class ProviderRateLimitLedger:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
+    def snapshot(self, provider_id: str) -> dict[str, float | int]:
+        """Return a non-consuming provider-wide quota snapshot for trusted operators."""
+        if not isinstance(provider_id, str) or provider_id not in self._policies:
+            raise ValueError("provider has no configured rate-limit policy")
+        capacity, refill = self._policies[provider_id]
+        now = float(self._clock())
+        if not math.isfinite(now) or now < 0:
+            raise ValueError("invalid_clock")
+        db = self._connect()
+        try:
+            row = db.execute(
+                "SELECT tokens,updated_at FROM provider_rate_limit_buckets WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+        finally:
+            db.close()
+        if row is None:
+            tokens = float(capacity)
+        else:
+            previous_tokens, previous_time = row
+            effective_now = max(now, previous_time)
+            tokens = min(float(capacity), previous_tokens + (effective_now - previous_time) * refill)
+        return {
+            "capacity": capacity,
+            "available_tokens": round(tokens, 6),
+            "refill_per_second": refill,
+            "retry_after_seconds": round(max(0.0, 1.0 - tokens) / refill, 6),
+        }
+
     def acquire(self, provider_id: str) -> RateLimitDecision:
         if not isinstance(provider_id, str) or provider_id not in self._policies:
             raise ValueError("provider has no configured rate-limit policy")
