@@ -45,10 +45,29 @@ class AuthenticatedRecurringAutomationAPI:
         item = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})", path)
         action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/({_SCHEDULE})/(pause|resume|skip-next|run-now|occurrences)", path)
         audit = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-audit", path)
+        dashboard = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-dashboard", path)
+        retry_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{32})/retry", path)
         if not any((base, item, action, audit, dashboard, retry_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
+            if retry_action and method == "POST":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                key = self._header(scope, b"idempotency-key")
+                if key is None:
+                    return await self._respond(send, 400, {"error": "idempotency_key_required"})
+                result = await asyncio.to_thread(
+                    self.store.request_retry, actor=user, workspace_id=retry_action.group(1),
+                    occurrence_id=retry_action.group(2), idempotency_key=key,
+                )
+                return await self._respond(send, 202, {"occurrence": result})
+            if dashboard and method == "GET":
+                result = await asyncio.to_thread(
+                    self.store.dashboard, actor=user, workspace_id=dashboard.group(1),
+                )
+                return await self._respond(send, 200, {"dashboard": result})
             if base and method == "POST":
                 payload = await self._body(receive)
                 if set(payload) != {"task_type", "input_data", "interval_seconds", "first_run_at"}:
