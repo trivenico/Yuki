@@ -424,3 +424,27 @@ any selected remediation through the existing remediation proposal, human
 decision, fresh execution-policy, and approval-gated task-preparation
 boundaries. The canonical mission CI workflow discovers this test module via
 the `test_mission*.py` pattern.
+
+
+## Authenticated mission recovery API
+
+`api/mission_recovery.py` exposes the diagnosis and planning ledgers through
+live built-in bearer sessions. The API derives the owner exclusively from the
+authenticated session and uses strict bounded JSON bodies and idempotency
+headers:
+
+- `POST /v1/missions/{mission_id}/recovery-diagnoses` creates a diagnosis;
+  its only optional field is an owner-authorized `snapshot_id`.
+- `GET /v1/missions/{mission_id}/recovery-diagnoses/{diagnosis_id}` reads an
+  owner-scoped diagnosis.
+- `POST /v1/missions/{mission_id}/recovery-plans` creates a plan from exactly
+  one `diagnosis_id` field.
+- `GET /v1/missions/{mission_id}/recovery-plans/{plan_id}` reads an
+  owner-scoped plan.
+
+Responses use no-store/nosniff headers and sanitized errors. Cross-mission
+resource references return not found. Runtime wiring is opt-in and requires
+both concrete recovery services together, using the exact same mission and
+diagnosis dependencies; the configured evidence store must be the diagnosis
+service's exact evidence store. These routes only diagnose and plan. They do
+not invoke remediation, schedule workers, approve tasks, or accept missions.
