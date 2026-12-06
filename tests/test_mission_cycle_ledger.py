@@ -118,6 +118,30 @@ class MissionCycleLedgerTests(unittest.TestCase):
         self.assertFalse(summary["automatic_recovery"])
         self.assertFalse(summary["automatic_replay"])
 
+    def test_cycle_events_are_append_only_and_capture_lifecycle(self):
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="cycle-events-1", max_tasks=2)
+        self.ledger.claim_execution(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"])
+        self.ledger.heartbeat(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"])
+        self.ledger.finish(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], status="completed", report={"ok": True})
+        page = self.ledger.list_events(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], limit=2)
+        self.assertEqual(len(page["items"]), 2)
+        self.assertTrue(page["has_more"])
+        older = self.ledger.list_events(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], limit=2, before_event_id=page["next_cursor"])
+        self.assertEqual(len(older["items"]), 2)
+        event_types = {event["event_type"] for event in page["items"] + older["items"]}
+        self.assertEqual(event_types, {"cycle_started", "execution_claimed", "heartbeat", "cycle_finished"})
+        with self.assertRaises(PermissionError):
+            self.ledger.list_events(owner_id="mallory", mission_id="mission-1", cycle_id=cycle["cycle_id"])
+
+    def test_summary_includes_stale_heartbeat_and_failure_codes(self):
+        cycle = self.ledger.start(owner_id="alice", mission_id="mission-1", idempotency_key="cycle-summary-fail", max_tasks=1)
+        self.ledger.finish(owner_id="alice", mission_id="mission-1", cycle_id=cycle["cycle_id"], status="failed", report={"ok": False}, error_code="worker_failed")
+        summary = self.ledger.summary(owner_id="alice", mission_id="mission-1", stale_after_seconds=30)
+        self.assertEqual(summary["failure_codes"], [{"code": "worker_failed", "count": 1}])
+        self.assertEqual(summary["stale_running_cycles"], 0)
+        with self.assertRaises(ValueError):
+            self.ledger.summary(owner_id="alice", mission_id="mission-1", stale_after_seconds=1)
+
     def test_stale_recovery_marks_interrupted_without_replaying(self):
         cycle = self.ledger.start(
             owner_id="alice", mission_id="mission-1",
