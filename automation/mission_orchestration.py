@@ -37,7 +37,8 @@ class MissionOrchestrationService:
         rows: list[dict[str, Any]] = []
         counts = {
             "ready": 0, "blocked": 0, "running": 0, "succeeded": 0,
-            "needs_work": 0, "cancelled": 0, "awaiting_approval": 0,\n            "awaiting_mission_reconciliation": 0, "execution_failed": 0,
+            "needs_work": 0, "cancelled": 0, "awaiting_approval": 0,
+            "awaiting_mission_reconciliation": 0, "execution_failed": 0,
             "execution_unavailable": 0,
         }
         for item in subtasks:
