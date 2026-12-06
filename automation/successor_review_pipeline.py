@@ -21,6 +21,7 @@ class SuccessorReviewPipeline:
         required = (
             (proposal_store, "create"), (proposal_store, "approve"),
             (proposal_store, "get"), (materializer, "materialize"),
+            (materializer, "get_task_id_for_review"),
             (decision_store, "record"), (decision_store, "get"),
         )
         if any(not callable(getattr(obj, method, None)) for obj, method in required):
