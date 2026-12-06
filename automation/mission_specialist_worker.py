@@ -103,8 +103,13 @@ class MissionSpecialistWorker:
             ):
                 continue
             try:
-                claimed = self.runtime.claim_task(
+                claimed = self.runtime.claim_mission_task(
+                    missions=self.missions,
                     actor_id=self.service_actor_id,
+                    owner_id=owner_id,
+                    mission_id=mission_id,
+                    subtask_id=link["subtask_id"],
+                    specialist_id=self.specialist_id,
                     task_id=task_id,
                     worker_id=self.worker_id,
                 )
