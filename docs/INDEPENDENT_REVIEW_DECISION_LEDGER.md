@@ -32,3 +32,26 @@ This is an append-only record of a reviewer assessment, not proof that the asses
 ## Validation
 
 Tests cover exact criteria coverage, evidence binding, reviewer identity, task terminal state, derived outcome, idempotent replay, immutable conflicts, and metadata-only audit. Tests were added but have not been run locally.
+
+
+## Durable audit outbox
+
+The decision row and its audit intent are persisted in the same SQLite
+`BEGIN IMMEDIATE` transaction. A committed decision therefore has a durable
+event waiting in `independent_review_decision_audit_outbox`.
+
+Audit payloads include the actor, action, review resource, outcome, timestamp,
+and persisted `event_id`; they exclude assessment rationale and evidence
+references. `flush_audit_outbox()` delivers outside the decision transaction.
+A sink outage leaves the event pending and does not turn a committed decision
+into an apparent denial.
+
+Delivery is **at least once**, not exactly once. A process can crash after the
+sink accepts an event but before the outbox marks it delivered, and concurrent
+flushers can submit the same event. The receiving sink must durably deduplicate
+by `event_id` and reject reuse of an ID with a different canonical payload.
+`HMACSQLiteAuditLedger.append()` provides stable-event-ID idempotency.
+
+Run `flush_audit_outbox()` from a supervised maintenance worker as well as
+after writes. Monitor pending events and sink failures. The local
+`delivered_at` marker is not proof of exactly-once external delivery.
