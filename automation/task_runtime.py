@@ -144,6 +144,7 @@ class TaskRuntime:
     def claim_next(
         self, *, actor_id: str, worker_id: str,
         workflow_names: tuple[str, ...] | None = None,
+        require_signed_delegation: bool = False,
     ) -> WorkflowRun | None:
         """Claim work only for an authenticated actor with the task:claim capability."""
         actor = self._actor(actor_id)
@@ -153,6 +154,7 @@ class TaskRuntime:
             raise PermissionError("task claim is not authorized.")
         run = self.store.claim_next(
             worker_id=worker_id.strip(), workflow_names=workflow_names,
+            require_signed_delegation=require_signed_delegation,
         )
         return run
 
