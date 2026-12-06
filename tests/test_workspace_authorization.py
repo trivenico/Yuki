@@ -58,6 +58,12 @@ class WorkspaceAuthorizationPolicyTests(unittest.TestCase):
             self.member, "workspace:members:read", None,
         ))
 
+    def test_membership_listing_cannot_read_another_users_workspaces(self):
+        with self.assertRaises(WorkspaceMembershipDenied):
+            self.store.list_active_memberships(
+                self.global_admin.user_id, self.other_admin.user_id,
+            )
+
     def test_only_workspace_owner_can_grant_admin(self):
         self.store.add_member(
             self.global_admin.user_id, self.workspace_a, self.member.user_id,
