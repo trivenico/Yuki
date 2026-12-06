@@ -271,6 +271,71 @@ class MissionCycleLedger:
             ).fetchall()
             return tuple(self._record(row) for row in records)
 
+    def list_cycles(
+        self, *, owner_id: str, mission_id: str, limit: int = 25,
+        before_started_at: str | None = None, before_cycle_id: str | None = None,
+    ) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        if (before_started_at is None) != (before_cycle_id is None):
+            raise ValueError("both cursor fields must be supplied together")
+        params: list[Any] = [owner, mission]
+        cursor_sql = ""
+        if before_started_at is not None:
+            if not isinstance(before_started_at, str) or not before_started_at:
+                raise ValueError("invalid cursor timestamp")
+            cursor_id = self._id(before_cycle_id, "before_cycle_id")
+            try:
+                parsed = datetime.fromisoformat(before_started_at)
+                if parsed.tzinfo is None:
+                    raise ValueError("timezone required")
+                before_started_at = parsed.astimezone(timezone.utc).isoformat()
+            except ValueError as exc:
+                raise ValueError("cursor timestamp must be offset-aware") from exc
+            cursor_sql = " AND (started_at < ? OR (started_at = ? AND cycle_id < ?))"
+            params.extend([before_started_at, before_started_at, cursor_id])
+        self._require(owner, "mission:cycle:read", mission)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM mission_execution_cycles WHERE owner_id=? AND mission_id=?"
+                + cursor_sql + " ORDER BY started_at DESC, cycle_id DESC LIMIT ?",
+                (*params, limit + 1),
+            ).fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = None
+        if has_more and page:
+            next_cursor = {"before_started_at": page[-1]["started_at"], "before_cycle_id": page[-1]["cycle_id"]}
+        return {"items": [self._record(row) for row in page], "has_more": has_more, "next_cursor": next_cursor}
+
+    def summary(self, *, owner_id: str, mission_id: str) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        self._require(owner, "mission:cycle:read", mission)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT status, COUNT(*) AS count FROM mission_execution_cycles "
+                "WHERE owner_id=? AND mission_id=? GROUP BY status",
+                (owner, mission),
+            ).fetchall()
+            latest = db.execute(
+                "SELECT started_at, status FROM mission_execution_cycles "
+                "WHERE owner_id=? AND mission_id=? ORDER BY started_at DESC, cycle_id DESC LIMIT 1",
+                (owner, mission),
+            ).fetchone()
+        counts = {state: 0 for state in sorted(_STATUSES)}
+        for row in rows:
+            counts[row["status"]] = row["count"]
+        total = sum(counts.values())
+        return {
+            "total_cycles": total, "by_status": counts,
+            "running_cycles": counts["running"],
+            "terminal_cycles": total - counts["running"],
+            "latest_cycle": ({"started_at": latest["started_at"], "status": latest["status"]} if latest else None),
+            "automatic_recovery": False, "automatic_replay": False,
+        }
     def get(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         mission = self._id(mission_id, "mission_id")
