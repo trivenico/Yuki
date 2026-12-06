@@ -24,7 +24,7 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
             authorize=lambda actor, action, resource: actor == "owner-1" and action in {"task:create", "task:read", "task:list"},
         )
         self.scope = {
-            "owner_id": "owner-1", "plan_id": "plan-1", "subtask_id": "build",
+            "owner_id": "owner-1", "mission_id": "mission-1", "plan_id": "plan-1", "subtask_id": "build",
             "executor_agent_id": "builder", "source_task_id": "task-source",
             "mission_version": 4, "source_task_state": "succeeded",
         }
@@ -39,10 +39,10 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
                 "agent:review:reopen", "agent:review:read",
             },
             predecessor_scope=lambda owner, review: {
-                "owner_id": owner, "plan_id": "plan-1", "subtask_id": "build",
+                "owner_id": owner, "mission_id": "mission-1", "plan_id": "plan-1", "subtask_id": "build",
                 "review_id": review, "decision_digest": "a" * 64,
                 "outcome": "failed", "evidence_refs": ("old-evidence",),
-                "executor_agent_id": "builder", "source_task_id": "task-source",
+                "executor_agent_id": "builder", "source_task_id": "task-source", "mission_id": "mission-1",
                 "mission_version": 4, "source_task_state": "succeeded",
             },
             reviewer_eligible=lambda owner, reviewer, executor: reviewer == "reviewer" and reviewer != executor,
@@ -85,6 +85,8 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
         self.assertEqual(task.steps[0]["action"], "emit")
         argument = json.loads(task.steps[0]["argument"])
         self.assertEqual(argument["supersedes_review_id"], "review-old")
+        self.assertEqual(argument["mission_id"], "mission-1")
+        self.assertEqual(argument["mission_version"], 4)
         self.assertEqual(argument["manifest_digest"], self.proposal.manifest_digest)
         self.assertNotIn("fresh-evidence-1", task.steps[0]["argument"])
         again = self.materializer.materialize(
@@ -92,6 +94,14 @@ class SuccessorReviewMaterializerTests(unittest.TestCase):
         )
         self.assertEqual(task.task_id, again.task_id)
         self.assertEqual(1, len(self.runtime.list_tasks(actor_id="owner-1", limit=10)))
+
+    def test_rejects_changed_mission_identity_before_enqueue(self):
+        self.scope["mission_id"] = "mission-2"
+        with self.assertRaises(SuccessorReviewMaterializationDenied):
+            self.materializer.materialize(
+                owner_id="owner-1", successor_review_id=self.proposal.successor_review_id,
+            )
+        self.assertEqual([], self.runtime.list_tasks(actor_id="owner-1", limit=10))
 
     def test_rejects_changed_mission_version_before_enqueue(self):
         self.scope["mission_version"] = 5
