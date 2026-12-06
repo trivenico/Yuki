@@ -24,6 +24,7 @@ class WorkspaceOAuthRefreshLedgerTests(unittest.TestCase):
                 and action in {"integrations:manage", "integrations:read", "workspace:audit:read"}
             ),
             clock=lambda: self.now[0],
+            reauthorization_check=lambda actor, workspace, provider, account: actor is self.actor,
         )
         self.ledger.configure(
             actor=self.actor, workspace_id=self.workspace,
@@ -107,10 +108,24 @@ class WorkspaceOAuthRefreshLedgerTests(unittest.TestCase):
             actor=self.actor, workspace_id=self.workspace,
             cycle_id=cycle, next_run_at=self.now[0] + 1,
         )
-        self.now[0] += 1
         self.assertEqual(self.ledger.due(
             actor=self.actor, workspace_id=self.workspace,
-        ), (("provider", "account", self.now[0] + 1),))
+        ), ())
+        with self.assertRaises(WorkspaceOAuthRefreshLedgerError):
+            self.ledger.reschedule_after_reauthorization(
+                actor=self.actor, workspace_id=self.workspace,
+                provider_id="provider", account_id="account",
+                expected_updated_at=self.now[0], next_run_at=self.now[0],
+            )
+        self.now[0] += 1
+        self.ledger.reschedule_after_reauthorization(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="provider", account_id="account",
+            expected_updated_at=self.now[0] - 1, next_run_at=self.now[0],
+        )
+        self.assertEqual(self.ledger.due(
+            actor=self.actor, workspace_id=self.workspace,
+        ), (("provider", "account", self.now[0]),))
 
     def test_authorization_and_input_validation(self):
         denied = WorkspaceOAuthRefreshLedger(
