@@ -1,0 +1,180 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.recurring_automation import AuthenticatedRecurringAutomationAPI
+from automation.recurring_job_store import RecurringJobStore
+from core.auth import BuiltInAuthService
+
+
+class Downstream:
+    async def __call__(self, scope, receive, send):
+        await AuthenticatedRecurringAutomationAPI._respond(send, 404, {"error": "not_found"})
+
+
+class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(str(root / "auth.db"), password_iterations=100_000)
+        self.admin = self.auth.bootstrap_admin("automation-admin", "a secure admin password")
+        self.session = self.auth.authenticate("automation-admin", "a secure admin password")
+        self.member = self.auth.create_account("automation-member", "a secure member password")
+        self.member_session = self.auth.authenticate("automation-member", "a secure member password")
+        self.workspace = "ws-" + "e" * 24
+        self.now = [10_000]
+        self.allowed = True
+        self.authorize = lambda actor, action, workspace: (
+            self.allowed and actor.user_id == self.admin.user_id
+            and workspace == self.workspace
+            and action in {"automation:read", "automation:manage"}
+        )
+        self.store = RecurringJobStore(
+            str(root / "recurring.db"), authorize=self.authorize,
+            allowed_task_types={"research.brief"}, clock=lambda: self.now[0],
+        )
+        self.api = AuthenticatedRecurringAutomationAPI(Downstream(), self.auth, self.store)
+
+    def request(self, method, path, token=None, payload=None, headers=(), query=b""):
+        async def run():
+            sent = []
+            body = json.dumps(payload).encode() if payload is not None else b""
+            received = False
+            async def receive():
+                nonlocal received
+                if received:
+                    return {"type": "http.disconnect"}
+                received = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            request_headers = list(headers)
+            if token:
+                request_headers.append((b"authorization", f"Bearer {token}".encode()))
+            await self.api(
+                {"type": "http", "method": method, "path": path,
+                 "headers": request_headers, "query_string": query},
+                receive, send,
+            )
+            return sent[0]["status"], json.loads(sent[1]["body"])
+        return asyncio.run(run())
+
+    def create(self, key="create-1"):
+        return self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token,
+            {"task_type": "research.brief", "input_data": {"topic": "Yuki"},
+             "interval_seconds": 3600, "first_run_at": self.now[0] + 60},
+            headers=[(b"idempotency-key", key.encode())],
+        )
+
+    def test_create_idempotently_list_and_get_schedule(self):
+        status, body = self.create()
+        self.assertEqual(status, 201)
+        schedule = body["schedule"]
+        self.assertEqual(schedule["created_by"], self.admin.user_id)
+        status, retry = self.create()
+        self.assertEqual(status, 201)
+        self.assertEqual(retry["schedule"]["schedule_id"], schedule["schedule_id"])
+        status, listing = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listing["schedules"]), 1)
+        status, fetched = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring/{schedule['schedule_id']}",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(fetched["schedule"]["schedule_id"], schedule["schedule_id"])
+
+    def test_pause_resume_and_delete_use_version_cas(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring/{schedule['schedule_id']}"
+        status, paused = self.request("POST", path + "/pause", self.session.token,
+                                      {"expected_version": schedule["version"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(paused["schedule"]["status"], "paused")
+        status, stale = self.request("POST", path + "/resume", self.session.token,
+                                     {"expected_version": schedule["version"]})
+        self.assertEqual(status, 409)
+        status, resumed = self.request("POST", path + "/resume", self.session.token,
+                                       {"expected_version": paused["schedule"]["version"]})
+        self.assertEqual(status, 200)
+        status, deleted = self.request("DELETE", path, self.session.token,
+                                       {"expected_version": resumed["schedule"]["version"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(deleted["schedule"]["status"], "deleted")
+
+    def test_rejects_untrusted_task_type_fields_and_missing_idempotency(self):
+        payload = {"task_type": "shell.exec", "input_data": {}, "interval_seconds": 60,
+                   "first_run_at": self.now[0] + 60}
+        status, _ = self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token, payload, headers=[(b"idempotency-key", b"bad-task")],
+        )
+        self.assertEqual(status, 400)
+        status, body = self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token, {**payload, "task_type": "research.brief", "owner_id": "forged"},
+            headers=[(b"idempotency-key", b"extra-field")],
+        )
+        self.assertEqual(status, 400)
+        status, body = self.request(
+            "POST", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token, {**payload, "task_type": "research.brief"},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "idempotency_key_required")
+
+    def test_non_authorized_member_and_policy_denial_fail_closed(self):
+        status, body = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.member_session.token,
+        )
+        self.assertEqual(status, 403)
+        self.allowed = False
+        status, body = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring",
+            self.session.token,
+        )
+        self.assertEqual(status, 403)
+
+    def test_occurrence_history_and_audit_are_safe_and_scoped(self):
+        _, body = self.create()
+        schedule = body["schedule"]
+        occurrence = self.store.claim_due(
+            actor=self.admin, workspace_id=self.workspace, limit=1,
+        )[0]
+        self.store.finish(
+            actor=self.admin, workspace_id=self.workspace,
+            occurrence_id=occurrence.occurrence_id, lease_token=occurrence.lease_token,
+            status="succeeded", result_bytes=b"private result",
+        )
+        base = f"/v1/workspaces/{self.workspace}/automation/recurring/{schedule['schedule_id']}"
+        status, history = self.request("GET", base + "/occurrences", self.session.token)
+        self.assertEqual(status, 200)
+        self.assertNotIn("result_bytes", history["occurrences"][0])
+        self.assertIn("result_sha256", history["occurrences"][0])
+        status, audit = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring-audit",
+            self.session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("schedule.created", {row["action"] for row in audit["events"]})
+
+    def test_missing_session_rejected(self):
+        status, body = self.request(
+            "GET", f"/v1/workspaces/{self.workspace}/automation/recurring",
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(body, {"error": "authentication_required"})
+
+
+if __name__ == "__main__":
+    unittest.main()
