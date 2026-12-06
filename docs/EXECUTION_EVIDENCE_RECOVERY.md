@@ -34,7 +34,7 @@ review evidence vault.
 The factory requires application-owned callbacks for principal-to-owner
 resolution, staging authorization and task-state lookup, evidence-vault
 authorization and task-state lookup, approved-review membership, and audit.
-Those callbacks are security-critical adapters, not defaults. Recovery-cycle observability also requires a separate `recovery_observe_authorize` adapter; it is not inferred from evidence-staging permissions. The factory does
+Those callbacks are security-critical adapters, not defaults. Recovery-cycle observation requires `recovery_observe_authorize`; stale marking and stale resolution require separate `recovery_cycle_interrupt_authorize` and `recovery_cycle_resolve_authorize` adapters. None is inferred from evidence-staging permissions. The factory does
 not create a web endpoint, background thread, cron job, queue consumer, or
 scheduler identity. The host application must provide and operate those pieces.
 
@@ -55,9 +55,11 @@ It deliberately omits task IDs, staged bytes, exception messages, and stack
 traces. Reading and writing summaries requires the explicit
 `agent:recovery:observe` authorization action through the dedicated
 `recovery_observe_authorize` adapter. Marking a heartbeat-expired cycle stale
-requires the separate `agent:recovery:cycle:interrupt` action. Releasing a
-stale-cycle lock requires `agent:recovery:cycle:resolve`; neither observation
-nor stale marking alone can release the uniqueness guard.
+requires the dedicated `recovery_cycle_interrupt_authorize` adapter and
+`agent:recovery:cycle:interrupt` action. Releasing a stale-cycle lock requires
+the separate `recovery_cycle_resolve_authorize` adapter and
+`agent:recovery:cycle:resolve`; neither observation nor stale marking alone
+can release the uniqueness guard.
 
 The cycle report exposes the persisted cycle ID. A ledger write failure is
 surfaced to the scheduler caller rather than silently claiming the cycle was
@@ -67,7 +69,8 @@ operator starts replacement work. This is a durable operational lifecycle
 primitive, not a replacement for security audit events or a full
 metrics/alerting backend. The supervisor accepts a trusted application cancellation probe and checks it
 between tasks, recording a cooperative shutdown as `interrupted` with completed
-work counts. It cannot stop a recovery call already in progress. Hard execution
+work counts. The authenticated scheduler only forwards this callback; the host
+must not expose it as a caller-controlled request field. It cannot stop a recovery call already in progress. Hard execution
 deadlines still require a cancellable worker/process boundary; the ledger
 heartbeat alone cannot terminate work.
 
