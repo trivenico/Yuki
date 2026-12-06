@@ -46,7 +46,7 @@ class WorkspaceOAuthAPITests(unittest.TestCase):
         authorize = lambda actor, action, workspace: (
             getattr(actor, "user_id", None) == self.user.user_id
             and workspace == self.workspace
-            and action in {"integrations:manage", "integrations:read"}
+            and action in {"integrations:manage", "integrations:read", "workspace:audit:read"}
         )
         self.registry = SQLiteWorkspaceOAuthRegistry(
             str(root / "registry.db"), authorize=authorize,
