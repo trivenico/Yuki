@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from automation.recovery_cycle_ledger import (
@@ -63,6 +64,18 @@ class RecoveryCycleLedgerTests(unittest.TestCase):
         rows = self.ledger.list_for_owner(actor_id="tenant-a")
         self.assertEqual(rows[0]["status"], "completed")
         self.assertIsNotNone(rows[0]["finished_at"])
+
+    def test_concurrent_cycle_reservations_allow_only_one_owner_winner(self):
+        def reserve():
+            try:
+                return self.ledger.start_cycle(owner_id="tenant-a")
+            except RecoveryCycleAlreadyActive:
+                return "conflict"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: reserve(), range(2)))
+        self.assertEqual(sum(result != "conflict" for result in results), 1)
+        self.assertEqual(sum(result == "conflict" for result in results), 1)
 
     def test_stale_detection_is_owner_scoped_and_bounded(self):
         cycle_id = self.ledger.start_cycle(owner_id="tenant-a")
