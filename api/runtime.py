@@ -7,6 +7,7 @@ from typing import Any, Callable
 from api.conversations import YukiConversationAPI
 from api.recovery import AuthenticatedRecoveryAPI
 from api.workspaces import AuthenticatedWorkspaceAPI
+from api.workspace_oauth import AuthenticatedWorkspaceOAuthAPI
 from automation.gate_first_recovery_scheduler import GateFirstAuthenticatedRecoveryScheduler
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
@@ -19,6 +20,8 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.workspace_membership import SQLiteWorkspaceMembershipStore
 from core.workspace_authorization import WorkspaceAuthorizationPolicy
+from core.workspace_oauth_registry import SQLiteWorkspaceOAuthRegistry
+from core.workspace_oauth_lifecycle import WorkspaceOAuthLifecycleService
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -96,6 +99,8 @@ def build_conversation_runtime(
     workspace_memberships: SQLiteWorkspaceMembershipStore | None = None,
     workspace_authorize: Callable[[Any, str, str | None], bool] | None = None,
     workspace_policy: WorkspaceAuthorizationPolicy | None = None,
+    workspace_oauth_registry: SQLiteWorkspaceOAuthRegistry | None = None,
+    workspace_oauth_lifecycle: WorkspaceOAuthLifecycleService | None = None,
     income_authorize: Callable[[Any, str, str], bool] | None = None,
     evaluation_authorize: Callable[[Any, str, str], bool] | None = None,
 ) -> ConversationRuntime:
@@ -153,6 +158,20 @@ def build_conversation_runtime(
         raise ValueError("workspace_memberships must share the authentication database")
     if workspace_authorize is not None and not callable(workspace_authorize):
         raise TypeError("workspace_authorize must be callable")
+    if (workspace_oauth_registry is None) != (workspace_oauth_lifecycle is None):
+        raise ValueError("workspace_oauth_registry and workspace_oauth_lifecycle must be configured together")
+    if workspace_oauth_registry is not None and not isinstance(
+        workspace_oauth_registry, SQLiteWorkspaceOAuthRegistry
+    ):
+        raise TypeError("workspace_oauth_registry must be a SQLiteWorkspaceOAuthRegistry")
+    if workspace_oauth_lifecycle is not None and not isinstance(
+        workspace_oauth_lifecycle, WorkspaceOAuthLifecycleService
+    ):
+        raise TypeError("workspace_oauth_lifecycle must be a WorkspaceOAuthLifecycleService")
+    if workspace_oauth_lifecycle is not None and workspace_oauth_lifecycle.registry is not workspace_oauth_registry:
+        raise ValueError("workspace OAuth lifecycle must use the configured registry")
+    if workspace_oauth_registry is not None and workspace_policy is None:
+        raise ValueError("workspace OAuth API requires the central workspace_policy")
     if income_authorize is not None and not callable(income_authorize):
         raise TypeError("income_authorize must be callable")
     if evaluation_authorize is not None and not callable(evaluation_authorize):
@@ -214,6 +233,10 @@ def build_conversation_runtime(
         if workspace_memberships is not None:
             app = AuthenticatedWorkspaceAPI(
                 app, auth_service, workspace_memberships, workspace_authorize,
+            )
+        if workspace_oauth_registry is not None:
+            app = AuthenticatedWorkspaceOAuthAPI(
+                app, auth_service, workspace_oauth_registry, workspace_oauth_lifecycle,
             )
         app = AuthenticatedRecoveryAPI(
             app, auth_service, recovery_scheduler,
