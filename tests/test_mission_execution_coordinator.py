@@ -14,7 +14,7 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
                 "name": "agent-" + specialist + "-prepared",
                 "steps": [{
                     "name": "work", "action": "emit", "requires_approval": True,
-                    "argument": "; ".join(criteria), "requires_approval": True,
+                    "argument": "; ".join(criteria),
                 }],
             },
             authorize_coordination=authorize or (
@@ -120,6 +120,39 @@ class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
             actor_id="alice", mission_id="resolver-mission"
         )
         self.assertEqual(report["ready_subtasks"], ["research"])
+
+
+    def test_rejects_definition_not_bound_to_assigned_specialist(self):
+        self.missions.create(
+            mission_id="binding-mission", plan_id="binding-plan", owner_id="alice",
+            plan={"subtasks": [{
+                "subtask_id": "research", "executor_agent_id": "researcher",
+                "dependencies": [], "acceptance_criteria": ["research"],
+            }]},
+        )
+        for name, approval in (
+            ("agent-other-specialist-task", True),
+            ("agent-researcher-task", False),
+        ):
+            coordinator = MissionExecutionCoordinator(
+                self.missions, self.runtime,
+                MissionOrchestrationService(self.missions, self.runtime),
+                resolve_task_definition=lambda *args, task_name=name, requires=approval: {
+                    "name": task_name,
+                    "steps": [{"name": "work", "action": "emit",
+                               "argument": "research", "requires_approval": requires}],
+                },
+                authorize_coordination=lambda *args: True,
+                policy_check=lambda *args: True,
+            )
+            with self.assertRaises(RuntimeError):
+                coordinator.prepare_ready(actor_id="alice", mission_id="binding-mission")
+            self.assertEqual(
+                MissionOrchestrationService(self.missions, self.runtime).report(
+                    actor_id="alice", mission_id="binding-mission"
+                )["ready_subtasks"],
+                ["research"],
+            )
 
     def test_batch_is_bounded(self):
         with self.assertRaises(ValueError):
