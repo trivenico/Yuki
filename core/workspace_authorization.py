@@ -63,6 +63,8 @@ class WorkspaceAuthorizationPolicy:
                 "workspace:disable",
                 "workspace:owner:transfer",
                 "recovery:run",
+                "income:read",
+                "income:manage",
             }:
                 return False
             if not isinstance(workspace_id, str):
@@ -79,6 +81,10 @@ class WorkspaceAuthorizationPolicy:
             if row is None:
                 return False
             role = row["membership_role"]
+            if action == "income:read":
+                return role in {"owner", "admin", "member"}
+            if action == "income:manage":
+                return role in {"owner", "admin"}
             if action in {"workspace:members:manage", "workspace:audit:read"}:
                 return role in {"owner", "admin"}
             if action == "workspace:admins:manage":
