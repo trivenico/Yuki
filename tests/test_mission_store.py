@@ -11,7 +11,7 @@ class MissionStoreTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.workflow = WorkflowRunStore(str(Path(self.tmp.name) / "workflow.sqlite3"))
-        self.missions = MissionStore(self.workflow)
+        self.missions = MissionStore(self.workflow, authorize=lambda actor, action, resource: actor == 'alice' and action in {'mission:create', 'mission:read', 'mission:task:link', 'mission:task:complete', 'mission:review:reconcile'})
         self.plan = {
             "subtasks": [
                 {"subtask_id": "build", "executor_agent_id": "coder", "dependencies": [],
