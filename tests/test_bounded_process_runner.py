@@ -51,6 +51,17 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertNotEqual(result.value["pid"], __import__("os").getpid())
         self.assertGreaterEqual(result.duration_seconds, 0)
 
+    def test_rejects_handler_outside_trusted_allowlist(self):
+        runner = BoundedProcessRunner(
+            timeout_seconds=5,
+            allowed_handlers={"tests.test_bounded_process_runner:echo_handler"},
+        )
+        with self.assertRaisesRegex(ValueError, "trusted handler allowlist"):
+            runner.run(
+                handler_path="tests.test_bounded_process_runner:slow_handler",
+                payload={"seconds": 1},
+            )
+
     def test_timeout_terminates_child(self):
         runner = BoundedProcessRunner(timeout_seconds=0.2, allowed_handlers=self.ALLOWED_HANDLERS, termination_grace_seconds=0.1)
         with self.assertRaises(BoundedProcessTimedOut):
