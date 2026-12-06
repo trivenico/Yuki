@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,6 +84,21 @@ class WorkspaceMembershipStoreTests(unittest.TestCase):
         workspace_id = self.store.create_workspace(self.owner.user_id, "Yuki Team")
         with self.assertRaises(WorkspaceMembershipConflict):
             self.store.revoke_member(self.owner.user_id, workspace_id, self.owner.user_id)
+
+    def test_audit_records_are_persisted_and_immutable(self):
+        workspace_id = self.store.create_workspace(self.owner.user_id, "Audited")
+        self.store.add_member(self.owner.user_id, workspace_id, self.member.user_id)
+        events = self.store.list_audit_events(self.owner.user_id, workspace_id)
+        self.assertEqual(
+            {event["action"] for event in events},
+            {"workspace.created", "membership.granted"},
+        )
+        with sqlite3.connect(self.auth.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "DELETE FROM workspace_membership_audit WHERE workspace_id=?",
+                    (workspace_id,),
+                )
 
     def test_exactly_one_active_membership_is_required(self):
         self.assertIsNone(
