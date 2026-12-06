@@ -21,6 +21,7 @@ class GateFirstWorkerAuthorizer:
         "task:complete",
         "task:fail",
         "task:artifact",
+        "task:sandbox:event",
     })
 
     def __init__(self, store: WorkflowRunStore, *, service_actor_id: str) -> None:
