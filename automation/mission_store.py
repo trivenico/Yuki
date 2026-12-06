@@ -12,7 +12,7 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from automation.workflow_store import WorkflowRunStore
 
@@ -59,10 +59,13 @@ class MissionReconciliationReceipt:
 class MissionStore:
     """Transactional mission aggregate backed by WorkflowRunStore's SQLite file."""
 
-    def __init__(self, workflow_store: WorkflowRunStore):
+    def __init__(self, workflow_store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool]):
         if not isinstance(workflow_store, WorkflowRunStore):
             raise TypeError("workflow_store must be a WorkflowRunStore")
+        if not callable(authorize):
+            raise TypeError('an explicit mission authorization adapter is required')
         self.database_path = workflow_store.database_path
+        self._authorize = authorize
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS missions (
@@ -129,6 +132,15 @@ class MissionStore:
             raise
         finally:
             db.close()
+
+    def _require(self, actor_id: str, action: str, resource: str) -> None:
+        actor = self._owner(actor_id)
+        try:
+            allowed = self._authorize(actor, action, resource)
+        except Exception as exc:
+            raise PermissionError('mission authorization is unavailable') from exc
+        if allowed is not True:
+            raise PermissionError('mission action is not authorized')
 
     @staticmethod
     def _id(value: str, field: str) -> str:
@@ -215,6 +227,7 @@ class MissionStore:
         mid, pid, owner = self._id(mission_id, "mission_id"), self._id(plan_id, "plan_id"), self._owner(owner_id)
         if initial_decision_digest is not None:
             self._digest(initial_decision_digest, "initial_decision_digest")
+        self._require(owner, 'mission:create', mid)
         canonical, subtasks = self._plan(plan)
         encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
@@ -241,6 +254,7 @@ class MissionStore:
 
     def get(self, *, mission_id: str, owner_id: str) -> MissionRecord:
         mid, owner = self._id(mission_id, "mission_id"), self._owner(owner_id)
+        self._require(owner, "mission:read", mid)
         with self._connect() as db:
             row = db.execute("SELECT * FROM missions WHERE mission_id=? AND owner_id=?", (mid, owner)).fetchone()
             if row is None:
@@ -291,6 +305,7 @@ class MissionStore:
         mid = self._id(mission_id, "mission_id")
         sid = self._id(subtask_id, "subtask_id")
         tid = self._id(task_id, "task_id")
+        self._require(owner, "mission:task:complete", mid)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
@@ -321,6 +336,7 @@ class MissionStore:
                              outcome: str) -> MissionReconciliationReceipt:
         owner = self._owner(owner_id)
         mid, pid, sid = self._id(mission_id, "mission_id"), self._id(plan_id, "plan_id"), self._id(subtask_id, "subtask_id")
+        self._require(owner, "mission:review:reconcile", mid)
         predecessor = self._digest(predecessor_decision_digest, "predecessor_decision_digest")
         successor = self._digest(successor_decision_digest, "successor_decision_digest")
         if type(expected_version) is not int or expected_version < 1:
