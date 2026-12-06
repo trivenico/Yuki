@@ -199,3 +199,14 @@ no background scheduler, queue, or API endpoint; the host must invoke it under
 its managed lifecycle and provide the mandatory bounded execution adapter
 described above. Independent evidence capture, review, and human acceptance
 remain separate stages.
+
+
+For deployment, the supervisor's `owner_id` must be resolved from an authenticated
+principal by trusted host code; it must never be copied from a model prompt,
+request body, or queue payload. The worker service actor needs only the task
+capabilities required for its lifecycle (`task:read`, `task:claim`,
+`task:complete`, and `task:fail`) plus the mission read/linkage capabilities
+required by its configured adapters. The mission owner authorization callback
+must separately permit the owner-scoped `mission:task:complete` reconciliation
+operation. These are host configuration responsibilities, not inferred from
+worker IDs.
