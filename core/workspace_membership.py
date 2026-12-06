@@ -82,6 +82,16 @@ class SQLiteWorkspaceMembershipStore:
                 CREATE INDEX IF NOT EXISTS idx_workspace_membership_audit_workspace
                 ON workspace_membership_audit(workspace_id,created_at,event_id)
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS workspace_membership_audit_no_update
+                BEFORE UPDATE ON workspace_membership_audit
+                BEGIN SELECT RAISE(ABORT, 'workspace audit events are immutable'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS workspace_membership_audit_no_delete
+                BEFORE DELETE ON workspace_membership_audit
+                BEGIN SELECT RAISE(ABORT, 'workspace audit events are immutable'); END
+            """)
 
     def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=5.0)
