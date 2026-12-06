@@ -77,6 +77,25 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
         with self.assertRaises(KeyError):
             self.outcomes.get(actor_id="mallory", outcome_id=first["outcome_id"])
 
+    def test_comparison_can_report_regression_and_insufficient_data(self):
+        baseline = {
+            "evidence_status": "complete", "incomplete_subtasks": [],
+            "failed_subtasks": [], "review_count": 2, "required_reviews": 2,
+            "quality_gate_status": "awaiting_human_acceptance",
+            "review_status": "unanimous_agreement",
+        }
+        regressed = dict(baseline)
+        regressed["failed_subtasks"] = ["research"]
+        regressed["review_count"] = 1
+        regressed["quality_gate_status"] = "awaiting_additional_independent_review"
+        category, _ = MissionRecoveryOutcomeStore._compare(baseline, regressed)
+        self.assertEqual(category, "observed_regression")
+        incomplete_review = dict(baseline)
+        incomplete_review["review_count"] = 1
+        incomplete_review["quality_gate_status"] = "awaiting_additional_independent_review"
+        category, _ = MissionRecoveryOutcomeStore._compare(incomplete_review, incomplete_review)
+        self.assertEqual(category, "insufficient_data")
+
     def test_same_or_older_snapshot_is_rejected(self):
         with self.assertRaises(ValueError):
             self.outcomes.record(
