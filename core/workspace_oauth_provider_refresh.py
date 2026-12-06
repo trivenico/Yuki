@@ -34,6 +34,7 @@ class WorkspaceOAuthProviderRefreshAdapter:
         kwargs: dict[str, Any] = {
             "exchange": lambda credential: self.authorization.exchange_refresh_token(
                 refresh_token=credential.refresh_token,
+                requested_scopes=credential.scopes,
             ),
             "verify_identity": lambda _token: True,
             "refresh_leeway_seconds": refresh_leeway_seconds,
