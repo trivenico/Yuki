@@ -1,0 +1,475 @@
+"""Durable workspace-scoped interval schedules and fenced execution occurrences.
+
+The store records bounded task inputs and safe lifecycle metadata. It never
+loads executable code: task_type must belong to the host's fixed allowlist.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from typing import Any, Callable
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_WORKSPACE = re.compile(r"^ws-[A-Za-z0-9_-]{20,80}$")
+_TASK = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
+_IDEMPOTENCY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_MAX_TIME = 9223372036854775807
+
+
+class RecurringJobError(RuntimeError):
+    """A recurring schedule or occurrence operation failed."""
+
+
+class RecurringJobDenied(PermissionError):
+    """The actor is not authorized for the workspace action."""
+
+
+class RecurringJobConflict(RecurringJobError):
+    """An idempotency key or lifecycle transition conflicts with stored state."""
+
+
+@dataclass(frozen=True)
+class RecurringOccurrence:
+    occurrence_id: str
+    schedule_id: str
+    workspace_id: str
+    task_type: str
+    input_data: dict[str, Any]
+    scheduled_for: int
+    attempt: int
+    lease_token: str
+    lease_until: int
+
+
+class RecurringJobStore:
+    """SQLite-backed interval scheduler; host owns dispatch and worker lifecycle."""
+
+    TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
+
+    def __init__(
+        self, database_path: str, *, authorize: Callable,
+        allowed_task_types: set[str] | frozenset[str],
+        clock: Callable[[], float],
+        max_input_bytes: int = 65536,
+    ) -> None:
+        if not callable(authorize) or not callable(clock):
+            raise TypeError("trusted authorization and clock callbacks are required")
+        if not isinstance(allowed_task_types, (set, frozenset)) or not allowed_task_types:
+            raise TypeError("a non-empty fixed task-type allowlist is required")
+        if any(not isinstance(item, str) or not _TASK.fullmatch(item) for item in allowed_task_types):
+            raise ValueError("invalid allowlisted task type")
+        if type(max_input_bytes) is not int or not 1024 <= max_input_bytes <= 262144:
+            raise ValueError("max_input_bytes must be from 1024 to 262144")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        self._authorize = authorize
+        self._allowed_task_types = frozenset(allowed_task_types)
+        self._clock = clock
+        self._max_input_bytes = max_input_bytes
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS recurring_schedules (
+                    schedule_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    task_type TEXT NOT NULL,
+                    input_json TEXT NOT NULL,
+                    input_sha256 TEXT NOT NULL,
+                    interval_seconds INTEGER NOT NULL,
+                    next_run_at INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    last_run_at INTEGER,
+                    last_status TEXT NOT NULL DEFAULT 'never'
+                );
+                CREATE INDEX IF NOT EXISTS idx_recurring_due
+                    ON recurring_schedules(workspace_id,status,next_run_at,schedule_id);
+                CREATE TABLE IF NOT EXISTS recurring_idempotency (
+                    workspace_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    PRIMARY KEY(workspace_id,idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS recurring_occurrences (
+                    occurrence_id TEXT PRIMARY KEY,
+                    schedule_id TEXT NOT NULL,
+                    workspace_id TEXT NOT NULL,
+                    scheduled_for INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    lease_token TEXT,
+                    lease_until INTEGER,
+                    started_at INTEGER NOT NULL,
+                    heartbeat_at INTEGER NOT NULL,
+                    finished_at INTEGER,
+                    outcome_category TEXT NOT NULL DEFAULT 'none',
+                    result_sha256 TEXT,
+                    UNIQUE(schedule_id,scheduled_for)
+                );
+                CREATE INDEX IF NOT EXISTS idx_recurring_occurrence_lease
+                    ON recurring_occurrences(workspace_id,status,lease_until);
+                CREATE INDEX IF NOT EXISTS idx_recurring_occurrence_history
+                    ON recurring_occurrences(schedule_id,scheduled_for DESC);
+                CREATE TABLE IF NOT EXISTS recurring_schedule_audit (
+                    event_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_recurring_audit
+                    ON recurring_schedule_audit(workspace_id,created_at DESC,event_id DESC);
+                CREATE TRIGGER IF NOT EXISTS recurring_audit_no_update
+                    BEFORE UPDATE ON recurring_schedule_audit BEGIN
+                    SELECT RAISE(ABORT,'recurring audit is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS recurring_audit_no_delete
+                    BEFORE DELETE ON recurring_schedule_audit BEGIN
+                    SELECT RAISE(ABORT,'recurring audit is append-only'); END;
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA synchronous=FULL")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _actor_id(actor: Any) -> str:
+        value = getattr(actor, "user_id", None)
+        if not isinstance(value, str) or not value or len(value) > 200 or value != value.strip():
+            raise ValueError("actor must have a canonical user_id")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError("invalid actor identity")
+        return value
+
+    def _allowed(self, actor: Any, workspace_id: str, action: str) -> str:
+        if not isinstance(workspace_id, str) or not _WORKSPACE.fullmatch(workspace_id):
+            raise ValueError("invalid_workspace_id")
+        try:
+            allowed = self._authorize(actor, action, workspace_id) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise RecurringJobDenied("recurring automation action denied")
+        return self._actor_id(actor)
+
+    def _now(self) -> int:
+        value = self._clock()
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or value > _MAX_TIME:
+            raise RecurringJobError("trusted clock returned invalid time")
+        return int(value)
+
+    @staticmethod
+    def _schedule_id(value: str) -> str:
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+            raise ValueError("invalid_schedule_id")
+        return value
+
+    @staticmethod
+    def _canonical_input(value: dict[str, Any], max_bytes: int) -> tuple[str, str]:
+        if not isinstance(value, dict):
+            raise ValueError("input_data must be an object")
+        try:
+            encoded = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                 ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("input_data must be bounded JSON data") from exc
+        raw = encoded.encode("utf-8")
+        if len(raw) > max_bytes:
+            raise ValueError("input_data exceeds configured size limit")
+        return encoded, hashlib.sha256(raw).hexdigest()
+
+    @staticmethod
+    def _audit(db, workspace_id: str, schedule_id: str, actor_id: str,
+               action: str, now: int) -> None:
+        db.execute("""INSERT INTO recurring_schedule_audit
+            (event_id,workspace_id,schedule_id,actor_id,action,created_at)
+            VALUES(?,?,?,?,?,?)""",
+            (uuid.uuid4().hex, workspace_id, schedule_id, actor_id, action, now))
+
+    def create_schedule(
+        self, *, actor: Any, workspace_id: str, task_type: str,
+        input_data: dict[str, Any], interval_seconds: int, first_run_at: int,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        if not isinstance(task_type, str) or task_type not in self._allowed_task_types:
+            raise ValueError("task_type is not in the host allowlist")
+        if type(interval_seconds) is not int or not 60 <= interval_seconds <= 31 * 86400:
+            raise ValueError("interval_seconds must be from 60 to 2678400")
+        if type(first_run_at) is not int or first_run_at < self._now():
+            raise ValueError("first_run_at must be a future Unix timestamp")
+        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY.fullmatch(idempotency_key):
+            raise ValueError("invalid_idempotency_key")
+        input_json, input_digest = self._canonical_input(input_data, self._max_input_bytes)
+        request_digest = hashlib.sha256(json.dumps({
+            "task_type": task_type, "input_sha256": input_digest,
+            "interval_seconds": interval_seconds, "first_run_at": first_run_at,
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        now = self._now()
+        schedule_id = uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""SELECT request_sha256,schedule_id FROM recurring_idempotency
+                WHERE workspace_id=? AND idempotency_key=?""",
+                (workspace_id, idempotency_key)).fetchone()
+            if existing:
+                if existing["request_sha256"] != request_digest:
+                    raise RecurringJobConflict("idempotency key conflicts with prior request")
+                row = db.execute("SELECT * FROM recurring_schedules WHERE schedule_id=?",
+                                 (existing["schedule_id"],)).fetchone()
+                if row is None:
+                    raise RecurringJobError("idempotent schedule record is missing")
+                return self._schedule_dict(row)
+            db.execute("""INSERT INTO recurring_schedules
+                (schedule_id,workspace_id,created_by,task_type,input_json,input_sha256,
+                 interval_seconds,next_run_at,status,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,'active',?,?,?)""",
+                (schedule_id, workspace_id, actor_id, task_type, input_json, input_digest,
+                 interval_seconds, first_run_at, now, now))
+            db.execute("""INSERT INTO recurring_idempotency
+                (workspace_id,idempotency_key,request_sha256,schedule_id)
+                VALUES(?,?,?,?)""", (workspace_id, idempotency_key, request_digest, schedule_id))
+            self._audit(db, workspace_id, schedule_id, actor_id, "schedule.created", now)
+            row = db.execute("SELECT * FROM recurring_schedules WHERE schedule_id=?",
+                             (schedule_id,)).fetchone()
+            db.execute("COMMIT")
+        return self._schedule_dict(row)
+
+    def _schedule_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "schedule_id": row["schedule_id"], "workspace_id": row["workspace_id"],
+            "created_by": row["created_by"], "task_type": row["task_type"],
+            "input_data": json.loads(row["input_json"]),
+            "interval_seconds": row["interval_seconds"], "next_run_at": row["next_run_at"],
+            "status": row["status"], "version": row["version"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "last_run_at": row["last_run_at"], "last_status": row["last_status"],
+        }
+
+    def get_schedule(self, *, actor: Any, workspace_id: str,
+                     schedule_id: str) -> dict[str, Any] | None:
+        self._allowed(actor, workspace_id, "automation:read")
+        schedule = self._schedule_id(schedule_id)
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM recurring_schedules WHERE workspace_id=? AND schedule_id=?",
+                             (workspace_id, schedule)).fetchone()
+        return self._schedule_dict(row) if row else None
+
+    def list_schedules(self, *, actor: Any, workspace_id: str,
+                       limit: int = 100) -> tuple[dict[str, Any], ...]:
+        self._allowed(actor, workspace_id, "automation:read")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        with self._connect() as db:
+            rows = db.execute("""SELECT * FROM recurring_schedules WHERE workspace_id=?
+                AND status!='deleted' ORDER BY created_at DESC,schedule_id DESC LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+        return tuple(self._schedule_dict(row) for row in rows)
+
+    def set_status(self, *, actor: Any, workspace_id: str,
+                   schedule_id: str, status: str, expected_version: int) -> dict[str, Any]:
+        actor_id = self._allowed(actor, workspace_id, "automation:manage")
+        schedule = self._schedule_id(schedule_id)
+        if status not in {"active", "paused", "deleted"}:
+            raise ValueError("invalid_schedule_status")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("invalid_expected_version")
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE recurring_schedules
+                SET status=?,version=version+1,updated_at=?
+                WHERE workspace_id=? AND schedule_id=? AND version=? AND status!='deleted'""",
+                (status, now, workspace_id, schedule, expected_version))
+            if cursor.rowcount != 1:
+                raise RecurringJobConflict("schedule version is stale or schedule is unavailable")
+            self._audit(db, workspace_id, schedule, actor_id, f"schedule.{status}", now)
+            row = db.execute("SELECT * FROM recurring_schedules WHERE schedule_id=?",
+                             (schedule,)).fetchone()
+            db.execute("COMMIT")
+        return self._schedule_dict(row)
+
+    def claim_due(
+        self, *, actor: Any, workspace_id: str, limit: int = 20,
+        lease_seconds: int = 120, max_attempts: int = 3,
+    ) -> tuple[RecurringOccurrence, ...]:
+        """Claim expired leases first, then one coalesced due occurrence per schedule."""
+        self._allowed(actor, workspace_id, "automation:run")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be from 10 to 3600")
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
+            raise ValueError("max_attempts must be from 1 to 10")
+        now = self._now()
+        claimed: list[RecurringOccurrence] = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            expired = db.execute("""SELECT occurrence_id,schedule_id,scheduled_for,attempt
+                FROM recurring_occurrences WHERE workspace_id=? AND status='running'
+                AND lease_until<=? ORDER BY lease_until,occurrence_id LIMIT ?""",
+                (workspace_id, now, limit)).fetchall()
+            for item in expired:
+                if item["attempt"] >= max_attempts:
+                    db.execute("""UPDATE recurring_occurrences SET status='failed',
+                        lease_token=NULL,lease_until=NULL,finished_at=?,
+                        outcome_category='lease_expired' WHERE occurrence_id=?
+                        AND status='running' AND lease_until<=?""",
+                        (now, item["occurrence_id"], now))
+                    db.execute("""UPDATE recurring_schedules SET last_status='failed'
+                        WHERE schedule_id=? AND workspace_id=?""",
+                        (item["schedule_id"], workspace_id))
+                    continue
+                token = uuid.uuid4().hex
+                until = now + lease_seconds
+                cursor = db.execute("""UPDATE recurring_occurrences SET attempt=attempt+1,
+                    lease_token=?,lease_until=?,heartbeat_at=?,started_at=?
+                    WHERE occurrence_id=? AND status='running' AND lease_until<=?""",
+                    (token, until, now, now, item["occurrence_id"], now))
+                if cursor.rowcount == 1:
+                    claimed.append(self._occurrence(db, item["occurrence_id"], token))
+            remaining = limit - len(claimed)
+            if remaining > 0:
+                schedules = db.execute("""SELECT schedule_id,task_type,input_json,next_run_at,
+                    interval_seconds FROM recurring_schedules
+                    WHERE workspace_id=? AND status='active' AND next_run_at<=?
+                    ORDER BY next_run_at,schedule_id LIMIT ?""",
+                    (workspace_id, now, remaining)).fetchall()
+                for schedule in schedules:
+                    due_at = schedule["next_run_at"]
+                    occurrence_id = hashlib.sha256(
+                        f'{schedule["schedule_id"]}:{due_at}'.encode()
+                    ).hexdigest()[:32]
+                    token = uuid.uuid4().hex
+                    until = now + lease_seconds
+                    db.execute("""INSERT OR IGNORE INTO recurring_occurrences
+                        (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                         lease_token,lease_until,started_at,heartbeat_at)
+                        VALUES(?,?,?,?,'running',1,?,?,?,?)""",
+                        (occurrence_id, schedule["schedule_id"], workspace_id, due_at,
+                         token, until, now, now))
+                    row = db.execute("SELECT status,lease_until FROM recurring_occurrences WHERE occurrence_id=?",
+                                     (occurrence_id,)).fetchone()
+                    if row["status"] != "running" or row["lease_until"] != until:
+                        continue
+                    # Coalesce missed intervals: one run now, no burst of old work.
+                    steps = ((now - due_at) // schedule["interval_seconds"]) + 1
+                    next_run = due_at + steps * schedule["interval_seconds"]
+                    db.execute("""UPDATE recurring_schedules SET next_run_at=?,updated_at=?
+                        WHERE schedule_id=? AND workspace_id=? AND status='active'""",
+                        (next_run, now, schedule["schedule_id"], workspace_id))
+                    claimed.append(self._occurrence(db, occurrence_id, token))
+            db.execute("COMMIT")
+        return tuple(claimed)
+
+    def _occurrence(self, db, occurrence_id: str, token: str) -> RecurringOccurrence:
+        row = db.execute("""SELECT o.occurrence_id,o.schedule_id,o.workspace_id,
+            o.scheduled_for,o.attempt,o.lease_until,s.task_type,s.input_json
+            FROM recurring_occurrences o JOIN recurring_schedules s
+              ON s.schedule_id=o.schedule_id
+            WHERE o.occurrence_id=? AND o.lease_token=? AND o.status='running'""",
+            (occurrence_id, token)).fetchone()
+        if row is None:
+            raise RecurringJobError("claimed occurrence could not be loaded")
+        return RecurringOccurrence(
+            occurrence_id=row["occurrence_id"], schedule_id=row["schedule_id"],
+            workspace_id=row["workspace_id"], task_type=row["task_type"],
+            input_data=json.loads(row["input_json"]), scheduled_for=row["scheduled_for"],
+            attempt=row["attempt"], lease_token=token, lease_until=row["lease_until"],
+        )
+
+    def heartbeat(self, *, actor: Any, workspace_id: str, occurrence_id: str,
+                  lease_token: str, lease_seconds: int = 120) -> bool:
+        self._allowed(actor, workspace_id, "automation:run")
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"[0-9a-f]{32}", occurrence_id):
+            raise ValueError("invalid_occurrence_id")
+        if not isinstance(lease_token, str) or not re.fullmatch(r"[0-9a-f]{32}", lease_token):
+            raise ValueError("invalid_lease_token")
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 3600:
+            raise ValueError("invalid_lease_seconds")
+        now = self._now()
+        with self._connect() as db:
+            cursor = db.execute("""UPDATE recurring_occurrences SET heartbeat_at=?,lease_until=?
+                WHERE occurrence_id=? AND workspace_id=? AND status='running'
+                  AND lease_token=? AND lease_until>?""",
+                (now, now + lease_seconds, occurrence_id, workspace_id, lease_token, now))
+            return cursor.rowcount == 1
+
+    def finish(self, *, actor: Any, workspace_id: str, occurrence_id: str,
+               lease_token: str, status: str, outcome_category: str = "none",
+               result_bytes: bytes | None = None) -> bool:
+        self._allowed(actor, workspace_id, "automation:run")
+        if status not in self.TERMINAL:
+            raise ValueError("invalid_terminal_status")
+        if outcome_category not in {"none", "handler_failed", "deadline_exceeded",
+                                    "cancelled", "lease_expired", "policy_denied"}:
+            raise ValueError("invalid_outcome_category")
+        if status == "succeeded":
+            if outcome_category != "none" or not isinstance(result_bytes, bytes) or not result_bytes:
+                raise ValueError("successful run requires non-empty result bytes and no failure")
+            result_digest = hashlib.sha256(result_bytes).hexdigest()
+        else:
+            if outcome_category == "none" or result_bytes is not None:
+                raise ValueError("failed/cancelled run requires a failure category and no result bytes")
+            result_digest = None
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT schedule_id FROM recurring_occurrences
+                WHERE occurrence_id=? AND workspace_id=? AND status='running'
+                  AND lease_token=? AND lease_until>?""",
+                (occurrence_id, workspace_id, lease_token, now)).fetchone()
+            if row is None:
+                return False
+            db.execute("""UPDATE recurring_occurrences SET status=?,lease_token=NULL,
+                lease_until=NULL,finished_at=?,outcome_category=?,result_sha256=?
+                WHERE occurrence_id=? AND workspace_id=? AND status='running'
+                  AND lease_token=?""",
+                (status, now, outcome_category, result_digest,
+                 occurrence_id, workspace_id, lease_token))
+            db.execute("""UPDATE recurring_schedules SET last_run_at=?,last_status=?
+                WHERE schedule_id=? AND workspace_id=?""",
+                (now, status, row["schedule_id"], workspace_id))
+            db.execute("COMMIT")
+        return True
+
+    def list_occurrences(self, *, actor: Any, workspace_id: str,
+                         schedule_id: str, limit: int = 50) -> tuple[dict[str, Any], ...]:
+        self._allowed(actor, workspace_id, "automation:read")
+        schedule = self._schedule_id(schedule_id)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be from 1 to 200")
+        with self._connect() as db:
+            rows = db.execute("""SELECT occurrence_id,scheduled_for,status,attempt,
+                started_at,heartbeat_at,finished_at,outcome_category,result_sha256
+                FROM recurring_occurrences WHERE workspace_id=? AND schedule_id=?
+                ORDER BY scheduled_for DESC LIMIT ?""",
+                (workspace_id, schedule, limit)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def list_audit(self, *, actor: Any, workspace_id: str,
+                   limit: int = 100) -> tuple[dict[str, Any], ...]:
+        self._allowed(actor, workspace_id, "workspace:audit:read")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("invalid_limit")
+        with self._connect() as db:
+            rows = db.execute("""SELECT event_id,schedule_id,actor_id,action,created_at
+                FROM recurring_schedule_audit WHERE workspace_id=?
+                ORDER BY created_at DESC,event_id DESC LIMIT ?""",
+                (workspace_id, limit)).fetchall()
+        return tuple(dict(row) for row in rows)
