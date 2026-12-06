@@ -1,10 +1,10 @@
 import unittest
 
 from automation.mission_orchestration import MissionOrchestrationService
-from test_mission_review_store import MissionReviewStoreTests
+from test_mission_review_store import MissionReviewStoreFixture
 
 
-class MissionOrchestrationTests(MissionReviewStoreTests):
+class MissionOrchestrationTests(MissionReviewStoreFixture, unittest.TestCase):
     def test_completed_mission_projection_is_read_only(self):
         service = MissionOrchestrationService(self.missions, self.runtime)
         before = self.missions.get(mission_id="review-mission", owner_id="alice")
