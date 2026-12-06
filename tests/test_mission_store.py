@@ -123,6 +123,24 @@ class MissionStoreTests(unittest.TestCase):
         )
         self.assertFalse(replay.applied)
         self.assertEqual(replay.new_version, 4)
+
+        # A different owner cannot reuse a globally unique key and learn
+        # whether the original key belongs to another mission.
+        bob = MissionStore(
+            self.workflow,
+            authorize=lambda actor, action, resource: actor == "bob" and action == "mission:create",
+        )
+        bob.create(
+            mission_id="mission-bob", plan_id="plan-bob", owner_id="bob",
+            plan={"subtasks": [{"subtask_id": "work", "executor_agent_id": "coder"}]},
+        )
+        with self.assertRaises(MissionConflict):
+            bob.reconcile_successor(
+                owner_id="bob", mission_id="mission-bob", plan_id="plan-bob", subtask_id="work",
+                expected_version=1, predecessor_decision_digest="a" * 64,
+                successor_decision_digest="b" * 64, idempotency_key="decision-b", outcome="verified",
+            )
+
         with self.assertRaises(MissionConflict):
             self.missions.reconcile_successor(
                 owner_id="alice", mission_id="mission-1", plan_id="plan-1", subtask_id="build",
