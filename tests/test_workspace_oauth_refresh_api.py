@@ -47,7 +47,7 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         )
         self.api = AuthenticatedWorkspaceOAuthRefreshAPI(Downstream(), self.auth, self.ledger)
 
-    def request(self, path, payload=None, token=None):
+    def request(self, path, payload=None, token=None, method='POST'):
         async def run():
             sent, consumed = [], False
             body = json.dumps(payload).encode() if payload is not None else b""
@@ -60,7 +60,7 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
             async def send(message):
                 sent.append(message)
             headers = [] if token is None else [(b"authorization", ("Bearer " + token).encode())]
-            await self.api({"type": "http", "method": "POST", "path": path, "headers": headers}, receive, send)
+            await self.api({"type": "http", "method": method, "path": path, "headers": headers}, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
 
@@ -79,6 +79,30 @@ class WorkspaceOAuthRefreshAPITests(unittest.TestCase):
         self.assertFalse(body["automatic_retry"])
         self.assertTrue(body["reauthorization_required"])
         self.assertEqual(self.ledger.due(actor=self.actor, workspace_id=self.workspace), ())
+
+    def test_dashboard_and_audit_are_workspace_authorized(self):
+        status, body = self.request(
+            f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-dashboard",
+            token=self.token, method="GET",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["schedules"][0]["provider_id"], "sample")
+        self.assertNotIn("access_token", body)
+        cycle = self.ledger.start(
+            actor=self.actor, workspace_id=self.workspace,
+            provider_id="sample", account_id="acct-1",
+        )
+        self.now[0] += 60
+        self.ledger.mark_stale(actor=self.actor, workspace_id=self.workspace, older_than_seconds=30)
+        path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-cycles/{cycle}/resolve"
+        self.assertEqual(self.request(path, token=self.token)[0], 200)
+        status, audit = self.request(
+            f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-audit",
+            token=self.token, method="GET",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(audit["events"][0]["action"], "stale_cycle.quarantined")
+        self.assertEqual(audit["events"][0]["actor_id"], self.actor.user_id)
 
     def test_requires_live_session_and_strict_payload(self):
         path = f"/v1/workspaces/{self.workspace}/integrations/oauth/refresh-schedules/sample/acct-1/reauthorize"
