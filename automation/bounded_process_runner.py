@@ -104,6 +104,8 @@ class BoundedProcessRunner:
             raise ValueError("handler_path must be bounded text")
         if should_cancel is not None and not callable(should_cancel):
             raise TypeError("should_cancel must be callable")
+        if type(payload) is not dict:
+            raise TypeError("payload must be a JSON object")
         payload_json = json.dumps(
             payload, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
@@ -136,7 +138,12 @@ class BoundedProcessRunner:
                     self._stop(process)
                     raise BoundedProcessTimedOut("bounded handler exceeded its deadline")
                 if receive.poll(min(self.poll_interval_seconds, remaining)):
-                    raw = receive.recv_bytes(self.max_result_bytes + 1)
+                    try:
+                        raw = receive.recv_bytes(self.max_result_bytes + 1)
+                    except (EOFError, OSError) as exc:
+                        raise BoundedProcessError(
+                            "bounded handler exited without a complete result"
+                        ) from exc
                     if len(raw) > self.max_result_bytes:
                         raise BoundedProcessError("bounded handler result exceeded its size limit")
                     try:
@@ -146,7 +153,8 @@ class BoundedProcessRunner:
                     process.join(self.termination_grace_seconds)
                     if process.is_alive():
                         self._stop(process)
-                    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+                    if (not isinstance(envelope, dict) or envelope.get("ok") is not True
+                            or set(envelope) != {"ok", "value"}):
                         raise BoundedProcessError("bounded handler failed")
                     return BoundedProcessResult(
                         value=envelope.get("value"),
