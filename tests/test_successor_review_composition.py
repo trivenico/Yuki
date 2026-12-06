@@ -273,7 +273,7 @@ class SuccessorReviewCompositionTests(unittest.TestCase):
                 owner_id="alice", review_id="review-2",
             )
             self.assertTrue(result["reconciled"])
-            self.assertEqual(len(verified), 1)
+            self.assertEqual(len(verified), 2)
             self.assertEqual(result["reconciliation"].new_version, 4)
             replay = composition.pipeline.verify_and_reconcile(
                 owner_id="alice", review_id="review-2",
