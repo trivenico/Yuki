@@ -196,11 +196,13 @@ class MissionStore:
                 or len(set(required_capabilities)) != len(required_capabilities)
             ):
                 raise ValueError("required_capabilities must contain at most 32 unique bounded IDs")
-            normalized.append({
+            normalized_item = {
                 "subtask_id": sid, "executor_agent_id": executor,
                 "dependencies": sorted(deps), "acceptance_criteria": acceptance,
-                "required_capabilities": sorted(required_capabilities),
-            })
+            }
+            if "required_capabilities" in item:
+                normalized_item["required_capabilities"] = sorted(required_capabilities)
+            normalized.append(normalized_item)
             seen.add(sid)
         by_id = {x["subtask_id"]: x for x in normalized}
         for item in normalized:
