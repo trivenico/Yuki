@@ -137,6 +137,25 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
                                  headers=[(b"idempotency-key", b"remediation-api-0002")])
         self.assertEqual(status, 401)
 
+    def test_recommendation_lifecycle_endpoint_is_authenticated_and_workspace_scoped(self):
+        _, created = self.create()
+        schedule_id = created["schedule"]["schedule_id"]
+        for index in (1, 2):
+            with self.store._connect() as db:
+                db.execute("""INSERT INTO recurring_occurrences
+                    (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                     started_at,heartbeat_at,finished_at,outcome_category)
+                    VALUES(?,?,?,?, 'failed',1,?,?,?,'handler_failed')""",
+                    (f"{index + 300:032x}", schedule_id, self.workspace, index,
+                     self.now[0] - 5, self.now[0] - 5, self.now[0]))
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-recommendation-lifecycle"
+        status, report = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(report["lifecycle"]["patterns"][0]["lifecycle_stage"],
+                         "awaiting_operator_feedback")
+        status, _ = self.request("GET", path)
+        self.assertEqual(status, 401)
+
     def test_recommendation_feedback_endpoints_require_auth_and_idempotency(self):
         _, created = self.create()
         schedule_id = created["schedule"]["schedule_id"]
