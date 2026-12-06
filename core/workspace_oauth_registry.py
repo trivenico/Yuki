@@ -145,7 +145,6 @@ class SQLiteWorkspaceOAuthRegistry:
                       provider_id: str, account_id: str, scopes) -> None:
         self._require(actor, "integrations:manage", workspace_id)
         actor_id = self._actor_identity(actor, actor_id)
-        actor_id = self._actor_identity(actor, actor_id)
         provider = self._identity(provider_id, _ID, "provider_id")
         account = self._identity(account_id, _ID, "account_id")
         normalized = self._scopes(scopes)
@@ -188,6 +187,7 @@ class SQLiteWorkspaceOAuthRegistry:
     def register(self, *, actor: Any, actor_id: str, workspace_id: str,
                  provider_id: str, account_id: str, scopes) -> WorkspaceOAuthConnection:
         self._require(actor, "integrations:manage", workspace_id)
+        actor_id = self._actor_identity(actor, actor_id)
         provider = self._identity(provider_id, _ID, "provider_id")
         account = self._identity(account_id, _ID, "account_id")
         normalized = self._scopes(scopes)
