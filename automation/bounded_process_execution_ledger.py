@@ -144,6 +144,10 @@ class BoundedProcessExecutionLedger:
                         raise ProcessExecutionConflict(
                             "execution identifier conflicts with immutable input"
                         )
+                    if row[3] != "reserved":
+                        raise ProcessExecutionConflict(
+                            "execution identifier has already advanced beyond reservation"
+                        )
                     return execution
                 db.execute(
                     """INSERT INTO bounded_process_executions
