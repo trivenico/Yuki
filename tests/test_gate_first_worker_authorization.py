@@ -65,6 +65,48 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
         self.assertGreater(renewed.version, claimed.version)
         self.assertEqual(renewed.lease_owner, "gate-worker")
 
+    def test_sandbox_lifecycle_events_are_journaled_for_current_executable_lease(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice",
+            idempotency_key="gate-worker-lifecycle",
+            name="coding",
+            steps=[{"name": "execute", "action": "emit", "argument": "run"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        claimed = self.worker_runtime.claim_next_executable(
+            actor_id="gate-worker", worker_id="gate-worker", lease_seconds=30,
+        )
+        self.assertEqual(claimed.task_id, task.task_id)
+        payload = {
+            "container_id": "a" * 64,
+            "timed_out": False,
+            "output_truncated": False,
+            "cancelled": False,
+            "stdout_sha256": "b" * 64,
+            "stderr_sha256": "c" * 64,
+        }
+        started = self.worker_runtime.record_sandbox_lifecycle(
+            actor_id="gate-worker", task_id=task.task_id,
+            worker_id="gate-worker", expected_version=claimed.version,
+            kind="task.sandbox.started", payload=payload,
+        )
+        self.assertGreater(started.version, claimed.version)
+        events = self.worker_runtime.events(actor_id="gate-worker", task_id=task.task_id)
+        self.assertEqual(events[-1].kind, "task.sandbox.started")
+        self.assertEqual(events[-1].payload["container_id"], "a" * 64)
+        with self.assertRaises(ValueError):
+            self.worker_runtime.record_sandbox_lifecycle(
+                actor_id="gate-worker", task_id=task.task_id,
+                worker_id="gate-worker", expected_version=started.version,
+                kind="task.sandbox.completed", payload={"container_id": "short"},
+            )
+        with self.assertRaises(PermissionError):
+            self.worker_runtime.record_sandbox_lifecycle(
+                actor_id="other-worker", task_id=task.task_id,
+                worker_id="gate-worker", expected_version=started.version,
+                kind="task.sandbox.completed", payload=payload,
+            )
+
     def test_generic_or_unbound_tasks_are_not_readable_or_mutable(self):
         generic = self.store.create(
             idempotency_key="generic-task",
