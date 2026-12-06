@@ -107,6 +107,42 @@ class GateFirstWorkerAuthorizerTests(unittest.TestCase):
                 kind="task.sandbox.completed", payload=payload,
             )
 
+    def test_sandbox_lifecycle_rejects_non_finite_duration_and_expired_lease(self):
+        task = self.owner_runtime.enqueue(
+            actor_id="alice",
+            idempotency_key="gate-worker-lifecycle-invalid",
+            name="coding",
+            steps=[{"name": "execute", "action": "emit", "argument": "run"}],
+            agent_execution_spec_id=self.spec.spec_id,
+        )
+        claimed = self.worker_runtime.claim_next_executable(
+            actor_id="gate-worker", worker_id="gate-worker", lease_seconds=30,
+        )
+        permissive_runtime = TaskRuntime(self.store, authorize=lambda actor, action, task_id: True)
+        invalid_payload = {
+            "container_id": "d" * 64,
+            "duration_seconds": float("nan"),
+            "exit_code": 1,
+        }
+        with self.assertRaises(ValueError):
+            permissive_runtime.record_sandbox_lifecycle(
+                actor_id="gate-worker", task_id=task.task_id,
+                worker_id="gate-worker", expected_version=claimed.version,
+                kind="task.sandbox.failed", payload=invalid_payload,
+            )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at = ? WHERE run_id = ?",
+                ("2000-01-01T00:00:00+00:00", task.task_id),
+            )
+        with self.assertRaises(Exception):
+            permissive_runtime.record_sandbox_lifecycle(
+                actor_id="gate-worker", task_id=task.task_id,
+                worker_id="gate-worker", expected_version=claimed.version,
+                kind="task.sandbox.failed",
+                payload={"container_id": "d" * 64, "duration_seconds": 1.0, "exit_code": 1},
+            )
+
     def test_generic_or_unbound_tasks_are_not_readable_or_mutable(self):
         generic = self.store.create(
             idempotency_key="generic-task",
