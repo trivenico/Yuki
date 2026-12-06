@@ -152,11 +152,12 @@ class AuthenticatedRecurringAutomationAPI:
                                            {"remediation": result})
             if remediation_effectiveness and method == "GET":
                 min_sample = self._query_int(scope, "min_sample", 5, 3, 100)
+                window_days = self._query_int(scope, "window_days", 7, 1, 30)
                 limit = self._query_int(scope, "limit", 50, 1, 100)
                 report = await asyncio.to_thread(
                     self.store.remediation_effectiveness_report, actor=user,
                     workspace_id=remediation_effectiveness.group(1),
-                    min_sample=min_sample, limit=limit,
+                    min_sample=min_sample, window_days=window_days, limit=limit,
                 )
                 return await self._respond(send, 200, {"effectiveness": report})
             if recommendation_feedback and method == "POST":
