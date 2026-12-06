@@ -2,10 +2,10 @@ import unittest
 
 from automation.mission_execution_coordinator import MissionExecutionCoordinator
 from automation.mission_orchestration import MissionOrchestrationService
-from test_mission_review_store import MissionReviewStoreTests
+from test_mission_review_store import MissionReviewStoreFixture
 
 
-class MissionExecutionCoordinatorTests(MissionReviewStoreTests):
+class MissionExecutionCoordinatorTests(MissionReviewStoreFixture, unittest.TestCase):
     def _coordinator(self, *, policy=None, authorize=None):
         orchestration = MissionOrchestrationService(self.missions, self.runtime)
         return MissionExecutionCoordinator(
