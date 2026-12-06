@@ -261,3 +261,12 @@ The adapter uses TLS certificate validation, a bounded connection timeout and re
 Host configuration must grant only the Slack `chat:write` scope to the bot and restrict destination IDs/channels to approved workspace-owned configuration. Slack's client message identifier is a deduplication hint; delivery remains at-least-once and must not be described as exactly-once.
 
 Email and arbitrary webhook adapters are not enabled by this implementation. Do not route those channels to the Slack adapter; it returns `False` for non-Slack channels. SMTP/email and outbound webhook transports require separate reviewed adapters with TLS, destination allowlists, and SSRF protections.
+
+
+#### Email delivery adapter
+
+`automation.email_notification_adapter.EmailNotificationAdapter` is a TLS-only SMTP adapter and can be passed directly as the outbox `deliver` callback. Each trusted destination maps to an SMTP host, port, username, sender, recipient, and opaque secret reference. The host must be present in an explicit allowlist; only implicit TLS on port 465 or STARTTLS on port 587 is accepted. Certificate verification uses the platform default trust store.
+
+The adapter resolves the SMTP password just in time, uses a bounded connection timeout, emits only fixed alert labels and numeric metrics, and derives a deterministic Message-ID from the outbox idempotency key. SMTP Message-ID is not a guaranteed deduplication mechanism: delivery remains at-least-once. Host configuration must enforce sender/recipient policy, use a dedicated least-privilege SMTP credential, and monitor provider-side send limits.
+
+The adapter does not support arbitrary SMTP hosts, plaintext SMTP, caller-provided message content, attachments, or arbitrary headers. Exceptions are sanitized before reaching the outbox.
