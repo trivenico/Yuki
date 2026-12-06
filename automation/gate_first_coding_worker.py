@@ -252,13 +252,12 @@ class GateFirstCodingWorker:
             # Preserve bounded output before the irreversible success transition.
             # If evidence registration or event attachment fails, an authorized
             # recovery can retrieve these immutable bytes without rerunning work.
-            if self.evidence_stager is not None:
-                staged_content = (b"stdout:" + bytes([10]) + result.stdout
-                                  + bytes([10]) + b"stderr:" + bytes([10]) + result.stderr)
-                self.evidence_stager.stage(
-                    owner_id=task.owner_id, task_id=task.task_id,
-                    content=staged_content,
-                )
+            staged_content = (b"stdout:" + bytes([10]) + result.stdout
+                              + bytes([10]) + b"stderr:" + bytes([10]) + result.stderr)
+            self.evidence_stager.stage(
+                owner_id=task.owner_id, task_id=task.task_id,
+                content=staged_content,
+            )
             completed = self.runtime.complete(
                 actor_id=self.actor_id, task_id=task.task_id,
                 expected_version=current.version, worker_id=self.actor_id,
