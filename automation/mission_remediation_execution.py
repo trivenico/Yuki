@@ -149,12 +149,14 @@ class MissionRemediationExecutionCoordinator:
             name=envelope["name"], steps=envelope["steps"],
             agent_execution_spec_id=envelope["agent_execution_spec_id"],
         )
-        if task.owner_id != actor_id or task.state != "queued":
-            raise MissionRemediationExecutionError("materialized task is not owner-scoped and queued")
+        if task.owner_id != actor_id:
+            raise MissionRemediationExecutionError("materialized task owner does not match mission owner")
         if linked_replay:
             if existing_link["task_id"] != task.task_id:
                 raise MissionRemediationExecutionError("existing task link does not match proposal idempotency")
         else:
+            if task.state != "queued":
+                raise MissionRemediationExecutionError("newly materialized task is not queued")
             self.missions.link_task(
                 mission_id=mission_id, owner_id=actor_id,
                 subtask_id=subtask_id, task_id=task.task_id,
