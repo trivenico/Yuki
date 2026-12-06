@@ -218,6 +218,10 @@ def build_conversation_runtime(
         raise TypeError("webhook secret callbacks must be callable")
     if webhook_destinations is not None and (workspace_policy is None or webhook_secret_store is None):
         raise ValueError("webhook destination API requires central workspace policy and host secret-store callbacks")
+    if webhook_destinations is not None and getattr(workspace_policy, "authorize_user", None) != getattr(
+        webhook_destinations, "_authorize", None
+    ):
+        raise ValueError("webhook destination registry must use the configured central workspace policy")
     if webhook_destinations is None and webhook_secret_store is not None:
         raise ValueError("webhook secret callbacks require webhook_destinations")
     if workspace_oauth_refresh_ledger is not None and (workspace_oauth_registry is None or workspace_policy is None):
