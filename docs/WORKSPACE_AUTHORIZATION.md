@@ -53,3 +53,14 @@ For a production runtime, prefer the composition factory so the store's own muta
     )
 
 The runtime binds the policy to workspace administration and recovery. If an additional host recovery approval callback is supplied, it is ANDed with the policy decision; it cannot widen access. The policy must reference the exact configured auth service and membership store. The legacy callback-only runtime configuration remains available for existing deployments, but does not automatically acquire these centralized policy guarantees.
+
+
+## First shared resource: income opportunities
+
+The income opportunity API supports an explicit optional `workspace_id` on create/status requests and as a query parameter on collection/item reads and deletes. With the central policy wired through the runtime, workspace members can read shared opportunities, while only workspace owners/admins can create, transition, or delete them. The store continues to use its existing owner partition key: personal rows remain keyed by the authenticated user ID, while shared rows are keyed by the validated workspace ID. The API never accepts an arbitrary owner ID and omits the internal partition key from public responses.
+
+Workspace access denial for an item lookup intentionally returns the same not-found response as a missing item, limiting cross-workspace resource enumeration. Without a configured workspace policy, workspace-scoped income requests are denied; personal user-scoped behavior remains unchanged.
+
+## Scope of workspace sharing
+
+This is an incremental migration, not a blanket conversion of all owner-scoped APIs. Conversations, inference jobs, OAuth connections, MCP policies, evaluation runs, and other personal resources remain scoped to the authenticated user until each domain has an explicit workspace data model, permission actions, migration plan, and cross-tenant tests. A workspace member does not gain access to another member's personal resources merely by joining their workspace.
