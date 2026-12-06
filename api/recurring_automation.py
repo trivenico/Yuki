@@ -55,12 +55,13 @@ class AuthenticatedRecurringAutomationAPI:
         reliability = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-reliability", path)
         duration_anomalies = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-duration-anomalies", path)
         failure_patterns = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-failure-patterns", path)
+        recommendation_feedback = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-recommendation-feedback", path)
         alert_action = re.fullmatch(rf"/v1/workspaces/({_WORKSPACE})/automation/recurring-alerts/(evaluate|alerts|events)", path)
         occurrence_action = re.fullmatch(
             rf"/v1/workspaces/({_WORKSPACE})/automation/recurring/occurrences/([0-9a-f]{{32}})/(retry|cancel)",
             path,
         )
-        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, failure_patterns, alert_action, occurrence_action)):
+        if not any((base, item, action, audit, dashboard, stale, reliability, duration_anomalies, failure_patterns, recommendation_feedback, alert_action, occurrence_action)):
             return await self._respond(send, 404, {"error": "not_found"})
         method = scope.get("method", "GET").upper()
         try:
@@ -131,6 +132,29 @@ class AuthenticatedRecurringAutomationAPI:
                     min_sample=min_sample, limit=limit,
                 )
                 return await self._respond(send, 200, {"duration_anomalies": report})
+            if recommendation_feedback and method == "POST":
+                payload = await self._body(receive)
+                if set(payload) != {"schedule_id", "outcome_category", "outcome"}:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                key = self._header(scope, b"idempotency-key")
+                if key is None:
+                    return await self._respond(send, 400, {"error": "idempotency_key_required"})
+                result = await asyncio.to_thread(
+                    self.store.record_recommendation_feedback, actor=user,
+                    workspace_id=recommendation_feedback.group(1),
+                    schedule_id=payload["schedule_id"],
+                    outcome_category=payload["outcome_category"],
+                    outcome=payload["outcome"], idempotency_key=key,
+                )
+                return await self._respond(send, 201 if not result["replayed"] else 200,
+                                           {"feedback": result})
+            if recommendation_feedback and method == "GET":
+                limit = self._query_int(scope, "limit", 100, 1, 100)
+                report = await asyncio.to_thread(
+                    self.store.recommendation_feedback_report, actor=user,
+                    workspace_id=recommendation_feedback.group(1), limit=limit,
+                )
+                return await self._respond(send, 200, {"recommendation_feedback": report})
             if failure_patterns and method == "GET":
                 window_days = self._query_int(scope, "window_days", 7, 1, 30)
                 min_occurrences = self._query_int(scope, "min_occurrences", 2, 2, 20)
