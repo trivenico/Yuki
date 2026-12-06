@@ -119,40 +119,41 @@ class GateFirstCodingWorker:
                 profile=profile, cancellation_check=guard,
                 lifecycle_callback=lifecycle,
             )
-            evidence = self.evidence_persister(task, result)
+            completed = self.runtime.complete(
+                actor_id=self.actor_id, task_id=task.task_id,
+                expected_version=current.version, worker_id=self.actor_id,
+                result={
+                    "status": "succeeded",
+                    "container_id": result.container_id,
+                    "exit_code": result.exit_code,
+                    "duration_seconds": result.duration_seconds,
+                    "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
+                    "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
+                },
+            )
+            # ReviewEvidenceStore intentionally accepts only succeeded source
+            # tasks. Persist after the terminal transition, then attach a
+            # single immutable reference event to the completed task.
+            evidence = self.evidence_persister(completed, result)
             if not isinstance(evidence, Mapping):
                 raise GateFirstCodingWorkerError("evidence persister returned an invalid receipt")
             reference = evidence.get("reference")
             evidence_sha256 = evidence.get("sha256")
+            media_type = evidence.get("media_type")
+            size_bytes = evidence.get("size_bytes")
             if (
                 not isinstance(reference, str) or not reference.strip() or len(reference) > 2000
                 or not isinstance(evidence_sha256, str)
                 or len(evidence_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in evidence_sha256)
+                or not isinstance(media_type, str)
+                or type(size_bytes) is not int or not 1 <= size_bytes <= 2 * 1024 * 1024
             ):
                 raise GateFirstCodingWorkerError("evidence persister receipt is invalid")
-            current = self.runtime.record_artifact(
+            return self.runtime.record_completed_evidence(
                 actor_id=self.actor_id, task_id=task.task_id,
-                expected_version=current.version, artifact_type="sandbox_execution",
-                reference=reference,
-                metadata={
-                    "sha256": evidence_sha256,
-                    "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
-                    "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
-                    "container_id": result.container_id,
-                },
-            )
-            return self.runtime.complete(
-                actor_id=self.actor_id, task_id=task.task_id,
-                expected_version=current.version, worker_id=self.actor_id,
-                result={
-                    "status": "succeeded",
-                    "evidence_reference": reference,
-                    "evidence_sha256": evidence_sha256,
-                    "container_id": result.container_id,
-                    "exit_code": result.exit_code,
-                    "duration_seconds": result.duration_seconds,
-                },
+                expected_version=completed.version, reference=reference,
+                sha256=evidence_sha256, media_type=media_type, size_bytes=size_bytes,
             )
         except Exception as exc:
             try:
