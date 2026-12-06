@@ -118,13 +118,15 @@ class BoundedProcessRunner:
         process = context.Process(
             target=_child_entry,
             args=(send, handler_path, payload_json, self.max_result_bytes),
-            daemon=True,
+            daemon=False,
         )
         started = time.monotonic()
-        process.start()
-        send.close()
-        deadline = started + self.timeout_seconds
+        process_started = False
         try:
+            process.start()
+            process_started = True
+            send.close()
+            deadline = started + self.timeout_seconds
             while True:
                 if should_cancel is not None:
                     cancel = should_cancel()
@@ -153,12 +155,19 @@ class BoundedProcessRunner:
                     process.join(self.termination_grace_seconds)
                     if process.is_alive():
                         self._stop(process)
+                        raise BoundedProcessError(
+                            "bounded handler did not exit after returning a result"
+                        )
+                    if process.exitcode != 0:
+                        raise BoundedProcessError(
+                            "bounded handler exited abnormally after returning a result"
+                        )
                     if (not isinstance(envelope, dict) or envelope.get("ok") is not True
                             or set(envelope) != {"ok", "value"}):
                         raise BoundedProcessError("bounded handler failed")
                     return BoundedProcessResult(
                         value=envelope.get("value"),
-                        exit_code=process.exitcode if process.exitcode is not None else -1,
+                        exit_code=process.exitcode,
                         duration_seconds=max(0.0, time.monotonic() - started),
                     )
                 if not process.is_alive():
@@ -166,12 +175,15 @@ class BoundedProcessRunner:
                     raise BoundedProcessError("bounded handler exited without a result")
         finally:
             receive.close()
-            if process.is_alive():
-                self._stop(process)
-            process.join(self.termination_grace_seconds)
-            if process.is_alive():
-                process.kill()
-                process.join()
+            if not process_started:
+                send.close()
+            else:
+                if process.is_alive():
+                    self._stop(process)
+                process.join(self.termination_grace_seconds)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
 
     def _stop(self, process) -> None:
         if process.is_alive():
