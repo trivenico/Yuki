@@ -397,6 +397,98 @@ class MissionCycleLedger:
             "latest_cycle": ({"started_at": latest["started_at"], "status": latest["status"]} if latest else None),
             "automatic_recovery": False, "automatic_replay": False,
         }
+    @staticmethod
+    def _alert_event(db, alert, transition: str, now: str) -> None:
+        db.execute("INSERT INTO mission_cycle_alert_events(alert_id,owner_id,mission_id,alert_type,transition,observed_value,threshold,occurred_at) VALUES(?,?,?,?,?,?,?,?)", (alert["alert_id"], alert["owner_id"], alert["mission_id"], alert["alert_type"], transition, alert["observed_value"], alert["threshold"], now))
+
+    def evaluate_alerts(self, *, owner_id: str, mission_id: str, stale_after_seconds: int = 300, failure_threshold: int = 3, prolonged_after_seconds: int = 1800) -> dict[str, int]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        for value, name, low, high in ((stale_after_seconds, "stale_after_seconds", 30, 86400), (failure_threshold, "failure_threshold", 1, 100), (prolonged_after_seconds, "prolonged_after_seconds", 60, 604800)):
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(name + " is outside its supported bounds")
+        self._require(owner, "mission:cycle:write", mission)
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        stale_cutoff = (now_dt - __import__("datetime").timedelta(seconds=stale_after_seconds)).isoformat()
+        failure_cutoff = (now_dt - __import__("datetime").timedelta(hours=24)).isoformat()
+        prolonged_cutoff = (now_dt - __import__("datetime").timedelta(seconds=prolonged_after_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            metrics = {
+                "stale_heartbeat": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND heartbeat_at<?", (owner, mission, "running", stale_cutoff)).fetchone()[0], stale_after_seconds),
+                "repeated_failures": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND finished_at>=?", (owner, mission, "failed", failure_cutoff)).fetchone()[0], failure_threshold),
+                "prolonged_execution": (db.execute("SELECT COUNT(*) FROM mission_execution_cycles WHERE owner_id=? AND mission_id=? AND status=? AND started_at<?", (owner, mission, "running", prolonged_cutoff)).fetchone()[0], 1),
+            }
+            counts = {"opened": 0, "updated": 0, "resolved": 0}
+            for alert_type, (value, threshold) in metrics.items():
+                active = db.execute("SELECT * FROM mission_cycle_alerts WHERE owner_id=? AND mission_id=? AND alert_type=? AND status IN ('active','acknowledged')", (owner, mission, alert_type)).fetchone()
+                if value >= threshold and active is None:
+                    aid = uuid.uuid4().hex
+                    db.execute("INSERT INTO mission_cycle_alerts(alert_id,owner_id,mission_id,alert_type,status,observed_value,threshold,opened_at,updated_at) VALUES(?,?,?,?,'active',?,?,?,?)", (aid, owner, mission, alert_type, value, threshold, now, now))
+                    alert = db.execute("SELECT * FROM mission_cycle_alerts WHERE alert_id=?", (aid,)).fetchone()
+                    self._alert_event(db, alert, "opened", now)
+                    counts["opened"] += 1
+                elif value >= threshold and active is not None:
+                    db.execute("UPDATE mission_cycle_alerts SET observed_value=?,threshold=?,updated_at=? WHERE alert_id=?", (value, threshold, now, active["alert_id"]))
+                    counts["updated"] += 1
+                elif active is not None:
+                    db.execute("UPDATE mission_cycle_alerts SET status='resolved',observed_value=?,threshold=?,updated_at=?,resolved_at=? WHERE alert_id=?", (value, threshold, now, now, active["alert_id"]))
+                    resolved = db.execute("SELECT * FROM mission_cycle_alerts WHERE alert_id=?", (active["alert_id"],)).fetchone()
+                    self._alert_event(db, resolved, "resolved", now)
+                    counts["resolved"] += 1
+        return counts
+
+    def list_alerts(self, *, owner_id: str, mission_id: str, limit: int = 50) -> tuple[dict[str, Any], ...]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        self._require(owner, "mission:cycle:read", mission)
+        with self._connect() as db:
+            rows = db.execute("SELECT alert_id,alert_type,status,observed_value,threshold,opened_at,updated_at,acknowledged_at,resolved_at FROM mission_cycle_alerts WHERE owner_id=? AND mission_id=? ORDER BY opened_at DESC,alert_id DESC LIMIT ?", (owner, mission, limit)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def acknowledge_alert(self, *, owner_id: str, mission_id: str, alert_id: str) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        aid = self._id(alert_id, "alert_id")
+        self._require(owner, "mission:cycle:write", mission)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM mission_cycle_alerts WHERE alert_id=? AND owner_id=? AND mission_id=?", (aid, owner, mission)).fetchone()
+            if row is None:
+                raise KeyError("mission cycle alert not found")
+            if row["status"] == "resolved":
+                raise MissionCycleConflict("resolved alerts cannot be acknowledged")
+            if row["status"] == "active":
+                db.execute("UPDATE mission_cycle_alerts SET status='acknowledged',acknowledged_at=?,updated_at=? WHERE alert_id=? AND status='active'", (now, now, aid))
+                updated = db.execute("SELECT * FROM mission_cycle_alerts WHERE alert_id=?", (aid,)).fetchone()
+                self._alert_event(db, updated, "acknowledged", now)
+            else:
+                updated = row
+        return {"alert_id": updated["alert_id"], "alert_type": updated["alert_type"], "status": updated["status"], "acknowledged_at": updated["acknowledged_at"]}
+
+    def list_alert_events(self, *, owner_id: str, mission_id: str, limit: int = 100, before_event_id: int | None = None) -> dict[str, Any]:
+        owner = self._owner(owner_id)
+        mission = self._id(mission_id, "mission_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        if before_event_id is not None and (type(before_event_id) is not int or before_event_id < 1):
+            raise ValueError("before_event_id must be positive")
+        self._require(owner, "mission:cycle:read", mission)
+        sql = "SELECT event_id,alert_id,alert_type,transition,observed_value,threshold,occurred_at FROM mission_cycle_alert_events WHERE owner_id=? AND mission_id=?"
+        params: list[Any] = [owner, mission]
+        if before_event_id is not None:
+            sql += " AND event_id<?"
+            params.append(before_event_id)
+        with self._connect() as db:
+            rows = db.execute(sql + " ORDER BY event_id DESC LIMIT ?", (*params, limit + 1)).fetchall()
+        more = len(rows) > limit
+        page = rows[:limit]
+        return {"items": [dict(row) for row in page], "has_more": more, "next_cursor": page[-1]["event_id"] if more and page else None}
+
     def get(self, *, owner_id: str, mission_id: str, cycle_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         mission = self._id(mission_id, "mission_id")
