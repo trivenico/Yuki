@@ -30,6 +30,13 @@ class WorkspaceMembershipStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_membership_store_rejects_separate_database(self):
+        with self.assertRaisesRegex(ValueError, "share the BuiltInAuthService database"):
+            SQLiteWorkspaceMembershipStore(
+                str(Path(self.temp.name) / "separate.sqlite"),
+                authorize=lambda actor, action, workspace: True,
+            )
+
     def test_workspace_creation_creates_owner_membership_atomically(self):
         workspace_id = self.store.create_workspace(self.owner.user_id, "Yuki Team")
         self.assertTrue(workspace_id.startswith("ws-"))
