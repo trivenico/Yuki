@@ -33,8 +33,16 @@ def non_json_handler(payload):
 
 
 class BoundedProcessRunnerTests(unittest.TestCase):
+    ALLOWED_HANDLERS = frozenset({
+        "tests.test_bounded_process_runner:echo_handler",
+        "tests.test_bounded_process_runner:slow_handler",
+        "tests.test_bounded_process_runner:failing_handler",
+        "tests.test_bounded_process_runner:crashing_handler",
+        "tests.test_bounded_process_runner:non_json_handler",
+    })
+
     def test_spawned_handler_returns_json_value_from_child_process(self):
-        runner = BoundedProcessRunner(timeout_seconds=5)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS)
         result = runner.run(
             handler_path="tests.test_bounded_process_runner:echo_handler",
             payload={"message": "hello"},
@@ -44,7 +52,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(result.duration_seconds, 0)
 
     def test_timeout_terminates_child(self):
-        runner = BoundedProcessRunner(timeout_seconds=0.2, termination_grace_seconds=0.1)
+        runner = BoundedProcessRunner(timeout_seconds=0.2, allowed_handlers=self.ALLOWED_HANDLERS, termination_grace_seconds=0.1)
         with self.assertRaises(BoundedProcessTimedOut):
             runner.run(
                 handler_path="tests.test_bounded_process_runner:slow_handler",
@@ -52,7 +60,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
             )
 
     def test_parent_cancellation_terminates_child(self):
-        runner = BoundedProcessRunner(timeout_seconds=5, termination_grace_seconds=0.1)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS, termination_grace_seconds=0.1)
         with self.assertRaises(BoundedProcessCancelled):
             runner.run(
                 handler_path="tests.test_bounded_process_runner:slow_handler",
@@ -61,7 +69,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
             )
 
     def test_handler_failure_does_not_expose_exception_text(self):
-        runner = BoundedProcessRunner(timeout_seconds=5)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS)
         with self.assertRaises(BoundedProcessError) as caught:
             runner.run(
                 handler_path="tests.test_bounded_process_runner:failing_handler",
@@ -70,7 +78,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertNotIn("secret detail", str(caught.exception))
 
     def test_child_crash_without_result_is_reported(self):
-        runner = BoundedProcessRunner(timeout_seconds=5)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS)
         with self.assertRaisesRegex(BoundedProcessError, "without a result"):
             runner.run(
                 handler_path="tests.test_bounded_process_runner:crashing_handler",
@@ -78,7 +86,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
             )
 
     def test_non_json_result_is_sanitized_as_handler_failure(self):
-        runner = BoundedProcessRunner(timeout_seconds=5)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS)
         with self.assertRaises(BoundedProcessError) as caught:
             runner.run(
                 handler_path="tests.test_bounded_process_runner:non_json_handler",
@@ -87,13 +95,13 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertNotIn("object", str(caught.exception))
 
     def test_rejects_oversized_payload_and_non_boolean_cancellation(self):
-        runner = BoundedProcessRunner(timeout_seconds=5, max_payload_bytes=8)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS, max_payload_bytes=8)
         with self.assertRaises(ValueError):
             runner.run(
                 handler_path="tests.test_bounded_process_runner:echo_handler",
                 payload={"message": "this is too large"},
             )
-        runner = BoundedProcessRunner(timeout_seconds=5)
+        runner = BoundedProcessRunner(timeout_seconds=5, allowed_handlers=self.ALLOWED_HANDLERS)
         with self.assertRaises(TypeError):
             runner.run(
                 handler_path="tests.test_bounded_process_runner:slow_handler",
