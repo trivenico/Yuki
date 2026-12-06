@@ -143,6 +143,41 @@ class HostProcessStopVerifierTests(unittest.TestCase):
         )
 
 
+
+    def test_composed_execution_service_registers_host_identity_before_success(self):
+        from automation.bounded_process_runner import BoundedProcessRunner
+
+        handler = "tests.test_bounded_process_runner:echo_handler"
+        runner = BoundedProcessRunner(
+            timeout_seconds=5, allowed_handlers={handler},
+            termination_grace_seconds=0.1,
+        )
+        service = build_host_verified_process_execution_service(
+            str(Path(self.tmp.name) / "composed-service.sqlite3"),
+            authorize=lambda actor, action, resource: (
+                actor == "tenant-a" and action in {
+                    "agent:process:execute", "agent:process:reconcile",
+                    "agent:process:observe",
+                }
+            ),
+            runner=runner,
+            host_id="worker-host-a",
+            handler_registry={"echo-v1": handler},
+        )
+        result = service.execute(
+            owner_id="tenant-a", execution_id="exec-service",
+            handler_id="echo-v1", payload={"integration": True},
+        )
+        self.assertEqual(result.value["echo"], {"integration": True})
+        row = service.ledger.list_for_owner(actor_id="tenant-a")[0]
+        self.assertEqual(row["status"], "succeeded")
+        with service.ledger._connect() as db:
+            host = db.execute(
+                "SELECT host_id FROM bounded_process_executions WHERE execution_id=?",
+                ("exec-service",),
+            ).fetchone()[0]
+        self.assertEqual(host, "worker-host-a")
+
     def test_execution_service_composition_requires_trusted_runner(self):
         with self.assertRaises(TypeError):
             build_host_verified_process_execution_service(
