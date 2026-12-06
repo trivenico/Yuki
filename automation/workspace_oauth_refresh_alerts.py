@@ -97,7 +97,7 @@ class WorkspaceOAuthRefreshAlertService:
                 if triggered and active is None:
                     db.execute("""INSERT INTO workspace_oauth_refresh_alerts
                         (alert_id,workspace_id,alert_type,status,observed_value,threshold,opened_at,updated_at)
-                        VALUES(?,?,?,'active',?,?,?,?,?)""",
+                        VALUES(?,?,?,'active',?,?,?,?)""",
                         (uuid.uuid4().hex, workspace_id, alert_type, value, threshold, now, now))
                     opened += 1
                 elif triggered and active is not None:
