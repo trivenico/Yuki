@@ -230,9 +230,7 @@ class MissionRecoveryOutcomeTests(MissionReviewStoreFixture, unittest.TestCase):
         self.assertEqual(
             rows["research-task"]["missing_capabilities"], ("citation-management",),
         )
-        self.assertEqual(rows["missing-agent-task"]["status"], "specialist_unavailable") if "missing-agent-task" in rows else self.assertEqual(
-            rows["review-task"]["status"], "specialist_unavailable",
-        )
+        self.assertEqual(rows["review-task"]["status"], "specialist_unavailable")
         self.assertFalse(rows["research-task"]["declaration_is_verified_competence"])
         self.assertFalse(report["automatic_rerouting"])
         self.assertFalse(report["automatic_reassignment"])
