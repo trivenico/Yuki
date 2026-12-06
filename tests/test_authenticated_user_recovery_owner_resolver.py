@@ -117,6 +117,7 @@ class AuthenticatedUserRecoveryOwnerResolverTests(unittest.TestCase):
         resolver = AuthenticatedUserRecoveryOwnerResolver(
             auth_service=self.auth,
             owner_for_user=membership.resolve_unique_workspace_for_user,
+            allowed_roles=frozenset({"admin", "user"}),
         )
         self.assertEqual(resolver(member_principal), workspace_id)
         self.assertTrue(
