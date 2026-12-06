@@ -8,6 +8,7 @@ from typing import Any
 
 from core.auth import BuiltInAuthService
 from automation.workspace_oauth_refresh_ledger import WorkspaceOAuthRefreshLedger
+from automation.provider_rate_limit_ledger import ProviderRateLimitLedger
 
 _WORKSPACE = r"ws-[A-Za-z0-9_-]{20,80}"
 _PROVIDER = r"[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,255}"
@@ -17,12 +18,16 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
     """Expose narrowly scoped recovery controls; credentials remain host-owned."""
 
     def __init__(self, app: Any, auth_service: BuiltInAuthService,
-                 ledger: WorkspaceOAuthRefreshLedger):
+                 ledger: WorkspaceOAuthRefreshLedger,
+                 rate_limiter: ProviderRateLimitLedger | None = None):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not isinstance(ledger, WorkspaceOAuthRefreshLedger):
             raise TypeError("refresh ledger is required")
+        if rate_limiter is not None and not isinstance(rate_limiter, ProviderRateLimitLedger):
+            raise TypeError("rate_limiter must be a ProviderRateLimitLedger")
         self.app, self.auth, self.ledger = app, auth_service, ledger
+        self.rate_limiter = rate_limiter
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -66,6 +71,19 @@ class AuthenticatedWorkspaceOAuthRefreshAPI:
                 result = await asyncio.to_thread(
                     self.ledger.dashboard, actor=actor, workspace_id=workspace_id,
                 )
+                if self.rate_limiter is not None:
+                    providers = sorted({row["provider_id"] for row in result["schedules"]})
+                    quotas = {}
+                    for provider_id in providers:
+                        try:
+                            quotas[provider_id] = await asyncio.to_thread(
+                                self.rate_limiter.snapshot, provider_id,
+                            )
+                        except ValueError:
+                            quotas[provider_id] = {"configured": False}
+                    result["provider_quotas"] = quotas
+                else:
+                    result["provider_quotas"] = {}
                 return await self._respond(send, 200, result)
             if audit is not None and method == "GET":
                 workspace_id = audit.group(1)
