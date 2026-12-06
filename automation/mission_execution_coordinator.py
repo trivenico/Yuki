@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from automation.mission_orchestration import MissionOrchestrationService
 from automation.mission_store import MissionStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 
 _MAX_BATCH = 20
@@ -33,6 +34,7 @@ class MissionExecutionCoordinator:
         resolve_task_definition: Callable[[str, tuple[str, ...]], Any],
         authorize_coordination: Callable[[str, str, str], bool],
         policy_check: Callable[[str, str, str, str], bool],
+        specialist_coordinator: SpecialistAgentCoordinator | None = None,
     ):
         if not isinstance(missions, MissionStore) or not isinstance(runtime, TaskRuntime):
             raise TypeError("concrete MissionStore and TaskRuntime dependencies are required")
@@ -48,6 +50,9 @@ class MissionExecutionCoordinator:
         self.missions = missions
         self.runtime = runtime
         self.orchestration = orchestration
+        if specialist_coordinator is not None and not isinstance(specialist_coordinator, SpecialistAgentCoordinator):
+            raise TypeError("specialist_coordinator must be a SpecialistAgentCoordinator")
+        self.specialist_coordinator = specialist_coordinator
         self._resolve = resolve_task_definition
         self._authorize = authorize_coordination
         self._policy = policy_check
@@ -96,7 +101,19 @@ class MissionExecutionCoordinator:
             "mission coordination is not authorized",
         )
         prepared: list[dict[str, str]] = []
-        skipped: list[dict[str, str]] = []
+        skipped: list[dict[str, Any]] = []
+        capability_registry = None
+        if any(item.get("required_capabilities") for item in mission.plan["subtasks"]):
+            if self.specialist_coordinator is None:
+                raise MissionCoordinationError("explicit specialist capability requirements need a configured trusted registry")
+            try:
+                capability_registry = {
+                    item["agent_id"]: item
+                    for item in self.specialist_coordinator.list_agents(actor_id=actor_id)
+                }
+            except Exception as exc:
+                raise MissionCoordinationError("specialist capability registry is unavailable or unauthorized") from exc
+        plan_by_subtask = {item["subtask_id"]: item for item in mission.plan["subtasks"]}
         # Re-read canonical readiness before every materialization so a prior
         # task link or concurrent dependency completion cannot stale this batch.
         for _ in range(limit):
@@ -112,6 +129,25 @@ class MissionExecutionCoordinator:
             if not isinstance(specialist, str) or not _SPECIALIST.fullmatch(specialist):
                 skipped.append({"subtask_id": subtask_id, "reason": "invalid_specialist_assignment"})
                 break
+            required = tuple(plan_by_subtask[subtask_id].get("required_capabilities", ()))
+            if required:
+                registered = capability_registry.get(specialist) if capability_registry is not None else None
+                declared = set(registered["capabilities"]) if registered and registered["enabled"] else set()
+                missing = sorted(set(required) - declared)
+                if registered is None or not registered["enabled"]:
+                    skipped.append({
+                        "subtask_id": subtask_id,
+                        "reason": "specialist_unavailable",
+                        "required_capabilities": list(required),
+                    })
+                    break
+                if missing:
+                    skipped.append({
+                        "subtask_id": subtask_id,
+                        "reason": "capability_requirements_not_met",
+                        "missing_capabilities": missing,
+                    })
+                    break
             self._decision(
                 self._policy, (actor_id, mission_id, subtask_id, specialist),
                 "mission task policy denied or unavailable",
