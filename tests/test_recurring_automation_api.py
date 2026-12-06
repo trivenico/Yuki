@@ -101,6 +101,37 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         status, response = self.request("GET", path, self.session.token, query=b"window_days=31")
         self.assertEqual(status, 400)
 
+    def test_failure_pattern_endpoint_is_authenticated_bounded_and_safe(self):
+        _, created = self.create()
+        schedule_id = created["schedule"]["schedule_id"]
+        for index in range(2):
+            self.now[0] += 1
+            occurrence_id = f"{index + 1:032x}"
+            with self.store._connect() as db:
+                db.execute("""INSERT INTO recurring_occurrences
+                    (occurrence_id,schedule_id,workspace_id,scheduled_for,status,attempt,
+                     started_at,heartbeat_at,finished_at,outcome_category)
+                    VALUES(?,?,?,?, 'failed',1,?,?,?,'handler_failed')""",
+                    (occurrence_id, schedule_id, self.workspace, index,
+                     self.now[0] - 5, self.now[0] - 5, self.now[0]))
+        path = f"/v1/workspaces/{self.workspace}/automation/recurring-failure-patterns"
+        status, response = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 200)
+        patterns = response["failure_patterns"]["repeated_patterns"]
+        self.assertEqual(len(patterns), 1)
+        self.assertEqual(patterns[0]["occurrences"], 2)
+        self.assertNotIn("input_data", str(response))
+        self.assertNotIn("result_sha256", str(response))
+        status, response = self.request("GET", path, query=b"min_occurrences=1")
+        self.assertEqual(status, 401)
+        status, response = self.request(
+            "GET", path, self.session.token, query=b"min_occurrences=1",
+        )
+        self.assertEqual(status, 400)
+        self.allowed = False
+        status, response = self.request("GET", path, self.session.token)
+        self.assertEqual(status, 403)
+
     def test_alert_evaluation_and_history_endpoints(self):
         status, evaluated = self.request(
             "POST", f"/v1/workspaces/{self.workspace}/automation/recurring-alerts/evaluate",
