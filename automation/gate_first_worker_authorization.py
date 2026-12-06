@@ -22,6 +22,7 @@ class GateFirstWorkerAuthorizer:
         "task:fail",
         "task:artifact",
         "task:sandbox:event",
+        "task:evidence:attach",
     })
 
     def __init__(self, store: WorkflowRunStore, *, service_actor_id: str) -> None:
@@ -53,13 +54,11 @@ class GateFirstWorkerAuthorizer:
             return False
         if task is None:
             return False
-        if (
-            task.state != "running"
-            or task.lease_owner != self.service_actor_id
-            or not task.owner_id
-            or not task.agent_execution_spec_id
-            or not task.agent_execution_spec_sha256
-        ):
+        if not task.owner_id or not task.agent_execution_spec_id or not task.agent_execution_spec_sha256:
+            return False
+        if action == "task:evidence:attach":
+            return task.state == "succeeded"
+        if task.state != "running" or task.lease_owner != self.service_actor_id:
             return False
         try:
             lease_expiry = datetime.fromisoformat(task.lease_expires_at)
