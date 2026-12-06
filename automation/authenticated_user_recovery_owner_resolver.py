@@ -11,7 +11,6 @@ from typing import Callable
 from core.auth import AuthenticatedUser, BuiltInAuthService
 
 
-RECOVERY_PERMISSION = "agent:recovery:run"
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,23 +29,21 @@ class AuthenticatedUserRecoveryOwnerResolver:
         *,
         auth_service: BuiltInAuthService,
         owner_for_user: Callable[[str], str | None],
-        permission: str = RECOVERY_PERMISSION,
+        allowed_roles: frozenset[str] = frozenset({"admin", "operator"}),
     ) -> None:
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService")
         if not callable(owner_for_user):
             raise TypeError("trusted owner_for_user callback is required")
         if (
-            not isinstance(permission, str)
-            or not permission
-            or permission != permission.strip()
-            or len(permission) > 128
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in permission)
+            not isinstance(allowed_roles, (set, frozenset))
+            or not allowed_roles
+            or not allowed_roles.issubset({"admin", "operator", "user"})
         ):
-            raise ValueError("permission must be canonical bounded text")
+            raise ValueError("allowed_roles must be a non-empty set of known roles")
         self._auth = auth_service
         self._owner_for_user = owner_for_user
-        self._permission = permission
+        self._allowed_roles = frozenset(allowed_roles)
 
     def __call__(self, principal: AuthenticatedRecoveryPrincipal) -> str | None:
         if not isinstance(principal, AuthenticatedRecoveryPrincipal):
@@ -60,7 +57,7 @@ class AuthenticatedUserRecoveryOwnerResolver:
             current_user = self._auth.resolve_session(token)
             if current_user is None or current_user.user_id != principal.user.user_id:
                 return None
-            if self._permission not in current_user.permissions:
+            if current_user.role not in self._allowed_roles:
                 return None
             owner_id = self._owner_for_user(current_user.user_id)
         except Exception:
