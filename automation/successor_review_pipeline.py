@@ -55,6 +55,36 @@ class SuccessorReviewPipeline:
             owner_id=owner_id, successor_review_id=review_id,
         )
         decision = self.decisions.get(owner_id=owner_id, review_id=review_id)
+        if (
+            getattr(proposal, "owner_id", None) != owner_id
+            or getattr(proposal, "successor_review_id", None) != review_id
+            or getattr(proposal, "status", None) != "approved_pending_task"
+        ):
+            raise SuccessorReviewPipelineError("proposal is not bound to this owner and approved review")
+        try:
+            materialized_task_id = self.materializer.get_task_id_for_review(
+                owner_id=owner_id, successor_review_id=review_id,
+                manifest_digest=proposal.manifest_digest,
+            )
+        except Exception as exc:
+            raise SuccessorReviewPipelineError("approved reviewer-task binding is unavailable") from exc
+        expected_decision_binding = {
+            "owner_id": owner_id,
+            "review_id": review_id,
+            "reviewer_agent_id": proposal.reviewer_agent_id,
+            "reviewer_task_id": materialized_task_id,
+            "plan_id": proposal.plan_id,
+            "subtask_id": proposal.subtask_id,
+            "executor_agent_id": proposal.executor_agent_id,
+            "supersedes_review_id": proposal.supersedes_review_id,
+            "supersedes_decision_digest": proposal.supersedes_decision_digest,
+            "manifest_digest": proposal.manifest_digest,
+        }
+        if any(
+            getattr(decision, field, None) != expected
+            for field, expected in expected_decision_binding.items()
+        ):
+            raise SuccessorReviewPipelineError("immutable decision does not match the approved reviewer-task binding")
         try:
             verified = self.verify_evidence(owner_id, proposal, decision)
         except Exception as exc:
