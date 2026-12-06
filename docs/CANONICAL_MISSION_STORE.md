@@ -588,3 +588,29 @@ registry can change after the read; deployments requiring stronger
 concurrency guarantees should serialize registry changes with mission
 preparation or introduce a versioned registry snapshot contract. No automatic
 rerouting, reassignment, approval, or execution occurs.
+
+
+## Versioned specialist capability snapshots
+
+The specialist registry maintains a monotonic revision in
+`specialist_registry_revision`. Initial registrations, runtime registration,
+and enable/disable changes advance the revision in the same SQLite transaction
+as the registry mutation. No-op enable/disable requests do not advance it.
+
+`SpecialistAgentCoordinator.capability_snapshot(actor_id=...)` returns the
+revision and sanitized registry declarations while holding a SQLite
+`BEGIN IMMEDIATE` write reservation. Mission task preparation holds this
+snapshot context across capability comparison, trusted task-definition
+resolution, workflow enqueue, and mission task linking. Registry mutations
+sharing the same SQLite database therefore cannot commit in the middle of
+that bounded operation, including mutations from another process. The
+reservation is released on both success and failure.
+
+The snapshot requires the coordinator's `agent:read` authorization. The
+preparation path also independently checks mission coordination authorization
+and task policy. This is a SQLite-local serialization contract, not a
+distributed lock: it is not suitable for separate database files, multi-region
+deployments, or a registry hosted behind an eventually consistent remote
+service. Keep the preparation operation bounded because it holds a write
+reservation. A future distributed deployment must replace this mechanism with
+a shared transactional registry/version lease.
