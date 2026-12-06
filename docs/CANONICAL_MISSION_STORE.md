@@ -769,3 +769,20 @@ to be the authentication database.
 This API does not invoke the cycle runner, claim execution, dispatch tasks,
 resume interrupted work, or expose callback configuration. Recovery returns
 `resumed: 0` by design.
+
+### Mission cycle dashboard and history
+
+The authenticated mission-cycle API also exposes read-only dashboard views:
+
+- `GET /v1/missions/{mission_id}/cycles?limit=25` returns a bounded page of
+  owner-scoped cycle records. `limit` is 1–100. Subsequent pages use the
+  `before_started_at` and `before_cycle_id` values from `next_cursor`.
+- `GET /v1/missions/{mission_id}/cycles/summary` returns total cycles,
+  counts by lifecycle status, running/terminal totals, and the latest cycle
+  timestamp/status.
+
+Both endpoints require `mission:cycle:read`. The summary is calculated from
+durable lifecycle metadata and does not score specialist quality, infer task
+correctness, or imply mission acceptance. History is paginated rather than
+loading an unbounded collection. Dashboard access is read-only; it cannot
+claim, start, stop, retry, or recover execution.
