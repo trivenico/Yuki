@@ -94,21 +94,29 @@ class NotificationPreferenceStore:
         timestamp = self._timestamp(now)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""
+                SELECT destination_ref FROM notification_channel_bindings
+                WHERE owner_id=? AND channel=?
+            """, (owner_id, channel)).fetchone()
+            changed = current is None or current["destination_ref"] != destination_ref
             db.execute("""
                 INSERT INTO notification_channel_bindings
                     (owner_id, channel, destination_ref, authorized_at)
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(owner_id, channel) DO UPDATE SET
                     destination_ref=excluded.destination_ref,
-                    authorized_at=excluded.authorized_at
+                    authorized_at=CASE
+                        WHEN destination_ref != excluded.destination_ref
+                        THEN excluded.authorized_at ELSE authorized_at END
             """, (owner_id, channel, destination_ref, timestamp))
-            # A changed binding invalidates prior consent; require a fresh opt-in.
-            db.execute("""
-                INSERT INTO notification_preferences(owner_id, channel, enabled, updated_at)
-                VALUES (?, ?, 0, ?)
-                ON CONFLICT(owner_id, channel) DO UPDATE SET
-                    enabled=0, updated_at=excluded.updated_at
-            """, (owner_id, channel, timestamp))
+            if changed:
+                # A changed binding invalidates prior consent; require a fresh opt-in.
+                db.execute("""
+                    INSERT INTO notification_preferences(owner_id, channel, enabled, updated_at)
+                    VALUES (?, ?, 0, ?)
+                    ON CONFLICT(owner_id, channel) DO UPDATE SET
+                        enabled=0, updated_at=excluded.updated_at
+                """, (owner_id, channel, timestamp))
             db.commit()
 
     def set_enabled(self, *, owner_id: str, channel: str, enabled: bool, now=None) -> dict:
