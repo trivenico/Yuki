@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from threading import Event
 
-from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec\nfrom automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -34,7 +35,8 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
             self.runtime, worker_id="service-worker", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
         )
-        self.health = AgentHealthStore(str(Path(self.tmp.name) / "agent-health.sqlite"))\n        self.supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=self.health)
+        self.health = AgentHealthStore(str(Path(self.tmp.name) / "agent-health.sqlite"))
+        self.supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=self.health)
 
     def create_task(self, key):
         plan = self.coordinator.submit(
