@@ -97,6 +97,16 @@
           </div>
           <p class="provider-health-note">Read-only operational evidence. Full integrity verification may scan the complete ledger; avoid repeated checks on large histories.</p>
         </section>
+        <section id="workflow-timeline-panel" class="workflow-timeline-panel" aria-labelledby="workflow-timeline-heading" hidden>
+          <div class="integration-heading">
+            <span id="workflow-timeline-heading" class="section-label">WORKFLOW LIFECYCLE TIMELINE</span>
+            <button id="refresh-workflow-timeline" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="workflow-timeline-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Administrator workflow history loads on sign-in.</p>
+          </div>
+          <p class="provider-health-note">Administrator-only, read-only workflow metadata. Specialist audit links are shown only when a task checkpoint contains a validated correlation reference; task payloads and workflow definitions are not displayed.</p>
+        </section>
         <section class="agent-activation-panel" aria-labelledby="agent-activation-heading">
           <div class="integration-heading">
             <span id="agent-activation-heading" class="section-label">SPECIALIST AGENTS</span>
