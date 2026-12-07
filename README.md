@@ -92,6 +92,10 @@ A controlled plugin loader is available in `core/plugin_loader.py`. Plugin disco
 
 A plugin must define a concrete subclass of `skills.base.Skill`, implement `run(self, argument="")`, and provide a unique simple `name`, `description`, and safe input validation. The loader imports the module and instantiates the class with no arguments. Plugin imports execute Python with Yuki's permissions: this is **not a sandbox**. Never trust downloaded or user-supplied plugin code without reviewing it. Duplicate skill names are skipped; discovery failures do not crash core startup.
 
+## Specialist agent orchestration
+
+`core/agent_orchestration.py` adds a bounded, sequential orchestration primitive for explicitly registered specialist handlers. Every task is validated against a small DAG, capability ownership must be unambiguous, and tasks requiring approval fail closed unless a fresh approval is granted. This primitive is **not yet connected to the default runtime or UI** and registered Python handlers are trusted in-process code, not sandboxed agents. See [Agent orchestration](docs/AGENT_ORCHESTRATION.md) for its contract and integration gates.
+
 ## Ruflo-inspired capability infrastructure
 
 - `skills/discovery.py` is a discovery prototype that scans skill modules and reports import failures. It is **not wired into the default registry** because importing arbitrary Python executes it with Yuki's permissions; a reviewed plugin trust policy is required first.
