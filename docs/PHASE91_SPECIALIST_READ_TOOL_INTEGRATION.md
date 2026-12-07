@@ -282,3 +282,31 @@ cover the maximum expected backup, rehearsal and evidence archival window;
 if it expires mid-run, the store quarantines new work rather than permitting
 overlap. No API route or user task can acquire, heartbeat, release or clear
 these leases.
+
+
+
+#### Worker restart, uncertain outcomes and shutdown
+
+The lease holder releases its token only after the complete producer flow returns
+successfully. Any exception after acquisition conservatively moves the lease to
+`quarantined`; it is not freed in a `finally` block because the container may
+have continued running after a timeout, worker exception or lost response.
+Lease heartbeat is available for host supervisors, but a missed heartbeat never
+authorizes takeover.
+
+`RecoverySandboxWorkerHost` may be constructed with the same lease store used by
+the producer. On startup it checks and quarantines expired leases before probing
+the runtime, and refuses readiness while a lease is active or quarantined. Its
+`stop()` also refuses while execution state is active or quarantined, so a
+process supervisor must first perform its controlled container/process cleanup.
+After termination is independently checked, an operator records the evidence
+reference and clears the quarantine. The boolean termination assertion is a
+host-operator trust boundary, not cryptographic proof; only trusted host
+administrators should have access to this local store and method.
+
+This protects against accidental worker replacement and stale lease reuse, but
+does not itself discover or kill orphan containers. A production supervisor
+must additionally enumerate containers using its dedicated worker labels,
+terminate and verify the exact prior run, and preserve host logs before
+clearing quarantine. The next slice should bind that termination check to a
+typed supervisor-produced result rather than a caller-supplied boolean.
