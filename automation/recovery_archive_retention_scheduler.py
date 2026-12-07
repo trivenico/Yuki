@@ -76,12 +76,11 @@ class RecoveryArchiveRetentionScheduler:
             }
 
     def run_forever(self, *, stop_event=None, on_health=None) -> None:
-        stop = stop_event or self._stop
-        while not stop.is_set():
+        while not self._stop.is_set() and (stop_event is None or not stop_event.is_set()):
             self.run_once()
             if on_health is not None:
                 on_health(self.health())
-            stop.wait(self.poll_interval_seconds)
+            self._stop.wait(self.poll_interval_seconds)
 
     def stop(self) -> None:
         self._stop.set()
