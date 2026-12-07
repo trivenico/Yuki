@@ -315,3 +315,38 @@ if __name__ == "__main__":
                     actor_id="alice", plan_id=plan.plan_id, max_dispatch=value,
                 )
 
+    def test_dispatch_budget_selects_highest_explicit_priority_first(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="priority-order-1",
+            subtasks=[
+                SubtaskSpec("a-background", "Handle background research", ("research",),
+                            requires_approval=False, priority=10),
+                SubtaskSpec("z-owner", "Handle owner-requested task", ("write",),
+                            requires_approval=False, priority=90),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(by_id["z-owner"].task_id)
+        self.assertIsNone(by_id["a-background"].task_id)
+        self.assertEqual(by_id["z-owner"].priority, 90)
+        self.assertEqual(by_id["a-background"].priority, 10)
+
+        resumed = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        resumed_by_id = {item.subtask_id: item for item in resumed.subtasks}
+        self.assertIsNotNone(resumed_by_id["a-background"].task_id)
+
+    def test_priority_must_be_integer_between_zero_and_one_hundred(self):
+        for value in (-1, 101, True, 50.0):
+            with self.subTest(value=value), self.assertRaises(AgentPlanError):
+                self.coordinator.submit(
+                    actor_id="alice", idempotency_key=f"bad-priority-{value}",
+                    subtasks=[
+                        SubtaskSpec("collect", "Collect sources", ("research",), priority=value),
+                    ],
+                )
+
