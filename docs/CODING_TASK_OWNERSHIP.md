@@ -18,3 +18,7 @@ This change does not yet expose user-facing coding-task routes or owner-scope ex
 Execution attempt reservations inherit the task's owner digest. The execution store provides `list_attempts_for_owner` and `get_attempt_for_owner`, and its migration adds a nullable owner digest to existing attempt rows. Legacy attempts with no owner digest are excluded from owner-scoped reads. The raw execution key hash remains private and is never returned by attempt metadata APIs.
 
 The privileged reconciliation API remains admin/operator-only. Do not expose its global listing or reconciliation operations to ordinary users. Owner-scoped execution read routes should derive the digest from the authenticated principal and call only the owner-scoped store methods.
+
+## Owner-facing execution history API
+
+When a coding execution store is configured in the conversation runtime, authenticated users can read their own attempt history at `GET /v1/my/coding-executions/attempts` and a single attempt at `GET /v1/my/coding-executions/attempts/{attempt_id}`. The API derives the owner digest from the resolved bearer session and uses only owner-scoped store methods. Cross-owner and legacy unowned attempts return the same not-found response. This API is read-only; reconciliation remains restricted to the separate admin/operator API.
