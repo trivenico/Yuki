@@ -233,7 +233,10 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
                 raise OSError("private runtime detail")
         profile = BrokenWorker.config.profile
         argv = BrokenWorker.config.build_launcher().build_argv()
-        command = type("Command", (), {"argv": argv, "profile": profile})()
+        command = type("Command", (), {
+            "argv": argv, "profile": profile,
+            "bind_execution_identity": lambda self, **identity: setattr(self, "identity", identity),
+        })()
         self.backup.command = command
         self.runner.command = command
         producer = RecoveryRehearsalEvidenceProducer(
@@ -280,7 +283,7 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             )
             result = producer.produce(review=self.review, now=self.now)
             self.assertEqual(result["verification"], "signed_manifest_archived_and_readback_verified")
-            self.assertEqual(store.health["state"], "released")
+            self.assertEqual(store.health()["state"], "released")
             self.assertEqual([event["event_type"] for event in store.list_events()],
                              ["released", "acquired"])
 
