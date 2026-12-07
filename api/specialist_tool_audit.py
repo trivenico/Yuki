@@ -59,7 +59,7 @@ class AuthenticatedSpecialistToolAuditAPI:
                 )
                 return await self._respond(send, 200, {"expired_claims": items})
             reconciliation_match = re.fullmatch(
-                re.escape(_PREFIX) + r"/notification-reconciliation/([a-f0-9-]{36})", path,
+                re.escape(_PREFIX) + r"/notification-reconciliation/([a-f0-9]{64})", path,
             )
             if reconciliation_match:
                 if method != "POST":
