@@ -22,6 +22,7 @@ from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_incident_scheduler import SpecialistIncidentSchedulerDeployment
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
@@ -51,12 +52,13 @@ from automation.recurring_job_store import RecurringJobStore
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
         self._closed = False
+        self.incident_scheduler_deployment = incident_scheduler_deployment
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -67,7 +69,14 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
+                try:
+                    if self.incident_scheduler_deployment is not None:
+                        self.incident_scheduler_deployment.start()
+                    await send({"type": "lifespan.startup.complete"})
+                except Exception:
+                    self.close()
+                    await send({"type": "lifespan.startup.failed", "message": "incident_scheduler_startup_failed"})
+                    return
             elif message["type"] == "lifespan.shutdown":
                 self.close()
                 await send({"type": "lifespan.shutdown.complete"})
@@ -77,6 +86,8 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
+        if self.incident_scheduler_deployment is not None:
+            self.incident_scheduler_deployment.stop()
         self.application.close()
         self._closed = True
 
@@ -114,6 +125,7 @@ def build_conversation_runtime(
     worker_fleet: SpecialistWorkerFleet | None = None,
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
+    incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -179,6 +191,12 @@ def build_conversation_runtime(
         raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
     if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
+    if incident_scheduler_deployment is not None and not isinstance(incident_scheduler_deployment, SpecialistIncidentSchedulerDeployment):
+        raise TypeError("incident_scheduler_deployment must be a SpecialistIncidentSchedulerDeployment")
+    if incident_scheduler_deployment is not None and specialist_tool_audit_store is None:
+        raise ValueError("incident scheduler deployment requires specialist_tool_audit_store")
+    if incident_scheduler_deployment is not None and incident_scheduler_deployment.worker.store is not specialist_tool_audit_store:
+        raise ValueError("incident scheduler must use the configured specialist audit store")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -249,7 +267,7 @@ def build_conversation_runtime(
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(app, auth_service, specialist_tool_audit_store)
-        return ConversationRuntime(app, application)
+        return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
         application.close()
         raise
