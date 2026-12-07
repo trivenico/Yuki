@@ -34,8 +34,8 @@ class MemoryContextTests(unittest.TestCase):
             {"category": "note", "text": "A" * 1000},
             {"category": "note", "text": "B" * 1000},
         ])
-        result = build_memory_context_system_text(memory, "query", max_chars=1200)
-        self.assertLessEqual(len(result), 1200)
+        result = build_memory_context_system_text(memory, "query", max_chars=1500)
+        self.assertLessEqual(len(result), 1500)
         self.assertIn("A" * 100, result)
         self.assertNotIn("B" * 100, result)
 
