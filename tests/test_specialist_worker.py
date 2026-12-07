@@ -183,6 +183,12 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
                         heartbeat_interval_seconds=1)
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=float("nan"))
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=float("inf"))
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
