@@ -175,6 +175,20 @@ class NotificationPreferenceStore:
             """, (owner_id, channel)).fetchone()
         return row is not None and row["enabled"] == 1
 
+    def enabled_destination_ref(self, *, owner_id: str, channel: str) -> str | None:
+        """Return the trusted destination only when explicit consent is enabled."""
+        owner_id = self._owner(owner_id)
+        channel = self._channel(channel)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT b.destination_ref
+                FROM notification_channel_bindings b
+                JOIN notification_preferences p
+                  ON p.owner_id=b.owner_id AND p.channel=b.channel
+                WHERE b.owner_id=? AND b.channel=? AND p.enabled=1
+            """, (owner_id, channel)).fetchone()
+        return None if row is None else row["destination_ref"]
+
     def authorized_destination_ref(self, *, owner_id: str, channel: str) -> str | None:
         """Trusted host adapter lookup; callers must check is_enabled first."""
         owner_id = self._owner(owner_id)
