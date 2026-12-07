@@ -98,6 +98,27 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertTrue(self.memory.enabled)
 
+    def test_owner_review_candidates_and_pair_inspection_are_authenticated_read_only(self):
+        self.memory.enable()
+        left = self.memory.remember("I prefer tea every morning", category="preference")
+        right = self.memory.remember("I do not prefer tea every morning", category="preference")
+        before = self.memory.list_memories(limit=20)
+        status, result = self.request("GET", "/v1/memory/review")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["contradictions"]), 1)
+        candidate = result["contradictions"][0]
+        self.assertNotIn("text", candidate)
+        path = "/v1/memory/review/" + candidate["left_id"] + "/" + candidate["right_id"]
+        status, inspected = self.request("GET", path)
+        self.assertEqual(status, 200)
+        self.assertEqual({item["id"] for item in inspected["memories"]}, {left["id"], right["id"]})
+        self.assertEqual(self.memory.list_memories(limit=20), before)
+        status, _ = self.request("GET", path, token="other")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.other_memory.list_memories(), [])
+        serialized_audit = json.dumps([event["payload"] for event in self.audit.list_events(limit=50)])
+        self.assertNotIn("I prefer tea", serialized_audit)
+
     def test_correction_requires_explicit_write_consent(self):
         saved = self.memory._store.add("Existing note")
         status, _ = self.request("PATCH", "/v1/memory/" + saved["id"], body={"text": "Changed"})
