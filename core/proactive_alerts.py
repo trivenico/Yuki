@@ -613,6 +613,61 @@ class ProactiveAlertStore:
             "head_hash": previous_hash,
         }
 
+    def create_notification_reconciliation_checkpoint(
+        self, *, signing_key: bytes, key_id: str,
+        now: datetime | None = None,
+    ) -> dict:
+        """Create a portable HMAC checkpoint; caller must store it outside this database."""
+        if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+            raise ValueError("checkpoint_signing_key_must_be_at_least_32_bytes")
+        key_id = self._validate_text(key_id, "key_id", 100)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", key_id):
+            raise ValueError("checkpoint_key_id_invalid")
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        integrity = self.verify_notification_reconciliation_chain()
+        if not integrity["valid"]:
+            raise ValueError("notification_reconciliation_chain_invalid")
+        payload = {
+            "version": 1,
+            "algorithm": "HMAC-SHA256",
+            "key_id": key_id,
+            "generated_at": timestamp,
+            "sequence": integrity["verified_entries"],
+            "head_hash": integrity["head_hash"],
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        signature = hashlib.sha256(b"").hexdigest()  # overwritten below; keeps payload construction explicit
+        import hmac
+        signature = hmac.new(signing_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        return {"payload": payload, "signature": signature}
+
+    @staticmethod
+    def verify_notification_reconciliation_checkpoint(
+        checkpoint: dict, *, signing_key: bytes,
+    ) -> bool:
+        """Verify a portable checkpoint using the host-managed shared secret."""
+        if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+            raise ValueError("checkpoint_signing_key_must_be_at_least_32_bytes")
+        if not isinstance(checkpoint, dict) or set(checkpoint) != {"payload", "signature"}:
+            return False
+        payload, signature = checkpoint.get("payload"), checkpoint.get("signature")
+        if not isinstance(payload, dict) or set(payload) != {
+            "version", "algorithm", "key_id", "generated_at", "sequence", "head_hash",
+        }:
+            return False
+        if payload.get("version") != 1 or payload.get("algorithm") != "HMAC-SHA256":
+            return False
+        if type(payload.get("sequence")) is not int or payload["sequence"] < 0:
+            return False
+        if not isinstance(payload.get("head_hash"), str) or not re.fullmatch(r"[a-f0-9]{64}", payload["head_hash"]):
+            return False
+        if not isinstance(signature, str) or not re.fullmatch(r"[a-f0-9]{64}", signature):
+            return False
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        import hmac
+        expected = hmac.new(signing_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
     def notification_reconciliation_history(self, *, notification_id: str) -> list[dict]:
         notification_id = self._validate_text(notification_id, "notification_id", 64)
         with closing(self._connect()) as db:
