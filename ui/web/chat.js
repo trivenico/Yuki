@@ -501,15 +501,20 @@
         list.append(card);
       });
       const agentIds = [...new Set(records.map((record) => record.manifest && record.manifest.agent_id).filter(Boolean))];
+      let activationLookupFailed = false;
       const activeByAgent = new Map(await Promise.all(agentIds.map(async (agentId) => {
         try {
           const result = await api("/v1/agent-activations/" + encodeURIComponent(agentId));
           return [agentId, result.activation || null];
-        } catch (error) {
-          if (error.message === "not_found") return [agentId, null];
-          throw error;
+        } catch (_) {
+          activationLookupFailed = true;
+          return [agentId, null];
         }
       })));
+      if (activationLookupFailed) {
+        historyList.append(recurringNode("p", "provider-health-note",
+          "Activation status could not be fully verified. Review the Specialist Agents panel before operational changes."));
+      }
       if (!records.length) {
         historyList.append(recurringNode("p", "integration-empty", "No approved or revoked manifest versions."));
       }
