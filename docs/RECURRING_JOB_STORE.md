@@ -23,23 +23,27 @@ Within one SQLite write transaction it:
 4. Claims pending occurrences with a bounded lease.
 
 A reclaimed occurrence retains the same occurrence ID and idempotency key.
-The scheduler consumer must pass that key to WorkflowRunStore.create, then
-mark the occurrence dispatched only after the idempotent workflow hand-off.
+RecurringTaskDispatcher implements this hand-off: it passes that key to
+WorkflowRunStore.create, then marks the occurrence dispatched only after the
+workflow run is durably created. If the process crashes between those writes,
+the next lease retry receives the same workflow run through idempotent create.
 The existing workflow store continues to enforce explicit approvals and
 worker leases. A recurring schedule does not imply approval.
 
 ## Controls and recovery
 
 - pause and resume use optimistic version checks.
-- cancel atomically disables the schedule and cancels pending or claimed
-  occurrences.
+- cancel atomically disables the schedule and cancels pending
+  occurrences; already-claimed work is considered in-flight and may finish
+  its idempotent hand-off.
 - occurrence claims expire and can be reclaimed without generating a new
   execution identity.
 - catch-up is bounded by the claim limit; repeated scheduler polls advance
   through missed occurrences without an unbounded batch.
 - schedule definitions and occurrence history survive process restarts.
 
-The store intentionally does not start background threads, execute workflows,
-automatically retry workflow failures, or bypass approval. A production
-scheduler loop, authenticated API, tenant ownership model, and notification
-policy remain separate integration work.
+The store and dispatcher intentionally do not start background threads, execute
+workflow steps, automatically retry workflow failures, or bypass approval.
+The caller must invoke the bounded run_once method from a supervised worker.
+An authenticated API, tenant ownership model, and notification policy remain
+separate integration work.
