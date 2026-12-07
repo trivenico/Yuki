@@ -170,7 +170,7 @@ closed before the user turn is persisted if retrieval cannot be completed safely
 
 `core/owner_scoped_memory.py` provides an opt-in local single-host provider:
 each authenticated owner ID maps to a deterministic opaque filename and a
-profile-specific OS-keyring account; the store is AES-256-GCM encrypted and
+profile-specific OS-keyring account derived from a stable installation identity; the store is AES-256-GCM encrypted and
 session consent is reset when the provider is restarted or its session is
 cleared. Raw owner IDs are not written into filenames. Missing keyring or
 encryption dependencies cause the provider to fail closed. The API and desktop
