@@ -61,6 +61,24 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "invalid_limit"})
                 await self._audit(owner_id, "list", "completed", {"entry_count": len(entries)})
                 return await self._respond(send, 200, {"memories": entries})
+            if operation == "retention_policy":
+                if method == "GET":
+                    policy = await asyncio.to_thread(memory.get_retention_policy)
+                    await self._audit(owner_id, "retention_policy_read", "completed", {})
+                    return await self._respond(send, 200, policy)
+                if method == "PUT":
+                    body = await self._body(receive)
+                    if (not isinstance(body, dict) or set(body) != {"category", "days"}
+                            or body.get("category") not in {"note", "preference", "lesson"}
+                            or (body.get("days") is not None and
+                                (type(body.get("days")) is not int or not 1 <= body["days"] <= 3650))):
+                        return await self._respond(send, 400, {"error": "invalid_retention_policy"})
+                    policy = await asyncio.to_thread(memory.set_retention_policy, body["category"], body["days"])
+                    await self._audit(owner_id, "retention_policy_update", "completed", {
+                        "category": body["category"], "days": body["days"],
+                    })
+                    return await self._respond(send, 200, policy)
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if operation == "retention_pin":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -281,6 +299,8 @@ class AuthenticatedMemoryManagementAPI:
             return "list", None
         if path == _PREFIX + "/retention":
             return "retention", None
+        if path == _PREFIX + "/retention/policy":
+            return "retention_policy", None
         match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})/retention-pin", path)
         if match:
             return "retention_pin", match.group(1)
