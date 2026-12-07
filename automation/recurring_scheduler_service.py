@@ -24,6 +24,7 @@ from typing import Mapping
 from automation.recurring_dispatcher import RecurringTaskDispatcher
 from automation.recurring_job_store import RecurringJobStore
 from automation.recurring_scheduler import RecurringSchedulerWorker
+from automation.recurring_scheduler_health import write_health_snapshot
 from automation.workflow_store import WorkflowRunStore
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -31,6 +32,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 @dataclass(frozen=True)
 class SchedulerServiceSettings:
     database_path: str
+    health_path: str
     worker_id: str
     poll_interval_seconds: float
     lease_seconds: int
@@ -58,7 +60,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> SchedulerServiceS
         raise ValueError("YUKI_RECURRING_LEASE_SECONDS must be between 1 and 3600.")
     if not 1 <= limit <= 100:
         raise ValueError("YUKI_RECURRING_BATCH_LIMIT must be between 1 and 100.")
-    return SchedulerServiceSettings(database_path, worker_id, poll, lease, limit)
+    health_path = str(Path(env.get("YUKI_RECURRING_HEALTH_PATH", database_path + ".health.json")).expanduser().resolve())
+    if health_path == database_path:
+        raise ValueError("Health snapshot path must differ from the SQLite database path.")
+    return SchedulerServiceSettings(database_path, health_path, worker_id, poll, lease, limit)
 
 
 class _JsonFormatter(logging.Formatter):
@@ -144,6 +149,7 @@ def main() -> int:
         settings = load_settings()
         settings = SchedulerServiceSettings(
             database_path=prepare_private_sqlite_path(settings.database_path),
+            health_path=settings.health_path,
             worker_id=settings.worker_id,
             poll_interval_seconds=settings.poll_interval_seconds,
             lease_seconds=settings.lease_seconds,
@@ -167,7 +173,10 @@ def main() -> int:
     signal.signal(signal.SIGINT, request_stop)
     logger.info("Recurring scheduler started", extra={"worker_id": settings.worker_id})
     try:
-        scheduler.run_forever(stop_event)
+        scheduler.run_forever(
+            stop_event,
+            on_health=lambda health: write_health_snapshot(settings.health_path, health),
+        )
     except Exception as exc:
         logger.error("Recurring scheduler stopped unexpectedly: %s", type(exc).__name__,
                      extra={"worker_id": settings.worker_id})
