@@ -84,6 +84,25 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
         self.assertIn("--label=io.yuki.recovery.run=run-123", joined)
         self.assertNotIn("--rm", argv)
 
+    def test_created_command_can_be_bound_to_durable_lease_identity(self):
+        launcher = ContainerRuntimeSandbox(
+            runtime_executable=sys.executable,
+            allowed_runtime_executables=[sys.executable],
+            image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+            profile=self.profile(),
+            container_argv=["/opt/yuki/rehearse"],
+        )
+        command = launcher.create_command()
+        token = "lease-token-material-long-enough-for-test-123456"
+        command.bind_execution_identity(worker_host_id="worker-a", lease_token=token, run_id="run-456")
+        joined = " ".join(command.argv)
+        import hashlib
+        self.assertIn("--label=io.yuki.recovery.worker=worker-a", joined)
+        self.assertIn("--label=io.yuki.recovery.lease=" + hashlib.sha256(token.encode()).hexdigest(), joined)
+        self.assertIn("--label=io.yuki.recovery.run=run-456", joined)
+        with self.assertRaisesRegex(RuntimeError, "sandbox_execution_identity_already_bound"):
+            command.bind_execution_identity(worker_host_id="worker-a", lease_token=token, run_id="run-456")
+
     def test_container_runtime_rejects_partial_execution_identity(self):
         launcher = ContainerRuntimeSandbox(
             runtime_executable=sys.executable,
