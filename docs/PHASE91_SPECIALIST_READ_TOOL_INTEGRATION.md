@@ -352,3 +352,30 @@ This adapter is now implemented with mocked runtime tests. A real Docker or
 Podman daemon, host process registry, pinned image and isolated dedicated
 worker are still required for end-to-end operational validation; CI unit tests
 do not prove daemon behavior or host isolation.
+
+#### Lease-to-container identity lifecycle and interruption reconciliation
+
+When a durable execution lease is acquired, the producer now binds the
+worker-host ID, SHA-256 lease-token digest and unique run ID into both the
+backup-verification and rehearsal container commands before either command
+can execute. The launch builder inserts those fixed labels before the pinned
+image argument; command instances reject a second identity binding. This
+ensures the supervisor can discover every container started for either stage
+using the same exact lease/run tuple.
+
+If a producer fails or the worker is interrupted, the lease remains
+quarantined. The trusted host supervisor can retrieve the quarantined token,
+worker ID and run ID through the explicitly host-only
+`quarantined_execution_identity_for_host_supervisor` method. The worker's
+`reconcile_quarantined_execution` then passes that binding to the
+`ContainerRuntimeRecoverySupervisor`, which terminates and re-inspects only
+the matching containers and requires the independent process checker before
+returning a verified receipt. This reconciliation does not clear the lease:
+an operator must still submit the typed receipt to the lease store's
+`clear_quarantine` gate with an authenticated actor context.
+
+The secret lease token is never included in health, UI, or API output. The
+host-only identity accessor and runtime supervisor must remain inaccessible to
+untrusted task code, plugins and API handlers. The producer binds labels at
+command invocation time rather than when the worker command is initially
+constructed, because the durable lease does not exist until then.
