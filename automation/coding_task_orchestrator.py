@@ -17,7 +17,7 @@ class CodingTaskOrchestrationError(ValueError):
 
 
 class CodingTaskOrchestrator:
-    """Translate an owner's reviewed task plan into approval-gated specialist work."""
+    """Translate an owner's draft plan into approval-gated specialist work."""
 
     def __init__(
         self,
