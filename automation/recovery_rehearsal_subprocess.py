@@ -421,7 +421,7 @@ class RecoverySandboxWorkerHost:
     not wired into the application API or ASGI lifecycle.
     """
 
-    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15, execution_lease_store=None):
+    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15, execution_lease_store=None, termination_supervisor=None):
         if not isinstance(config, RecoverySandboxWorkerConfig):
             raise TypeError("recovery_sandbox_worker_config_required")
         if type(probe_timeout_seconds) is not int or not 1 <= probe_timeout_seconds <= 60:
@@ -429,7 +429,10 @@ class RecoverySandboxWorkerHost:
         if execution_lease_store is not None and not callable(getattr(execution_lease_store, "quarantine_if_expired", None)):
             raise TypeError("recovery_execution_lease_store_invalid")
         self.config = config
+        if termination_supervisor is not None and getattr(termination_supervisor, "worker_host_id", None) != config.worker_host_id:
+            raise ValueError("recovery_termination_supervisor_host_mismatch")
         self.execution_lease_store = execution_lease_store
+        self.termination_supervisor = termination_supervisor
         self.probe_timeout_seconds = probe_timeout_seconds
         self._ready = False
         self._last_error = "not_started"
@@ -502,6 +505,21 @@ class RecoverySandboxWorkerHost:
             "execution_lease_state": (self.execution_lease_store.health.get("state")
                                       if self.execution_lease_store is not None else "not_configured"),
         }
+
+    def reconcile_quarantined_execution(self, *, evidence_ref: str):
+        """Stop and verify only the currently quarantined lease/run on this host."""
+        if self.execution_lease_store is None or self.termination_supervisor is None:
+            raise RuntimeError("recovery_termination_supervisor_not_configured")
+        binding = self.execution_lease_store.quarantined_execution_identity_for_host_supervisor()
+        if binding["worker_host_id"] != self.config.worker_host_id:
+            raise RuntimeError("recovery_quarantined_worker_host_mismatch")
+        receipt = self.termination_supervisor.terminate_and_attest(
+            lease_token=binding["lease_token"], run_id=binding["run_id"],
+            evidence_ref=evidence_ref,
+        )
+        return self.termination_supervisor.verify_receipt(
+            receipt, lease_token=binding["lease_token"], run_id=binding["run_id"],
+        )
 
     def create_command(self, *, timeout_seconds: int = 900, output_bytes: int = 1024 * 1024) -> SandboxedRecoveryCommand:
         if not self._ready:
