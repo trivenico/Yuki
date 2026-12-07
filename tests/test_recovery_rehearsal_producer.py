@@ -246,5 +246,53 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         self.assertEqual(self.backup.calls, 0)
 
 
+    def test_producer_holds_and_releases_durable_execution_lease(self):
+        import tempfile
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+
+        class Worker:
+            config = type("Config", (), {
+                "worker_host_id": "worker-a",
+                "profile": object(),
+                "build_launcher": lambda _self: type("Launcher", (), {
+                    "build_argv": lambda _launcher: ("/usr/bin/container-runtime", "run", "pinned-image")
+                })(),
+            })()
+            @property
+            def health(self):
+                return {"status": "ready"}
+
+        profile = Worker.config.profile
+        argv = Worker.config.build_launcher().build_argv()
+        command = type("Command", (), {"argv": argv, "profile": profile})()
+        self.backup.command = command
+        self.runner.command = command
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            producer = RecoveryRehearsalEvidenceProducer(
+                backup_verifier=self.backup, rehearsal_runner=self.runner,
+                archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+                key_id="rehearsal-prod-v1", worker_host=Worker(),
+                execution_lease_store=store,
+            )
+            result = producer.produce(review=self.review, now=self.now)
+            self.assertEqual(result["verification"], "signed_manifest_archived_and_readback_verified")
+            self.assertEqual(store.health["state"], "released")
+            self.assertEqual([event["event_type"] for event in store.list_events()],
+                             ["released", "acquired"])
+
+    def test_execution_lease_configuration_requires_worker_host(self):
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            with self.assertRaisesRegex(ValueError, "recovery_execution_lease_requires_worker_host"):
+                RecoveryRehearsalEvidenceProducer(
+                    backup_verifier=self.backup, rehearsal_runner=self.runner,
+                    archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+                    key_id="rehearsal-prod-v1", execution_lease_store=store,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
