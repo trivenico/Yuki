@@ -16,13 +16,14 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db = str(Path(self.tmp.name) / "supervisor.sqlite3")
         self.store = WorkflowRunStore(db)
-        grants = {"task:create", "task:read", "task:claim", "task:progress", "task:artifact",
+        grants = {"task:create", "task:read", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel"}
+        worker_grants = grants | {"task:claim", "task:recover"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: (
                 actor == "alice" and action in grants
-            ) or (actor == "worker-service" and action in grants | {"task:recover"}),
+            ) or (actor == "worker-service" and action in worker_grants),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
