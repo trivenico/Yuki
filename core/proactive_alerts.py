@@ -240,6 +240,17 @@ class ProactiveAlertStore:
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            # A worker may disappear while holding the final permitted lease.
+            # Once that lease expires, close the item instead of leaving it
+            # permanently stuck in the claimed state.
+            db.execute("""
+                UPDATE proactive_notification_outbox
+                SET status = 'failed', lease_token_hash = NULL,
+                    lease_expires_at = NULL, last_error_type = 'AttemptsExhausted',
+                    next_attempt_at = NULL
+                WHERE owner_id = ? AND status = 'claimed'
+                  AND attempts >= ? AND lease_expires_at <= ?
+            """, (owner_id, max_attempts, timestamp))
             row = db.execute("""
                 SELECT notification_id, category, subject, message, attempts
                 FROM proactive_notification_outbox
