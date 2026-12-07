@@ -33,3 +33,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_recurring_scheduler_service.py" -v
       - name: Test recurring scheduler health snapshots
         run: python -m unittest discover -s tests -p "test_recurring_scheduler_health.py" -v
+      - name: Test authenticated recurring automation API
+        run: python -m unittest discover -s tests -p "test_recurring_api.py" -v
