@@ -11,7 +11,7 @@ from time import monotonic
 
 
 class RecoveryArchiveRetentionScheduler:
-    def __init__(self, *, monitor, receipts_provider, worker_id: str,
+    def __init__(self, *, monitor, receipts_provider=None, worker_id: str,
                  poll_interval_seconds: float = 10.0, lease_seconds: int = 120,
                  inventory_page_size: int = 100, max_inventory_items: int = 500):
         if not callable(getattr(monitor, "claim_due_scan", None)):
