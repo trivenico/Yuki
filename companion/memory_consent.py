@@ -121,6 +121,23 @@ class CompanionMemory:
         """Inspect related entries for possible conflicts; results are suggestions only."""
         return self._store.contradiction_candidates(min_overlap=min_overlap, limit=limit)
 
+    def review_candidates(self, *, limit: int = 100) -> dict[str, list[dict]]:
+        """Return bounded duplicate/conflict suggestions for explicit owner review."""
+        return {
+            "duplicates": self._store.duplicate_candidates(limit=limit),
+            "contradictions": self._store.contradiction_candidates(limit=limit),
+        }
+
+    def inspect_pair(self, left_id: str, right_id: str) -> tuple[dict, dict] | None:
+        """Load both original entries for review without changing either one."""
+        if not isinstance(left_id, str) or not isinstance(right_id, str) or left_id == right_id:
+            raise ValueError("Two distinct memory IDs are required.")
+        left = self._store.get(left_id)
+        right = self._store.get(right_id)
+        if left is None or right is None:
+            return None
+        return left, right
+
     def export_json(self) -> bytes:
         """Export memory entries only (never encryption keys) in a bounded versioned format."""
         entries = self._store.export_all()
