@@ -6,6 +6,7 @@ scheduler only enqueues durable workflow runs; it never executes actions.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -57,7 +58,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> SchedulerServiceS
 class _JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload = {
-            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="seconds"),
             "level": record.levelname.lower(),
             "logger": record.name,
             "message": record.getMessage(),
