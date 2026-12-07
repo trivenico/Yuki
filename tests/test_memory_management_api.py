@@ -126,5 +126,23 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(self.memory.list_memories()[0]["text"], "Existing note")
 
 
+    def test_owner_confirmation_requires_consent_and_is_audited_without_text(self):
+        saved = self.memory._store.add("A private fact to confirm")
+        path = "/v1/memory/" + saved["id"] + "/confirm"
+        status, _ = self.request("POST", path)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.memory.list_memories()[0]["provenance"], "owner_explicit")
+        self.request("POST", "/v1/memory/consent", body={"enabled": True})
+        status, result = self.request("POST", path)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["memory"]["provenance"], "owner_confirmed")
+        self.assertEqual(result["memory"]["confidence"], 1.0)
+        self.assertEqual(result["memory"]["text"], "A private fact to confirm")
+        events = self.audit.list_events(limit=20)
+        serialized = json.dumps([event["payload"] for event in events])
+        self.assertNotIn("A private fact to confirm", serialized)
+        self.assertTrue(any(event["payload"].get("action") == "confirm" for event in events))
+
+
 if __name__ == "__main__":
     unittest.main()
