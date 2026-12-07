@@ -325,3 +325,30 @@ must additionally enumerate containers using its dedicated worker labels,
 terminate and verify the exact prior run, and preserve host logs before
 clearing quarantine. The next slice should bind that termination check to a
 typed supervisor-produced result rather than a caller-supplied boolean.
+
+#### Exact-label container termination supervisor
+
+`ContainerRuntimeRecoverySupervisor` is a host-only Docker/Podman adapter.
+It queries containers only by the dedicated worker-host label, SHA-256 lease
+label and unique rehearsal run label. Before stopping anything it inspects
+every returned ID and validates all three labels plus the exact configured
+digest-pinned image reference. It stops only those inspected running IDs,
+then re-queries and re-inspects the runtime; a successful stop command alone
+is never treated as termination proof. A separately injected host process
+checker must also positively attest that no process remains for the same
+worker/lease/run tuple. The supervisor signs a receipt only after both checks
+and a final matching-container query succeed.
+
+Recovery container launch commands must be created with the same worker host,
+lease token and run ID labels using `ContainerRuntimeSandbox.build_argv`.
+The `--rm` flag is intentionally omitted so exited containers remain
+inspectable until host reconciliation. Runtime access and the process checker
+are privileged host capabilities and must never be exposed to API/plugin/task
+inputs. The supervisor does not remove containers; retention/removal is a
+separate host cleanup policy after evidence capture. The process checker must
+use an independently maintained process registry and fail closed.
+
+This adapter is now implemented with mocked runtime tests. A real Docker or
+Podman daemon, host process registry, pinned image and isolated dedicated
+worker are still required for end-to-end operational validation; CI unit tests
+do not prove daemon behavior or host isolation.
