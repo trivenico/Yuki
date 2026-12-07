@@ -238,8 +238,6 @@ class RecoveryExecutionLeaseStore:
             raise ValueError("recovery_lease_actor_invalid")
         if not isinstance(termination_evidence, VerifiedSandboxTermination):
             raise TypeError("verified_sandbox_termination_required")
-        if len(receipt_json.encode("utf-8")) > self.max_receipt_bytes:
-            raise ValueError("recovery_termination_receipt_too_large")
         current = self._now(now)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -276,7 +274,6 @@ class RecoveryExecutionLeaseStore:
             db.commit()
             return {"state": row["state"] if row else "idle"}
 
-    @property
     def persist_prepared_recovery(self, *, termination_evidence, receipt: dict, now=None) -> dict:
         from automation.recovery_sandbox_termination import VerifiedSandboxTermination
         import hashlib
@@ -291,6 +288,8 @@ class RecoveryExecutionLeaseStore:
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         receipt_json = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if len(receipt_json.encode("utf-8")) > self.max_receipt_bytes:
+            raise ValueError("recovery_termination_receipt_too_large")
         if digest != termination_evidence.receipt_sha256:
             raise ValueError("recovery_termination_receipt_digest_mismatch")
         current = self._now(now)
