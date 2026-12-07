@@ -25,3 +25,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_recurrence.py" -v
       - name: Test recurring job store
         run: python -m unittest discover -s tests -p "test_recurring_job_store.py" -v
+      - name: Test recurring workflow dispatcher
+        run: python -m unittest discover -s tests -p "test_recurring_dispatcher.py" -v
