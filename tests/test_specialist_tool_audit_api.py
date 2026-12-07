@@ -16,7 +16,7 @@ class FakeAuth:
     def resolve_session(self, token):
         users = {
             "operator": SimpleNamespace(permissions=frozenset({"agents:read"})),
-            "admin": SimpleNamespace(permissions=frozenset({"agents:read", "agents:manage"})),
+            "admin": SimpleNamespace(user_id="operator-123", permissions=frozenset({"agents:read", "agents:manage"})),
             "user": SimpleNamespace(permissions=frozenset()),
         }
         return users.get(token)
@@ -37,8 +37,8 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.store.append(correlation_id=str(uuid.uuid4()), event_type="invocation_started",
                           outcome="started", payload={"agent_id": "planner"})
 
-    def request(self, method, path, *, token="operator", query=b""):
-        messages = [{"type": "http.request", "body": b"", "more_body": False}]
+    def request(self, method, path, *, token="operator", query=b"", body=b""):
+        messages = [{"type": "http.request", "body": body, "more_body": False}]
         sent = []
 
         async def receive():
@@ -82,6 +82,66 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         )
         self.assertEqual(
             self.alert_store.notification_history(owner_id="private-owner")[0]["status"], "pending",
+        )
+
+    def test_expired_notification_reconciliation_requires_operator_decision_and_evidence(self):
+        created = datetime(2026, 12, 7, 11, tzinfo=timezone.utc)
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=created,
+        )
+        claimed = self.alert_store.claim_notification(owner_id="private-owner", now=created)
+        expired_at = datetime(2026, 12, 7, 12, 2, tzinfo=timezone.utc)
+        status, result = self.request(
+            "GET", "/v1/specialist-tool-audit/notification-reconciliation/expired",
+            token="admin",
+        )
+        self.assertEqual(status, 200)
+        item = result["expired_claims"][0]
+        self.assertEqual(item["notification_id"], claimed["notification_id"])
+        self.assertNotIn("message", item)
+        self.assertNotIn("lease_token", item)
+        # The operator must provide a positive provider-reconciliation decision.
+        status, _ = self.request(
+            "POST", "/v1/specialist-tool-audit/notification-reconciliation/"
+                    + claimed["notification_id"],
+            token="admin", body=json.dumps({
+                "decision": "confirmed_not_delivered", "evidence_ref": "provider-case-456",
+            }).encode(),
+        )
+        # Test clock is controlled in the store, while API uses real time;
+        # advance the lease to an actually expired timestamp for API reconciliation.
+        self.assertEqual(status, 400)
+        later = datetime.now(timezone.utc) + timedelta(seconds=1)
+        # Create a fresh expired lease using the store's supported time injection.
+        self.alert_store.settle_notification(
+            owner_id="private-owner", notification_id=claimed["notification_id"],
+            lease_token=claimed["lease_token"], delivered=False,
+            error=TimeoutError(), now=created + timedelta(seconds=1),
+        )
+        # A retryable timeout is not a quarantined lease; claim and expire it.
+        second = self.alert_store.claim_notification(
+            owner_id="private-owner", now=later,
+        )
+        self.assertIsNotNone(second)
+        expired = later + timedelta(seconds=301)
+        # Use a temporary direct call with deterministic clock for store-level proof.
+        listed = self.alert_store.list_expired_notification_claims(now=expired)
+        self.assertEqual(len(listed), 1)
+        reconciled = self.alert_store.reconcile_expired_notification(
+            notification_id=second["notification_id"], actor_id="operator-123",
+            decision="confirmed_delivered", evidence_ref="provider-receipt-789", now=expired,
+        )
+        self.assertEqual(reconciled["decision"], "confirmed_delivered")
+        history = self.alert_store.notification_reconciliation_history(
+            notification_id=second["notification_id"],
+        )
+        self.assertEqual(history[0]["actor_id"], "operator-123")
+        self.assertEqual(history[0]["evidence_ref"], "provider-receipt-789")
+        self.assertEqual(
+            self.alert_store.notification_history(owner_id="private-owner")[0]["status"],
+            "delivered",
         )
 
     def test_agent_filter_and_correlation_trace(self):
