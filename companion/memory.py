@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -39,18 +40,63 @@ class MemoryStore:
     def _save(self, entries: list[dict]) -> None:
         atomic_write_json(self.path, entries[-self.MAX_ENTRIES:])
 
-    def add(self, text: str, *, category: str = "note") -> dict:
+    @staticmethod
+    def _parse_expiry(value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > 64:
+            raise ValueError("expires_at must be an ISO-8601 timestamp with timezone.")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("expires_at must be an ISO-8601 timestamp with timezone.") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone.")
+        return parsed.astimezone(timezone.utc)
+
+    @staticmethod
+    def _validate_importance(value: float) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError("importance must be a finite number between 0 and 1.")
+        return float(value)
+
+    def add(
+        self, text: str, *, category: str = "note",
+        importance: float = 0.5, expires_at: str | None = None,
+    ) -> dict:
         if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
             raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
         if category not in {"note", "preference", "lesson"}:
             raise ValueError("category must be note, preference, or lesson.")
+        importance = self._validate_importance(importance)
+        expiry = self._parse_expiry(expires_at)
         with self._lock, file_lock(self.path):
             entries = self._load()
             item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
-                    "category": category, "text": text.strip()}
+                    "category": category, "text": text.strip(), "importance": importance,
+                    "expires_at": expiry.isoformat() if expiry else None}
             entries.append(item)
             self._save(entries)
             return dict(item)
+
+    def retention_status(self, *, now: datetime | None = None) -> list[dict]:
+        """Inspect expiry state without deleting, rewriting, or hiding saved entries."""
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be a timezone-aware datetime.")
+        current = current.astimezone(timezone.utc)
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+        statuses = []
+        for item in entries:
+            expiry = self._parse_expiry(item.get("expires_at"))
+            statuses.append({
+                "id": item["id"],
+                "importance": self._validate_importance(item.get("importance", 0.5)),
+                "expires_at": expiry.isoformat() if expiry else None,
+                "status": "expired" if expiry and expiry <= current else "active",
+            })
+        return statuses
 
     def list(self, limit: int = 50) -> list[dict]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
