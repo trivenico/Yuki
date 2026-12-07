@@ -1,6 +1,7 @@
 """Tests for the bounded POSIX recovery sandbox adapter."""
 import os
 import sys
+import tempfile
 import unittest
 
 from automation.recovery_rehearsal_subprocess import (
@@ -8,6 +9,7 @@ from automation.recovery_rehearsal_subprocess import (
     SandboxedRecoveryBackupVerifier,
     SandboxedIsolatedRecoveryRehearsalRunner,
     SandboxIsolationProfile,
+    ContainerRuntimeSandbox,
 )
 
 
@@ -36,6 +38,49 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             isolation_profile=self.profile(),
             **kwargs,
         )
+
+
+    def test_container_runtime_builds_enforced_restrictions_and_read_only_backup_mount(self):
+        with tempfile.TemporaryDirectory() as backup_dir:
+            launcher = ContainerRuntimeSandbox(
+                runtime_executable=sys.executable,
+                allowed_runtime_executables=[sys.executable],
+                image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+                profile=self.profile(),
+                container_argv=["/opt/yuki/rehearse"],
+                backup_directory=backup_dir,
+            )
+            argv = launcher.build_argv()
+        joined = " ".join(argv)
+        for required in (
+            "--network=none", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=64",
+            "--memory=536870912", "--cpus=2", "--user=65532:65532",
+            "--ipc=private", "--uts=private",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16777216",
+            "dst=/backup,readonly",
+        ):
+            self.assertIn(required, joined)
+        self.assertEqual(argv[-1], "/opt/yuki/rehearse")
+        self.assertNotIn("--privileged", argv)
+
+    def test_container_runtime_rejects_digest_mismatch_and_untrusted_runtime(self):
+        with self.assertRaisesRegex(ValueError, "sandbox_image_reference_digest_mismatch"):
+            ContainerRuntimeSandbox(
+                runtime_executable=sys.executable,
+                allowed_runtime_executables=[sys.executable],
+                image_reference="registry.example/yuki-recovery:latest",
+                profile=self.profile(),
+                container_argv=["/opt/yuki/rehearse"],
+            )
+        with self.assertRaisesRegex(ValueError, "sandbox_runtime_executable_not_allowlisted"):
+            ContainerRuntimeSandbox(
+                runtime_executable="/bin/echo",
+                allowed_runtime_executables=[],
+                image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+                profile=self.profile(),
+                container_argv=["/opt/yuki/rehearse"],
+            )
 
     def test_command_uses_minimal_environment_and_validates_json(self):
         code = "import json,os; print(json.dumps({'profile':os.environ.get('YUKI_ISOLATION_PROFILE'),'secret':os.environ.get('PRODUCTION_TOKEN')}))"
