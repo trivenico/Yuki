@@ -73,6 +73,20 @@ class NotificationPreferenceStoreTests(unittest.TestCase):
             self.store.set_enabled(owner_id="owner-a", channel="push", enabled=False, now=self.now)
         self.assertFalse(self.store.is_enabled(owner_id="owner-a", channel="push"))
 
+    def test_enabled_destination_lookup_requires_consent(self):
+        self.store.bind_authorized_channel(
+            owner_id="owner-a", channel="email", destination_ref="mailbox:verified",
+            now=self.now,
+        )
+        self.assertIsNone(self.store.enabled_destination_ref(owner_id="owner-a", channel="email"))
+        self.store.set_enabled(owner_id="owner-a", channel="email", enabled=True, now=self.now)
+        self.assertEqual(
+            self.store.enabled_destination_ref(owner_id="owner-a", channel="email"),
+            "mailbox:verified",
+        )
+        self.store.set_enabled(owner_id="owner-a", channel="email", enabled=False, now=self.now)
+        self.assertIsNone(self.store.enabled_destination_ref(owner_id="owner-a", channel="email"))
+
     def test_rejects_untrusted_channel_and_destination_input(self):
         with self.assertRaises(ValueError):
             self.store.bind_authorized_channel(
