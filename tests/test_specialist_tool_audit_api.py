@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -123,14 +124,18 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         )[0], 400)
 
     def test_incident_evaluation_requires_manage_and_history_is_readable(self):
-        for index in range(5):
-            correlation = str(uuid.uuid4())
-            self.store.append(correlation_id=correlation, event_type="invocation_started",
-                              outcome="started", payload={"agent_id": "planner"})
-            event_type = "invocation_failed" if index == 0 else "invocation_completed"
-            outcome = "failed" if index == 0 else "completed"
-            self.store.append(correlation_id=correlation, event_type=event_type,
-                              outcome=outcome, payload={"agent_id": "planner"})
+        for day_offset in (1, 0):
+            occurred_at = (datetime.now(timezone.utc) - timedelta(days=day_offset)).isoformat()
+            for index in range(5):
+                correlation = str(uuid.uuid4())
+                self.store.append(correlation_id=correlation, event_type="invocation_started",
+                                  outcome="started", payload={"agent_id": "planner"},
+                                  occurred_at=occurred_at)
+                event_type = "invocation_failed" if index == 0 else "invocation_completed"
+                outcome = "failed" if index == 0 else "completed"
+                self.store.append(correlation_id=correlation, event_type=event_type,
+                                  outcome=outcome, payload={"agent_id": "planner"},
+                                  occurred_at=occurred_at)
         self.assertEqual(self.request(
             "POST", "/v1/specialist-tool-audit/incidents/evaluate", token="operator",
         )[0], 403)
