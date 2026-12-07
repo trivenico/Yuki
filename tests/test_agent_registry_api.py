@@ -15,6 +15,7 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 
 class FakeAuth:
@@ -45,6 +46,9 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.provider_health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite"))
         self.alerts = ProactiveAlertStore(str(Path(self.tmp.name) / "alerts.sqlite"))
         self.preferences = NotificationPreferenceStore(str(Path(self.tmp.name) / "preferences.sqlite"))
+        self.incident_subscriptions = SpecialistIncidentSubscriptionStore(
+            Path(self.tmp.name) / "incident-subscriptions.sqlite"
+        )
         self.catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
         self.activations = AgentActivationRegistry(
             str(Path(self.tmp.name) / "activations.sqlite"), self.catalog,
@@ -59,6 +63,7 @@ class AgentRegistryAPITests(unittest.TestCase):
             None, FakeAuth(), self.coordinator, self.health, self.provider_health,
             self.alerts, self.preferences, agent_manifest_store=self.catalog,
             agent_activation_registry=self.activations,
+            specialist_incident_subscription_store=self.incident_subscriptions,
         )
 
     def request(self, method, path, *, token="admin", body=None):
@@ -332,6 +337,58 @@ class AgentRegistryAPITests(unittest.TestCase):
             self.request("POST", "/v1/providers/notifications", token="operator")[0], 405,
         )
 
+
+    def test_incident_subscriptions_require_approved_manifest_ownership(self):
+        manifest = {
+            "agent_id": "owned-specialist", "name": "Owned Specialist",
+            "version": "1.0.0", "capabilities": ["research"],
+            "action": "emit", "permissions": [],
+        }
+        pending = self.catalog.submit(owner_id="user-1", manifest=manifest)
+        self.assertEqual(self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="user",
+            body={"agent_id": "owned-specialist", "enabled": True},
+        )[0], 404)
+        self.catalog.review(
+            reviewer_id="admin-1", agent_id="owned-specialist", version="1.0.0",
+            expected_digest=pending["digest"], approve=True,
+        )
+        status, result, _ = self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="user",
+            body={"agent_id": "owned-specialist", "enabled": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(result["subscription"]["enabled"])
+        self.assertEqual(self.incident_subscriptions.subscribers_for_agent(
+            agent_id="owned-specialist",
+        ), ("user-1",))
+        self.assertEqual(self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="operator",
+            body={"agent_id": "owned-specialist", "enabled": True},
+        )[0], 404)
+        self.assertEqual(self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="admin",
+            body={"agent_id": "owned-specialist", "enabled": True},
+        )[0], 404)
+        self.assertEqual(self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="user",
+            body={"agent_id": "owned-specialist", "enabled": True, "owner_id": "admin-1"},
+        )[0], 400)
+        visible = self.request(
+            "GET", "/v1/agent-incident-subscriptions", token="user",
+        )[1]["subscriptions"]
+        self.assertEqual([item["agent_id"] for item in visible], ["owned-specialist"])
+        self.catalog.revoke(
+            reviewer_id="admin-1", agent_id="owned-specialist", version="1.0.0",
+            expected_digest=pending["digest"],
+        )
+        self.assertEqual(self.request(
+            "PUT", "/v1/agent-incident-subscriptions", token="user",
+            body={"agent_id": "owned-specialist", "enabled": False},
+        )[0], 404)
+        self.assertEqual(self.incident_subscriptions.subscribers_for_agent(
+            agent_id="owned-specialist",
+        ), ("user-1",))
 
     def test_notification_preferences_are_owner_scoped_and_require_host_binding(self):
         status, result, _ = self.request("GET", "/v1/notifications/preferences", token="operator")
