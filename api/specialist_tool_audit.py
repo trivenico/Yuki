@@ -8,6 +8,7 @@ import uuid
 from urllib.parse import parse_qs
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from core.proactive_alerts import ProactiveAlertStore
 
 _PREFIX = "/v1/specialist-tool-audit"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -16,10 +17,14 @@ _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 class AuthenticatedSpecialistToolAuditAPI:
     """Expose bounded audit evidence and manage incident detection schedules."""
 
-    def __init__(self, app, auth_service, audit_store: SpecialistToolAuditStore):
+    def __init__(self, app, auth_service, audit_store: SpecialistToolAuditStore,
+                 proactive_alert_store: ProactiveAlertStore | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
+        if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
+            raise TypeError("proactive_alert_store_invalid")
         self.app, self.auth, self.audit_store = app, auth_service, audit_store
+        self.proactive_alert_store = proactive_alert_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -38,6 +43,17 @@ class AuthenticatedSpecialistToolAuditAPI:
             if not self._has(user, "agents:read") and not self._has(user, "agents:manage"):
                 return await self._respond(send, 403, {"error": "forbidden"})
             method = scope.get("method", "GET").upper()
+            if path == _PREFIX + "/notification-operations":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "notification_operations_unavailable"})
+                metrics = await asyncio.to_thread(self.proactive_alert_store.notification_operations)
+                return await self._respond(send, 200, {"notification_operations": metrics})
             if path == _PREFIX + "/incidents/evaluate":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
