@@ -249,14 +249,19 @@ class AuthenticatedSpecialistToolAuditAPI:
                     }
                     if not isinstance(payload, dict) or set(payload) != expected:
                         return await self._respond(send, 400, {"error": "invalid_payload"})
-                    gate = await asyncio.to_thread(
-                        self.proactive_alert_store.authorize_checkpoint_recovery_gate,
-                        review_id=payload["review_id"], approver_id=approver_id,
-                        backup_verification_ref=payload["backup_verification_ref"],
-                        rehearsal_evidence_ref=payload["rehearsal_evidence_ref"],
-                        isolated_environment_ref=payload["isolated_environment_ref"],
-                        rehearsal_passed=payload["rehearsal_passed"],
-                    )
+                    try:
+                        gate = await asyncio.to_thread(
+                            self.proactive_alert_store.authorize_checkpoint_recovery_gate,
+                            review_id=payload["review_id"], approver_id=approver_id,
+                            backup_verification_ref=payload["backup_verification_ref"],
+                            rehearsal_evidence_ref=payload["rehearsal_evidence_ref"],
+                            isolated_environment_ref=payload["isolated_environment_ref"],
+                            rehearsal_passed=payload["rehearsal_passed"],
+                        )
+                    except ValueError as exc:
+                        return await self._respond(send, 400, {"error": str(exc)})
+                    except sqlite3.IntegrityError:
+                        return await self._respond(send, 409, {"error": "recovery_gate_already_recorded"})
                     return await self._respond(send, 201, {
                         "recovery_gate": gate,
                         "warning": "This records manual recovery authorization only; no restore or replay was performed.",
