@@ -73,6 +73,12 @@ class RecoveryArchiveRetentionScheduler:
                     cursor = next_cursor
                 if not receipts:
                     self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
+                    with self._lock:
+                        self._cycles += 1
+                        self._last_error_code = None
+                        self._last_scan_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+                        self._last_scan_result = {"scanned": 0, "alerts_created": 0,
+                                                  "already_alerted": 0, "invalid_receipts": 0}
                     return {"state": "completed", "scanned": 0, "alerts_created": 0,
                             "already_alerted": 0, "invalid_receipts": 0}
             result = self.monitor.scan(receipts, now=now)
