@@ -268,3 +268,22 @@ condition and does not retry the stop. Audit verification is tamper-evident,
 not immutable. Fleet lifecycle and SQLite audit storage remain single-host
 features; multi-host operation requires shared transactional storage and
 distributed coordination.
+
+
+## Specialist activation operator panel
+
+The web workspace lists approved specialist manifests from
+`GET /v1/agent-manifests` and resolves each agent's current active pin through
+`GET /v1/agent-activations/{agent_id}`. Administrators can explicitly
+activate or deactivate an exact approved version using its catalog digest.
+Each change requires a browser confirmation; the server independently checks
+`agents:manage` and validates the version/digest against the approved
+catalog. Other users with `agents:read` receive a read-only view.
+
+Activation pins trusted host handler bindings; it does not install code, load
+manifest-supplied executable paths, launch workers, or guarantee that a worker
+is running. Deactivation causes subsequent worker resolution to fail closed;
+it does not forcibly terminate an in-flight handler. Existing worker runtime
+checks remain authoritative before each handler invocation. The UI refreshes
+the catalog and activation state after a change and on explicit page refresh;
+it does not poll or automatically activate anything.
