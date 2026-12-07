@@ -183,6 +183,32 @@ class ConversationServiceTests(unittest.TestCase):
             [],
         )
 
+    def test_memory_provider_is_not_resolved_for_wrong_owner_or_idempotent_replay(self):
+        selected = []
+        service = ConversationService(
+            self.store, self.loop,
+            memory_for_owner=lambda owner_id: selected.append(owner_id),
+        )
+        with self.assertRaises(ConversationNotFound):
+            service.reply(
+                owner_id="owner-b", conversation_id=self.conversation["conversation_id"],
+                user_text="No access", request_id="memory-wrong-owner",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(selected, [])
+
+        first = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="A first turn", request_id="memory-replay", expected_version=0, tools=[],
+        )
+        replay = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="A first turn", request_id="memory-replay", expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], first["answer"])
+        self.assertEqual(selected, [])
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
