@@ -110,6 +110,22 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
             self.store.clear_quarantine(actor_id="operator-1", termination_evidence=forged)
         self.assertEqual(self.store.health["state"], "quarantined")
 
+    def test_archive_export_is_bounded_token_free_and_integrity_checked(self):
+        self.coordinator.prepare(evidence_ref="host/evidence/run-1")
+        bundle = self.store.export_prepared_evidence_archive(limit=10)
+        self.assertEqual(bundle["record_count"], 1)
+        self.assertNotIn("lease_token", str(bundle))
+        self.assertTrue(self.store.verify_prepared_evidence_integrity()["valid"])
+        self.assertEqual(bundle["records"][0]["run_id"], "run-1")
+        with self.assertRaisesRegex(ValueError, "recovery_archive_export_limit_invalid"):
+            self.store.export_prepared_evidence_archive(limit=501)
+
+    def test_quarantined_lease_cannot_be_released_by_holder_token(self):
+        binding = self.store.quarantined_execution_identity_for_host_supervisor()
+        with self.assertRaisesRegex(RuntimeError, "quarantined_execution_requires_operator_clearance"):
+            self.store.release(lease_token=binding["lease_token"])
+        self.assertEqual(self.store.health["state"], "quarantined")
+
     def test_prepared_evidence_is_immutable(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         import sqlite3
