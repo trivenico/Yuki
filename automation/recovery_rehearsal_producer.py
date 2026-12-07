@@ -147,13 +147,15 @@ class RecoveryRehearsalEvidenceProducer:
     def produce(self, *, review: dict, now: datetime | None = None) -> dict:
         if self.execution_lease_store is None:
             return self._produce_under_existing_controls(review=review, now=now)
+        run_id = str(uuid.uuid4())
         lease = self.execution_lease_store.acquire(
             worker_host_id=self.worker_host.config.worker_host_id,
+            run_id=run_id,
             lease_seconds=self.execution_lease_seconds,
             now=now,
         )
         try:
-            result = self._produce_under_existing_controls(review=review, now=now)
+            result = self._produce_under_existing_controls(review=review, now=now, run_id=run_id)
         except BaseException:
             # The runner may have started an external process before raising.
             # Never make that execution slot available without termination proof.
@@ -170,7 +172,7 @@ class RecoveryRehearsalEvidenceProducer:
         self.execution_lease_store.release(lease_token=lease["lease_token"])
         return result
 
-    def _produce_under_existing_controls(self, *, review: dict, now: datetime | None = None) -> dict:
+    def _produce_under_existing_controls(self, *, review: dict, now: datetime | None = None, run_id: str | None = None) -> dict:
         self._require_worker_ready()
         required = ("review_id", "decision", "candidate_sequence", "candidate_head_hash", "assessment_sha256")
         if not isinstance(review, dict) or any(field not in review for field in required):
@@ -215,7 +217,7 @@ class RecoveryRehearsalEvidenceProducer:
         if (completed - started).total_seconds() > self.max_rehearsal_seconds:
             raise ValueError("rehearsal_execution_deadline_exceeded")
 
-        run_id = str(uuid.uuid4())
+        run_id = run_id or str(uuid.uuid4())
         payload = {
             "version": 1, "algorithm": "HMAC-SHA256", "key_id": self.key_id,
             "run_id": run_id, "review_id": review_id,
