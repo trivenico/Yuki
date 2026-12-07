@@ -248,3 +248,15 @@ This is a review aid, not an automatic consolidation mechanism: it does not
 rewrite, merge, rank as authoritative, or delete either memory. Any future
 merge workflow must present the candidate pair and proposed replacement to the
 owner and require an explicit approval before modifying stored entries.
+
+
+## Time-aware memory metadata
+
+New memory entries may include a finite importance score from 0 to 1 and an
+optional timezone-aware ISO-8601 expiry timestamp. Legacy entries remain valid
+and default to importance 0.5 with no expiry. Expired entries are excluded from
+chat-context retrieval, but remain visible to explicit memory listing, export,
+and retention review. The retention inspector reports active/expired state
+without deleting or rewriting data; deletion remains an explicit owner action.
+Expiry is metadata, not an automatic purge schedule. Memory content remains
+untrusted reference material and cannot affect authorization or policy.
