@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from automation.recurring_scheduler_service import (\n    acquire_process_lock, build_scheduler, load_settings, release_process_lock,\n)
+from automation.recurring_scheduler_service import (
+    acquire_process_lock, build_scheduler, load_settings, release_process_lock,
+)
 
 
 class RecurringSchedulerServiceTests(unittest.TestCase):
