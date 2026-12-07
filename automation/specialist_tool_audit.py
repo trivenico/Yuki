@@ -391,9 +391,12 @@ class SpecialistToolAuditStore:
                     continue
                 severity = evidence["signal"]
                 today_row = evidence["today"]
-                representative = today_row or next(
-                    item for item in reversed(evidence["history"])
-                    if item["signal"] in ("degradation", "severe_degradation")
+                representative = (
+                    today_row if today_row and today_row["signal"] in
+                    ("degradation", "severe_degradation") else next(
+                        item for item in reversed(evidence["history"])
+                        if item["signal"] in ("degradation", "severe_degradation")
+                    )
                 )
                 rate = representative["failure_rate"]
                 terminal = representative["terminal_events"]
