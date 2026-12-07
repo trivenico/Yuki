@@ -6,9 +6,9 @@ catalog version remains approved and within the host-declared authority ceiling.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
 import re
 import sqlite3
 from typing import Callable, Mapping
@@ -65,7 +65,7 @@ class AgentActivationRegistry:
         self.database_path = prepare_private_sqlite_path(database_path)
         self.catalog = catalog
         self.handler_bindings = bindings
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_active_versions (
                     agent_id TEXT PRIMARY KEY,
@@ -98,6 +98,18 @@ class AgentActivationRegistry:
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA synchronous=FULL")
         return db
+
+    @contextmanager
+    def _db(self):
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _validate_identity(value: str, field: str) -> str:
