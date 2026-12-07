@@ -233,3 +233,23 @@ outbox dispatcher must claim entries and use host-authorized channel adapters.
 External provider delivery remains at-least-once/uncertain across a crash
 between provider acceptance and local settlement; do not automatically replay
 an uncertain side effect without provider idempotency or reconciliation.
+
+
+## Dispatch-time specialist incident authorization
+
+The existing `ProactiveNotificationWorker` accepts an
+`authorize_delivery` policy callback. For specialist incident outbox entries,
+`SpecialistIncidentDeliveryAuthorizer` checks that the owner still has the
+specialist subscription enabled and still owns an approved manifest version
+immediately before invoking the host delivery adapter. Policy exceptions and
+negative results fail closed and suppress the queued entry. The worker also
+rechecks the enabled host-provisioned channel binding and consent before
+authorization and delivery.
+
+The host supplies the bounded owner set and the delivery adapter. The adapter
+must use the stable notification ID as its provider idempotency key. If a
+provider accepts a message but the worker loses its lease before recording
+success, a later attempt can occur; the host must rely on provider idempotency
+or reconciliation rather than assuming exactly-once delivery. This change
+does not configure provider credentials, resolve arbitrary destinations, or
+start a worker automatically.
