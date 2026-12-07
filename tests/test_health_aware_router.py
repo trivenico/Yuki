@@ -87,6 +87,23 @@ class HealthAwareAgentRouterTests(unittest.TestCase):
         with self.assertRaises(AgentPlanError):
             self.router.select(self.subtask)
 
+    def test_coordinator_planning_uses_installed_health_router(self):
+        self._healthy("research2", "provider-b")
+        self.coordinator.set_health_router(self.router)
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="health-routed-plan",
+            subtasks=[self.subtask],
+        )
+        self.assertEqual(plan.subtasks[0].agent_id, "research2")
+
+    def test_coordinator_fails_closed_when_health_router_has_no_candidate(self):
+        self.coordinator.set_health_router(self.router)
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.submit(
+                actor_id="alice", idempotency_key="health-routed-no-candidate",
+                subtasks=[self.subtask],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
