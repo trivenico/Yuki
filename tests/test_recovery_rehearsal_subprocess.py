@@ -202,6 +202,70 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
                 host.create_command()
 
+    def test_worker_host_refuses_start_and_stop_while_execution_is_active(self):
+        import json
+        import tempfile
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+        from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as backup_dir:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            lease = store.acquire(worker_host_id="recovery-worker-a")
+            profile = self.profile()
+            image = "registry.example/yuki-recovery@" + profile.image_digest
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a", dedicated_worker_host=True,
+                runtime_executable=sys.executable, allowed_runtime_executables=(sys.executable,),
+                image_reference=image, profile=profile,
+                container_argv=("/opt/yuki/rehearse",), backup_directory=backup_dir,
+            )
+            host = RecoverySandboxWorkerHost(config, execution_lease_store=store)
+            health = host.start()
+            self.assertEqual(health["status"], "not_ready")
+            self.assertEqual(health["last_error_code"], "recovery_execution_lease_active")
+            with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_active"):
+                host.stop()
+            store.release(lease_token=lease["lease_token"])
+            def completed(stdout):
+                return type("Completed", (), {"stdout": stdout})()
+            with patch("automation.recovery_rehearsal_subprocess.subprocess.run", side_effect=[
+                completed(json.dumps({"Version": "test-runtime"})),
+                completed(json.dumps([image])),
+            ]):
+                self.assertEqual(host.start()["status"], "ready")
+            host.stop()
+            self.assertEqual(host.health["status"], "not_ready")
+
+    def test_worker_host_quarantines_expired_lease_before_runtime_probe(self):
+        import json
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+        from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as backup_dir:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            now = datetime.now(timezone.utc)
+            store.acquire(worker_host_id="recovery-worker-a", lease_seconds=60, now=now-timedelta(seconds=120))
+            profile = self.profile()
+            image = "registry.example/yuki-recovery@" + profile.image_digest
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a", dedicated_worker_host=True,
+                runtime_executable=sys.executable, allowed_runtime_executables=(sys.executable,),
+                image_reference=image, profile=profile,
+                container_argv=("/opt/yuki/rehearse",), backup_directory=backup_dir,
+            )
+            host = RecoverySandboxWorkerHost(config, execution_lease_store=store)
+            with patch("automation.recovery_rehearsal_subprocess.subprocess.run") as run:
+                health = host.start()
+            self.assertEqual(health["status"], "not_ready")
+            self.assertEqual(health["last_error_code"], "recovery_execution_lease_quarantined")
+            run.assert_not_called()
+            self.assertEqual(store.health["state"], "quarantined")
+
     def test_worker_host_rejects_runtime_or_image_probe_failures(self):
         from unittest.mock import patch
         from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
