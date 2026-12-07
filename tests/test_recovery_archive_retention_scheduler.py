@@ -82,6 +82,58 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
         self.assertEqual(result["scanned"], 2)
         self.assertEqual(inventory.calls, [None, "page-2"])
 
+    def test_inventory_cursor_persists_across_bounded_runs_and_is_hidden_from_health(self):
+        class PagedInventory(Verifier):
+            def __init__(self):
+                self.calls = []
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                self.calls.append(cursor)
+                if cursor is None:
+                    return {"receipts": [receipt_a], "next_cursor": "opaque-secret-page-2"}
+                return {"receipts": [receipt_b], "next_cursor": None}
+        receipt_a = {"payload": {"object_key": "archive/a", "version_id": "v1"}}
+        receipt_b = {"payload": {"object_key": "archive/b", "version_id": "v2"}}
+        inventory = PagedInventory()
+        self.monitor.archiver = inventory
+        self.monitor.configure_scan_schedule(enabled=True, interval_seconds=600, now=self.now)
+        worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="resumable-worker",
+                                                    inventory_page_size=1, max_inventory_items=1)
+        first = worker.run_once(now=self.now)
+        self.assertTrue(first["inventory_truncated"])
+        self.assertEqual(self.monitor.get_inventory_cursor(), "opaque-secret-page-2")
+        self.assertTrue(self.monitor.get_scan_schedule()["inventory_continuation_pending"])
+        self.assertNotIn("opaque-secret-page-2", str(worker.health()))
+        second = worker.run_once(now=self.now + timedelta(seconds=601))
+        self.assertFalse(second["inventory_truncated"])
+        self.assertIsNone(self.monitor.get_inventory_cursor())
+        self.assertEqual(inventory.calls, [None, "opaque-secret-page-2"])
+
+    def test_inventory_failure_does_not_advance_persisted_cursor(self):
+        class FlakyInventory(Verifier):
+            def __init__(self):
+                self.fail_second = True
+                self.calls = []
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                self.calls.append(cursor)
+                if cursor is None:
+                    return {"receipts": [receipt], "next_cursor": "opaque-next"}
+                if self.fail_second:
+                    self.fail_second = False
+                    raise OSError("temporary inventory failure")
+                return {"receipts": [receipt], "next_cursor": None}
+        receipt = {"payload": {"object_key": "archive/a", "version_id": "v1"}}
+        inventory = FlakyInventory()
+        self.monitor.archiver = inventory
+        self.monitor.configure_scan_schedule(enabled=True, interval_seconds=600, now=self.now)
+        worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="retry-worker",
+                                                    inventory_page_size=1, max_inventory_items=2)
+        failed = worker.run_once(now=self.now)
+        self.assertEqual(failed["state"], "retry_scheduled")
+        self.assertIsNone(self.monitor.get_inventory_cursor())
+        retried = worker.run_once(now=self.now + timedelta(seconds=61))
+        self.assertEqual(retried["state"], "completed")
+        self.assertEqual(inventory.calls, [None, "opaque-next", None, "opaque-next"])
+
     def test_scheduler_inventory_cursor_cycle_fails_closed(self):
         class CyclicInventory(Verifier):
             def discover_archive_receipts(self, *, limit, cursor=None):
