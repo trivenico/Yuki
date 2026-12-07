@@ -84,6 +84,42 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         self.assertIn(b"run-archive", raw)
         self.assertEqual(result["record_count"], 1)
 
+    def _insert_inventory_record(self, run_id, persisted_at):
+        payload = {"run_id": run_id, "worker_host_id": "worker-a"}
+        receipt = {"payload": payload, "signature": "test-signature"}
+        receipt_json = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        receipt_sha = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        with self.store._connect() as db:
+            db.execute(
+                "INSERT INTO recovery_execution_prepared_evidence "
+                "(run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (run_id, "worker-a", "a" * 64, receipt_json, receipt_sha,
+                 "evidence/" + run_id, persisted_at, persisted_at),
+            )
+
+    def test_archive_pages_cover_local_inventory_without_gaps(self):
+        self._insert_inventory_record("run-a", "2026-12-07T10:00:00+00:00")
+        self._insert_inventory_record("run-b", "2026-12-07T11:00:00+00:00")
+        first = self.archiver.archive_prepared_evidence(limit=1)
+        self.assertTrue(first["payload"]["has_more"])
+        cursor = first["payload"]["next_cursor"]
+        second = self.archiver.archive_prepared_evidence(limit=1, after=cursor)
+        self.assertFalse(second["payload"]["has_more"])
+        assessment = self.archiver.assess_archives([first, second])
+        self.assertTrue(assessment["coverage_complete"])
+        self.assertEqual(assessment["missing_run_ids"], [])
+        self.assertEqual(assessment["covered_record_count"], 2)
+
+    def test_inventory_reports_missing_archive_batches(self):
+        self._insert_inventory_record("run-a", "2026-12-07T10:00:00+00:00")
+        self._insert_inventory_record("run-b", "2026-12-07T11:00:00+00:00")
+        first = self.archiver.archive_prepared_evidence(limit=1)
+        assessment = self.archiver.assess_archives([first])
+        self.assertFalse(assessment["coverage_complete"])
+        self.assertEqual(assessment["recommendation"], "archive_coverage_incomplete")
+        self.assertEqual(assessment["missing_run_ids"], ["run-b"])
+
     def test_receipt_signature_and_object_bytes_are_verified(self):
         receipt = self.archiver.archive_prepared_evidence()
         tampered = json.loads(json.dumps(receipt))
