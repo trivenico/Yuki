@@ -109,7 +109,7 @@ class AuthenticatedAgentRegistryAPI:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
 
             manifest_match = re.fullmatch(
-                re.escape(_AGENT_MANIFESTS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:\\.[0-9]{1,5}){2})(?:/(review|revoke))?",
+                re.escape(_AGENT_MANIFESTS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:[.][0-9]{1,5}){2})(?:/(review|revoke))?",
                 path,
             )
             if manifest_match is not None:
