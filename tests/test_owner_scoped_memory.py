@@ -38,6 +38,7 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
         self.assertTrue(self.created[0].path.name.endswith(".enc.json"))
         self.assertNotIn("owner-a", str(self.created[0].path))
         self.assertTrue(self.created[0].path.parent.exists())
+        self.assertTrue((self.created[0].path.parent / "profile_identity.json").is_file())
 
     def test_same_owner_maps_to_stable_file_and_keyring_account_across_provider_instances(self):
         first = self.provider("owner-a")
