@@ -51,6 +51,26 @@ class SpecialistIncidentSubscriptionStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.list_subscriptions(owner_id=" ")
 
+    def test_authorized_subscribers_recheck_current_visibility(self):
+        self.store.set_subscription(
+            owner_id="owner-a", agent_id="agent-a", enabled=True, now=self.now,
+        )
+        self.store.set_subscription(
+            owner_id="owner-b", agent_id="agent-a", enabled=True, now=self.now,
+        )
+        self.assertEqual(
+            self.store.authorized_subscribers_for_agent(
+                agent_id="agent-a",
+                authorization_check=lambda *, owner_id, agent_id: owner_id == "owner-a",
+            ),
+            ("owner-a",),
+        )
+        with self.assertRaises(RuntimeError):
+            self.store.authorized_subscribers_for_agent(
+                agent_id="agent-a",
+                authorization_check=lambda **_: (_ for _ in ()).throw(RuntimeError("catalog unavailable")),
+            )
+
     def test_requires_timezone_aware_timestamp(self):
         with self.assertRaises(ValueError):
             self.store.set_subscription(
