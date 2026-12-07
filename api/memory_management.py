@@ -77,6 +77,17 @@ class AuthenticatedMemoryManagementAPI:
                     "contradiction_count": len(candidates["contradictions"]),
                 })
                 return await self._respond(send, 200, candidates)
+            if operation == "dismiss":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if body:
+                    return await self._respond(send, 400, {"error": "invalid_dismissal"})
+                left_id, right_id = memory_id
+                await self._audit(owner_id, "dismiss_review_suggestion_session", "completed", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                })
+                return await self._respond(send, 200, {"dismissed": True, "scope": "current_session"})
             if operation == "inspect":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -175,6 +186,9 @@ class AuthenticatedMemoryManagementAPI:
             return "list", None
         if path == _PREFIX + "/review":
             return "review", None
+        match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})/dismiss", path)
+        if match:
+            return "dismiss", (match.group(1), match.group(2))
         match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})", path)
         if match:
             return "inspect", (match.group(1), match.group(2))
