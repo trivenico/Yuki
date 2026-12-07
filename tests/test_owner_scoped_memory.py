@@ -12,6 +12,10 @@ class FakeEncryptedStore(EncryptedMemoryStore):
         MemoryStore.__init__(self, path)
         self.keyring_account = keyring_account
 
+    def _save(self, entries):
+        # Test-only fake persistence; production providers use AES-GCM.
+        MemoryStore._save(self, entries)
+
 
 class OwnerScopedMemoryProviderTests(unittest.TestCase):
     def setUp(self):
