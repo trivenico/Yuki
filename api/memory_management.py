@@ -85,7 +85,6 @@ class AuthenticatedMemoryManagementAPI:
                 body = await self._body(receive)
                 if not isinstance(body, dict) or set(body) != {"pinned"} or type(body["pinned"]) is not bool:
                     return await self._respond(send, 400, {"error": "invalid_retention_pin"})
-                memory_id = memory_id
                 await self._audit(owner_id, "retention_pin", "started", {
                     "memory_id_digest": self._digest(memory_id), "pinned": body["pinned"],
                 })
