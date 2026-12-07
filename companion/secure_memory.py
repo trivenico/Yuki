@@ -279,6 +279,58 @@ class EncryptedMemoryStore(MemoryStore):
         with self._lock, file_lock(self._review_dismissal_path):
             return self._read_dismissed_review_pairs_unlocked()
 
+    def restore_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Restore a previously dismissed pair to the review queue."""
+        from core.json_file_store import file_lock
+        if (not isinstance(left_id, str) or not isinstance(right_id, str)
+                or not left_id or not right_id or left_id == right_id
+                or len(left_id) > 128 or len(right_id) > 128):
+            raise ValueError("Two distinct bounded memory IDs are required.")
+        pair = tuple(sorted((left_id, right_id)))
+        path = self._review_dismissal_path
+        with self._lock, file_lock(path):
+            dismissed = self._read_dismissed_review_pairs_unlocked()
+            if pair not in dismissed:
+                return False
+            dismissed.remove(pair)
+            nonce = os.urandom(12)
+            plaintext = json.dumps(
+                [list(item) for item in sorted(dismissed)],
+                separators=(",", ":"),
+            ).encode("utf-8")
+            ciphertext = self._aesgcm(self._key).encrypt(
+                nonce, plaintext, _AAD + b":review-dismissals:v1"
+            )
+            envelope = json.dumps({
+                "version": 1,
+                "nonce": base64.b64encode(nonce).decode("ascii"),
+                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+            }, separators=(",", ":"))
+            if len(envelope.encode("utf-8")) > 1_000_000:
+                raise RuntimeError("Encrypted review state exceeds its safety limit.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=".yuki-review-", suffix=".tmp", dir=str(path.parent))
+            try:
+                if os.name == "posix":
+                    os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(envelope)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp_name, path)
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+            return True
+
     def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
         """Persist a pair dismissal without exposing IDs in plaintext storage."""
         from core.json_file_store import file_lock
