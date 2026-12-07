@@ -17,6 +17,9 @@ from api.coding_execution import AuthenticatedCodingExecutionAPI
 from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
 from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
+from api.worker_fleet import AuthenticatedWorkerFleetAPI
+from automation.specialist_worker_deployment import SpecialistWorkerFleet
+from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
@@ -106,6 +109,8 @@ def build_conversation_runtime(
     notification_preference_store: NotificationPreferenceStore | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_activation_registry: AgentActivationRegistry | None = None,
+    worker_fleet: SpecialistWorkerFleet | None = None,
+    worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -163,6 +168,12 @@ def build_conversation_runtime(
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
     if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
         raise TypeError("agent_activation_registry must be an AgentActivationRegistry")
+    if worker_fleet is not None and not isinstance(worker_fleet, SpecialistWorkerFleet):
+        raise TypeError("worker_fleet must be a SpecialistWorkerFleet")
+    if worker_fleet_audit_store is not None and not isinstance(worker_fleet_audit_store, WorkerFleetAuditStore):
+        raise TypeError("worker_fleet_audit_store must be a WorkerFleetAuditStore")
+    if (worker_fleet is None) != (worker_fleet_audit_store is None):
+        raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -229,6 +240,8 @@ def build_conversation_runtime(
                 agent_manifest_store=agent_manifest_store,
                 agent_activation_registry=agent_activation_registry,
             )
+        if worker_fleet is not None:
+            app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
