@@ -73,6 +73,12 @@ class RecurringSchedulerWorkerTests(unittest.TestCase):
         self.assertEqual(health.status, "stopped")
         self.assertEqual(health.cycles, 2)
 
+    def test_run_forever_publishes_start_cycle_and_stopped_health(self):
+        stop = _StopAfter(1)
+        snapshots = []
+        self.worker.run_forever(stop, on_health=snapshots.append)
+        self.assertEqual([item.status for item in snapshots], ["starting", "healthy", "stopped"])
+
     def test_transient_store_error_degrades_then_recovers(self):
         original = self.worker.dispatcher.run_once
         calls = {"count": 0}
