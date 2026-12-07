@@ -409,6 +409,99 @@
           "Specialist audit unavailable: " + error.message));
     }
   };
+  const renderWorkflowEvents = (container, events) => {
+    container.replaceChildren();
+    if (!events.length) {
+      container.append(recurringNode("p", "integration-empty", "No workflow events recorded."));
+      return;
+    }
+    const specialistLink = /^Specialist invocation: agent=([A-Za-z0-9][A-Za-z0-9_.-]{0,79}); correlation_id=([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+    events.forEach((event) => {
+      const card = recurringNode("article", "agent-review-card");
+      const heading = recurringNode("div", "recurring-card-heading");
+      heading.append(
+        recurringNode("strong", "", event.kind || "Workflow event"),
+        recurringNode("span", "recurring-status", "#" + event.sequence)
+      );
+      card.append(heading);
+      card.append(recurringNode("p", "recurring-detail",
+        (event.created_at || "Timestamp unavailable") + " · " + (event.actor_id || "System actor")));
+      const message = event.payload && typeof event.payload.message === "string"
+        ? event.payload.message : "";
+      const match = specialistLink.exec(message);
+      if (match) {
+        card.append(recurringNode("p", "recurring-detail",
+          "Specialist invocation reference · " + match[1]));
+        const inspect = recurringNode("button", "quiet-button", "Open specialist audit trace");
+        inspect.type = "button";
+        inspect.addEventListener("click", () => {
+          $("specialist-audit-agent").value = match[1];
+          $("specialist-audit-correlation").value = match[2];
+          searchSpecialistAudit();
+          $("specialist-audit-results").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+        card.append(inspect);
+      }
+      container.append(card);
+    });
+  };
+  const loadWorkflowTimeline = async () => {
+    const list = $("workflow-timeline-list");
+    const panel = $("workflow-timeline-panel");
+    if (!list || !panel || !state.user) return;
+    if (state.user.role !== "admin") {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading recent workflow runs…"));
+    try {
+      const result = await api("/v1/workflows?limit=25");
+      const workflows = result.workflows || [];
+      list.replaceChildren();
+      if (!workflows.length) {
+        list.append(recurringNode("p", "integration-empty", "No workflow runs are available."));
+        return;
+      }
+      workflows.forEach((workflow) => {
+        const card = recurringNode("article", "workflow-timeline-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        heading.append(
+          recurringNode("strong", "", workflow.workflow_name || "Workflow"),
+          recurringNode("span", "recurring-status", workflow.state || "unknown")
+        );
+        card.append(heading);
+        card.append(recurringNode("p", "recurring-detail",
+          "Run " + workflow.run_id + " · version " + workflow.version + " · attempts " + workflow.attempts));
+        card.append(recurringNode("p", "recurring-detail",
+          "Updated " + (workflow.updated_at || "timestamp unavailable")));
+        const inspect = recurringNode("button", "quiet-button", "Inspect lifecycle timeline");
+        inspect.type = "button";
+        inspect.addEventListener("click", async () => {
+          inspect.disabled = true;
+          let timeline = card.querySelector(".workflow-timeline-events");
+          if (timeline) timeline.remove();
+          timeline = recurringNode("div", "workflow-timeline-events");
+          timeline.append(recurringNode("p", "integration-empty", "Loading workflow events…"));
+          card.append(timeline);
+          try {
+            const data = await api("/v1/workflows/" + encodeURIComponent(workflow.run_id) + "/events?limit=100");
+            renderWorkflowEvents(timeline, data.events || []);
+          } catch (error) {
+            timeline.replaceChildren(recurringNode("p", "integration-empty",
+              error.message === "forbidden" ? "Workflow history requires administrator access." :
+                "Workflow timeline unavailable: " + error.message));
+          } finally { inspect.disabled = false; }
+        });
+        card.append(inspect);
+        list.append(card);
+      });
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Workflow operations require administrator access." :
+          "Workflow operations unavailable: " + error.message));
+    }
+  };
   const loadAgentOperationsOverview = async () => {
     const summary = $("agent-operations-summary");
     const footnote = $("agent-operations-footnote");
@@ -1120,7 +1213,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -1153,6 +1246,7 @@
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
   $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
+  $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
   $("refresh-agent-governance").addEventListener("click", () => loadAgentGovernance());
