@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import unittest
+import core.config
 from unittest.mock import patch
 
 from tools import provider_smoke_test
