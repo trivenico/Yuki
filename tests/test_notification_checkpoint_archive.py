@@ -144,5 +144,57 @@ class CheckpointArchiveTests(unittest.TestCase):
             archiver.archive_checkpoint()
 
 
+    def test_recovery_operator_review_is_append_only_and_never_restores(self):
+        receipt = self.archiver.archive_checkpoint()
+        assessment = self.archiver.assess_recovery_candidates([receipt])
+        review = self.store.record_checkpoint_recovery_review(
+            actor_id="operator-1", decision="approved_for_manual_recovery",
+            evidence_ref="incident/REC-1042", assessment=assessment,
+        )
+        self.assertEqual(review["decision"], "approved_for_manual_recovery")
+        self.assertFalse(review["automatic_restore_performed"])
+        rows = self.store.list_checkpoint_recovery_reviews()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["assessment_sha256"], review["assessment_sha256"])
+        import sqlite3
+        with self.store._connect() as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "UPDATE proactive_checkpoint_recovery_reviews SET decision='rejected' WHERE review_id=?",
+                    (review["review_id"],),
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "DELETE FROM proactive_checkpoint_recovery_reviews WHERE review_id=?",
+                    (review["review_id"],),
+                )
+        self.assertEqual(
+            self.store.verify_notification_reconciliation_chain()["verified_entries"], 0,
+            "recovery reviews must remain separate from notification reconciliation chain",
+        )
+
+    def test_recovery_review_rejects_unauthenticated_or_conflicted_approval(self):
+        assessment = {
+            "read_only": True, "automatic_restore_performed": False,
+            "recommendation": "no_candidate_conflicting_signed_checkpoints",
+            "conflicting_signed_sequences": [3],
+            "candidate": None,
+        }
+        with self.assertRaisesRegex(ValueError, "unconflicted_authenticated_candidate"):
+            self.store.record_checkpoint_recovery_review(
+                actor_id="operator-1", decision="approved_for_manual_recovery",
+                evidence_ref="incident/REC-1043", assessment=assessment,
+            )
+        assessment["recommendation"] = "candidate_requires_operator_review"
+        assessment["candidate"] = {
+            "signature_verified": False, "checkpoint_sequence": 3,
+            "checkpoint_head_hash": "a" * 64,
+        }
+        with self.assertRaisesRegex(ValueError, "candidate_not_authenticated"):
+            self.store.record_checkpoint_recovery_review(
+                actor_id="operator-1", decision="deferred",
+                evidence_ref="incident/REC-1044", assessment=assessment,
+            )
+
 if __name__ == "__main__":
     unittest.main()
