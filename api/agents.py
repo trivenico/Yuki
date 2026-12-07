@@ -74,19 +74,25 @@ class AuthenticatedAgentRegistryAPI:
                 providers = await asyncio.to_thread(self.provider_health_store.snapshot)
                 for item in providers:
                     provider_id = item["provider_id"]
+                    conditions = []
                     if item["probe_fresh"] is not True:
-                        category, message = "provider_probe_stale", "Provider probe is missing or stale."
-                    elif item["circuit_state"] in {"open", "half_open"}:
-                        category, message = "provider_circuit_open", "Provider circuit is " + item["circuit_state"] + "."
-                    elif item["consecutive_failures"] >= 3:
-                        category, message = "provider_failures", "Provider has at least three consecutive failures."
-                    else:
-                        continue
-                    await asyncio.to_thread(
-                        self.proactive_alert_store.observe,
-                        owner_id=user.user_id, category=category, subject=provider_id,
-                        message=message, notifications_enabled=False,
-                    )
+                        conditions.append(("provider_probe_stale", "Provider probe is missing or stale."))
+                    if item["circuit_state"] in {"open", "half_open"}:
+                        conditions.append((
+                            "provider_circuit_open",
+                            "Provider circuit is " + item["circuit_state"] + ".",
+                        ))
+                    if item["consecutive_failures"] >= 3:
+                        conditions.append((
+                            "provider_failures",
+                            "Provider has at least three consecutive failures.",
+                        ))
+                    for category, message in conditions:
+                        await asyncio.to_thread(
+                            self.proactive_alert_store.observe,
+                            owner_id=user.user_id, category=category, subject=provider_id,
+                            message=message, notifications_enabled=False,
+                        )
                 alerts = await asyncio.to_thread(
                     self.proactive_alert_store.recent, owner_id=user.user_id, limit=100,
                 )
