@@ -153,7 +153,8 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.assertEqual(result["alert"]["acknowledged_by"], "operator-1")
         self.assertIsNotNone(result["alert"]["acknowledged_at"])
         status, result, _ = self.request("GET", "/v1/providers/alerts", token="operator")
-        self.assertEqual(result["alerts"][0]["acknowledged_by"], "operator-1")
+        acknowledged_row = next(item for item in result["alerts"] if item["fingerprint"] == fingerprint)
+        self.assertEqual(acknowledged_row["acknowledged_by"], "operator-1")
         self.assertEqual(self.request("GET", "/v1/providers/alerts", token="user")[0], 403)
         self.assertEqual(self.request(
             "POST", "/v1/providers/alerts/" + fingerprint + "/acknowledge",
