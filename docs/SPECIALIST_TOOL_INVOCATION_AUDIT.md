@@ -188,3 +188,25 @@ cursor. The feed is not yet connected to owner subscriptions or notification
 delivery. A future projector must establish owner visibility and channel
 consent before creating owner-scoped outbox entries. No automatic broadcast
 or delivery is implied.
+
+
+## Authenticated incident subscription authorization
+
+The `PUT /v1/agent-incident-subscriptions` endpoint derives the owner from the
+authenticated session; clients cannot submit an owner ID. Enabling a
+subscription requires that the same owner currently hold an approved
+`AgentManifestStore` version for the specialist. A pending or revoked
+manifest is insufficient, and administrators do not bypass this ownership
+check. The endpoint returns not-found for an agent the caller does not own,
+avoiding disclosure of another owner's catalog entries.
+
+The endpoint is host-configured: both the manifest catalog and
+`SpecialistIncidentSubscriptionStore` must be injected, otherwise it returns
+service unavailable. Owners can still disable an existing subscription after
+their manifest is revoked. The subscriber store's
+`authorized_subscribers_for_agent` method requires a callback to the
+authoritative `AgentManifestStore.owner_can_observe_agent` check; projection
+must use this method, never the raw opt-in subscriber list. It revalidates
+ownership at dispatch time so revocation removes notification eligibility.
+This is a single-host SQLite integration. Notification preferences and trusted
+channel bindings remain independent prerequisites for any future delivery.
