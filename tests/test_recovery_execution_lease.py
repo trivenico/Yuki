@@ -1,0 +1,105 @@
+"""Tests for durable recovery execution lease exclusion and quarantine."""
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+
+
+class RecoveryExecutionLeaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.temp.name) / "worker" / "lease.sqlite3")
+        self.now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        self.store = RecoveryExecutionLeaseStore(self.path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_excludes_second_execution_until_holder_releases(self):
+        lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_already_active"):
+            self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=1))
+        self.assertEqual(self.store.release(lease_token=lease["lease_token"])["state"], "released")
+        next_lease = self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=2))
+        self.assertNotEqual(next_lease["lease_token"], lease["lease_token"])
+
+    def test_expired_lease_is_quarantined_not_reassigned(self):
+        lease = self.store.acquire(worker_host_id="worker-a", lease_seconds=60, now=self.now)
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
+            self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=61))
+        self.assertEqual(self.store.health["state"], "quarantined")
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
+            self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=62))
+        with self.assertRaisesRegex(ValueError, "recovery_previous_process_termination_required"):
+            self.store.clear_quarantine(
+                actor_id="operator-1", evidence_ref="incident/123",
+                process_terminated=False, now=self.now + timedelta(seconds=63),
+            )
+        self.store.clear_quarantine(
+            actor_id="operator-1", evidence_ref="incident/123",
+            process_terminated=True, now=self.now + timedelta(seconds=64),
+        )
+        self.assertEqual(self.store.health["state"], "released")
+        self.assertEqual(self.store.list_events()[-1]["event_type"], "acquired")
+
+    def test_heartbeat_extends_only_owned_unexpired_lease(self):
+        lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
+        result = self.store.heartbeat(
+            lease_token=lease["lease_token"], lease_seconds=120,
+            now=self.now + timedelta(seconds=30),
+        )
+        self.assertEqual(result["state"], "active")
+        self.assertEqual(
+            datetime.fromisoformat(result["expires_at"]),
+            self.now + timedelta(seconds=150),
+        )
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_not_owned"):
+            self.store.heartbeat(lease_token="x" * 40, now=self.now + timedelta(seconds=31))
+
+    def test_expired_heartbeat_quarantines_and_holder_can_release_after_exit(self):
+        lease = self.store.acquire(worker_host_id="worker-a", lease_seconds=60, now=self.now)
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
+            self.store.heartbeat(
+                lease_token=lease["lease_token"], now=self.now + timedelta(seconds=61)
+            )
+        self.assertEqual(self.store.health["state"], "quarantined")
+        self.store.release(lease_token=lease["lease_token"], now=self.now + timedelta(seconds=62))
+        self.assertEqual(self.store.health["state"], "released")
+
+    def test_two_store_instances_cannot_acquire_concurrently(self):
+        second = RecoveryExecutionLeaseStore(self.path)
+        barrier = threading.Barrier(2)
+        outcomes = []
+        def acquire(store, worker):
+            barrier.wait()
+            try:
+                outcomes.append(("ok", store.acquire(worker_host_id=worker, now=self.now)))
+            except RuntimeError as exc:
+                outcomes.append(("blocked", str(exc)))
+        threads = [
+            threading.Thread(target=acquire, args=(self.store, "worker-a")),
+            threading.Thread(target=acquire, args=(second, "worker-b")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(sum(item[0] == "ok" for item in outcomes), 1)
+        self.assertEqual(sum(item[0] == "blocked" for item in outcomes), 1)
+
+    def test_event_ledger_is_append_only_and_database_permissions_are_private(self):
+        import sqlite3
+        import os
+        lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE recovery_execution_lease_events SET actor_id='tampered'")
+        self.store.release(lease_token=lease["lease_token"])
+
+
+if __name__ == "__main__":
+    unittest.main()
