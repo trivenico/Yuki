@@ -1,0 +1,42 @@
+name: Coding execution reconciliation
+
+on:
+  push:
+    branches: [feat/coding-execution-reconciliation]
+    paths:
+      - 'core/coding_task_execution.py'
+      - 'core/auth.py'
+      - 'api/coding_execution.py'
+      - 'api/runtime.py'
+      - 'tests/test_coding_execution_reconciliation.py'
+      - '.github/workflows/coding-execution-reconciliation.yml'
+  pull_request:
+    paths:
+      - 'core/coding_task_execution.py'
+      - 'core/auth.py'
+      - 'api/coding_execution.py'
+      - 'api/runtime.py'
+      - 'tests/test_coding_execution_reconciliation.py'
+      - '.github/workflows/coding-execution-reconciliation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coding-execution-reconciliation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile reconciliation implementation
+        run: python -m compileall -q core/coding_task_execution.py core/auth.py api/coding_execution.py api/runtime.py tests/test_coding_execution_reconciliation.py
+      - name: Run reconciliation tests
+        run: python -m unittest discover -s tests -p 'test_coding_execution_reconciliation.py' -v
