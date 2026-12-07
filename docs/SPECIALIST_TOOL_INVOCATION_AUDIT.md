@@ -331,3 +331,32 @@ in an independently controlled operations system. Restore verification
 requires the checkpoint signing key and a local chain containing the referenced
 prefix. Validate the adapter's immutable-retention guarantee during deployment
 review.
+
+
+## Restore-time archive verification
+
+An operator with `agents:manage` can submit a previously exported archive
+receipt to
+`POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/verify`.
+The JSON request body is the complete receipt returned by the archive operation.
+The verifier fetches the exact object version, checks its SHA-256 digest, parses
+the checkpoint, verifies the configured key ID and receipt sequence/head hash,
+then verifies the checkpoint signature and its referenced prefix against the
+current local reconciliation chain. The endpoint is read-only: it does not
+restore database contents, modify the chain, or replay notification effects.
+
+A successful result distinguishes a checkpoint that is the current local head
+from a valid historical prefix. A signature or local-prefix mismatch is
+reported as `valid: false`; malformed receipts, missing objects, or digest
+mismatches are rejected. The signing key must be the key associated with the
+receipt's key ID. For disaster recovery, verify against a restored copy of the
+ledger before promoting it; this endpoint does not reconstruct missing ledger
+rows from a checkpoint.
+
+The archive receipt is an operational locator and integrity summary, not a
+provider-signed retention attestation. The provider adapter must independently
+enforce immutable retention and preserve object-version metadata. A successful
+read-back proves the bytes returned for that version match the receipt digest;
+it does not independently prove the provider's retention policy remains in
+force. Preserve receipts in a separate trusted operations system and validate
+retention controls out of band.
