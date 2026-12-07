@@ -216,6 +216,7 @@ class EventInboxStore:
                     idempotency_key=stable_key,
                     workflow_name=row["workflow_name"],
                     definition=json.loads(row["definition_json"]),
+                    owner_hash=owner_hash,
                 )
                 ack = self._connect()
                 try:
