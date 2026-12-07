@@ -112,6 +112,20 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(failed[-1]["payload"]["failure_class"], "authorization_denied")
         self.assertIsInstance(failed[-1]["payload"]["duration_ms"], int)
 
+    def test_provider_failure_records_low_cardinality_class_and_duration(self):
+        self.approve()
+        def fail_provider(_prompt):
+            raise RuntimeError("provider detail must not enter audit payload")
+        self.provider.generate = fail_provider
+        with self.assertRaises(RuntimeError):
+            self.handler(self.request())
+        failed = [event for event in self.tool_audit.list_events(limit=20)
+                  if event["event_type"] == "invocation_failed"]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["payload"]["failure_class"], "execution_failed")
+        self.assertIsInstance(failed[0]["payload"]["duration_ms"], int)
+        self.assertNotIn("provider detail", str(failed[0]["payload"]))
+
     def test_deactivation_is_rechecked_and_fails_closed(self):
         approved = self.approve()
         self.activation.deactivate(actor_id="admin", agent_id="research", expected_version="1.0.0",
