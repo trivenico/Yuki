@@ -41,18 +41,32 @@ class RootCauseIntelligence:
             raise TypeError("report must be a HealthReport.")
         if not isinstance(dependency_graph, Mapping):
             raise TypeError("dependency_graph must be a mapping.")
+        if len(dependency_graph) > 500:
+            raise ValueError("dependency_graph cannot contain more than 500 dependencies.")
+        normalized_graph: dict[str, tuple[str, ...]] = {}
+        for dependency, dependents in dependency_graph.items():
+            if not isinstance(dependency, str):
+                raise TypeError("Dependency identifiers must be strings.")
+            if not dependency.strip() or len(dependency) > 80:
+                raise ValueError("Dependency identifiers must be non-empty and at most 80 characters.")
+            if not isinstance(dependents, (tuple, list)):
+                raise TypeError("Dependency dependents must be a list or tuple.")
+            if len(dependents) > 100:
+                raise ValueError("A dependency cannot have more than 100 declared dependents.")
+            if any(
+                not isinstance(name, str) or not name.strip() or len(name) > 80
+                for name in dependents
+            ):
+                raise ValueError("Dependent check names must be non-empty strings of at most 80 characters.")
+            normalized_graph[dependency] = tuple(dict.fromkeys(dependents))
+
         states = {check.name: check.status for check in report.checks}
         failed = {name for name, status in states.items() if status in {"unhealthy", "error"}}
         candidates = []
-        for dependency, dependents in dependency_graph.items():
-            if (
-                not isinstance(dependency, str) or not dependency.strip() or len(dependency) > 80
-                or not isinstance(dependents, (tuple, list)) or len(dependents) > 100
-            ):
-                continue
+        for dependency, dependents in normalized_graph.items():
             valid = {
                 name for name in dependents
-                if isinstance(name, str) and name in failed and name != dependency
+                if name in failed and name != dependency
             }
             if len(valid) < 2:
                 continue
