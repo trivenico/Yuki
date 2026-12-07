@@ -234,7 +234,7 @@ class ProactiveAlertStore:
         self, *, owner_id: str, lease_seconds: int = 60,
         max_attempts: int = 5, now: datetime | None = None,
     ) -> dict | None:
-        """Atomically lease the oldest pending notification for one owner."""
+        """Lease due pending work; expired claims stay quarantined for reconciliation."""
         owner_id = self._validate_text(owner_id, "owner_id", 200)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 300:
             raise ValueError("lease_seconds must be between 1 and 300.")
@@ -249,13 +249,11 @@ class ProactiveAlertStore:
             row = db.execute("""
                 SELECT notification_id, category, subject, message, attempts
                 FROM proactive_notification_outbox
-                WHERE owner_id = ? AND attempts < ? AND (
-                    (status = 'pending' AND
-                     COALESCE(next_attempt_at, created_at) <= ?) OR
-                    (status = 'claimed' AND lease_expires_at <= ?)
-                )
+                WHERE owner_id = ? AND attempts < ?
+                  AND status = 'pending'
+                  AND COALESCE(next_attempt_at, created_at) <= ?
                 ORDER BY created_at ASC LIMIT 1
-            """, (owner_id, max_attempts, timestamp, timestamp)).fetchone()
+            """, (owner_id, max_attempts, timestamp)).fetchone()
             if row is None:
                 db.commit()
                 return None
