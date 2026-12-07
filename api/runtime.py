@@ -37,6 +37,7 @@ from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 from automation.recovery_rehearsal_producer import RecoveryRehearsalEvidenceProducer
+from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
 from core.notification_preferences import NotificationPreferenceStore
 from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 from core.conversation_application_runtime import (
@@ -154,6 +155,7 @@ def build_conversation_runtime(
     checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
     recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
     recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None,
+    recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -310,6 +312,8 @@ def build_conversation_runtime(
         raise TypeError('recovery_rehearsal_producer must be a RecoveryRehearsalEvidenceProducer')
     if recovery_rehearsal_verifier is not None and not isinstance(recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier):
             raise TypeError('recovery_rehearsal_verifier must be a RecoveryRehearsalEvidenceVerifier')
+    if recovery_archive_retention_monitor is not None and not isinstance(recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor):
+        raise TypeError('recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor')
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
@@ -318,6 +322,7 @@ def build_conversation_runtime(
                 checkpoint_archiver=checkpoint_archiver,
                 recovery_rehearsal_verifier=recovery_rehearsal_verifier,
                 recovery_rehearsal_producer=recovery_rehearsal_producer,
+                recovery_archive_retention_monitor=recovery_archive_retention_monitor,
             )
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
