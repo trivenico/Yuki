@@ -35,6 +35,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 from core.notification_preferences import NotificationPreferenceStore
 from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 from core.conversation_application_runtime import (
@@ -150,6 +151,7 @@ def build_conversation_runtime(
     reconciliation_checkpoint_signing_key: bytes | None = None,
     reconciliation_checkpoint_key_id: str | None = None,
     checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
+    recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -302,12 +304,15 @@ def build_conversation_runtime(
             )
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
+        if recovery_rehearsal_verifier is not None and not isinstance(recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier):
+            raise TypeError('recovery_rehearsal_verifier must be a RecoveryRehearsalEvidenceVerifier')
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
                 reconciliation_checkpoint_signing_key=reconciliation_checkpoint_signing_key,
                 reconciliation_checkpoint_key_id=reconciliation_checkpoint_key_id,
                 checkpoint_archiver=checkpoint_archiver,
+                recovery_rehearsal_verifier=recovery_rehearsal_verifier,
             )
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
