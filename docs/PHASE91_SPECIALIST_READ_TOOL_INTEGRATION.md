@@ -95,6 +95,8 @@ adapter uses a dedicated process group, a hard wall-clock timeout, bounded JSON
 response validation, and kills the process group after timeout. It never forwards
 the host process environment or production credentials.
 
+The optional `ContainerRuntimeSandbox` builds a fixed Docker/Podman-compatible `run` argv from trusted host configuration. It applies `--network=none`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, a non-root UID, CPU/memory/PID limits, and a bounded no-exec tmpfs. The only optional bind mount is the configured backup directory, mounted read-only at `/backup`. The image reference must end in the exact profile digest; mutable tags are rejected. Runtime executable and container entrypoint are host configuration, never API input.
+
 The configured launcher remains the security boundary. It must be pinned to an
 image digest and enforce container/user namespaces, read-only filesystems, CPU,
 memory, PID and scratch quotas, network egress denial, and absence of production
@@ -176,3 +178,5 @@ The verifier is a contract primitive and is not yet wired into the recovery-gate
 API: the existing gate endpoint still accepts operator-entered references. Do not
 treat that endpoint as machine-verified rehearsal authorization until the follow-up
 integration replaces that legacy input with a verifier-issued result.
+
+The container runtime daemon/socket is highly privileged and is part of the trusted computing base. Do not expose it to the public API, user-controlled workflows, or untrusted plugins. Use a dedicated worker host/daemon with no production application credentials; restrict who can modify the pinned image, runtime path, entrypoint, and backup mount. The command builder makes the requested restrictions explicit but cannot independently prove daemon policy or kernel enforcement. Production rollout still requires host-level integration tests that inspect effective container settings and verify denied network access and read-only mounts.
