@@ -22,6 +22,7 @@ class BackupVerificationResult:
     evidence_ref: str
     backup_digest: str
     verified_at: datetime
+    independent_source_check: bool
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,9 @@ class IsolatedRehearsalResult:
     validation_sha256: str
     started_at: datetime
     completed_at: datetime
+    isolation_attested: bool
+    production_mutation_performed: bool
+    provider_delivery_attempted: bool
 
 
 @runtime_checkable
@@ -59,7 +63,8 @@ class RecoveryRehearsalEvidenceProducer:
     def __init__(self, *, backup_verifier: RecoveryBackupVerifier,
                  rehearsal_runner: IsolatedRecoveryRehearsalRunner,
                  archive: ImmutableRehearsalEvidenceWriter,
-                 signing_key: bytes, key_id: str, retention_days: int = 90):
+                 signing_key: bytes, key_id: str, retention_days: int = 90,
+                 max_rehearsal_seconds: int = 1800):
         if not callable(getattr(backup_verifier, "verify_backup", None)):
             raise TypeError("backup_verifier_invalid")
         if not callable(getattr(rehearsal_runner, "run_rehearsal", None)):
@@ -75,6 +80,9 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError("rehearsal_key_id_invalid")
         if type(retention_days) is not int or not 30 <= retention_days <= 36500:
             raise ValueError("retention_days_out_of_range")
+        if type(max_rehearsal_seconds) is not int or not 1 <= max_rehearsal_seconds <= 86400:
+            raise ValueError("max_rehearsal_seconds_out_of_range")
+        self.max_rehearsal_seconds = max_rehearsal_seconds
         self.backup_verifier = backup_verifier
         self.rehearsal_runner = rehearsal_runner
         self.archive = archive
@@ -109,7 +117,8 @@ class RecoveryRehearsalEvidenceProducer:
         current = self._aware(now or datetime.now(timezone.utc), "now")
 
         backup = self.backup_verifier.verify_backup(review=review)
-        if not isinstance(backup, BackupVerificationResult) or backup.verified is not True:
+        if (not isinstance(backup, BackupVerificationResult) or backup.verified is not True
+                or backup.independent_source_check is not True):
             raise ValueError("backup_verification_failed")
         backup_ref = self._reference(backup.evidence_ref, "backup_verification_ref")
         if not isinstance(backup.backup_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", backup.backup_digest):
@@ -121,6 +130,10 @@ class RecoveryRehearsalEvidenceProducer:
         rehearsal = self.rehearsal_runner.run_rehearsal(review=review, backup=backup)
         if not isinstance(rehearsal, IsolatedRehearsalResult) or rehearsal.passed is not True:
             raise ValueError("isolated_rehearsal_failed")
+        if (rehearsal.isolation_attested is not True
+                or rehearsal.production_mutation_performed is not False
+                or rehearsal.provider_delivery_attempted is not False):
+            raise ValueError("rehearsal_isolation_or_side_effect_invariant_failed")
         environment_ref = self._reference(rehearsal.environment_ref, "isolated_environment_ref")
         if not isinstance(rehearsal.validation_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", rehearsal.validation_sha256):
             raise ValueError("rehearsal_validation_digest_invalid")
@@ -128,6 +141,8 @@ class RecoveryRehearsalEvidenceProducer:
         completed = self._aware(rehearsal.completed_at, "rehearsal_completed_at")
         if started < backup_at or completed < started or completed > current:
             raise ValueError("rehearsal_time_window_invalid")
+        if (completed - started).total_seconds() > self.max_rehearsal_seconds:
+            raise ValueError("rehearsal_execution_deadline_exceeded")
 
         run_id = str(uuid.uuid4())
         payload = {
