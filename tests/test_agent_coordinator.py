@@ -248,6 +248,13 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(WorkflowConflict):
             self.coordinator.submit(actor_id="alice", idempotency_key="idem",
                                     subtasks=[SubtaskSpec("a", "different", ("research",))])
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.submit(actor_id="alice", idempotency_key="idem",
+                                    subtasks=[SubtaskSpec("a", "A", ("research",), priority=80)])
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.submit(actor_id="alice", idempotency_key="idem",
+                                    subtasks=[SubtaskSpec("a", "A", ("research",),
+                                                         deadline_at="2035-04-01T12:00:00Z")])
 
     def test_authorization_missing_or_raising_fails_closed(self):
         no_auth = SpecialistAgentCoordinator(self.runtime, str(Path(self.tmp.name) / "noauth.sqlite3"),
