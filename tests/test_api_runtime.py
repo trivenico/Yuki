@@ -16,6 +16,8 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from automation.specialist_worker_deployment import SpecialistWorkerDeployment, SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_incident_scheduler import SpecialistIncidentSchedulerWorker, SpecialistIncidentSchedulerDeployment
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationStore
@@ -25,6 +27,39 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+
+
+class _LifecycleEvent:
+    def __init__(self):
+        self.set_value = False
+    def set(self):
+        self.set_value = True
+    def is_set(self):
+        return self.set_value
+    def wait(self, timeout=None):
+        return self.set_value
+
+
+class _LifecycleHandle:
+    def __init__(self):
+        self.alive = True
+    def is_alive(self):
+        return self.alive
+    def join(self, timeout):
+        self.alive = False
+
+
+class _LifecycleAdapter:
+    def __init__(self):
+        self.started = []
+    def create_stop_event(self):
+        return _LifecycleEvent()
+    def create_ready_event(self):
+        return _LifecycleEvent()
+    def start(self, target, *, stop_event, ready_event, worker_id):
+        self.started.append(worker_id)
+        ready_event.set()
+        return _LifecycleHandle()
 
 
 class _NoApprovals:
@@ -269,6 +304,49 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(),
                     oauth_provider_catalog=lambda: [],
+                )
+
+    def test_asgi_lifespan_starts_and_stops_injected_incident_scheduler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit = SpecialistToolAuditStore(str(root / "audit.sqlite"))
+            worker = SpecialistIncidentSchedulerWorker(audit, worker_id="incident-scan")
+            adapter = _LifecycleAdapter()
+            deployment = SpecialistIncidentSchedulerDeployment(worker, adapter)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit,
+                incident_scheduler_deployment=deployment,
+            )
+            self.assertEqual(adapter.started, [])
+            events = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual(adapter.started, ["incident-scan"])
+            self.assertEqual(sent, [
+                {"type": "lifespan.startup.complete"},
+                {"type": "lifespan.shutdown.complete"},
+            ])
+            self.assertEqual(deployment.health()["status"], "stopped")
+
+    def test_runtime_rejects_incident_scheduler_without_matching_audit_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            audit = SpecialistToolAuditStore(str(Path(directory) / "audit.sqlite"))
+            worker = SpecialistIncidentSchedulerWorker(audit, worker_id="incident-scan")
+            deployment = SpecialistIncidentSchedulerDeployment(worker, _LifecycleAdapter())
+            with self.assertRaisesRegex(ValueError, "requires specialist_tool_audit_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    incident_scheduler_deployment=deployment,
                 )
 
     def test_asgi_lifespan_closes_storage_on_shutdown(self):
