@@ -376,3 +376,89 @@ class SandboxedIsolatedRecoveryRehearsalRunner:
             production_mutation_performed=result["production_mutation_performed"],
             provider_delivery_attempted=result["provider_delivery_attempted"],
         )
+
+
+
+class RecoverySandboxWorkerHost:
+    """Host-supervised gate for a dedicated recovery sandbox runtime.
+
+    This service belongs only on the dedicated worker host. It verifies that
+    the configured runtime responds and that the exact digest-pinned image is
+    already present before exposing a rehearsal command. It is deliberately
+    not wired into the application API or ASGI lifecycle.
+    """
+
+    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15):
+        if not isinstance(config, RecoverySandboxWorkerConfig):
+            raise TypeError("recovery_sandbox_worker_config_required")
+        if type(probe_timeout_seconds) is not int or not 1 <= probe_timeout_seconds <= 60:
+            raise ValueError("recovery_sandbox_probe_timeout_out_of_range")
+        self.config = config
+        self.probe_timeout_seconds = probe_timeout_seconds
+        self._ready = False
+        self._last_error = "not_started"
+        self._runtime_version = None
+
+    def start(self) -> dict:
+        """Perform bounded runtime and local-image checks; fail closed."""
+        self._ready = False
+        self._last_error = "runtime_probe_failed"
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "HOME": "/nonexistent",
+        }
+        try:
+            version = subprocess.run(
+                [self.config.runtime_executable, "version", "--format", "{{json .}}"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=env, cwd="/", close_fds=True, timeout=self.probe_timeout_seconds,
+                check=True, text=True,
+            )
+            version_data = json.loads(version.stdout)
+            if not isinstance(version_data, dict):
+                raise ValueError("runtime_version_response_invalid")
+            image = subprocess.run(
+                [self.config.runtime_executable, "image", "inspect", "--format", "{{json .RepoDigests}}",
+                 self.config.image_reference],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=env, cwd="/", close_fds=True, timeout=self.probe_timeout_seconds,
+                check=True, text=True,
+            )
+            repo_digests = json.loads(image.stdout)
+            if not isinstance(repo_digests, list) or self.config.image_reference not in repo_digests:
+                raise ValueError("recovery_image_digest_not_locally_verified")
+            self._runtime_version = str(version_data.get("Version") or version_data.get("Client", {}).get("Version") or "available")[:80]
+            self._ready = True
+            self._last_error = None
+        except subprocess.TimeoutExpired:
+            self._last_error = "runtime_probe_timeout"
+        except (subprocess.SubprocessError, OSError):
+            self._last_error = "runtime_unavailable"
+        except (ValueError, TypeError, json.JSONDecodeError):
+            self._last_error = "runtime_image_verification_failed"
+        return self.health
+
+    def stop(self) -> None:
+        self._ready = False
+        self._last_error = "stopped"
+
+    @property
+    def health(self) -> dict:
+        return {
+            "status": "ready" if self._ready else "not_ready",
+            "worker_host_id": self.config.worker_host_id,
+            "runtime": self.config.runtime_executable,
+            "runtime_version": self._runtime_version,
+            "image_digest": self.config.profile.image_digest,
+            "isolation_profile_id": self.config.profile.profile_id,
+            "last_error_code": self._last_error,
+        }
+
+    def create_command(self, *, timeout_seconds: int = 900, output_bytes: int = 1024 * 1024) -> SandboxedRecoveryCommand:
+        if not self._ready:
+            raise RuntimeError("recovery_sandbox_worker_not_ready")
+        return self.config.build_launcher().create_command(
+            timeout_seconds=timeout_seconds, output_bytes=output_bytes
+        )
