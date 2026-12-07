@@ -61,19 +61,29 @@ authorized workflow with its own backups, dry-run, validation, and approval gate
 
 A second, distinct admin operator can record an independent recovery gate through
 `POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates`.
-The gate must reference an existing `approved_for_manual_recovery` review and
-requires three bounded evidence references: verified backup, successful isolated
-restore rehearsal, and isolated environment. The API derives the approver identity
-from the authenticated session. The approver must differ from the original reviewer.
-The store rejects a failed rehearsal and allows only one gate per review.
+The request now accepts only the approved `review_id` and an immutable archive
+`evidence_receipt` (`object_key`, exact `version_id`, SHA-256 digest, and
+`retention_until`). The API derives the approver identity from the authenticated
+session and requires that approver to differ from the original reviewer.
 
-Gate records are stored in a separate append-only SQLite table with UPDATE/DELETE
-triggers. They bind the original review's candidate sequence, checkpoint hash, and
-full-assessment digest to the independent approver and evidence references.
-Admins can list the latest 1–100 gates. These references are operator attestations:
-the service does not independently inspect backup media or validate the rehearsal
-environment. Evidence must be checked through the organization's trusted backup
-and recovery procedures.
+The host must inject a `RecoveryRehearsalEvidenceVerifier` into
+`build_conversation_runtime`. Its provider adapter must support immutable retention
+and exact-version reads; its key-ID-indexed HMAC keys are independently managed by
+the host and must be distinct from checkpoint signing keys. The verifier checks
+the exact object bytes and digest, HMAC signature, PASS result, time window,
+minimum remaining retention, review ID, candidate sequence/hash, and full
+assessment digest. The gate store accepts only a verifier-issued typed result,
+persists signer/run/object/version/digest metadata, and enforces unique rehearsal
+run IDs and one gate per review. The old client-supplied `rehearsal_passed` boolean
+and arbitrary evidence-reference trust path have been removed. If the verifier is
+not configured, the gate endpoint fails closed with 503.
+
+Gate records remain in a separate append-only SQLite table with UPDATE/DELETE
+triggers. These checks authenticate evidence under the configured signer trust
+model; they do not prove that the signer was uncompromised, that backup media is
+restorable, or that the rehearsal environment was genuinely isolated. The signed
+manifest producer and signing keys must be separately controlled, and backup
+verification must be part of the trusted rehearsal process.
 
 A recorded gate authorizes consideration of a separately controlled manual recovery
 procedure only. It does not invoke a restore executor, alter production state, replay
