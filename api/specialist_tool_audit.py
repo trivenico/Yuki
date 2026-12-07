@@ -43,6 +43,57 @@ class AuthenticatedSpecialistToolAuditAPI:
             if not self._has(user, "agents:read") and not self._has(user, "agents:manage"):
                 return await self._respond(send, 403, {"error": "forbidden"})
             method = scope.get("method", "GET").upper()
+            if path == _PREFIX + "/notification-reconciliation/expired":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                limit = int(query.get("limit", ["100"])[0])
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "notification_reconciliation_unavailable"})
+                items = await asyncio.to_thread(
+                    self.proactive_alert_store.list_expired_notification_claims, limit=limit,
+                )
+                return await self._respond(send, 200, {"expired_claims": items})
+            reconciliation_match = re.fullmatch(
+                re.escape(_PREFIX) + r"/notification-reconciliation/([a-f0-9-]{36})", path,
+            )
+            if reconciliation_match:
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                actor_id = getattr(user, "user_id", None) or getattr(user, "id", None)
+                if not isinstance(actor_id, str) or not actor_id.strip():
+                    return await self._respond(send, 403, {"error": "operator_identity_required"})
+                body = bytearray()
+                while True:
+                    message = await receive()
+                    if message.get("type") != "http.request":
+                        continue
+                    body.extend(message.get("body", b""))
+                    if len(body) > 8192:
+                        return await self._respond(send, 413, {"error": "request_too_large"})
+                    if not message.get("more_body", False):
+                        break
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict) or set(payload) != {"decision", "evidence_ref"}:
+                    return await self._respond(send, 400, {"error": "invalid_payload"})
+                if not isinstance(payload["decision"], str) or not isinstance(payload["evidence_ref"], str):
+                    return await self._respond(send, 400, {"error": "invalid_payload"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "notification_reconciliation_unavailable"})
+                result = await asyncio.to_thread(
+                    self.proactive_alert_store.reconcile_expired_notification,
+                    notification_id=reconciliation_match.group(1), actor_id=actor_id,
+                    decision=payload["decision"], evidence_ref=payload["evidence_ref"],
+                )
+                return await self._respond(send, 200, {"reconciliation": result})
             if path == _PREFIX + "/notification-operations":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
