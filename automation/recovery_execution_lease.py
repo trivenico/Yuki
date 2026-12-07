@@ -217,6 +217,17 @@ class RecoveryExecutionLeaseStore:
                 raise RuntimeError("recovery_execution_lease_not_owned")
             # Only the holder can release its own token. A completed process is
             # safe to clear even if its lease was quarantined after clock expiry.
+            prepared = db.execute(
+                "SELECT worker_host_id,lease_token_sha256,receipt_sha256,evidence_ref,observed_at FROM recovery_execution_prepared_evidence WHERE run_id=?",
+                (row["run_id"],),
+            ).fetchone()
+            if (not prepared or prepared["worker_host_id"] != row["worker_host_id"]
+                    or prepared["lease_token_sha256"] != token_hash
+                    or prepared["receipt_sha256"] != termination_evidence.receipt_sha256
+                    or prepared["evidence_ref"] != termination_evidence.evidence_ref
+                    or prepared["observed_at"] != termination_evidence.observed_at):
+                db.rollback()
+                raise ValueError("persisted_prepared_recovery_evidence_required")
             db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
             db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
                        (lease_token, "released", row["worker_host_id"], None, current.isoformat()))
