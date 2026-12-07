@@ -271,7 +271,14 @@ class ConversationService:
             if self.memory_for_owner is not None:
                 try:
                     memory = self.memory_for_owner(owner_id)
-                    memory_text = build_memory_context_system_text(memory, user_text)
+                    remaining_chars = 10_000 - len(system_text or "") - 2
+                    if remaining_chars < 256:
+                        raise MemoryContextError(
+                            "No safe system-context budget remains for opted-in memory."
+                        )
+                    memory_text = build_memory_context_system_text(
+                        memory, user_text, max_chars=min(6000, remaining_chars),
+                    )
                 except MemoryContextError:
                     raise
                 except Exception as exc:
