@@ -248,7 +248,7 @@ class ProactiveAlertStore:
                     (status = 'claimed' AND lease_expires_at <= ?)
                 )
                 ORDER BY created_at ASC LIMIT 1
-            """, (owner_id, max_attempts, timestamp)).fetchone()
+            """, (owner_id, max_attempts, timestamp, timestamp)).fetchone()
             if row is None:
                 db.commit()
                 return None
