@@ -168,6 +168,9 @@ class WorkerSupervisor:
                 )
                 status = "degraded"
                 publish()
+                if isinstance(exc, PermissionError):
+                    stopped_reason = "authorization_failed"
+                    break
                 if consecutive >= max_consecutive_errors:
                     stopped_reason = "consecutive_error_limit"
                     break
