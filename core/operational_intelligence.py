@@ -11,6 +11,7 @@ from typing import Mapping
 
 from core.resilience import HealthReport, ResilienceMonitor
 from core.recovery_decision_intelligence import RecoveryDecisionIntelligence
+from core.predictive_operational_intelligence import PredictiveOperationalIntelligence
 from core.self_healing import RecoveryProposal, RecoveryResult, SelfHealingEngine
 
 
@@ -24,6 +25,7 @@ class OperationalAssessment:
     recent_incidents: tuple[dict[str, object], ...]
     incident_status: str
     recovery_insights: tuple[dict[str, object], ...]
+    operational_risks: tuple[dict[str, object], ...]
 
     def to_dict(self) -> dict:
         return {
@@ -41,6 +43,7 @@ class OperationalAssessment:
             "recent_incidents": [dict(item) for item in self.recent_incidents],
             "incident_status": self.incident_status,
             "recovery_insights": [dict(item) for item in self.recovery_insights],
+            "operational_risks": [dict(item) for item in self.operational_risks],
         }
 
 
@@ -146,6 +149,13 @@ class OperationalIntelligence:
                 incident_status = "available"
             except Exception:
                 incident_status = "unavailable"
+        risks = ()
+        if self._incident_store is not None:
+            try:
+                trends = self._incident_store.trend(window_seconds=3600, limit=self._history_limit)
+                risks = tuple(item.to_dict() for item in PredictiveOperationalIntelligence.analyze(trends))
+            except Exception:
+                risks = ()
         insights = ()
         if self._audit_log is not None:
             try:
@@ -162,6 +172,7 @@ class OperationalIntelligence:
             recent_incidents=incidents,
             incident_status=incident_status,
             recovery_insights=insights,
+            operational_risks=risks,
         )
 
     def execute_and_verify(self, proposal: RecoveryProposal) -> RecoveryVerification:
