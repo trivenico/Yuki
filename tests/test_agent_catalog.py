@@ -114,6 +114,11 @@ class AgentManifestStoreTests(unittest.TestCase):
         self.assertEqual([item["action"] for item in reopened.audit(
             agent_id="research", version="1.2.0",
         )], ["submitted", "approved", "revoked"])
+        after_reopen = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
+        self.assertEqual(after_reopen.get(agent_id="research", version="1.2.0")["state"], "revoked")
+        self.assertEqual([item["action"] for item in after_reopen.audit(
+            agent_id="research", version="1.2.0",
+        )], ["submitted", "approved", "revoked"])
 
     def test_manifest_versions_are_separate_and_immutable(self):
         first = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
