@@ -9,6 +9,7 @@ from urllib.parse import parse_qs
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
+from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 
 _PREFIX = "/v1/specialist-tool-audit"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -20,7 +21,8 @@ class AuthenticatedSpecialistToolAuditAPI:
     def __init__(self, app, auth_service, audit_store: SpecialistToolAuditStore,
                  proactive_alert_store: ProactiveAlertStore | None = None, *,
                  reconciliation_checkpoint_signing_key: bytes | None = None,
-                 reconciliation_checkpoint_key_id: str | None = None):
+                 reconciliation_checkpoint_key_id: str | None = None,
+                 checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
@@ -33,6 +35,11 @@ class AuthenticatedSpecialistToolAuditAPI:
             raise ValueError("reconciliation_checkpoint_signing_key_invalid")
         if (reconciliation_checkpoint_signing_key is None) != (reconciliation_checkpoint_key_id is None):
             raise ValueError("reconciliation_checkpoint_key_configuration_incomplete")
+        if checkpoint_archiver is not None and not isinstance(checkpoint_archiver, NotificationReconciliationCheckpointArchiver):
+            raise TypeError("checkpoint_archiver_invalid")
+        if checkpoint_archiver is not None and proactive_alert_store is not checkpoint_archiver.store:
+            raise ValueError("checkpoint_archiver_store_mismatch")
+        self.checkpoint_archiver = checkpoint_archiver
         self.proactive_alert_store = proactive_alert_store
         self.reconciliation_checkpoint_signing_key = reconciliation_checkpoint_signing_key
         self.reconciliation_checkpoint_key_id = reconciliation_checkpoint_key_id
@@ -120,6 +127,17 @@ class AuthenticatedSpecialistToolAuditAPI:
                     key_id=self.reconciliation_checkpoint_key_id,
                 )
                 return await self._respond(send, 200, {"checkpoint": checkpoint})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint/archive":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.checkpoint_archiver is None:
+                    return await self._respond(send, 503, {"error": "checkpoint_archive_unavailable"})
+                receipt = await asyncio.to_thread(self.checkpoint_archiver.archive_checkpoint)
+                return await self._respond(send, 201, {"archive_receipt": receipt})
             if path == _PREFIX + "/notification-reconciliation/integrity":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
