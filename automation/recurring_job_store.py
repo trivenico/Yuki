@@ -284,7 +284,7 @@ class RecurringJobStore:
                     next_run_at, created_at, updated_at, version
                 ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0)
             """, (job_id, owner_id, name, _rule_json(rule), encoded_definition, _iso(next_run), timestamp, timestamp))
-            self._append_audit(db, owner_id=owner_id, job_id=job_id, event_type="created", metadata={"name": name}, occurred_at=timestamp)
+            self._append_audit(db, owner_id=owner_id, job_id=job_id, event_type="created", metadata={"version": 0}, occurred_at=timestamp)
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
