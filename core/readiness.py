@@ -18,6 +18,8 @@ from urllib.request import Request, urlopen
 from dataclasses import asdict, dataclass
 from typing import Callable
 
+from core.resource_profile import build_resource_profile
+
 
 @dataclass(frozen=True)
 class Capability:
@@ -32,6 +34,7 @@ class ReadinessReport:
     operating_system: str
     architecture: str
     capabilities: dict[str, Capability]
+    resource_profile: dict[str, object]
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -122,4 +125,5 @@ def build_readiness_report(
         operating_system=platform.system(),
         architecture=platform.machine(),
         capabilities=capabilities,
+        resource_profile=build_resource_profile().to_dict(),
     )
