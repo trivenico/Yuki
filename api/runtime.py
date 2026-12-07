@@ -19,6 +19,7 @@ from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.memory_management import AuthenticatedMemoryManagementAPI
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.specialist_tool_audit import SpecialistToolAuditStore
@@ -324,6 +325,8 @@ def build_conversation_runtime(
             recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor,
         ):
             raise TypeError("recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor")
+        if memory_for_owner is not None and specialist_tool_audit_store is not None:
+            app = AuthenticatedMemoryManagementAPI(app, auth_service, memory_for_owner, specialist_tool_audit_store)
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
