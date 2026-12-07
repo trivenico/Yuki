@@ -180,6 +180,79 @@ class SandboxedRecoveryCommand:
         return result
 
 
+class ContainerRuntimeSandbox:
+    """Build a fixed Docker/Podman run command from trusted host configuration.
+
+    No request or API field can change the image, mount, runtime flags or
+    container entrypoint. The host must provision a dedicated daemon/runtime
+    and keep its socket and credentials inaccessible to the application.
+    """
+
+    def __init__(
+        self,
+        *,
+        runtime_executable: str,
+        allowed_runtime_executables: Sequence[str],
+        image_reference: str,
+        profile: SandboxIsolationProfile,
+        container_argv: Sequence[str],
+        backup_directory: str | None = None,
+    ):
+        if not isinstance(profile, SandboxIsolationProfile):
+            raise TypeError("sandbox_isolation_profile_required")
+        if not isinstance(image_reference, str) or "@"+profile.image_digest not in image_reference:
+            raise ValueError("sandbox_image_reference_digest_mismatch")
+        if not image_reference.split("@", 1)[0]:
+            raise ValueError("sandbox_image_reference_invalid")
+        if not isinstance(container_argv, (list, tuple)) or not container_argv:
+            raise ValueError("sandbox_container_argv_required")
+        if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in container_argv):
+            raise ValueError("sandbox_container_argv_invalid")
+        executable = os.path.realpath(runtime_executable)
+        allowed = {os.path.realpath(path) for path in allowed_runtime_executables}
+        if not os.path.isabs(runtime_executable) or executable not in allowed:
+            raise ValueError("sandbox_runtime_executable_not_allowlisted")
+        self.runtime_executable = executable
+        self.allowed_runtime_executables = tuple(allowed_runtime_executables)
+        self.image_reference = image_reference
+        self.profile = profile
+        self.container_argv = tuple(container_argv)
+        self.backup_directory = None
+        if backup_directory is not None:
+            if not os.path.isabs(backup_directory) or not os.path.isdir(backup_directory):
+                raise ValueError("sandbox_backup_mount_must_be_existing_directory")
+            self.backup_directory = os.path.realpath(backup_directory)
+
+    def build_argv(self) -> tuple[str, ...]:
+        profile = self.profile
+        args = [
+            self.runtime_executable, "run", "--rm", "--pull=never",
+            "--network=none", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=" + str(profile.pids_limit),
+            "--memory=" + str(profile.memory_limit_bytes),
+            "--cpus=" + str(profile.cpu_limit),
+            "--user=65532:65532", "--ipc=private", "--uts=private",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=" + str(profile.scratch_limit_bytes),
+        ]
+        if self.backup_directory is not None:
+            args.append(
+                "--mount=type=bind,src=" + self.backup_directory + ",dst=/backup,readonly"
+            )
+        args.extend([self.image_reference, *self.container_argv])
+        return tuple(args)
+
+    def create_command(
+        self, *, timeout_seconds: int = 900, output_bytes: int = 1024 * 1024
+    ) -> SandboxedRecoveryCommand:
+        return SandboxedRecoveryCommand(
+            argv=self.build_argv(),
+            isolation_profile=self.profile,
+            timeout_seconds=timeout_seconds,
+            output_bytes=output_bytes,
+            executable_paths=self.allowed_runtime_executables,
+        )
+
+
 class SandboxedRecoveryBackupVerifier:
     def __init__(self, command: SandboxedRecoveryCommand):
         self.command = command
