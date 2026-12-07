@@ -79,3 +79,26 @@ A recorded gate authorizes consideration of a separately controlled manual recov
 procedure only. It does not invoke a restore executor, alter production state, replay
 notifications, or grant provider credentials. No automated restore executor is
 implemented by this slice.
+
+
+## Signed recovery rehearsal evidence contract
+
+The new `automation.recovery_rehearsal_evidence.RecoveryRehearsalEvidenceVerifier`
+validates a rehearsal manifest stored in an immutable, versioned archive. The
+host injects a provider adapter and a key-ID-to-HMAC-key map; no signing secret is
+stored in SQLite or accepted from an API request. The exact object version is
+read back and SHA-256 checked, the HMAC-SHA256 signature is verified, and the
+manifest must bind the approved review ID, candidate sequence/hash, and full
+assessment digest. It also requires a PASS result, bounded backup and isolated
+environment references, an ordered timezone-aware run window, a validation digest,
+and at least the configured remaining retention period.
+
+This verifies cryptographic provenance and binding under the configured signer
+trust model. It does not prove that the signer was uncompromised, that backup media
+is actually restorable, or that the environment was genuinely isolated. The
+rehearsal producer must be a separately controlled system; its signing key should
+be distinct from checkpoint-signing keys and rotated through explicit key IDs.
+The verifier is a contract primitive and is not yet wired into the recovery-gate
+API: the existing gate endpoint still accepts operator-entered references. Do not
+treat that endpoint as machine-verified rehearsal authorization until the follow-up
+integration replaces that legacy input with a verifier-issued result.
