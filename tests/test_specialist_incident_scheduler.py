@@ -5,6 +5,12 @@ from pathlib import Path
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.specialist_incident_scheduler import SpecialistIncidentSchedulerWorker
+from automation.specialist_incident_projector import SpecialistIncidentNotificationProjector
+from automation.proactive_notification_worker import ProactiveNotificationWorker
+from automation.agent_catalog import AgentManifestStore
+from core.notification_preferences import NotificationPreferenceStore
+from core.proactive_alerts import ProactiveAlertStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 
 class SpecialistIncidentSchedulerTests(unittest.TestCase):
@@ -43,6 +49,45 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         self.assertEqual(schedule["next_run_at"],
                          datetime(2026, 12, 7, 8, 1, tzinfo=timezone.utc).isoformat())
         self.assertEqual(self.worker.health["last_error_code"], "RuntimeError")
+
+    def test_worker_supervises_projector_and_bounded_dispatcher(self):
+        root = Path(self.tmp.name)
+        alerts = ProactiveAlertStore(root / "alerts.sqlite3")
+        subscriptions = SpecialistIncidentSubscriptionStore(root / "subscriptions.sqlite3")
+        manifests = AgentManifestStore(root / "manifests.sqlite3")
+        preferences = NotificationPreferenceStore(root / "preferences.sqlite3")
+        projector = SpecialistIncidentNotificationProjector(
+            audit_store=self.store, subscription_store=subscriptions,
+            manifest_store=manifests, preference_store=preferences,
+            alert_store=alerts,
+        )
+        deliveries = []
+        dispatcher = ProactiveNotificationWorker(
+            alerts, owner_ids=("owner-a",),
+            preference_store=preferences,
+            deliver=lambda **kwargs: deliveries.append(kwargs) or True,
+            worker_id="incident-dispatch",
+        )
+        worker = SpecialistIncidentSchedulerWorker(
+            self.store, worker_id="incident-scan-worker",
+            notification_projector=projector, notification_worker=dispatcher,
+        )
+        cycle = worker.run_once(now=self.now)
+        self.assertEqual(cycle.state, "completed")
+        self.assertEqual(cycle.projected, 0)
+        self.assertEqual(cycle.dispatched, 0)
+        self.assertEqual(worker.health["notification_pipeline"], {
+            "configured": True, "projector": "enabled", "dispatcher": "enabled",
+            "owner_batch_size": 1,
+        })
+        self.assertEqual(deliveries, [])
+
+    def test_worker_rejects_partial_or_mismatched_notification_pipeline(self):
+        with self.assertRaisesRegex(ValueError, "configured together"):
+            SpecialistIncidentSchedulerWorker(
+                self.store, worker_id="incident-scan-worker",
+                notification_projector=object(),
+            )
 
     def test_worker_requires_valid_store_and_worker_id(self):
         with self.assertRaises(TypeError):
