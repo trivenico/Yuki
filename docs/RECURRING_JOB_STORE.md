@@ -42,8 +42,17 @@ worker leases. A recurring schedule does not imply approval.
   through missed occurrences without an unbounded batch.
 - schedule definitions and occurrence history survive process restarts.
 
-The store and dispatcher intentionally do not start background threads, execute
-workflow steps, automatically retry workflow failures, or bypass approval.
-The caller must invoke the bounded run_once method from a supervised worker.
-An authenticated API, tenant ownership model, and notification policy remain
-separate integration work.
+RecurringSchedulerWorker provides the supervised polling lifecycle around
+RecurringTaskDispatcher. It exposes a bounded run_once cycle, a synchronous
+run_forever loop controlled by an externally-owned stop event, interruptible
+poll waits, and a thread-safe immutable health snapshot with cycle counts,
+dispatch totals, timestamps, and the last error class. It never creates its own
+thread or executes workflow steps. A process manager or application lifespan
+must own the worker thread/process and monitor its health.
+
+The worker continues after transient cycle exceptions and records a degraded
+health state; successful later cycles restore healthy status. Shutdown is
+graceful between cycles, so a currently executing bounded hand-off is allowed
+to finish. An authenticated API, tenant ownership model, notification policy,
+and production process-manager configuration remain separate integration
+work.
