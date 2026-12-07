@@ -338,6 +338,71 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn((self.user.user_id, cid, "slow-consumer-1"),
                          self.app._active_generations)
 
+    def test_client_disconnect_requests_cooperative_cancellation_and_cleans_active_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {"cancelled": False}
+        started = threading.Event()
+        disconnected = threading.Event()
+        original_reply = self.app.conversations.reply
+
+        def blocking_reply(*, owner_id, conversation_id, user_text, request_id,
+                           expected_version, tools, on_text_delta, cancellation_requested):
+            deadline = threading.Event()
+            while not cancellation_requested():
+                if deadline.wait(0.01):
+                    break
+            observed["cancelled"] = cancellation_requested()
+            return {"status": "cancelled", "version": 1}
+
+        self.app.conversations.reply = blocking_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect please", "request_id": "disconnect-request-1",
+                "expected_version": 0,
+            }).encode()
+            sent = []
+            received_request = False
+
+            async def receive():
+                nonlocal received_request
+                if not received_request:
+                    received_request = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.to_thread(started.wait)
+                disconnected.set()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+                if message.get("type") == "http.response.start":
+                    started.set()
+                elif message.get("type") == "http.response.body" and disconnected.is_set():
+                    raise RuntimeError("client disconnected")
+
+            try:
+                await self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                )
+            except RuntimeError as exc:
+                self.assertEqual(str(exc), "client disconnected")
+            else:
+                self.fail("disconnected response transport should abort the stream")
+
+        try:
+            asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        self.assertTrue(observed["cancelled"])
+        self.assertNotIn((self.user.user_id, cid, "disconnect-request-1"),
+                         self.app._active_generations)
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
