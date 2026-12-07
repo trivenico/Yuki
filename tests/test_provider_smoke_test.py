@@ -16,6 +16,36 @@ class ProviderSmokeTestTests(unittest.TestCase):
         self.assertEqual(report.response_characters,len("YUKI_SMOKE_TEST_OK"))
         self.assertNotIn("YUKI_SMOKE_TEST_OK",str(report.to_dict()))
         self.assertEqual(provider.calls,1)
+    def test_streaming_acceptance_requires_final_provider_response(self):
+        class StreamingProvider(FakeProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                self.stream_request = (messages, tools, tool_choice)
+                yield {"type": "text_delta", "text": "YUKI"}
+                yield {"type": "response", "response": {"text": "YUKI_STREAM_OK"}}
+        provider = StreamingProvider()
+        ticks = iter([1.0, 1.4])
+        report = run_smoke_test(
+            config_loader=lambda: {"provider": "openai"},
+            provider_factory=lambda config: provider,
+            clock=lambda: next(ticks),
+            streaming=True,
+        )
+        self.assertEqual(report.status, "pass")
+        self.assertTrue(report.streaming)
+        self.assertEqual(report.response_characters, len("YUKI_STREAM_OK"))
+        self.assertEqual(provider.stream_request[1:], ([], "none"))
+        self.assertNotIn("YUKI_STREAM_OK", str(report.to_dict()))
+
+    def test_streaming_acceptance_fails_closed_without_native_stream_support(self):
+        report = run_smoke_test(
+            config_loader=lambda: {"provider": "gemini"},
+            provider_factory=lambda config: FakeProvider(),
+            streaming=True,
+        )
+        self.assertEqual(report.status, "fail")
+        self.assertTrue(report.streaming)
+        self.assertIn("does not support native", report.detail)
+
     def test_mock_is_not_misreported_as_real_ai(self):
         provider=FakeProvider()
         report=run_smoke_test(config_loader=lambda:{"provider":"mock"},provider_factory=lambda config:provider)
