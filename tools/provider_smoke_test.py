@@ -47,12 +47,22 @@ def run_smoke_test(*, config_loader: Callable, provider_factory: Callable, promp
             )
             final_response = None
             for event in events:
-                if not isinstance(event, dict):
+                if not isinstance(event, dict) or final_response is not None:
                     raise RuntimeError("provider_stream_event_invalid")
-                if event.get("type") == "response":
-                    if final_response is not None or not isinstance(event.get("response"), dict):
+                event_type = event.get("type")
+                if event_type == "text_delta":
+                    delta = event.get("text")
+                    if not isinstance(delta, str) or not delta or len(delta) > 4096:
+                        raise RuntimeError("provider_stream_delta_invalid")
+                elif event_type == "response":
+                    response = event.get("response")
+                    if (not isinstance(response, dict) or not isinstance(response.get("text"), str)
+                            or not isinstance(response.get("tool_calls"), dict)
+                            or not isinstance(response.get("finish_reason"), (str, type(None)))):
                         raise RuntimeError("provider_stream_final_response_invalid")
-                    final_response = event["response"]
+                    final_response = response
+                else:
+                    raise RuntimeError("provider_stream_event_invalid")
             response_text = final_response.get("text") if final_response is not None else None
         else:
             response_text = provider.generate(prompt)
