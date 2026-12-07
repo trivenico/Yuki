@@ -417,6 +417,8 @@ class EncryptedMemoryTests(unittest.TestCase):
     def test_portable_backup_file_reader_rejects_symlink_sidecar(self):
         from companion.secure_memory import _read_bounded_regular_file
 
+        if not hasattr(os, "O_NOFOLLOW"):
+            self.skipTest("platform does not expose O_NOFOLLOW")
         sidecar = self.path.with_name(self.path.name + ".retention.enc")
         external = self.path.with_name("external-retention.enc")
         external.write_text("not a sidecar", encoding="utf-8")
