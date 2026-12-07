@@ -57,3 +57,14 @@ does not expose capacity mutation, row deletion, export, or archival. The
 runtime does not create a database automatically: the host must provision and
 inject the same store instance used by the invocation gateway. SQLite remains
 single-host/local-filesystem storage.
+
+## Specialist audit console
+
+The authenticated web sidebar includes a Specialist Tool Audit panel. It loads
+capacity and integrity status after sign-in, supports a manual status refresh,
+and lets an operator filter the latest 100 events by specialist ID or
+correlation UUID. Each event can open its invocation correlation trace. The
+console renders event fields as text, not HTML, and does not expose write,
+delete, reset, or archive controls. If the host has not injected the audit
+store, the panel reports the API as unavailable without blocking the rest of
+the application.
