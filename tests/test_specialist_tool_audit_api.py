@@ -335,6 +335,22 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertFalse(integrity["valid"])
         self.assertEqual(integrity["failure"], "source_record_mismatch")
 
+    def test_legacy_reconciliation_rows_are_backfilled_into_chain(self):
+        reconciliation_id = str(uuid.uuid4())
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self.alert_store._connect() as db:
+            db.execute("""
+                INSERT INTO proactive_notification_reconciliation
+                    (reconciliation_id, notification_id, owner_id, actor_id,
+                     decision, evidence_ref, decided_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (reconciliation_id, "a" * 64, "legacy-owner", "legacy-operator",
+                  "confirmed_delivered", "legacy-provider-ref", timestamp))
+        migrated = ProactiveAlertStore(self.alert_store.path)
+        integrity = migrated.verify_notification_reconciliation_chain()
+        self.assertTrue(integrity["valid"])
+        self.assertEqual(integrity["verified_entries"], 1)
+
     def test_notification_reconciliation_chain_detects_hash_corruption(self):
         created = datetime.now(timezone.utc) - timedelta(minutes=5)
         self.alert_store.observe(
