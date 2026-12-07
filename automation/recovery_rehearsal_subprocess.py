@@ -435,6 +435,8 @@ class RecoverySandboxWorkerHost:
         self.execution_lease_store = execution_lease_store
         if recovery_coordinator is not None and (not callable(getattr(recovery_coordinator, "prepare", None)) or not callable(getattr(recovery_coordinator, "approve_and_clear", None))):
             raise TypeError("recovery_execution_coordinator_invalid")
+        if recovery_coordinator is not None and (getattr(recovery_coordinator, "lease_store", None) is not execution_lease_store or getattr(recovery_coordinator, "worker_host_id", None) != config.worker_host_id):
+            raise ValueError("recovery_execution_coordinator_binding_mismatch")
         self.termination_supervisor = termination_supervisor
         self.recovery_coordinator = recovery_coordinator
         self.probe_timeout_seconds = probe_timeout_seconds
