@@ -45,6 +45,24 @@ class ProviderSmokeCLITests(unittest.TestCase):
         self.assertEqual(report["provider"], "gemini")
         self.assertGreater(report["response_characters"], 0)
 
+    def test_confirmed_stream_cli_uses_native_stream_and_redacts_output(self):
+        class StreamingProvider(FakeProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                self.stream_calls = (messages, tools, tool_choice)
+                yield {"type": "text_delta", "text": "SENSITIVE STREAM CONTENT"}
+                yield {"type": "response", "response": {"text": "SENSITIVE STREAM CONTENT"}}
+        provider = StreamingProvider()
+        stdout = io.StringIO()
+        with patch("core.config.load_config", return_value={"provider": "openai"}), \
+             patch("providers.factory.create_provider", return_value=provider), \
+             contextlib.redirect_stdout(stdout):
+            result = provider_smoke_test.main(["--confirm-live-request", "--stream", "--json"])
+        self.assertEqual(result, 0)
+        report = json.loads(stdout.getvalue())
+        self.assertTrue(report["streaming"])
+        self.assertNotIn("SENSITIVE STREAM CONTENT", stdout.getvalue())
+        self.assertEqual(provider.stream_calls[1:], ([], "none"))
+
     def test_confirmed_cli_returns_nonzero_for_unavailable_provider(self):
         provider = FakeProvider(available=False)
         stdout = io.StringIO()
