@@ -51,8 +51,12 @@ class AuthenticatedAgentRegistryAPI:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "/")
-        if path != _PREFIX and not path.startswith(_PREFIX + "/") and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH} and
-                not path.startswith(_PROVIDER_ALERTS_PATH + "/"):
+        if (
+            path != _PREFIX
+            and not path.startswith(_PREFIX + "/")
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH}
+            and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
+        ):
             await self.app(scope, receive, send)
             return
         try:
