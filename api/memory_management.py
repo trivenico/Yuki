@@ -87,10 +87,15 @@ class AuthenticatedMemoryManagementAPI:
                 pair = await asyncio.to_thread(memory.inspect_pair, left_id, right_id)
                 if pair is None:
                     return await self._respond(send, 404, {"error": "not_found"})
-                await self._audit(owner_id, "dismiss_review_suggestion_session", "completed", {
+                await self._audit(owner_id, "dismiss_review_suggestion", "started", {
                     "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
                 })
-                return await self._respond(send, 200, {"dismissed": True, "scope": "current_session"})
+                changed = await asyncio.to_thread(memory.dismiss_review_pair, left_id, right_id)
+                await self._audit(owner_id, "dismiss_review_suggestion", "completed", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                    "already_dismissed": not changed,
+                })
+                return await self._respond(send, 200, {"dismissed": True, "scope": "owner_persistent"})
             if operation == "inspect":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
