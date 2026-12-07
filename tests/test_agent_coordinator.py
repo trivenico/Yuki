@@ -348,6 +348,40 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 )
 
 
+
+    def test_dispatch_budget_prioritizes_earliest_deadline_before_priority(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="deadline-order-1",
+            subtasks=[
+                SubtaskSpec("later-urgent", "Handle later deadline", ("research",),
+                            requires_approval=False, priority=100,
+                            deadline_at="2035-04-02T12:00:00Z"),
+                SubtaskSpec("sooner-normal", "Handle earlier deadline", ("write",),
+                            requires_approval=False, priority=10,
+                            deadline_at="2035-04-01T12:00:00+00:00"),
+                SubtaskSpec("no-deadline", "Background task", ("research",),
+                            requires_approval=False, priority=99),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(by_id["sooner-normal"].task_id)
+        self.assertIsNone(by_id["later-urgent"].task_id)
+        self.assertIsNone(by_id["no-deadline"].task_id)
+        self.assertEqual(by_id["sooner-normal"].deadline_at, "2035-04-01T12:00:00+00:00")
+
+    def test_deadline_requires_timezone_aware_iso8601(self):
+        for value in ("2035-04-01T12:00:00", "not-a-date", "", 123):
+            with self.subTest(value=value), self.assertRaises(AgentPlanError):
+                self.coordinator.submit(
+                    actor_id="alice", idempotency_key=f"bad-deadline-{value}",
+                    subtasks=[
+                        SubtaskSpec("collect", "Collect sources", ("research",), deadline_at=value),
+                    ],
+                )
+
 if __name__ == "__main__":
     unittest.main()
 
