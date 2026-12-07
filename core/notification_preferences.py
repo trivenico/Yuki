@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 _CHANNELS = frozenset({"email", "push", "in_app"})
-_OWNER = re.compile(r"^[^\\x00\\s][^\\x00]{0,199}$")
+_OWNER = re.compile(r"^[^\x00\s][^\x00]{0,199}$")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$")
 
 
