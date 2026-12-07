@@ -54,8 +54,9 @@ class RecoveryArchiveRetentionScheduler:
                 receipts = self.receipts_provider()
             else:
                 receipts = []
-                cursor = None
-                seen_cursors = set()
+                cursor = self.monitor.get_inventory_cursor()
+                next_inventory_cursor = None
+                seen_cursors = {cursor} if cursor is not None else set()
                 while len(receipts) < self.max_inventory_items:
                     page = self.monitor.archiver.discover_archive_receipts(
                         limit=min(self.inventory_page_size, self.max_inventory_items - len(receipts)),
@@ -66,13 +67,15 @@ class RecoveryArchiveRetentionScheduler:
                     receipts.extend(page["receipts"])
                     next_cursor = page.get("next_cursor")
                     if next_cursor is None:
+                        next_inventory_cursor = None
                         break
                     if next_cursor == cursor or next_cursor in seen_cursors:
                         raise ValueError("retention_inventory_cursor_cycle")
                     seen_cursors.add(next_cursor)
                     cursor = next_cursor
+                    next_inventory_cursor = next_cursor
                 if not receipts:
-                    self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
+                    self.monitor.complete_scan(lease_token=lease["lease_token"], now=now, inventory_cursor=None)
                     with self._lock:
                         self._cycles += 1
                         self._last_error_code = None
@@ -85,7 +88,8 @@ class RecoveryArchiveRetentionScheduler:
             result["inventory_truncated"] = (
                 self.receipts_provider is None and len(receipts) >= self.max_inventory_items
             )
-            self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
+            self.monitor.complete_scan(lease_token=lease["lease_token"], now=now,
+                                       inventory_cursor=(next_inventory_cursor if self.receipts_provider is None else None))
             with self._lock:
                 self._cycles += 1
                 self._last_error_code = None
