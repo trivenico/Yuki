@@ -75,6 +75,9 @@ class AuthenticatedAgentRegistryAPI:
             if agent_manifest_store is not None
             else (agent_activation_registry.catalog if agent_activation_registry is not None else None)
         )
+        if (self.specialist_incident_subscription_store is not None
+                and self.agent_manifest_store is None):
+            raise ValueError("incident subscriptions require the authoritative agent manifest store")
 
     def __getattr__(self, name):
         return getattr(self.app, name)
