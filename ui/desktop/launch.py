@@ -1236,6 +1236,13 @@ MIGRATION COMPLETE — verified manifest written to destination."
             )
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
+            self.memory_write_toggle.blockSignals(True)
+            self.memory_write_toggle.setChecked(False)
+            self.memory_write_toggle.blockSignals(False)
+            self.memory_list.clear()
+            self.memory_edit.clear()
+            self.memory_category.clear()
+            self._refresh_memories()
             self.transcript.clear()
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
@@ -1981,7 +1988,10 @@ Version: {version}",
             _restrict_session_to_logout_retry(
                 self.authenticated_tabs,
                 (
-                    self.memory_toggle, self.transcript, self.message, self.send_button,
+                    self.memory_toggle, self.memory_write_toggle, self.memory_list,
+                    self.memory_edit, self.memory_category, self.memory_refresh_button,
+                    self.memory_save_button, self.memory_delete_button, self.memory_export_button,
+                    self.memory_clear_button, self.transcript, self.message, self.send_button,
                     self.voice_checkbox, self.voice_button, self.voice_stop_button,
                     self.voice_status,
                 ),
