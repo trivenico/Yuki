@@ -76,6 +76,15 @@ version, and verifies its digest before returning a verifier-compatible receipt.
 The UI can trigger this flow and populate the receipt field for the independent
 approver.
 
+The typed adapter results now require an explicit independent-source-check flag for
+backup verification and explicit isolation/no-production-mutation/no-provider-delivery
+attestations for the rehearsal. The producer also enforces a configurable maximum
+reported rehearsal duration (default 30 minutes, bounded to 24 hours). These are
+fail-closed contract checks, not an OS sandbox or a hard process-kill timeout:
+the host runner must enforce its own wall-clock deadline, CPU/memory quotas,
+network egress policy, read-only production credential boundary, and cleanup.
+A timeout or worker crash must never be converted into a PASS result.
+
 The backup verifier, isolated runner, archive adapter, and signing key are trusted
 host integrations; the orchestration layer cannot prove their honesty. Operators
 must implement backup validation against independently accessible backup media
