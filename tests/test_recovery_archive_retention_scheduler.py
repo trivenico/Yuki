@@ -62,6 +62,39 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
         self.assertEqual(worker.health()["completed_cycles"], 1)
         self.assertEqual(worker.run_once(now=self.now), {"state": "not_due"})
 
+    def test_scheduler_uses_provider_inventory_without_receipts_callback(self):
+        class InventoryVerifier(Verifier):
+            def __init__(self):
+                self.calls = []
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                self.calls.append(cursor)
+                if cursor is None:
+                    return {"receipts": [self_receipt], "next_cursor": "page-2"}
+                return {"receipts": [self_receipt], "next_cursor": None}
+        self_receipt = {"payload": {"object_key": "archive/object", "version_id": "v1"}}
+        inventory = InventoryVerifier()
+        self.monitor.archiver = inventory
+        self.monitor.configure_scan_schedule(enabled=True, interval_seconds=600, now=self.now)
+        worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="inventory-worker",
+                                                    inventory_page_size=1, max_inventory_items=10)
+        result = worker.run_once(now=self.now)
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["scanned"], 2)
+        self.assertEqual(inventory.calls, [None, "page-2"])
+
+    def test_scheduler_inventory_cursor_cycle_fails_closed(self):
+        class CyclicInventory(Verifier):
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                return {"receipts": [self_receipt], "next_cursor": "same"}
+        self_receipt = {"payload": {"object_key": "archive/object", "version_id": "v1"}}
+        self.monitor.archiver = CyclicInventory()
+        self.monitor.configure_scan_schedule(enabled=True, now=self.now)
+        worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="inventory-worker",
+                                                    inventory_page_size=1, max_inventory_items=10)
+        result = worker.run_once(now=self.now)
+        self.assertEqual(result["state"], "retry_scheduled")
+        self.assertEqual(result["error_code"], "ValueError")
+
     def test_provider_failure_schedules_retry(self):
         self.monitor.configure_scan_schedule(enabled=True, interval_seconds=3600, now=self.now)
         def unavailable():
@@ -77,7 +110,7 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
 
     def test_scheduler_rejects_invalid_provider_and_intervals(self):
         with self.assertRaises(TypeError):
-            RecoveryArchiveRetentionScheduler(monitor=self.monitor, receipts_provider=None, worker_id="worker")
+            RecoveryArchiveRetentionScheduler(monitor=self.monitor, receipts_provider=42, worker_id="worker")
         with self.assertRaises(ValueError):
             RecoveryArchiveRetentionScheduler(monitor=self.monitor, receipts_provider=lambda: [],
                                                worker_id="worker", poll_interval_seconds=0)
