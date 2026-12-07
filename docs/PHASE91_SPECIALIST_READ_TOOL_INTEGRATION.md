@@ -299,10 +299,25 @@ the producer. On startup it checks and quarantines expired leases before probing
 the runtime, and refuses readiness while a lease is active or quarantined. Its
 `stop()` also refuses while execution state is active or quarantined, so a
 process supervisor must first perform its controlled container/process cleanup.
-After termination is independently checked, an operator records the evidence
-reference and clears the quarantine. The boolean termination assertion is a
-host-operator trust boundary, not cryptographic proof; only trusted host
-administrators should have access to this local store and method.
+After termination is independently checked, quarantine clearance requires a
+`VerifiedSandboxTermination` produced by
+`RecoverySandboxTerminationVerifier`. The signed HMAC-SHA256 receipt binds the
+worker-host identity, exact lease-token digest, rehearsal run ID, evidence
+reference and observation time, and asserts that both matching processes and
+containers are absent. The verifier rejects unknown signers, altered payloads,
+wrong lease/run bindings, and receipts that do not attest both absence checks.
+The lease store independently checks the typed evidence against its active
+quarantined lease before clearing it; the receipt digest and evidence reference
+are written to the append-only event ledger.
+
+The receipt signing key is injected only into the trusted local supervisor and
+the corresponding verification key into the worker host. A receipt is only as
+trustworthy as the supervisor that queried the runtime and protected its key.
+The supervisor must scope runtime inspection to the exact lease/run labels,
+check both container and host-process state, and sign only after cleanup is
+complete. This repository slice defines the signed evidence contract and
+verification gate; it does not yet ship a production Docker daemon supervisor
+or independently prove the truth of a supervisor's assertions.
 
 This protects against accidental worker replacement and stale lease reuse, but
 does not itself discover or kill orphan containers. A production supervisor
