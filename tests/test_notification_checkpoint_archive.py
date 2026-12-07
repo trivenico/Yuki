@@ -8,6 +8,7 @@ from pathlib import Path
 
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+from automation.recovery_rehearsal_evidence import VerifiedRecoveryRehearsalEvidence
 
 
 class MemoryImmutableArchive:
@@ -173,32 +174,38 @@ class CheckpointArchiveTests(unittest.TestCase):
             "recovery reviews must remain separate from notification reconciliation chain",
         )
 
-    def test_recovery_gate_requires_independent_operator_and_passed_rehearsal(self):
+    def test_recovery_gate_requires_independent_operator_and_verified_rehearsal(self):
         receipt = self.archiver.archive_checkpoint()
         assessment = self.archiver.assess_recovery_candidates([receipt])
         review = self.store.record_checkpoint_recovery_review(
             actor_id="operator-one", decision="approved_for_manual_recovery",
             evidence_ref="incident/REC-3001", assessment=assessment,
         )
-        kwargs = {
-            "review_id": review["review_id"],
-            "backup_verification_ref": "backup/verified-3001",
-            "rehearsal_evidence_ref": "rehearsal/passed-3001",
-            "isolated_environment_ref": "environment/isolated-3001",
-            "rehearsal_passed": True,
-        }
+        evidence = VerifiedRecoveryRehearsalEvidence(
+            run_id="rehearsal-run-3001", review_id=review["review_id"],
+            candidate_sequence=review["candidate_sequence"],
+            candidate_head_hash=review["candidate_head_hash"],
+            assessment_sha256=review["assessment_sha256"],
+            backup_verification_ref="backup/verified-3001",
+            isolated_environment_ref="environment/isolated-3001",
+            evidence_object_key="yuki/recovery-rehearsals/run-3001/evidence.json",
+            evidence_version_id="version-1", evidence_sha256="d" * 64,
+            signer_key_id="rehearsal-key-v1",
+            completed_at=datetime.now(timezone.utc).isoformat(),
+        )
+        kwargs = {"review_id": review["review_id"], "verified_evidence": evidence}
         with self.assertRaisesRegex(ValueError, "independent_approver_required"):
             self.store.authorize_checkpoint_recovery_gate(approver_id="operator-one", **kwargs)
-        with self.assertRaisesRegex(ValueError, "isolated_rehearsal_must_pass"):
+        with self.assertRaisesRegex(ValueError, "verified_rehearsal_evidence_required"):
             self.store.authorize_checkpoint_recovery_gate(
-                approver_id="operator-two", **{**kwargs, "rehearsal_passed": False},
+                review_id=review["review_id"], approver_id="operator-two",
+                verified_evidence={"rehearsal_passed": True},
             )
-        gate = self.store.authorize_checkpoint_recovery_gate(
-            approver_id="operator-two", **kwargs,
-        )
+        gate = self.store.authorize_checkpoint_recovery_gate(approver_id="operator-two", **kwargs)
         self.assertTrue(gate["manual_recovery_authorized"])
         self.assertFalse(gate["automatic_restore_performed"])
         self.assertEqual(gate["candidate_head_hash"], review["candidate_head_hash"])
+        self.assertEqual(gate["rehearsal_run_id"], "rehearsal-run-3001")
         self.assertEqual(len(self.store.list_checkpoint_recovery_gates()), 1)
         import sqlite3
         with self.store._connect() as db:
@@ -212,7 +219,7 @@ class CheckpointArchiveTests(unittest.TestCase):
                     "DELETE FROM proactive_checkpoint_recovery_gates WHERE gate_id=?",
                     (gate["gate_id"],),
                 )
-        with self.assertRaisesRegex(Exception, "UNIQUE"):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "UNIQUE"):
             self.store.authorize_checkpoint_recovery_gate(approver_id="operator-three", **kwargs)
 
     def test_recovery_review_rejects_unauthenticated_or_conflicted_approval(self):
