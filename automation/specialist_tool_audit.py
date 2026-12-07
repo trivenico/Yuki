@@ -37,6 +37,24 @@ class SpecialistToolAuditStore:
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("""
+                CREATE TABLE IF NOT EXISTS specialist_tool_incidents (
+                    incident_id TEXT PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('open','recovered')),
+                    severity TEXT NOT NULL CHECK(severity IN ('degradation','severe_degradation')),
+                    failure_rate REAL NOT NULL,
+                    terminal_events INTEGER NOT NULL,
+                    first_detected_at TEXT NOT NULL,
+                    last_observed_at TEXT NOT NULL,
+                    recovered_at TEXT,
+                    evidence_json TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS specialist_one_open_incident
+                ON specialist_tool_incidents(agent_id) WHERE status = 'open'
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_tool_audit (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id TEXT NOT NULL UNIQUE,
@@ -325,6 +343,91 @@ class SpecialistToolAuditStore:
                 "denied_counts_as_failure": True,
             },
         }
+
+    def evaluate_reliability_incidents(self, *, minimum_terminal_events: int = 5) -> dict:
+        """Idempotently open, update, or recover incidents from today's trend data."""
+        if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
+            raise ValueError("minimum_terminal_events_out_of_range")
+        trends = self.get_reliability_trends(days=2, minimum_terminal_events=minimum_terminal_events)
+        today = datetime.now(timezone.utc).date().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
+        observed = {}
+        for agent in trends["agents"]:
+            day = next((item for item in agent["days"] if item["date"] == today), None)
+            if day and day["signal"] in ("degradation", "severe_degradation"):
+                observed[agent["agent_id"]] = day
+            elif day and day["signal"] == "within_threshold":
+                observed[agent["agent_id"]] = day
+        created, updated, recovered = [], [], []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for agent_id, day in observed.items():
+                existing = db.execute("""
+                    SELECT incident_id, severity, failure_rate, terminal_events
+                    FROM specialist_tool_incidents
+                    WHERE agent_id = ? AND status = 'open'
+                """, (agent_id,)).fetchone()
+                if day["signal"] == "within_threshold":
+                    if existing:
+                        db.execute("""
+                            UPDATE specialist_tool_incidents
+                            SET status='recovered', recovered_at=?, last_observed_at=?,
+                                evidence_json=?
+                            WHERE incident_id=?
+                        """, (now, now, self._canonical(day), existing["incident_id"]))
+                        recovered.append(existing["incident_id"])
+                    continue
+                severity = day["signal"]
+                evidence = self._canonical(day)
+                if existing:
+                    db.execute("""
+                        UPDATE specialist_tool_incidents
+                        SET severity=?, failure_rate=?, terminal_events=?,
+                            last_observed_at=?, evidence_json=?
+                        WHERE incident_id=?
+                    """, (severity, day["failure_rate"], day["terminal_events"],
+                          now, evidence, existing["incident_id"]))
+                    updated.append(existing["incident_id"])
+                else:
+                    incident_id = str(uuid.uuid4())
+                    db.execute("""
+                        INSERT INTO specialist_tool_incidents(
+                            incident_id,agent_id,status,severity,failure_rate,
+                            terminal_events,first_detected_at,last_observed_at,
+                            recovered_at,evidence_json
+                        ) VALUES(?,?,'open',?,?,?,?,?,NULL,?)
+                    """, (incident_id, agent_id, severity, day["failure_rate"],
+                          day["terminal_events"], now, now, evidence))
+                    created.append(incident_id)
+        return {"created": created, "updated": updated, "recovered": recovered,
+                "evaluated_at": now, "window_date": today,
+                "minimum_terminal_events": minimum_terminal_events}
+
+    def list_reliability_incidents(self, *, status: str = "open",
+                                   limit: int = 100) -> tuple[dict, ...]:
+        if status not in ("open", "recovered", "all"):
+            raise ValueError("incident_status_invalid")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("incident_limit_out_of_range")
+        where = "" if status == "all" else "WHERE status = ?"
+        params = () if status == "all" else (status,)
+        with self._connect() as db:
+            rows = db.execute(f"""
+                SELECT incident_id,agent_id,status,severity,failure_rate,
+                       terminal_events,first_detected_at,last_observed_at,
+                       recovered_at,evidence_json
+                FROM specialist_tool_incidents {where}
+                ORDER BY last_observed_at DESC LIMIT ?
+            """, (*params, limit)).fetchall()
+        return tuple({
+            "incident_id": row["incident_id"], "agent_id": row["agent_id"],
+            "status": row["status"], "severity": row["severity"],
+            "failure_rate": row["failure_rate"], "terminal_events": row["terminal_events"],
+            "first_detected_at": row["first_detected_at"],
+            "last_observed_at": row["last_observed_at"],
+            "recovered_at": row["recovered_at"],
+            "evidence": json.loads(row["evidence_json"]),
+        } for row in rows)
 
     def verify_integrity(self) -> dict:
         with self._connect() as db:
