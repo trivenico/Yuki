@@ -122,6 +122,35 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "GET", "/v1/specialist-tool-audit/trends", query=b"days=31",
         )[0], 400)
 
+    def test_incident_evaluation_requires_manage_and_history_is_readable(self):
+        for index in range(5):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "planner"})
+            event_type = "invocation_failed" if index == 0 else "invocation_completed"
+            outcome = "failed" if index == 0 else "completed"
+            self.store.append(correlation_id=correlation, event_type=event_type,
+                              outcome=outcome, payload={"agent_id": "planner"})
+        self.assertEqual(self.request(
+            "POST", "/v1/specialist-tool-audit/incidents/evaluate", token="operator",
+        )[0], 403)
+        status, result = self.request(
+            "POST", "/v1/specialist-tool-audit/incidents/evaluate", token="admin",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["evaluation"]["created"]), 1)
+        status, result = self.request(
+            "GET", "/v1/specialist-tool-audit/incidents", token="operator",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["incidents"]), 1)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/incidents", query=b"status=invalid",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "POST", "/v1/specialist-tool-audit/incidents", token="admin",
+        )[0], 405)
+
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
