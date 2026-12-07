@@ -86,11 +86,11 @@ def _rule_from_json(raw: str) -> RecurrenceRule:
 
 
 class RecurringJobStore:
-    """SQLite-backed schedule registry and at-most-once occurrence creator.
+    """SQLite-backed schedule registry and deduplicated occurrence creator.
 
     Each due occurrence has a database-enforced unique (job_id, scheduled_for)
     identity and a stable workflow idempotency key. Expired claims may be
-    reclaimed, but the occurrence identity never changes.
+    reclaimed, but the occurrence identity never changes. Claimed work is in-flight and survives cancellation.
     """
 
     def __init__(self, database_path: str | Path):
@@ -281,7 +281,7 @@ class RecurringJobStore:
             )
             db.execute(
                 "UPDATE recurring_occurrences SET state='cancelled', claimed_by=NULL, lease_expires_at=NULL "
-                "WHERE job_id=? AND state IN ('pending', 'claimed')", (job_id,),
+                "WHERE job_id=? AND state='pending'", (job_id,),
             )
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
