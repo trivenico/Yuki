@@ -73,13 +73,24 @@ class ProactiveAlertStore:
                     lease_token_hash TEXT,
                     lease_expires_at TEXT,
                     delivered_at TEXT,
-                    last_error_type TEXT
+                    last_error_type TEXT,
+                    next_attempt_at TEXT
                 )
             """)
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_pending
                 ON proactive_notification_outbox(status, created_at)
             """)
+            columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(proactive_notification_outbox)"
+                ).fetchall()
+            }
+            if "next_attempt_at" not in columns:
+                db.execute(
+                    "ALTER TABLE proactive_notification_outbox "
+                    "ADD COLUMN next_attempt_at TEXT"
+                )
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -233,11 +244,12 @@ class ProactiveAlertStore:
                 SELECT notification_id, category, subject, message, attempts
                 FROM proactive_notification_outbox
                 WHERE owner_id = ? AND attempts < ? AND (
-                    status = 'pending' OR
+                    (status = 'pending' AND
+                     (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR
                     (status = 'claimed' AND lease_expires_at <= ?)
                 )
                 ORDER BY created_at ASC LIMIT 1
-            """, (owner_id, max_attempts, timestamp)).fetchone()
+            """, (owner_id, max_attempts, timestamp, timestamp)).fetchone()
             if row is None:
                 db.commit()
                 return None
@@ -266,9 +278,10 @@ class ProactiveAlertStore:
     def settle_notification(
         self, *, owner_id: str, notification_id: str, lease_token: str,
         delivered: bool, error: BaseException | None = None,
-        max_attempts: int = 5, now: datetime | None = None,
+        max_attempts: int = 5, retry_base_seconds: int = 5,
+        retry_max_seconds: int = 3600, now: datetime | None = None,
     ) -> bool:
-        """Settle only the current lease; retryable failures return to pending."""
+        """Settle the current lease and schedule retries with bounded backoff."""
         owner_id = self._validate_text(owner_id, "owner_id", 200)
         notification_id = self._validate_text(notification_id, "notification_id", 64)
         lease_token = self._validate_text(lease_token, "lease_token", 256)
@@ -276,6 +289,10 @@ class ProactiveAlertStore:
             raise ValueError("delivered must be boolean.")
         if type(max_attempts) is not int or not 1 <= max_attempts <= 20:
             raise ValueError("max_attempts must be between 1 and 20.")
+        if type(retry_base_seconds) is not int or not 1 <= retry_base_seconds <= 3600:
+            raise ValueError("retry_base_seconds must be between 1 and 3600.")
+        if type(retry_max_seconds) is not int or not retry_base_seconds <= retry_max_seconds <= 86400:
+            raise ValueError("retry_max_seconds must be between retry_base_seconds and 86400.")
         if error is not None and delivered:
             raise ValueError("a delivered notification cannot include an error.")
         observed_at = self._parse_now(now)
@@ -302,17 +319,26 @@ class ProactiveAlertStore:
                     UPDATE proactive_notification_outbox
                     SET status = 'delivered', delivered_at = ?,
                         lease_token_hash = NULL, lease_expires_at = NULL,
-                        last_error_type = NULL
+                        last_error_type = NULL, next_attempt_at = NULL
                     WHERE notification_id = ? AND owner_id = ?
                 """, (observed_at.isoformat(timespec="seconds"), notification_id, owner_id))
             else:
                 next_status = "pending" if row["attempts"] < max_attempts else "failed"
+                next_attempt_at = None
+                if next_status == "pending":
+                    exponent = min(max(row["attempts"] - 1, 0), 20)
+                    delay = min(retry_base_seconds * (2 ** exponent), retry_max_seconds)
+                    next_attempt_at = (observed_at + timedelta(seconds=delay)).isoformat(timespec="seconds")
                 db.execute("""
                     UPDATE proactive_notification_outbox
                     SET status = ?, lease_token_hash = NULL,
-                        lease_expires_at = NULL, last_error_type = ?
+                        lease_expires_at = NULL, last_error_type = ?,
+                        next_attempt_at = ?
                     WHERE notification_id = ? AND owner_id = ?
-                """, (next_status, error_type or "DeliveryFailed", notification_id, owner_id))
+                """, (
+                    next_status, error_type or "DeliveryFailed", next_attempt_at,
+                    notification_id, owner_id,
+                ))
             db.commit()
         return True
 
@@ -323,7 +349,7 @@ class ProactiveAlertStore:
         with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT notification_id, category, subject, created_at, status,
-                       attempts, delivered_at, last_error_type
+                       attempts, delivered_at, last_error_type, next_attempt_at
                 FROM proactive_notification_outbox
                 WHERE owner_id = ? ORDER BY created_at DESC LIMIT ?
             """, (owner_id, limit)).fetchall()
