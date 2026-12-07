@@ -61,6 +61,36 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "invalid_limit"})
                 await self._audit(owner_id, "list", "completed", {"entry_count": len(entries)})
                 return await self._respond(send, 200, {"memories": entries})
+            if operation == "review":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                try:
+                    limit = int(query.get("limit", ["100"])[0])
+                    candidates = await asyncio.to_thread(memory.review_candidates, limit=limit)
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_limit"})
+                await self._audit(owner_id, "review_candidates", "completed", {
+                    "duplicate_count": len(candidates["duplicates"]),
+                    "contradiction_count": len(candidates["contradictions"]),
+                })
+                return await self._respond(send, 200, candidates)
+            if operation == "inspect":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                left_id, right_id = memory_id
+                await self._audit(owner_id, "inspect_pair", "started", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                })
+                pair = await asyncio.to_thread(memory.inspect_pair, left_id, right_id)
+                await self._audit(owner_id, "inspect_pair", "completed" if pair else "not_found", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                })
+                if pair is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"memories": list(pair)})
             if operation == "export":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -131,6 +161,11 @@ class AuthenticatedMemoryManagementAPI:
     def _route(path):
         if path == _PREFIX:
             return "list", None
+        if path == _PREFIX + "/review":
+            return "review", None
+        match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})", path)
+        if match:
+            return "inspect", (match.group(1), match.group(2))
         if path == _PREFIX + "/export":
             return "export", None
         if path == _PREFIX + "/consent":
