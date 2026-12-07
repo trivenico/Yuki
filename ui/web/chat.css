@@ -57,3 +57,9 @@
 .provider-health-alert[data-severity="warning"] span{color:#e6ce9a}
 .provider-health-note{font-size:9px;line-height:1.5;color:var(--muted);margin:6px 7px}
 @media(max-width:720px){.provider-health-panel .integration-list{max-height:22vh}}
+
+
+.provider-alert-acknowledge{justify-self:start;border:1px solid #59616d;border-radius:7px;background:#242a33;color:var(--text);padding:5px 9px;font:inherit;font-size:10px;cursor:pointer}
+.provider-alert-acknowledge:hover{border-color:#91a5bf}
+.provider-alert-acknowledge:disabled{opacity:.55;cursor:wait}
+.provider-alert-acknowledged{color:#9ab89f!important;font-size:9px!important}
