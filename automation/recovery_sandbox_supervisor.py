@@ -24,8 +24,8 @@ class ContainerRuntimeRecoverySupervisor:
     def __init__(
         self, *, runtime_executable: str, allowed_runtime_executables: tuple[str, ...],
         worker_host_id: str, signing_key_id: str, signing_key: bytes,
-        command_runner: Callable | None = None, command_timeout_seconds: int = 30,
-        stop_grace_seconds: int = 10,
+        command_runner: Callable | None = None, process_checker: Callable | None = None,
+        command_timeout_seconds: int = 30, stop_grace_seconds: int = 10,
     ):
         import os
         executable = os.path.realpath(runtime_executable)
@@ -46,7 +46,10 @@ class ContainerRuntimeRecoverySupervisor:
         self.worker_host_id = worker_host_id
         self.signing_key_id = signing_key_id
         self._key = signing_key
+        if not callable(process_checker):
+            raise TypeError("recovery_supervisor_process_checker_required")
         self._runner = command_runner or subprocess.run
+        self._process_checker = process_checker
         self.timeout = command_timeout_seconds
         self.stop_grace = stop_grace_seconds
 
@@ -89,6 +92,8 @@ class ContainerRuntimeRecoverySupervisor:
         if not isinstance(records, list) or len(records) != len(container_ids):
             raise RuntimeError("recovery_supervisor_inspect_count_mismatch")
         for record in records:
+            if not isinstance(record, dict):
+                raise RuntimeError("recovery_supervisor_inspect_record_invalid")
             config = record.get("Config") or {}
             labels = config.get("Labels") or {}
             state = record.get("State") or {}
@@ -120,6 +125,10 @@ class ContainerRuntimeRecoverySupervisor:
         remaining = self._inspect(remaining_ids, lease_digest=digest, run_id=run_id)
         if any(record["State"]["Running"] for record in remaining):
             raise RuntimeError("recovery_supervisor_container_still_running")
+        # The host process checker must independently confirm no process remains
+        # for this exact worker/lease/run; container state alone is insufficient.
+        if self._process_checker(self.worker_host_id, digest, run_id) is not True:
+            raise RuntimeError("recovery_supervisor_matching_process_remains")
         # A second label query detects a newly appearing matching container.
         if self._matching_ids(digest, run_id):
             raise RuntimeError("recovery_supervisor_matching_container_remains")
