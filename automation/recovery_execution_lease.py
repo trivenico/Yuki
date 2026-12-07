@@ -214,6 +214,20 @@ class RecoveryExecutionLeaseStore:
             db.commit()
         return {"state": "released", "previous_worker_host_id": row["worker_host_id"]}
 
+    def quarantine_if_expired(self, now=None) -> dict:
+        current = self._now(now)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if row and row["state"] == "active" and self._now(datetime.fromisoformat(row["expires_at"])) <= current:
+                db.execute("UPDATE recovery_execution_lease SET state='quarantined',quarantine_reason='lease_expired' WHERE singleton_id=1")
+                db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                           (row["lease_token"], "quarantined", row["worker_host_id"], "lease_expired", current.isoformat()))
+                db.commit()
+                return {"state": "quarantined"}
+            db.commit()
+            return {"state": row["state"] if row else "idle"}
+
     @property
     def health(self) -> dict:
         with self._connect() as db:
