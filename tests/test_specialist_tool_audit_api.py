@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
+from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 
 
 class FakeAuth:
@@ -501,6 +502,57 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             signing_key=b"yuki-test-checkpoint-signing-key-material-32-bytes-min",
         ))
         self.assertEqual(self.request("GET", path, token="admin")[0], 405)
+
+
+    def test_checkpoint_archive_endpoint_is_admin_only_and_host_configured(self):
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/archive"
+        self.assertEqual(self.request("POST", path, token="admin")[0], 503)
+        self.assertEqual(self.request("POST", path, token="operator")[0], 403)
+        self.assertEqual(self.request("GET", path, token="admin")[0], 405)
+        self.assertEqual(self.request("POST", path, token="admin", query=b"retention=1")[0], 400)
+
+        class MemoryArchive:
+            supports_immutable_retention = True
+
+            def __init__(self):
+                self.objects = {}
+
+            def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+                if object_key in self.objects:
+                    raise ValueError("object_already_exists")
+                version_id = "immutable-version-1"
+                self.objects[object_key] = (version_id, content, retention_until)
+                return {
+                    "object_key": object_key, "version_id": version_id,
+                    "content_sha256": content_sha256,
+                    "retention_until": retention_until.isoformat(),
+                    "archived_at": datetime.now(timezone.utc).isoformat(),
+                }
+
+            def get(self, *, object_key, version_id):
+                stored_version, content, _ = self.objects[object_key]
+                if stored_version != version_id:
+                    raise ValueError("version_not_found")
+                return content
+
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.alert_store, archive=MemoryArchive(),
+            signing_key=key, key_id="test-key-v1", retention_days=30,
+        )
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            reconciliation_checkpoint_signing_key=key,
+            reconciliation_checkpoint_key_id="test-key-v1",
+            checkpoint_archiver=archiver,
+        )
+        status, result = self.request("POST", path, token="admin")
+        self.assertEqual(status, 201)
+        receipt = result["archive_receipt"]
+        self.assertEqual(receipt["verification"], "readback_and_local_prefix_verified")
+        self.assertEqual(receipt["checkpoint_sequence"], 0)
+        self.assertNotIn("signing_key", json.dumps(receipt))
+        self.assertEqual(self.request("POST", path, token="operator")[0], 403)
 
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
