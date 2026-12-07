@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from automation.recurring_scheduler_service import build_scheduler, load_settings
+from automation.recurring_scheduler_service import (\n    acquire_process_lock, build_scheduler, load_settings, release_process_lock,\n)
 
 
 class RecurringSchedulerServiceTests(unittest.TestCase):
@@ -39,6 +39,18 @@ class RecurringSchedulerServiceTests(unittest.TestCase):
             with self.subTest(key=key, value=value):
                 with self.assertRaises(ValueError):
                     load_settings({**base, key: value})
+
+    def test_process_lock_rejects_a_second_scheduler_for_same_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / "recurring.sqlite3")
+            first = acquire_process_lock(database)
+            try:
+                with self.assertRaises(RuntimeError):
+                    acquire_process_lock(database)
+            finally:
+                release_process_lock(first)
+            second = acquire_process_lock(database)
+            release_process_lock(second)
 
     def test_builds_scheduler_against_one_persistent_database(self):
         with tempfile.TemporaryDirectory() as directory:
