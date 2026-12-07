@@ -40,7 +40,7 @@ class AuthenticatedMemoryManagementAPI:
             user = await self._user(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
-            owner_id = getattr(user, "user_id", None)
+            owner_id = getattr(user, "user_id", None) or getattr(user, "id", None)
             if not isinstance(owner_id, str) or not owner_id.strip():
                 return await self._respond(send, 403, {"error": "owner_identity_required"})
             memory = await asyncio.to_thread(self.memory_for_owner, owner_id)
@@ -177,6 +177,8 @@ class AuthenticatedMemoryManagementAPI:
         body = bytearray()
         while True:
             message = await receive()
+            if message.get("type") == "http.disconnect":
+                raise ValueError("client_disconnected")
             if message.get("type") != "http.request":
                 continue
             body.extend(message.get("body", b""))
