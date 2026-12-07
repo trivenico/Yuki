@@ -261,12 +261,17 @@ the operation outcome and an opaque memory-ID digest; it never records the
 memory text. Correction remains an explicit PATCH operation and also requires
 write consent.
 
-A review suggestion can be hidden for the current UI session. The dismissal
-operation is audited with opaque pair-ID digests, but it is deliberately not
-persisted as a durable decision: the suggestion may reappear after refresh.
-Neither confirmation nor dismissal automatically merges, deletes, or resolves
-a duplicate/contradiction pair. The owner remains responsible for inspecting
-both entries and deciding whether to correct or delete either one.
+A review suggestion can be dismissed durably when the owner uses the
+encrypted memory backend. Dismissed pair IDs are stored in a separate
+AES-256-GCM encrypted sidecar, authenticated with purpose-specific associated
+data and the same owner-scoped key; the sidecar contains no plaintext IDs and
+uses restrictive file permissions and atomic replacement. Existing memory
+ciphertext format is unchanged. Legacy plaintext memory backends fail closed
+for durable dismissal rather than writing review metadata in plaintext.
+Dismissal is reversible only through future explicit owner controls; it does
+not merge, delete, or resolve either memory. Review candidate generation
+filters dismissed pairs after restart. Audit events retain opaque pair-ID
+digests, never memory text.
 
 
 ## Time-aware memory metadata
