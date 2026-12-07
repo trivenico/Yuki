@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import json
+import hashlib
+import hmac
 from pathlib import Path
 import secrets
 import sqlite3
@@ -134,6 +136,16 @@ class RecurringJobStore:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS recurring_audit_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_hash TEXT NOT NULL, job_hash TEXT NOT NULL,
+                    event_type TEXT NOT NULL, actor_hash TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL, metadata_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_recurring_audit_owner_event ON recurring_audit_events(owner_hash, event_id)")
+            db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_recurring_occurrences_claim
                 ON recurring_occurrences(state, lease_expires_at, created_at)
             """)
@@ -189,6 +201,64 @@ class RecurringJobStore:
             lease_expires_at=row["lease_expires_at"], created_at=row["created_at"],
         )
 
+    @staticmethod
+    def _audit_digest(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _append_audit(cls, db, *, owner_id: str, job_id: str,
+                      event_type: str, metadata: dict[str, Any],
+                      occurred_at: str) -> int:
+        if event_type not in {"created", "paused", "resumed", "cancelled", "dispatched"}:
+            raise ValueError("unsupported recurring audit event")
+        owner_hash, job_hash = cls._audit_digest(owner_id), cls._audit_digest(job_id)
+        metadata_json = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
+        previous = db.execute("SELECT event_hash FROM recurring_audit_events ORDER BY event_id DESC LIMIT 1").fetchone()
+        previous_hash = previous["event_hash"] if previous else "0" * 64
+        payload = {"owner_hash": owner_hash, "job_hash": job_hash,
+                   "event_type": event_type, "actor_hash": owner_hash,
+                   "occurred_at": occurred_at, "metadata_json": metadata_json,
+                   "previous_hash": previous_hash}
+        event_hash = cls._audit_digest(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        cursor = db.execute("""INSERT INTO recurring_audit_events
+            (owner_hash,job_hash,event_type,actor_hash,occurred_at,metadata_json,previous_hash,event_hash)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (owner_hash, job_hash, event_type, owner_hash, occurred_at,
+             metadata_json, previous_hash, event_hash))
+        return int(cursor.lastrowid)
+
+    def list_audit_events(self, job_id: str, *, owner_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be non-empty text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connect() as db:
+            rows = db.execute("""SELECT event_id,event_type,occurred_at,metadata_json,event_hash
+                FROM recurring_audit_events WHERE owner_hash=? AND job_hash=?
+                ORDER BY event_id DESC LIMIT ?""",
+                (self._audit_digest(owner_id), self._audit_digest(job_id), limit)).fetchall()
+        return [{"event_id": row["event_id"], "event_type": row["event_type"],
+                 "occurred_at": row["occurred_at"], "metadata": json.loads(row["metadata_json"]),
+                 "event_hash": row["event_hash"]} for row in rows]
+
+    def verify_audit_chain(self) -> bool:
+        with self._connect() as db:
+            rows = db.execute("""SELECT owner_hash,job_hash,event_type,actor_hash,occurred_at,
+                metadata_json,previous_hash,event_hash FROM recurring_audit_events ORDER BY event_id""").fetchall()
+        previous_hash = "0" * 64
+        for row in rows:
+            if not hmac.compare_digest(row["previous_hash"], previous_hash):
+                return False
+            payload = {"owner_hash": row["owner_hash"], "job_hash": row["job_hash"],
+                       "event_type": row["event_type"], "actor_hash": row["actor_hash"],
+                       "occurred_at": row["occurred_at"], "metadata_json": row["metadata_json"],
+                       "previous_hash": row["previous_hash"]}
+            expected = self._audit_digest(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+            if not hmac.compare_digest(expected, row["event_hash"]):
+                return False
+            previous_hash = row["event_hash"]
+        return True
+
     def create(
         self, *, name: str, rule: RecurrenceRule,
         workflow_definition: list[dict[str, Any]], now: datetime | None = None,
@@ -214,6 +284,7 @@ class RecurringJobStore:
                     next_run_at, created_at, updated_at, version
                 ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0)
             """, (job_id, owner_id, name, _rule_json(rule), encoded_definition, _iso(next_run), timestamp, timestamp))
+            self._append_audit(db, owner_id=owner_id, job_id=job_id, event_type="created", metadata={"name": name}, occurred_at=timestamp)
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
@@ -273,6 +344,9 @@ class RecurringJobStore:
                 UPDATE recurring_jobs SET enabled=?, next_run_at=?, updated_at=?, version=version+1
                 WHERE job_id=? AND version=?
             """, (int(enabled), next_run, timestamp, job_id, expected_version))
+            self._append_audit(db, owner_id=row["owner_id"], job_id=job_id,
+                               event_type="resumed" if enabled else "paused",
+                               metadata={"version": expected_version + 1}, occurred_at=timestamp)
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
@@ -306,6 +380,9 @@ class RecurringJobStore:
                 "UPDATE recurring_occurrences SET state='cancelled', claimed_by=NULL, lease_expires_at=NULL "
                 "WHERE job_id=? AND state='pending'", (job_id,),
             )
+            self._append_audit(db, owner_id=row["owner_id"], job_id=job_id,
+                               event_type="cancelled", metadata={"version": expected_version + 1},
+                               occurred_at=timestamp)
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
@@ -410,6 +487,11 @@ class RecurringJobStore:
                 UPDATE recurring_occurrences SET state='dispatched', claimed_by=NULL, lease_expires_at=NULL
                 WHERE occurrence_id=? AND state='claimed' AND claimed_by=?
             """, (occurrence_id, worker_id))
+            job = db.execute("SELECT owner_id FROM recurring_jobs WHERE job_id=?", (row["job_id"],)).fetchone()
+            self._append_audit(db, owner_id=job["owner_id"], job_id=row["job_id"],
+                               event_type="dispatched",
+                               metadata={"occurrence_id_hash": self._audit_digest(occurrence_id)},
+                               occurred_at=timestamp)
             return self._occurrence(db.execute(
                 "SELECT * FROM recurring_occurrences WHERE occurrence_id=?", (occurrence_id,)
             ).fetchone())
