@@ -1,0 +1,42 @@
+name: Durable coding execution attempts
+
+on:
+  push:
+    branches: [feat/durable-coding-execution-attempts]
+    paths:
+      - 'core/coding_task_execution.py'
+      - 'core/coding_task_runner.py'
+      - 'core/coding_tasks.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_coding_task_execution.py'
+      - '.github/workflows/durable-coding-execution-attempts.yml'
+  pull_request:
+    paths:
+      - 'core/coding_task_execution.py'
+      - 'core/coding_task_runner.py'
+      - 'core/coding_tasks.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_coding_task_execution.py'
+      - '.github/workflows/durable-coding-execution-attempts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: durable-coding-execution-attempts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  attempts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile execution implementation
+        run: python -m compileall -q core/coding_task_execution.py tests/test_coding_task_execution.py
+      - name: Execution attempt and evidence tests
+        run: python -m unittest discover -s tests -p 'test_coding_task_execution.py' -v

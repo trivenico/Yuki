@@ -20,7 +20,8 @@ class CodingTaskExecutionTests(unittest.TestCase):
                                           review="Human reviewed patch.")
     def call(self, **overrides):
         args = dict(task_store=self.tasks, evidence_store=self.evidence, policy=SandboxPolicy(),
-            task_id=self.task.task_id, image="python:3.12", workspace=str(self.workspace),
+            task_id=self.task.task_id, execution_key="coding-attempt-0001",
+            image="python:3.12", workspace=str(self.workspace),
             command=["pytest","-q"], approve=lambda task_id, patch_hash, request: True)
         args.update(overrides); return execute_approved_coding_task(**args)
     @patch("core.coding_task_execution.run_sandboxed_task")
@@ -57,4 +58,28 @@ class CodingTaskExecutionTests(unittest.TestCase):
         with patch.object(self.tasks,"patch_integrity_ok",return_value=False):
             with self.assertRaises(CodingTaskExecutionError): self.call()
         run.assert_not_called()
+
+    @patch("core.coding_task_execution.run_sandboxed_task")
+    def test_execution_key_is_single_use_before_runner_invocation(self, run):
+        run.return_value = SandboxExecutionResult(0, "ok", False, False, 0.1)
+        self.call()
+        with self.assertRaisesRegex(CodingTaskExecutionError, "already used"):
+            self.call()
+        self.assertEqual(run.call_count, 1)
+
+    @patch("core.coding_task_execution.run_sandboxed_task")
+    def test_execution_key_rejects_nul_before_runner_invocation(self, run):
+        with self.assertRaisesRegex(CodingTaskExecutionError, "execution_key"):
+            self.call(execution_key="coding-attempt-\x00-01")
+        run.assert_not_called()
+
+    @patch("core.coding_task_execution.run_sandboxed_task")
+    def test_runner_exception_leaves_non_replayable_uncertain_attempt(self, run):
+        run.side_effect = RuntimeError("runner exited after process launch")
+        with self.assertRaisesRegex(CodingTaskExecutionError, "outcome is uncertain"):
+            self.call()
+        with self.assertRaisesRegex(CodingTaskExecutionError, "already used"):
+            self.call()
+        self.assertEqual(run.call_count, 1)
+
 if __name__ == "__main__": unittest.main()

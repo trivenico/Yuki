@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from contextlib import closing
 import hashlib, json, secrets, sqlite3
 from pathlib import Path
+from core.sqlite_file_security import prepare_private_sqlite_path
 from typing import Callable, FrozenSet
 from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, SandboxExecutionResult, run_sandboxed_task
 from core.coding_tasks import CodingTaskError, CodingTaskStore
@@ -35,15 +36,64 @@ class CodingTaskExecutionStore:
     def __init__(self, database_path: str):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path")
-        self.database_path = str(Path(database_path).expanduser())
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.database_path = prepare_private_sqlite_path(database_path)
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            db.execute("""CREATE TABLE IF NOT EXISTS coding_task_execution_attempts (
+                attempt_id TEXT PRIMARY KEY, execution_key_hash TEXT NOT NULL UNIQUE,
+                task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL, command_sha256 TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('reserved','completed','uncertain')),
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_task_execution_evidence (
                 run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL,
                 command_sha256 TEXT NOT NULL, output_sha256 TEXT NOT NULL, output_bytes INTEGER NOT NULL,
                 returncode INTEGER NOT NULL, timed_out INTEGER NOT NULL, output_truncated INTEGER NOT NULL,
                 duration_seconds REAL NOT NULL, created_at TEXT NOT NULL)""")
+
+    def reserve_attempt(self, *, execution_key: str, task_id: str,
+                        patch_sha256: str, command_sha256: str) -> str:
+        """Durably reserve an attempt before side effects; keys are single-use."""
+        if (not isinstance(execution_key, str) or not 8 <= len(execution_key) <= 200
+                or "\x00" in execution_key):
+            raise CodingTaskExecutionError("execution_key must be bounded single-use text")
+        for value, field in ((task_id, "task_id"), (patch_sha256, "patch_sha256"),
+                             (command_sha256, "command_sha256")):
+            if not isinstance(value, str) or not value:
+                raise CodingTaskExecutionError(field + " is required")
+        key_hash = _digest(execution_key.encode("utf-8"))
+        attempt_id = secrets.token_urlsafe(18)
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+                db.execute("PRAGMA busy_timeout=5000")
+                db.execute("""INSERT INTO coding_task_execution_attempts
+                    (attempt_id, execution_key_hash, task_id, patch_sha256,
+                     command_sha256, state, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)""",
+                    (attempt_id, key_hash, task_id, patch_sha256,
+                     command_sha256, now, now))
+                db.commit()
+        except sqlite3.IntegrityError as exc:
+            raise CodingTaskExecutionError(
+                "execution key was already used; reconcile its prior attempt before retrying"
+            ) from exc
+        except sqlite3.Error as exc:
+            raise CodingTaskExecutionError("execution attempt reservation failed") from exc
+        return attempt_id
+
+    def finish_attempt(self, attempt_id: str, *, state: str) -> None:
+        """Finalize a reserved attempt; uncertain outcomes remain non-replayable."""
+        if state not in {"completed", "uncertain"}:
+            raise ValueError("invalid execution attempt state")
+        now = datetime.now(timezone.utc).isoformat()
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.execute("PRAGMA busy_timeout=5000")
+            updated = db.execute("""UPDATE coding_task_execution_attempts
+                SET state=?, updated_at=? WHERE attempt_id=? AND state='reserved'""",
+                (state, now, attempt_id))
+            if updated.rowcount != 1:
+                raise CodingTaskExecutionError("execution attempt is missing or already finalized")
+            db.commit()
 
     def record(self, e: CodingTaskExecutionEvidence) -> None:
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
@@ -66,7 +116,7 @@ class CodingTaskExecutionStore:
 
 def execute_approved_coding_task(
     task_store: CodingTaskStore, evidence_store: CodingTaskExecutionStore, policy: SandboxPolicy, *,
-    task_id: str, image: str, workspace: str, command: list[str] | tuple[str, ...],
+    task_id: str, execution_key: str, image: str, workspace: str, command: list[str] | tuple[str, ...],
     approve: Callable[[str, str, SandboxExecutionRequest], bool],
     allowed_executables: FrozenSet[str] = frozenset({"python", "python3", "pytest", "ruff", "mypy"}),
 ) -> tuple[SandboxExecutionResult, CodingTaskExecutionEvidence]:
@@ -91,21 +141,34 @@ def execute_approved_coding_task(
         raise CodingTaskExecutionError("command executable is not in the configured allowlist")
     if not callable(approve):
         raise CodingTaskExecutionError("trusted approval adapter is required")
+    command_digest = _digest(json.dumps(list(command), ensure_ascii=True).encode("utf-8"))
+    attempt_id = evidence_store.reserve_attempt(
+        execution_key=execution_key, task_id=task_id,
+        patch_sha256=task.patch_sha256, command_sha256=command_digest,
+    )
     def bound_approval(request: SandboxExecutionRequest) -> bool:
         return approve(task_id, task.patch_sha256, request)
     try:
         result = run_sandboxed_task(policy, image=image, workspace=requested_workspace,
                                     command=command, approve=bound_approval)
-    except SandboxExecutionError as exc:
-        raise CodingTaskExecutionError("sandbox execution denied or failed") from exc
+    except Exception as exc:
+        # A runner exception may occur after the external process started. Mark
+        # the attempt uncertain and require explicit reconciliation, never replay.
+        try:
+            evidence_store.finish_attempt(attempt_id, state="uncertain")
+        except Exception:
+            pass
+        raise CodingTaskExecutionError("sandbox execution outcome is uncertain; reconcile before retry") from exc
     output = result.output.encode("utf-8")
     evidence = CodingTaskExecutionEvidence(
-        secrets.token_urlsafe(18), task_id, task.patch_sha256,
-        _digest(json.dumps(list(command), ensure_ascii=True).encode("utf-8")),
+        attempt_id, task_id, task.patch_sha256, command_digest,
         _digest(output), len(output), result.returncode, result.timed_out,
         result.output_truncated, result.duration_seconds, datetime.now(timezone.utc).isoformat())
     try:
         evidence_store.record(evidence)
+        evidence_store.finish_attempt(attempt_id, state="completed")
     except sqlite3.Error as exc:
-        raise CodingTaskExecutionError("execution evidence persistence failed") from exc
+        # Leave the reservation in place: execution may have happened, so a
+        # repeated request with this key must not start the same operation again.
+        raise CodingTaskExecutionError("execution evidence persistence failed; reconcile before retry") from exc
     return result, evidence
