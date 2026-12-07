@@ -24,9 +24,12 @@ _AAD = b"yuki-companion-memory:v1"
 
 
 def _read_bounded_regular_file(path: Path, max_bytes: int) -> bytes:
-    """Read a bounded single-link regular file without following symlinks."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    """Read a bounded single-link regular file, rejecting symlinks."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    before = None if nofollow else path.lstat()
+    if before is not None and stat.S_ISLNK(before.st_mode):
+        raise ValueError("symbolic links are not accepted")
+    fd = os.open(path, os.O_RDONLY | nofollow)
     try:
         info = os.fstat(fd)
         if (
@@ -34,6 +37,7 @@ def _read_bounded_regular_file(path: Path, max_bytes: int) -> bytes:
             or info.st_nlink != 1
             or info.st_size < 0
             or info.st_size > max_bytes
+            or (before is not None and (info.st_dev, info.st_ino) != (before.st_dev, before.st_ino))
         ):
             raise ValueError("unsafe bounded file")
         with os.fdopen(fd, "rb", closefd=False) as handle:
