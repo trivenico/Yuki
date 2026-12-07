@@ -50,7 +50,7 @@ class ProactiveNotificationWorker:
         store: ProactiveAlertStore,
         *,
         owner_ids: Iterable[str],
-        consent_for_owner: Callable[[str], bool],
+        consent_for_owner: Callable[[str], bool] | None = None,
         deliver: Callable[..., object],
         worker_id: str,
         lease_seconds: int = 60,
@@ -72,8 +72,8 @@ class ProactiveNotificationWorker:
             raise TypeError("preference_store must be a NotificationPreferenceStore.")
         if channel not in {"email", "push", "in_app"}:
             raise ValueError("unsupported notification channel.")
-        if not callable(consent_for_owner) or not callable(deliver):
-            raise TypeError("consent_for_owner and deliver must be callable.")
+        if (preference_store is None and not callable(consent_for_owner)) or not callable(deliver):
+            raise TypeError("a consent resolver or preference store and a delivery adapter are required.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 300:
