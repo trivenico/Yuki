@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core.proactive_alerts import ProactiveAlertStore
-from automation.proactive_notification_worker import ProactiveNotificationWorker
+from automation.proactive_notification_worker import (
+    PermanentNotificationDeliveryError, ProactiveNotificationWorker,
+)
 
 
 class ProactiveNotificationWorkerTests(unittest.TestCase):
@@ -125,6 +127,20 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.assertEqual(result.status, "stopped")
         self.assertEqual(result.last_error_code, "OSError")
         self.assertEqual(stop.waits, 1)
+
+    def test_permanent_delivery_failure_is_not_retried(self):
+        calls = []
+        def deliver(**kwargs):
+            calls.append(kwargs)
+            raise PermanentNotificationDeliveryError("channel is permanently unavailable")
+        worker = self.worker(deliver=deliver)
+        cycle = worker.run_once(now=self.now)
+        self.assertEqual(cycle.failed, 1)
+        self.assertEqual(len(calls), 1)
+        history = self.store.notification_history(owner_id="owner-a")
+        self.assertEqual(history[0]["status"], "failed")
+        self.assertEqual(history[0]["attempts"], 1)
+        self.assertEqual(worker.run_once(now=self.now).claimed, 0)
 
     def test_rejects_unbounded_or_invalid_owner_configuration(self):
         with self.assertRaises(ValueError):
