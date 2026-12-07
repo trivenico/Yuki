@@ -77,7 +77,10 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.assertEqual(first.failed, 1)
         history = self.store.notification_history(owner_id="owner-a")
         self.assertEqual(history[0]["status"], "pending")
-        later = datetime(2026, 12, 7, 12, 2, tzinfo=timezone.utc)
+        self.assertEqual(worker.run_once(now=self.now).claimed, 0)
+        too_early = datetime(2026, 12, 7, 12, 9, 59, tzinfo=timezone.utc)
+        self.assertEqual(worker.run_once(now=too_early).claimed, 0)
+        later = datetime(2026, 12, 7, 12, 10, tzinfo=timezone.utc)
         second = worker.run_once(now=later)
         self.assertEqual(second.delivered, 1)
         self.assertEqual(attempts[0], attempts[1])
@@ -94,7 +97,7 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             ProactiveNotificationWorker(
-                self.store, owner_ids=("owner-a",) * 501,
+                self.store, owner_ids=tuple("owner-" + str(index) for index in range(501)),
                 consent_for_owner=lambda owner: True,
                 deliver=lambda **kwargs: True, worker_id="worker",
             )
