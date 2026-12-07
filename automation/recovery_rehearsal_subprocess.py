@@ -156,10 +156,13 @@ class SandboxedRecoveryCommand:
                             stderr_size += len(chunk)
                 if process.poll() is not None and process.stdout.closed and process.stderr.closed:
                     break
-            return_code = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            try:
+                return_code = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise TimeoutError("recovery_sandbox_timeout") from None
             if return_code != 0:
                 raise RuntimeError("recovery_sandbox_failed_exit_" + str(return_code))
-        except (TimeoutError, ValueError, RuntimeError):
+        except BaseException:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
