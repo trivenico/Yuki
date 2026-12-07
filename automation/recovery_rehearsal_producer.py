@@ -48,6 +48,12 @@ class IsolatedRecoveryRehearsalRunner(Protocol):
 
 
 @runtime_checkable
+class RecoverySandboxReadiness(Protocol):
+    @property
+    def health(self) -> dict: ...
+
+
+@runtime_checkable
 class ImmutableRehearsalEvidenceWriter(Protocol):
     supports_immutable_retention: bool
 
@@ -64,7 +70,8 @@ class RecoveryRehearsalEvidenceProducer:
                  rehearsal_runner: IsolatedRecoveryRehearsalRunner,
                  archive: ImmutableRehearsalEvidenceWriter,
                  signing_key: bytes, key_id: str, retention_days: int = 90,
-                 max_rehearsal_seconds: int = 1800):
+                 max_rehearsal_seconds: int = 1800,
+                 worker_host: RecoverySandboxReadiness | None = None):
         if not callable(getattr(backup_verifier, "verify_backup", None)):
             raise TypeError("backup_verifier_invalid")
         if not callable(getattr(rehearsal_runner, "run_rehearsal", None)):
@@ -82,6 +89,9 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError("retention_days_out_of_range")
         if type(max_rehearsal_seconds) is not int or not 1 <= max_rehearsal_seconds <= 86400:
             raise ValueError("max_rehearsal_seconds_out_of_range")
+        if worker_host is not None and not isinstance(worker_host, RecoverySandboxReadiness):
+            raise TypeError("recovery_worker_host_readiness_invalid")
+        self.worker_host = worker_host
         self.max_rehearsal_seconds = max_rehearsal_seconds
         self.backup_verifier = backup_verifier
         self.rehearsal_runner = rehearsal_runner
@@ -102,7 +112,18 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError(field + "_invalid")
         return value
 
+    def _require_worker_ready(self) -> None:
+        if self.worker_host is None:
+            return
+        try:
+            health = self.worker_host.health
+        except Exception:
+            raise RuntimeError("recovery_sandbox_worker_not_ready") from None
+        if not isinstance(health, dict) or health.get("status") != "ready":
+            raise RuntimeError("recovery_sandbox_worker_not_ready")
+
     def produce(self, *, review: dict, now: datetime | None = None) -> dict:
+        self._require_worker_ready()
         required = ("review_id", "decision", "candidate_sequence", "candidate_head_hash", "assessment_sha256")
         if not isinstance(review, dict) or any(field not in review for field in required):
             raise ValueError("recovery_review_binding_incomplete")
@@ -127,6 +148,7 @@ class RecoveryRehearsalEvidenceProducer:
         if backup_at > current:
             raise ValueError("backup_verification_time_invalid")
 
+        self._require_worker_ready()
         rehearsal = self.rehearsal_runner.run_rehearsal(review=review, backup=backup)
         if not isinstance(rehearsal, IsolatedRehearsalResult) or rehearsal.passed is not True:
             raise ValueError("isolated_rehearsal_failed")
