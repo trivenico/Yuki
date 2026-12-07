@@ -11,6 +11,7 @@ import json
 import re
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from core.proactive_alerts import ProactiveAlertStore
@@ -21,6 +22,7 @@ _PROVIDER_HEALTH_PATH = "/v1/providers/health"
 _PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
 _PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
 _NOTIFICATION_PREFERENCES_PATH = "/v1/notifications/preferences"
+_AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -33,7 +35,8 @@ class AuthenticatedAgentRegistryAPI:
                  health_store: AgentHealthStore | None = None,
                  provider_health_store: ProviderHealthStore | None = None,
                  proactive_alert_store: ProactiveAlertStore | None = None,
-                 notification_preference_store: NotificationPreferenceStore | None = None):
+                 notification_preference_store: NotificationPreferenceStore | None = None,
+                 agent_manifest_store: AgentManifestStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
@@ -49,6 +52,9 @@ class AuthenticatedAgentRegistryAPI:
         self.provider_health_store = provider_health_store
         self.proactive_alert_store = proactive_alert_store
         self.notification_preference_store = notification_preference_store
+        if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
+            raise TypeError("agent_manifest_store must be an AgentManifestStore")
+        self.agent_manifest_store = agent_manifest_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -61,7 +67,8 @@ class AuthenticatedAgentRegistryAPI:
         if (
             path != _PREFIX
             and not path.startswith(_PREFIX + "/")
-            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH}
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH, _AGENT_MANIFESTS_PATH, _AGENT_MANIFESTS_PATH + "/pending"}
+            and not path.startswith(_AGENT_MANIFESTS_PATH + "/")
             and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
         ):
             await self.app(scope, receive, send)
@@ -71,6 +78,80 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _AGENT_MANIFESTS_PATH or path == _AGENT_MANIFESTS_PATH + "/pending":
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                if path.endswith("/pending"):
+                    if method != "GET":
+                        return await self._respond(send, 405, {"error": "method_not_allowed"})
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    records = await asyncio.to_thread(
+                        self.agent_manifest_store.list, state="pending", limit=200,
+                    )
+                    return await self._respond(send, 200, {"manifests": list(records)})
+                if method == "GET":
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    records = await asyncio.to_thread(
+                        self.agent_manifest_store.list, state="approved", limit=200,
+                    )
+                    return await self._respond(send, 200, {"manifests": list(records)})
+                if method == "POST":
+                    body = await self._body(receive)
+                    if set(body) != {"manifest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.submit,
+                        owner_id=user.user_id, manifest=body["manifest"],
+                    )
+                    return await self._respond(send, 201, {"manifest": record})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+
+            manifest_match = re.fullmatch(
+                re.escape(_AGENT_MANIFESTS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:\\.[0-9]{1,5}){2})(?:/(review|revoke))?",
+                path,
+            )
+            if manifest_match is not None:
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                agent_id, version, operation = manifest_match.groups()
+                if operation is None:
+                    if method != "GET":
+                        return await self._respond(send, 405, {"error": "method_not_allowed"})
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.get, agent_id=agent_id, version=version,
+                    )
+                    if record is None:
+                        return await self._respond(send, 404, {"error": "not_found"})
+                    if record["state"] != "approved" and record["owner_id"] != user.user_id and not self._has(user, "agents:manage"):
+                        return await self._respond(send, 404, {"error": "not_found"})
+                    return await self._respond(send, 200, {"manifest": record})
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                body = await self._body(receive)
+                if operation == "review":
+                    if set(body) != {"digest", "approve"} or type(body["approve"]) is not bool:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.review,
+                        reviewer_id=user.user_id, agent_id=agent_id, version=version,
+                        expected_digest=body["digest"], approve=body["approve"],
+                    )
+                else:
+                    if set(body) != {"digest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    record = await asyncio.to_thread(
+                        self.agent_manifest_store.revoke,
+                        reviewer_id=user.user_id, agent_id=agent_id, version=version,
+                        expected_digest=body["digest"],
+                    )
+                return await self._respond(send, 200, {"manifest": record})
+
             if path == _NOTIFICATION_PREFERENCES_PATH:
                 # Any authenticated owner may manage only their own notification choices.
                 if self.notification_preference_store is None:
