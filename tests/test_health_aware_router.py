@@ -23,7 +23,7 @@ class HealthAwareAgentRouterTests(unittest.TestCase):
             self.runtime, str(root / "agents.sqlite3"),
             (
                 SpecialistAgent("research", "Research", frozenset({"research"}), "emit", frozenset({"web:read"})),
-                SpecialistAgent("research2", "Research 2", frozenset({"research", "summarize"}), "emit", frozenset({"web:read"})),
+                SpecialistAgent("research2", "Research 2", frozenset({"research"}), "emit", frozenset({"web:read"})),
                 SpecialistAgent("disabled", "Disabled", frozenset({"research"}), "emit", frozenset({"web:read"}), False),
                 SpecialistAgent("unauthorized", "Unauthorized", frozenset({"research"}), "emit"),
             ),
