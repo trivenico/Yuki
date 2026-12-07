@@ -181,13 +181,22 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
 
     def test_worker_readiness_gates_backup_and_is_rechecked_before_rehearsal(self):
         class Worker:
-            def __init__(self):
+            def __init__(self, profile, argv):
                 self.ready = False
+                self.config = type("Config", (), {
+                    "profile": profile,
+                    "build_launcher": lambda _self: type("Launcher", (), {"build_argv": lambda _launcher: argv})(),
+                })()
             @property
             def health(self):
                 return {"status": "ready" if self.ready else "not_ready"}
 
-        worker = Worker()
+        profile = object()
+        argv = ("/usr/bin/container-runtime", "run", "pinned-image")
+        command = type("Command", (), {"argv": argv, "profile": profile})()
+        self.backup.command = command
+        self.runner.command = command
+        worker = Worker(profile, argv)
         producer = RecoveryRehearsalEvidenceProducer(
             backup_verifier=self.backup, rehearsal_runner=self.runner,
             archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
