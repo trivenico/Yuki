@@ -423,3 +423,30 @@ operator approval path re-verifies the signature and live lease binding before
 the atomic clearance. This SQLite evidence store remains single-host/local
 filesystem only; multi-host recovery requires a shared transactional store
 with equivalent immutable-record and fencing semantics.
+
+#### Recovery evidence capacity and archival export
+
+The local prepared-evidence table now has configurable hard limits
+(`max_prepared_records`, default 1,000; `max_receipt_bytes`, default 256 KiB).
+When either bound is reached, new evidence preparation fails closed rather
+than deleting old records or weakening the quarantine gate. Operators can
+produce a bounded, token-free archive bundle with
+`export_prepared_evidence_archive(limit=...)`; each bundle includes a digest
+over its canonical records, and
+`verify_prepared_evidence_integrity()` checks the signed-payload digest for
+all locally retained entries.
+
+The export is an archival handoff artifact, not proof that a remote archive
+accepted or retained it. The host must store it in its independently
+configured immutable archive and verify the provider's exact object version
+and retention metadata before treating archival as complete. Local evidence
+is deliberately not deleted or compacted by this code: unresolved quarantines
+must remain recoverable, and the current append-only schema has no safe purge
+protocol. Once capacity is reached, operators must expand/migrate the trusted
+store through a separately reviewed retention procedure. The SQLite store is
+single-host/local-filesystem only.
+
+Normal producer completion can release only an active lease. A quarantined
+lease can now be cleared only through the signed termination evidence and
+explicit operator approval path; possession of the former lease token is not
+sufficient.
