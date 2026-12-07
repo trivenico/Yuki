@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,11 +53,26 @@ class CodingExecutionReconciliationStoreTests(unittest.TestCase):
         self.assertEqual(record.resolution, "confirmed_completed")
 
     def test_completed_attempt_cannot_be_reconciled(self):
+        evidence = CodingTaskExecutionEvidence(
+            self.attempt_id, "task-123", "a" * 64, "b" * 64, "e" * 64,
+            10, 0, False, False, 0.1, datetime.now(timezone.utc).isoformat(),
+        )
+        self.store.record(evidence)
         self.store.finish_attempt(self.attempt_id, state="completed")
         with self.assertRaisesRegex(CodingTaskExecutionError, "only reserved or uncertain"):
             self.store.reconcile_attempt(
                 self.attempt_id, operator_id="operator-1", resolution="inconclusive",
             )
+
+    def test_evidence_must_match_reserved_attempt(self):
+        bad = CodingTaskExecutionEvidence(
+            self.attempt_id, "another-task", "a" * 64, "b" * 64, "e" * 64,
+            10, 0, False, False, 0.1, datetime.now(timezone.utc).isoformat(),
+        )
+        with self.assertRaisesRegex(CodingTaskExecutionError, "does not match"):
+            self.store.record(bad)
+        with self.assertRaisesRegex(CodingTaskExecutionError, "require persisted"):
+            self.store.finish_attempt(self.attempt_id, state="completed")
 
     def test_reconciliation_inputs_are_bounded(self):
         with self.assertRaises(ValueError):
