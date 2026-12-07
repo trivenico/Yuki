@@ -7,6 +7,7 @@ class AuthenticatedPrincipal:
     actor_id: str
     session_id: str
     permissions: frozenset[str]
+    role: str = "user"
 
 class WorkflowApprovalService:
     APPROVE_PERMISSION = "workflow:approve"
