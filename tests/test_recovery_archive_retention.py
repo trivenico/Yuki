@@ -5,7 +5,20 @@ from datetime import datetime, timedelta, timezone
 from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
 from automation.recovery_execution_archive import RecoveryEvidenceArchiver
 from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
-from tests.test_recovery_execution_archive import MemoryArchive
+import hashlib
+
+class MemoryArchive:
+    supports_immutable_retention = True
+    def __init__(self): self.objects = {}
+    def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+        if object_key in self.objects: raise ValueError("immutable_object_exists")
+        if hashlib.sha256(content).hexdigest() != content_sha256: raise ValueError("digest_mismatch")
+        version = "v1"
+        self.objects[(object_key, version)] = (content, retention_until)
+        return {"object_key": object_key, "version_id": version, "content_sha256": content_sha256,
+                "retention_until": retention_until.isoformat(), "archived_at": datetime.now(timezone.utc).isoformat()}
+    def get(self, *, object_key, version_id): return self.objects[(object_key, version_id)][0]
+    def get_retention_until(self, *, object_key, version_id): return self.objects[(object_key, version_id)][1]
 
 
 class RecoveryArchiveRetentionTests(unittest.TestCase):
