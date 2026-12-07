@@ -76,7 +76,7 @@ class ContainerRuntimeRecoverySupervisor:
 
     def _matching_ids(self, lease_digest: str, run_id: str) -> list[str]:
         output = self._run(
-            "ps", "-q", "--filter", "label=" + self.LABEL_WORKER + "=" + self.worker_host_id,
+            "ps", "-a", "-q", "--filter", "label=" + self.LABEL_WORKER + "=" + self.worker_host_id,
             "--filter", "label=" + self.LABEL_LEASE + "=" + lease_digest,
             "--filter", "label=" + self.LABEL_RUN + "=" + run_id,
         )
@@ -101,9 +101,8 @@ class ContainerRuntimeRecoverySupervisor:
             config = record.get("Config") or {}
             labels = config.get("Labels") or {}
             state = record.get("State") or {}
-            image = record.get("Image")
-            if (not isinstance(record, dict)
-                    or labels.get(self.LABEL_WORKER) != self.worker_host_id
+            configured_image = config.get("Image")
+            if (labels.get(self.LABEL_WORKER) != self.worker_host_id
                     or labels.get(self.LABEL_LEASE) != lease_digest
                     or labels.get(self.LABEL_RUN) != run_id
                     or configured_image != self.expected_image_reference
@@ -133,8 +132,11 @@ class ContainerRuntimeRecoverySupervisor:
         # for this exact worker/lease/run; container state alone is insufficient.
         if self._process_checker(self.worker_host_id, digest, run_id) is not True:
             raise RuntimeError("recovery_supervisor_matching_process_remains")
-        # A second label query detects a newly appearing matching container.
-        if self._matching_ids(digest, run_id):
+        # A second all-containers query detects a newly appearing or still-running
+        # matching container, including containers that exited during stop.
+        final_ids = self._matching_ids(digest, run_id)
+        final_records = self._inspect(final_ids, lease_digest=digest, run_id=run_id)
+        if any(record["State"]["Running"] for record in final_records):
             raise RuntimeError("recovery_supervisor_matching_container_remains")
         payload = {
             "version": 1, "algorithm": "HMAC-SHA256", "key_id": self.signing_key_id,
