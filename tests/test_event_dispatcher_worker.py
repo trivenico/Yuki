@@ -83,6 +83,15 @@ class EventDispatcherWorkerTests(unittest.TestCase):
         self.assertEqual(self.worker.health.status, "healthy")
         self.assertEqual(self.worker.health.cycles, 2)
 
+    def test_lost_lease_is_reported_as_degraded(self):
+        self.inbox.dispatch_pending = lambda *args, **kwargs: [
+            {"event_id": "evt", "state": "lease_lost", "workflow_run_id": "run"}
+        ]
+        cycle = self.worker.run_once()
+        self.assertEqual(cycle.retryable_failures, 1)
+        self.assertEqual(self.worker.health.status, "degraded")
+        self.assertEqual(self.worker.health.last_error_code, "dispatch_not_acknowledged")
+
     def test_rejects_invalid_bounds(self):
         with self.assertRaises(ValueError):
             EventDispatcherWorker(
