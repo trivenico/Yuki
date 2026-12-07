@@ -1,0 +1,102 @@
+"""Tests for provider-neutral immutable checkpoint archival."""
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from core.proactive_alerts import ProactiveAlertStore
+from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+
+
+class MemoryImmutableArchive:
+    supports_immutable_retention = True
+
+    def __init__(self):
+        self.objects = {}
+
+    def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+        if object_key in self.objects:
+            raise ValueError("object_already_exists")
+        if hashlib.sha256(content).hexdigest() != content_sha256:
+            raise ValueError("digest_invalid")
+        version = "version-1"
+        self.objects[object_key] = (version, content, retention_until)
+        now = datetime.now(timezone.utc).isoformat()
+        return {
+            "object_key": object_key, "version_id": version,
+            "content_sha256": content_sha256,
+            "retention_until": retention_until.isoformat(), "archived_at": now,
+        }
+
+    def get(self, *, object_key, version_id):
+        version, content, _ = self.objects[object_key]
+        if version != version_id:
+            raise ValueError("version_not_found")
+        return content
+
+
+class CheckpointArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = ProactiveAlertStore(Path(self.tmp.name) / "alerts.sqlite")
+        self.archive = MemoryImmutableArchive()
+        self.key = b"yuki-checkpoint-archive-test-signing-key-32-bytes"
+        self.archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.store, archive=self.archive, signing_key=self.key,
+            key_id="test-key-v1", retention_days=90,
+        )
+
+    def test_archive_writes_immutable_object_and_verifies_readback(self):
+        now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        receipt = self.archiver.archive_checkpoint(now=now)
+        self.assertEqual(receipt["verification"], "readback_and_local_prefix_verified")
+        self.assertEqual(receipt["checkpoint_sequence"], 0)
+        self.assertEqual(len(self.archive.objects), 1)
+        stored = next(iter(self.archive.objects.values()))
+        self.assertGreaterEqual(stored[2], now + timedelta(days=90))
+        with self.assertRaisesRegex(ValueError, "object_already_exists"):
+            self.archive.put_immutable(
+                object_key=receipt["object_key"], content=b"overwrite",
+                retention_until=now + timedelta(days=90),
+                content_sha256=hashlib.sha256(b"overwrite").hexdigest(), metadata={},
+            )
+
+    def test_rejects_adapter_without_immutable_retention(self):
+        class WeakArchive:
+            supports_immutable_retention = False
+        with self.assertRaisesRegex(ValueError, "immutable_retention"):
+            NotificationReconciliationCheckpointArchiver(
+                store=self.store, archive=WeakArchive(), signing_key=self.key,
+                key_id="test-key-v1",
+            )
+
+    def test_readback_tampering_is_detected(self):
+        class TamperingArchive(MemoryImmutableArchive):
+            def get(self, *, object_key, version_id):
+                return b"tampered"
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.store, archive=TamperingArchive(), signing_key=self.key,
+            key_id="test-key-v1",
+        )
+        with self.assertRaisesRegex(ValueError, "readback_digest_mismatch"):
+            archiver.archive_checkpoint()
+
+    def test_rejects_short_retention_receipt(self):
+        class ShortRetentionArchive(MemoryImmutableArchive):
+            def put_immutable(self, **kwargs):
+                result = super().put_immutable(**kwargs)
+                result["retention_until"] = datetime.now(timezone.utc).isoformat()
+                return result
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.store, archive=ShortRetentionArchive(), signing_key=self.key,
+            key_id="test-key-v1",
+        )
+        with self.assertRaisesRegex(ValueError, "retention_shorter"):
+            archiver.archive_checkpoint()
+
+
+if __name__ == "__main__":
+    unittest.main()
