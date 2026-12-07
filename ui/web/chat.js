@@ -1811,8 +1811,44 @@
                 heading.textContent = memory.category + " · " + memory.id;
                 const content = document.createElement("p");
                 content.textContent = memory.text;
+                const editor = document.createElement("textarea");
+                editor.className = "memory-review-editor";
+                editor.rows = 3;
+                editor.maxLength = 4000;
+                editor.value = memory.text;
+                editor.setAttribute("aria-label", "Correct memory text");
+                const category = document.createElement("select");
+                category.className = "memory-review-category";
+                ["note", "preference", "lesson"].forEach((value) => {
+                  const option = document.createElement("option");
+                  option.value = value;
+                  option.textContent = value;
+                  option.selected = value === memory.category;
+                  category.append(option);
+                });
                 const actions = document.createElement("div");
                 actions.className = "memory-review-actions";
+                const saveCorrection = document.createElement("button");
+                saveCorrection.className = "integration-action";
+                saveCorrection.type = "button";
+                saveCorrection.textContent = "Save correction";
+                saveCorrection.addEventListener("click", async () => {
+                  if (!editor.value.trim()) { toast("Memory text cannot be empty."); return; }
+                  if (!window.confirm("Save this correction? It will mark the entry as owner-confirmed.")) return;
+                  saveCorrection.disabled = true;
+                  try {
+                    const result = await api("/v1/memory/" + encodeURIComponent(memory.id), {
+                      method: "PATCH",
+                      body: JSON.stringify({ text: editor.value, category: category.value })
+                    });
+                    content.textContent = result.memory.text;
+                    heading.textContent = result.memory.category + " · " + result.memory.id;
+                    editor.value = result.memory.text;
+                    category.value = result.memory.category;
+                    toast("Memory correction saved.");
+                  } catch (error) { toast(error.message); }
+                  finally { saveCorrection.disabled = false; }
+                });
                 const confirmMemory = document.createElement("button");
                 confirmMemory.className = "integration-action";
                 confirmMemory.type = "button";
@@ -1826,8 +1862,8 @@
                     toast("Memory confirmation recorded.");
                   } catch (error) { toast(error.message); confirmMemory.disabled = false; }
                 });
-                actions.append(confirmMemory);
-                article.append(heading, content, actions);
+                actions.append(saveCorrection, confirmMemory);
+                article.append(heading, content, editor, category, actions);
                 detail.append(article);
               });
               detail.hidden = false;
