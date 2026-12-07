@@ -11,6 +11,7 @@ from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from core.proactive_alerts import ProactiveAlertStore
 
 
 class FakeAuth:
@@ -39,8 +40,10 @@ class AgentRegistryAPITests(unittest.TestCase):
         )
         self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))
         self.provider_health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite"))
+        self.alerts = ProactiveAlertStore(str(Path(self.tmp.name) / "alerts.sqlite"))
         self.app = AuthenticatedAgentRegistryAPI(
             None, FakeAuth(), self.coordinator, self.health, self.provider_health,
+            self.alerts,
         )
 
     def request(self, method, path, *, token="admin", body=None):
@@ -128,6 +131,46 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.assertEqual(headers[b"cache-control"], b"no-store")
         self.assertEqual(self.request("GET", "/v1/providers/health", token="user")[0], 403)
         self.assertEqual(self.request("POST", "/v1/providers/health")[0], 405)
+
+    def test_provider_alerts_are_owner_scoped_and_acknowledgeable(self):
+        self.provider_health.record_probe(provider_id="provider-a", available=True)
+        for _ in range(5):
+            self.provider_health.record_outcome(
+                provider_id="provider-a", agent_id="research",
+                succeeded=False, latency_ms=50, error_code="provider_error",
+            )
+        status, result, _ = self.request("GET", "/v1/providers/alerts", token="operator")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["alerts"]), 1)
+        alert = result["alerts"][0]
+        self.assertEqual(alert["category"], "provider_circuit_open")
+        self.assertIsNone(alert["acknowledged_at"])
+        fingerprint = alert["fingerprint"]
+        status, result, _ = self.request(
+            "POST", "/v1/providers/alerts/" + fingerprint + "/acknowledge",
+            token="operator",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["alert"]["acknowledged_by"], "operator-1")
+        self.assertIsNotNone(result["alert"]["acknowledged_at"])
+        status, result, _ = self.request("GET", "/v1/providers/alerts", token="operator")
+        self.assertEqual(result["alerts"][0]["acknowledged_by"], "operator-1")
+        self.assertEqual(self.request("GET", "/v1/providers/alerts", token="user")[0], 403)
+        self.assertEqual(self.request(
+            "POST", "/v1/providers/alerts/" + fingerprint + "/acknowledge",
+            token="admin",
+        )[0], 404)
+
+    def test_provider_alerts_require_configured_store(self):
+        app = AuthenticatedAgentRegistryAPI(
+            None, FakeAuth(), self.coordinator, self.health, self.provider_health,
+        )
+        original = self.app
+        self.app = app
+        try:
+            self.assertEqual(self.request("GET", "/v1/providers/alerts")[0], 503)
+        finally:
+            self.app = original
 
     def test_provider_health_endpoint_fails_closed_when_not_configured(self):
         app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
