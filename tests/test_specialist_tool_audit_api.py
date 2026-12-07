@@ -399,16 +399,28 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
 
     def test_checkpoint_creation_refuses_corrupt_reconciliation_chain(self):
         key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        created = datetime.now(timezone.utc) - timedelta(minutes=5)
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=created,
+        )
+        claimed = self.alert_store.claim_notification(owner_id="private-owner", now=created)
+        self.alert_store.reconcile_expired_notification(
+            notification_id=claimed["notification_id"], actor_id="operator-123",
+            decision="confirmed_delivered", evidence_ref="provider-receipt-789",
+            now=datetime.now(timezone.utc),
+        )
         with self.alert_store._connect() as db:
             db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
             db.execute("""
                 UPDATE proactive_notification_reconciliation_chain
                 SET entry_hash=? WHERE sequence=1
             """, ("f" * 64,))
-        checkpoint = self.alert_store.create_notification_reconciliation_checkpoint(
-            signing_key=key, key_id="test-key-v1",
-        )
-        self.assertEqual(checkpoint["payload"]["sequence"], 0)
+        with self.assertRaisesRegex(ValueError, "notification_reconciliation_chain_invalid"):
+            self.alert_store.create_notification_reconciliation_checkpoint(
+                signing_key=key, key_id="test-key-v1",
+            )
 
     def test_concurrent_notification_reconciliation_has_one_winner(self):
         created = datetime.now(timezone.utc) - timedelta(minutes=5)
