@@ -50,6 +50,24 @@ class RootCauseIntelligenceTests(unittest.TestCase):
         )
         self.assertEqual(result.confidence, "low")
 
+    def test_rejects_malformed_dependency_graph_entries(self):
+        report = self.report({"api": "unhealthy", "worker": "unhealthy"})
+        invalid_graphs = [
+            {"database": "api"},
+            {"database": ["api", ""]},
+            {"database": ["api", 42]},
+            {"": ["api", "worker"]},
+        ]
+        for graph in invalid_graphs:
+            with self.subTest(graph=graph), self.assertRaises((TypeError, ValueError)):
+                RootCauseIntelligence.analyze(report, graph)
+
+    def test_rejects_oversized_dependency_graph(self):
+        report = self.report({})
+        graph = {f"dependency-{index}": [] for index in range(501)}
+        with self.assertRaises(ValueError):
+            RootCauseIntelligence.analyze(report, graph)
+
     def test_rejects_invalid_inputs(self):
         with self.assertRaises(TypeError):
             RootCauseIntelligence.analyze({}, {})
