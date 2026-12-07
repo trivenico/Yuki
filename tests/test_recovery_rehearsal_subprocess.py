@@ -10,6 +10,7 @@ from automation.recovery_rehearsal_subprocess import (
     SandboxedIsolatedRecoveryRehearsalRunner,
     SandboxIsolationProfile,
     ContainerRuntimeSandbox,
+    RecoverySandboxWorkerConfig,
 )
 
 
@@ -81,6 +82,28 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
                 profile=self.profile(),
                 container_argv=["/opt/yuki/rehearse"],
             )
+
+    def test_worker_config_requires_dedicated_host_and_builds_fixed_launcher(self):
+        with tempfile.TemporaryDirectory() as backup_dir:
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a",
+                dedicated_worker_host=True,
+                runtime_executable=sys.executable,
+                allowed_runtime_executables=(sys.executable,),
+                image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+                profile=self.profile(),
+                container_argv=("/opt/yuki/rehearse",),
+                backup_directory=backup_dir,
+            )
+            self.assertEqual(config.build_launcher().build_argv()[-1], "/opt/yuki/rehearse")
+            with self.assertRaisesRegex(ValueError, "recovery_dedicated_worker_host_required"):
+                RecoverySandboxWorkerConfig(
+                    worker_host_id="shared-app-host", dedicated_worker_host=False,
+                    runtime_executable=sys.executable,
+                    allowed_runtime_executables=(sys.executable,),
+                    image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+                    profile=self.profile(), container_argv=("/opt/yuki/rehearse",),
+                )
 
     def test_command_uses_minimal_environment_and_validates_json(self):
         code = "import json,os; print(json.dumps({'profile':os.environ.get('YUKI_ISOLATION_PROFILE'),'secret':os.environ.get('PRODUCTION_TOKEN')}))"
