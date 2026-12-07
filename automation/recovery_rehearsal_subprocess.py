@@ -388,12 +388,15 @@ class RecoverySandboxWorkerHost:
     not wired into the application API or ASGI lifecycle.
     """
 
-    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15):
+    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15, execution_lease_store=None):
         if not isinstance(config, RecoverySandboxWorkerConfig):
             raise TypeError("recovery_sandbox_worker_config_required")
         if type(probe_timeout_seconds) is not int or not 1 <= probe_timeout_seconds <= 60:
             raise ValueError("recovery_sandbox_probe_timeout_out_of_range")
+        if execution_lease_store is not None and not callable(getattr(execution_lease_store, "quarantine_if_expired", None)):
+            raise TypeError("recovery_execution_lease_store_invalid")
         self.config = config
+        self.execution_lease_store = execution_lease_store
         self.probe_timeout_seconds = probe_timeout_seconds
         self._ready = False
         self._last_error = "not_started"
@@ -403,6 +406,11 @@ class RecoverySandboxWorkerHost:
         """Perform bounded runtime and local-image checks; fail closed."""
         self._ready = False
         self._last_error = "runtime_probe_failed"
+        if self.execution_lease_store is not None:
+            lease = self.execution_lease_store.quarantine_if_expired()
+            if lease["state"] in ("active", "quarantined"):
+                self._last_error = "recovery_execution_lease_" + lease["state"]
+                return self.health
         env = {
             "PATH": "/usr/bin:/bin",
             "LANG": "C.UTF-8",
@@ -441,6 +449,10 @@ class RecoverySandboxWorkerHost:
         return self.health
 
     def stop(self) -> None:
+        if self.execution_lease_store is not None:
+            lease = self.execution_lease_store.quarantine_if_expired()
+            if lease["state"] in ("active", "quarantined"):
+                raise RuntimeError("recovery_execution_lease_" + lease["state"])
         self._ready = False
         self._last_error = "stopped"
 
@@ -454,6 +466,8 @@ class RecoverySandboxWorkerHost:
             "image_digest": self.config.profile.image_digest,
             "isolation_profile_id": self.config.profile.profile_id,
             "last_error_code": self._last_error,
+            "execution_lease_state": (self.execution_lease_store.health.get("state")
+                                      if self.execution_lease_store is not None else "not_configured"),
         }
 
     def create_command(self, *, timeout_seconds: int = 900, output_bytes: int = 1024 * 1024) -> SandboxedRecoveryCommand:
