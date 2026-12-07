@@ -6,6 +6,7 @@ schedule work, send notifications, retry tasks, or authorize actions.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -115,6 +116,59 @@ class ProactiveAlertStore:
                     SELECT RAISE(ABORT, 'notification_reconciliation_is_immutable');
                 END
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS proactive_notification_reconciliation_chain (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reconciliation_id TEXT NOT NULL UNIQUE,
+                    canonical_entry TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    entry_hash TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_notification_reconciliation_chain_no_update
+                BEFORE UPDATE ON proactive_notification_reconciliation_chain
+                BEGIN
+                    SELECT RAISE(ABORT, 'notification_reconciliation_chain_is_immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_notification_reconciliation_chain_no_delete
+                BEFORE DELETE ON proactive_notification_reconciliation_chain
+                BEGIN
+                    SELECT RAISE(ABORT, 'notification_reconciliation_chain_is_immutable');
+                END
+            """)
+            # Backfill pre-chain reconciliation records once, in deterministic order.
+            db.execute("BEGIN IMMEDIATE")
+            previous_hash = "0" * 64
+            existing = db.execute("""
+                SELECT r.reconciliation_id, r.notification_id, r.owner_id, r.actor_id,
+                       r.decision, r.evidence_ref, r.decided_at,
+                       c.entry_hash AS stored_hash
+                FROM proactive_notification_reconciliation r
+                LEFT JOIN proactive_notification_reconciliation_chain c
+                  ON c.reconciliation_id=r.reconciliation_id
+                ORDER BY r.decided_at ASC, r.reconciliation_id ASC
+            """).fetchall()
+            chain_count = db.execute(
+                "SELECT COUNT(*) AS count FROM proactive_notification_reconciliation_chain"
+            ).fetchone()["count"]
+            if chain_count == 0 and existing:
+                for row in existing:
+                    entry = {key: row[key] for key in (
+                        "reconciliation_id", "notification_id", "owner_id", "actor_id",
+                        "decision", "evidence_ref", "decided_at",
+                    )}
+                    canonical = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    entry_hash = hashlib.sha256((previous_hash + "\\n" + canonical).encode("utf-8")).hexdigest()
+                    db.execute("""
+                        INSERT INTO proactive_notification_reconciliation_chain
+                            (reconciliation_id, canonical_entry, previous_hash, entry_hash)
+                        VALUES (?, ?, ?, ?)
+                    """, (row["reconciliation_id"], canonical, previous_hash, entry_hash))
+                    previous_hash = entry_hash
+            db.commit()
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_incident_projection_cursor (
                     projection_name TEXT PRIMARY KEY,
@@ -468,6 +522,27 @@ class ProactiveAlertStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (reconciliation_id, notification_id, row["owner_id"], actor_id,
                   decision, evidence_ref, timestamp))
+            previous = db.execute("""
+                SELECT entry_hash FROM proactive_notification_reconciliation_chain
+                ORDER BY sequence DESC LIMIT 1
+            """).fetchone()
+            previous_hash = "0" * 64 if previous is None else previous["entry_hash"]
+            entry = {
+                "reconciliation_id": reconciliation_id,
+                "notification_id": notification_id,
+                "owner_id": row["owner_id"],
+                "actor_id": actor_id,
+                "decision": decision,
+                "evidence_ref": evidence_ref,
+                "decided_at": timestamp,
+            }
+            canonical = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            entry_hash = hashlib.sha256((previous_hash + "\\n" + canonical).encode("utf-8")).hexdigest()
+            db.execute("""
+                INSERT INTO proactive_notification_reconciliation_chain
+                    (reconciliation_id, canonical_entry, previous_hash, entry_hash)
+                VALUES (?, ?, ?, ?)
+            """, (reconciliation_id, canonical, previous_hash, entry_hash))
             if decision == "confirmed_delivered":
                 db.execute("""
                     UPDATE proactive_notification_outbox
@@ -489,6 +564,54 @@ class ProactiveAlertStore:
                 "notification_id": notification_id, "decision": decision,
                 "actor_id": actor_id, "evidence_ref": evidence_ref,
                 "decided_at": timestamp}
+
+    def verify_notification_reconciliation_chain(self) -> dict:
+        """Verify sequence continuity, canonical records, and the SHA-256 hash chain."""
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT sequence, reconciliation_id, canonical_entry, previous_hash, entry_hash
+                FROM proactive_notification_reconciliation_chain ORDER BY sequence ASC
+            """).fetchall()
+            source = {
+                row["reconciliation_id"]: dict(row)
+                for row in db.execute("""
+                    SELECT reconciliation_id, notification_id, owner_id, actor_id,
+                           decision, evidence_ref, decided_at
+                    FROM proactive_notification_reconciliation
+                """).fetchall()
+            }
+        previous_hash = "0" * 64
+        verified = 0
+        for expected_sequence, row in enumerate(rows, start=1):
+            if row["sequence"] != expected_sequence:
+                return {"valid": False, "verified_entries": verified, "failure": "sequence_gap"}
+            if row["previous_hash"] != previous_hash:
+                return {"valid": False, "verified_entries": verified, "failure": "previous_hash_mismatch"}
+            try:
+                entry = json.loads(row["canonical_entry"])
+            except (TypeError, ValueError):
+                return {"valid": False, "verified_entries": verified, "failure": "canonical_entry_invalid"}
+            if not isinstance(entry, dict) or set(entry) != {
+                "reconciliation_id", "notification_id", "owner_id", "actor_id",
+                "decision", "evidence_ref", "decided_at",
+            }:
+                return {"valid": False, "verified_entries": verified, "failure": "canonical_entry_invalid"}
+            canonical = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            if canonical != row["canonical_entry"] or source.get(row["reconciliation_id"]) != entry:
+                return {"valid": False, "verified_entries": verified, "failure": "source_record_mismatch"}
+            expected_hash = hashlib.sha256(
+                (previous_hash + "\\n" + canonical).encode("utf-8")
+            ).hexdigest()
+            if not secrets.compare_digest(expected_hash, row["entry_hash"]):
+                return {"valid": False, "verified_entries": verified, "failure": "entry_hash_mismatch"}
+            previous_hash = row["entry_hash"]
+            verified += 1
+        if verified != len(source):
+            return {"valid": False, "verified_entries": verified, "failure": "chain_entry_count_mismatch"}
+        return {
+            "valid": True, "verified_entries": verified,
+            "head_hash": previous_hash,
+        }
 
     def notification_reconciliation_history(self, *, notification_id: str) -> list[dict]:
         notification_id = self._validate_text(notification_id, "notification_id", 64)
