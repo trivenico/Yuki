@@ -49,6 +49,14 @@
             <p class="integration-empty">Loading schedules…</p>
           </div>
         </section>
+        <section class="memory-review-panel" aria-labelledby="memory-retention-heading">
+          <div class="integration-heading">
+            <span id="memory-retention-heading" class="section-label">MEMORY RETENTION</span>
+            <button id="refresh-memory-retention" class="quiet-button" type="button">Preview cleanup</button>
+          </div>
+          <p class="provider-health-note">Expired memories remain saved until you review and explicitly approve their deletion.</p>
+          <div id="memory-retention-list" class="integration-list" aria-live="polite" hidden></div>
+        </section>
         <section class="memory-review-panel" aria-labelledby="memory-review-heading">
           <div class="integration-heading">
             <span id="memory-review-heading" class="section-label">MEMORY REVIEW</span>
