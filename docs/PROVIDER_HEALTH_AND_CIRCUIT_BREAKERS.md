@@ -204,7 +204,7 @@ an enabled preference it suppresses the outbox item. The host adapter remains
 responsible for resolving the opaque reference to a verified provider
 destination and protecting channel credentials.
 
-Authenticated users can read and update their own channel choices through
+Any authenticated user can read and update only their own channel choices through
 `GET /v1/notifications/preferences` and
 `PUT /v1/notifications/preferences` with a `channel` and boolean
 `enabled`. Enabling an unprovisioned channel returns a conflict; the API
