@@ -69,6 +69,13 @@ class CompanionMemory:
         if not isinstance(query, str) or len(query) > 4000:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
         entries = self._store.list(limit=200)
+        from datetime import datetime, timezone
+        current = datetime.now(timezone.utc)
+        entries = [
+            entry for entry in entries
+            if self._store._parse_expiry(entry.get("expires_at")) is None
+            or self._store._parse_expiry(entry.get("expires_at")) > current
+        ]
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
@@ -88,16 +95,23 @@ class CompanionMemory:
             raise RuntimeError("Portable encrypted-memory backup requires the encrypted desktop memory backend.")
         return self._store.export_key_for_encrypted_backup(profile_id)
 
-    def remember(self, text: str, *, category: str = "note") -> dict:
+    def remember(
+        self, text: str, *, category: str = "note",
+        importance: float = 0.5, expires_at: str | None = None,
+    ) -> dict:
         if not self._enabled:
             raise MemoryConsentError(
                 "Memory is off. Explicitly enable memory before saving anything."
             )
-        return self._store.add(text, category=category)
+        return self._store.add(text, category=category, importance=importance, expires_at=expires_at)
 
     def list_memories(self, *, limit: int = 50) -> list[dict]:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
+
+    def retention_status(self) -> list[dict]:
+        """Expose active/expired metadata for owner review; never delete entries."""
+        return self._store.retention_status()
 
     def duplicate_candidates(self, *, threshold: float = 0.85, limit: int = 100) -> list[dict]:
         """Inspect a bounded snapshot and return suggestions without changing stored data."""
