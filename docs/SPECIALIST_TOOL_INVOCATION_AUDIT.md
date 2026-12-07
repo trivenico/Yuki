@@ -119,3 +119,8 @@ When the runtime composes the workflow API with the same `SpecialistToolAuditSto
 ## Unified specialist execution view
 
 The administrator workflow lifecycle panel includes an `Inspect specialist execution` action for each workflow run. It calls the owner-authorized specialist trace endpoint and displays the specialist ID, correlation UUID, and bounded audit event metadata. It does not render audit payloads, prompts, task results, or workspace evidence. If the task-event page has more records or the audit trace reaches its 50-event bound, the panel labels the view as partial and offers a link into the existing audit-history search for that correlation. An empty trace page is described as no linked invocation in the scanned events, not as proof that no invocation ever occurred. The feature is read-only and does not poll automatically.
+
+
+## Invocation reliability metadata
+
+Gateway-level `invocation_completed` and `invocation_failed` audit records now include a bounded `duration_ms` measurement derived from a monotonic clock (capped at 24 hours). Failed invocations carry a stable, low-cardinality `failure_class`: `authorization_denied`, `invalid_input`, or `execution_failed`. These fields avoid persisting exception messages or provider/task content. They measure the gateway invocation window, not end-to-end task latency, and do not establish exactly-once execution. Existing audit rows remain valid; these fields are additive payload metadata.
