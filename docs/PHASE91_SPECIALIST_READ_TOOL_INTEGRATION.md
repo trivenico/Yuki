@@ -206,3 +206,26 @@ pinned as `repository@sha256:<digest>`. `YUKI_CONTAINER_RUNTIME`
 may select an absolute Docker-compatible runtime executable. The test must be
 run on the actual production-equivalent worker host and image before enabling
 the recovery rehearsal pipeline; a skipped test is not evidence of isolation.
+
+
+
+### Dedicated recovery sandbox worker-host readiness
+
+A dedicated worker host may construct a `RecoverySandboxWorkerHost` from
+`RecoverySandboxWorkerConfig`. Its explicit `start()` handshake performs
+bounded, non-shell runtime-version and local-image inspection using a minimal
+environment. The exact configured repository-plus-digest must appear in the
+runtime's local image digest list; missing runtime, malformed inspection data,
+or a digest mismatch leaves the host not ready. Rehearsal commands cannot be
+created until this handshake succeeds, and `stop()` immediately closes that
+gate. Health reports only host ID, runtime path/version, profile and low-cardinality
+error codes.
+
+This readiness gate verifies daemon availability and local image identity; it
+does not replace the opt-in effective-isolation integration test. That test must
+run on the dedicated worker host and inspect actual container HostConfig and
+probe network/filesystem behavior. The worker-host service is intentionally not
+injected into `build_conversation_runtime`: the application/API host must never
+gain access to the container runtime socket. A process supervisor (for example,
+systemd or an equivalent isolated service manager) must own its start, restart,
+resource limits and shutdown.
