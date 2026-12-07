@@ -672,7 +672,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             def __init__(self):
                 self.objects = {}
             def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
-                self.objects[object_key] = ("v1", content)
+                self.objects[object_key] = ("v1", content, retention_until.isoformat())
                 return {
                     "object_key": object_key, "version_id": "v1",
                     "content_sha256": content_sha256,
@@ -680,10 +680,15 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
                     "archived_at": datetime.now(timezone.utc).isoformat(),
                 }
             def get(self, *, object_key, version_id):
-                version, content = self.objects[object_key]
+                version, content, retention = self.objects[object_key]
                 if version != version_id:
                     raise ValueError("version_not_found")
                 return content
+            def get_retention_until(self, *, object_key, version_id):
+                version, content, retention = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return retention
 
         key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
         archiver = NotificationReconciliationCheckpointArchiver(
@@ -724,11 +729,12 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         signature = hmac.new(key, canonical, hashlib.sha256).hexdigest()
         raw = json.dumps({"payload": payload, "signature": signature}, sort_keys=True, separators=(",", ":")).encode()
         object_key = "yuki/recovery-rehearsals/run-REC-4001/evidence.json"
-        rehearsal_archive.objects[object_key] = ("rehearsal-v1", raw)
+        retention_until = (now + timedelta(days=90)).isoformat()
+        rehearsal_archive.objects[object_key] = ("rehearsal-v1", raw, retention_until)
         evidence_receipt = {
             "object_key": object_key, "version_id": "rehearsal-v1",
             "content_sha256": hashlib.sha256(raw).hexdigest(),
-            "retention_until": (now + timedelta(days=90)).isoformat(),
+            "retention_until": retention_until,
         }
         path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates"
         body = json.dumps({
