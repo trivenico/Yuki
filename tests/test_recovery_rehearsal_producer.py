@@ -90,10 +90,12 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         self.assertEqual(result["candidate_sequence"], 7)
         self.assertEqual(result["verification"], "signed_manifest_archived_and_readback_verified")
         self.assertEqual(len(self.archive.objects), 1)
-        self.assertTrue(result["object_key"].startswith("yuki/recovery-rehearsals/"))
-        self.assertEqual(result["content_sha256"], hashlib.sha256(
-            self.archive.get(object_key=result["object_key"], version_id=result["version_id"])
+        receipt = result["receipt"]
+        self.assertTrue(receipt["object_key"].startswith("yuki/recovery-rehearsals/"))
+        self.assertEqual(receipt["content_sha256"], hashlib.sha256(
+            self.archive.get(object_key=receipt["object_key"], version_id=receipt["version_id"])
         ).hexdigest())
+        self.assertEqual(set(receipt), {"object_key", "version_id", "content_sha256", "retention_until"})
 
     def test_failed_backup_stops_before_rehearsal(self):
         self.backup.passed = False
