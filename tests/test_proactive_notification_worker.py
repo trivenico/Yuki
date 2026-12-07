@@ -36,6 +36,24 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
             worker_id="notification-worker",
         )
 
+    def test_notification_operations_reports_expired_leases_without_mutating_them(self):
+        item = self.store.claim_notification(
+            owner_id="owner-a", lease_seconds=10, now=self.now,
+        )
+        later = datetime(2026, 12, 7, 12, 0, 11, tzinfo=timezone.utc)
+        metrics = self.store.notification_operations(now=later)
+        self.assertEqual(metrics["counts_by_status"]["claimed"], 1)
+        self.assertEqual(metrics["expired_leases"], 1)
+        self.assertEqual(metrics["active_leases"], 0)
+        self.assertEqual(metrics["expired_lease_semantics"], "uncertain_provider_outcome")
+        self.assertEqual(
+            self.store.notification_history(owner_id="owner-a")[0]["status"], "claimed",
+        )
+        self.assertEqual(
+            self.store.claim_notification(owner_id="owner-a", now=later)["notification_id"],
+            item["notification_id"],
+        )
+
     def test_delivers_with_stable_idempotency_key_and_records_receipt(self):
         calls = []
         def deliver(**kwargs):
