@@ -215,16 +215,21 @@ class RecoveryEvidenceArchiver:
             missing, foreign, mismatched = [], [], []
             local_inventory = {"available": False}
 
-        complete = (not missing and not conflicts and not mismatched and not rejected
-                    and not pagination_gaps and local_inventory.get("available", True))
+        complete = (not missing and not foreign and not duplicates and not conflicts
+                    and not mismatched and not rejected and not pagination_gaps
+                    and local_inventory.get("available", True))
         if not verified:
             recommendation = "no_authenticated_archive"
         elif conflicts or mismatched:
             recommendation = "conflicting_archive_evidence_requires_operator_review"
         elif missing or pagination_gaps:
             recommendation = "archive_coverage_incomplete"
+        elif duplicates or foreign:
+            recommendation = "duplicate_or_foreign_archive_records_require_review"
         elif rejected:
             recommendation = "some_archive_receipts_rejected"
+        elif not local_inventory.get("available", True):
+            recommendation = "local_inventory_unavailable"
         else:
             recommendation = "local_prepared_evidence_coverage_verified"
         return {
