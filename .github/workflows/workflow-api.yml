@@ -17,6 +17,9 @@ on:
   pull_request:
     paths:
       - 'api/workflows.py'
+      - 'api/runtime.py'
+      - 'api/specialist_tool_audit.py'
+      - 'automation/specialist_tool_audit.py'
       - 'automation/workflow_management.py'
       - 'automation/workflow_store.py'
       - 'automation/workflow_approval.py'
