@@ -54,7 +54,18 @@
             <span id="memory-retention-heading" class="section-label">MEMORY RETENTION</span>
             <button id="refresh-memory-retention" class="quiet-button" type="button">Preview cleanup</button>
           </div>
-          <p class="provider-health-note">Expired memories remain saved until you review and explicitly approve their deletion.</p>
+          <p class="provider-health-note">Set category defaults for newly saved memories. Existing entries are never rewritten; explicit expiry dates always take priority.</p>
+          <div class="memory-retention-policy">
+            <label for="memory-retention-category">Category</label>
+            <select id="memory-retention-category">
+              <option value="note">Notes</option>
+              <option value="preference">Preferences</option>
+              <option value="lesson">Lessons</option>
+            </select>
+            <label for="memory-retention-days">Default lifetime in days (blank = no expiry)</label>
+            <input id="memory-retention-days" type="number" min="1" max="3650" step="1" placeholder="No expiry">
+            <button id="save-memory-retention-policy" class="quiet-button" type="button">Save category policy</button>
+          </div>
           <div id="memory-retention-list" class="integration-list" aria-live="polite" hidden></div>
         </section>
         <section class="memory-review-panel" aria-labelledby="memory-review-heading">
