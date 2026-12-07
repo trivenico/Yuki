@@ -101,7 +101,7 @@ class AgentActivationRegistry:
 
     @staticmethod
     def _validate_identity(value: str, field: str) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
             raise ValueError(f"{field}_invalid")
         return value.strip()
 
