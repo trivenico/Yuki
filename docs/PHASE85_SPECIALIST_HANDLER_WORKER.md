@@ -8,6 +8,8 @@ Phase 85 adds a bounded execution bridge between Yuki's durable task queue and e
 - Worker claims tasks through the durable store; approval-required tasks remain unclaimable until the store records valid approval.
 - Worker executes only a handler explicitly registered for the coordinator's specialist ID.
 - Task completion/failure uses the existing runtime, lease ownership, version checks, and task event journal.
+- A bounded heartbeat renews the worker's lease while a handler is running. The worker reloads the latest version before completion so heartbeat CAS updates do not invalidate its own completion.
+- If renewal fails or ownership is lost, the worker does not report a normal failure or complete the task; it leaves reconciliation to explicit expired-lease recovery.
 - Handler errors are redacted to stable error codes.
 - Output is bounded and persisted as a text artifact.
 
@@ -23,7 +25,7 @@ Provider access is injected explicitly; provider availability is checked at exec
 2. Obtain an approved provider adapter from Yuki's provider manager.
 3. Call `build_provider_specialist_handlers(provider)`.
 4. Register only matching specialist IDs in `SpecialistTaskWorker`.
-5. Run `run_once()` from an explicitly managed worker process. This module does not create a scheduler or background process automatically.
+5. Run `run_once()` from an explicitly managed worker process. Configure `lease_seconds` from 1–3600 seconds; the default heartbeat interval is one third of the lease, and an explicit interval must be positive and shorter than the lease. This module does not create a scheduler or background process automatically.
 
 The coordinator's registered action remains the existing allow-listed `emit` action. The worker dispatches by the stable coordinator task-name prefix and registered specialist ID; it does not accept arbitrary handler names from task arguments.
 
