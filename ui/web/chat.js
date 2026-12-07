@@ -356,6 +356,73 @@
     const metricsNode = $("specialist-reliability-metrics");
     const trendsNode = $("specialist-reliability-trends");
     const incidentsNode = $("specialist-reliability-incidents");
+    const reconciliationNode = $("notification-reconciliation-list");
+    if (reconciliationNode) {
+      reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
+        "Loading quarantined notification claims…"));
+      if (!state.user.permissions?.includes("agents:manage")) {
+        reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
+          "Notification reconciliation requires agents:manage."));
+      } else {
+        try {
+          const claims = await api("/v1/specialist-tool-audit/notification-reconciliation/expired?limit=100");
+          reconciliationNode.replaceChildren();
+          const items = Array.isArray(claims.expired_claims) ? claims.expired_claims : [];
+          if (!items.length) {
+            reconciliationNode.append(recurringNode("p", "integration-empty",
+              "No expired notification claims are awaiting reconciliation."));
+          }
+          items.forEach((item) => {
+            const card = recurringNode("article", "agent-review-card");
+            card.append(
+              recurringNode("strong", "", item.category || "Notification"),
+              recurringNode("p", "agent-review-digest", "ID " + item.notification_id),
+              recurringNode("p", "recurring-detail", "Created " + item.created_at +
+                " · attempts " + item.attempts + " · lease expired " + item.lease_expires_at),
+              recurringNode("p", "recurring-detail", "Last error class: " +
+                (item.last_error_type || "not recorded"))
+            );
+            const actions = recurringNode("div", "agent-review-actions");
+            const resolve = async (decision) => {
+              const isRetry = decision === "confirmed_not_delivered";
+              const warning = isRetry
+                ? "Only proceed after provider-side evidence confirms the message was NOT delivered. This returns it to the pending queue and permits another delivery attempt. Continue?"
+                : "Only proceed after provider-side evidence confirms delivery. This permanently marks the notification delivered. Continue?";
+              if (!window.confirm(warning)) return;
+              const evidenceRef = window.prompt("Enter the bounded provider evidence reference (not a secret or free-form note):");
+              if (evidenceRef === null) return;
+              const button = actions.querySelectorAll("button");
+              button.forEach((control) => { control.disabled = true; });
+              try {
+                await api("/v1/specialist-tool-audit/notification-reconciliation/" +
+                  encodeURIComponent(item.notification_id), {
+                    method: "POST",
+                    body: JSON.stringify({ decision, evidence_ref: evidenceRef })
+                  });
+                toast("Notification reconciliation recorded.");
+                await loadSpecialistAuditStatus();
+              } catch (error) {
+                toast("Reconciliation failed: " + error.message);
+                button.forEach((control) => { control.disabled = false; });
+              }
+            };
+            const delivered = recurringNode("button", "integration-action", "Confirm delivered");
+            delivered.type = "button";
+            delivered.addEventListener("click", () => resolve("confirmed_delivered"));
+            const notDelivered = recurringNode("button", "integration-action danger-action",
+              "Confirm not delivered · retry");
+            notDelivered.type = "button";
+            notDelivered.addEventListener("click", () => resolve("confirmed_not_delivered"));
+            actions.append(delivered, notDelivered);
+            card.append(actions);
+            reconciliationNode.append(card);
+          });
+        } catch (error) {
+          reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
+            "Quarantined claims unavailable: " + error.message));
+        }
+      }
+    }
     const evaluateButton = $("evaluate-specialist-incidents");
     if (evaluateButton) evaluateButton.hidden = !state.user;
     if (!statusNode || !state.user) return;
