@@ -92,8 +92,9 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
                 lease_token=lease["lease_token"], now=self.now + timedelta(seconds=61)
             )
         self.assertEqual(self.store.health["state"], "quarantined")
-        self.store.release(lease_token=lease["lease_token"], now=self.now + timedelta(seconds=62))
-        self.assertEqual(self.store.health["state"], "released")
+        with self.assertRaisesRegex(RuntimeError, "quarantined_execution_requires_operator_clearance"):
+            self.store.release(lease_token=lease["lease_token"], now=self.now + timedelta(seconds=62))
+        self.assertEqual(self.store.health["state"], "quarantined")
 
     def test_two_store_instances_cannot_acquire_concurrently(self):
         second = RecoveryExecutionLeaseStore(self.path)
