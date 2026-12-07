@@ -137,3 +137,73 @@ class NotificationReconciliationCheckpointArchiver:
             archived_at=archived_at.astimezone(timezone.utc).isoformat(),
             checkpoint_sequence=payload["sequence"], checkpoint_head_hash=payload["head_hash"],
         ).as_dict()
+
+    def verify_archived_checkpoint(self, receipt: dict) -> dict:
+        """Verify an exported receipt and the exact immutable object it identifies."""
+        required = {
+            "object_key", "version_id", "content_sha256", "retention_until",
+            "archived_at", "checkpoint_sequence", "checkpoint_head_hash", "verification",
+        }
+        if not isinstance(receipt, dict) or set(receipt) != required:
+            raise ValueError("archive_receipt_invalid")
+        object_key = receipt["object_key"]
+        version_id = receipt["version_id"]
+        digest = receipt["content_sha256"]
+        if not isinstance(object_key, str) or not object_key.startswith(
+            f"yuki/notification-reconciliation/{self.key_id}/"
+        ) or len(object_key) > 1024:
+            raise ValueError("archive_receipt_object_key_invalid")
+        if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
+            raise ValueError("archive_receipt_version_invalid")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("archive_receipt_digest_invalid")
+        if type(receipt["checkpoint_sequence"]) is not int or receipt["checkpoint_sequence"] < 0:
+            raise ValueError("archive_receipt_sequence_invalid")
+        if not isinstance(receipt["checkpoint_head_hash"], str) or not re.fullmatch(
+            r"[a-f0-9]{64}", receipt["checkpoint_head_hash"]
+        ):
+            raise ValueError("archive_receipt_head_hash_invalid")
+        if receipt["verification"] != "readback_and_local_prefix_verified":
+            raise ValueError("archive_receipt_verification_marker_invalid")
+        try:
+            retention_until = datetime.fromisoformat(receipt["retention_until"])
+            archived_at = datetime.fromisoformat(receipt["archived_at"])
+        except (TypeError, ValueError):
+            raise ValueError("archive_receipt_timestamp_invalid") from None
+        if retention_until.tzinfo is None or archived_at.tzinfo is None:
+            raise ValueError("archive_receipt_timestamp_invalid")
+        readback = self.archive.get(object_key=object_key, version_id=version_id)
+        if not isinstance(readback, bytes) or hashlib.sha256(readback).hexdigest() != digest:
+            raise ValueError("archive_readback_digest_mismatch")
+        try:
+            checkpoint = json.loads(readback.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("archive_readback_invalid_json") from None
+        if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("payload"), dict):
+            raise ValueError("archive_checkpoint_invalid")
+        payload = checkpoint["payload"]
+        if payload.get("key_id") != self.key_id:
+            raise ValueError("archive_checkpoint_key_id_mismatch")
+        if payload.get("sequence") != receipt["checkpoint_sequence"]:
+            raise ValueError("archive_receipt_sequence_mismatch")
+        if payload.get("head_hash") != receipt["checkpoint_head_hash"]:
+            raise ValueError("archive_receipt_head_hash_mismatch")
+        verified = self.store.verify_notification_reconciliation_checkpoint_against_store(
+            checkpoint, signing_key=self.signing_key,
+        )
+        if not verified.get("valid"):
+            return {
+                "valid": False, "reason": verified.get("reason", "checkpoint_verification_failed"),
+                "object_key": object_key, "checkpoint_sequence": payload.get("sequence"),
+                "local_chain_entries": verified.get("local_chain_entries"),
+            }
+        return {
+            "valid": True, "reason": None, "object_key": object_key,
+            "version_id": version_id, "content_sha256": digest,
+            "checkpoint_sequence": payload["sequence"],
+            "checkpoint_head_hash": payload["head_hash"],
+            "local_chain_entries": verified["local_chain_entries"],
+            "checkpoint_is_current_head": verified["checkpoint_is_current_head"],
+            "retention_until": retention_until.astimezone(timezone.utc).isoformat(),
+            "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+        }
