@@ -26,6 +26,7 @@ from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -100,6 +101,7 @@ def build_conversation_runtime(
     agent_health_store: AgentHealthStore | None = None,
     provider_health_store: ProviderHealthStore | None = None,
     proactive_alert_store: ProactiveAlertStore | None = None,
+    notification_preference_store: NotificationPreferenceStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -151,6 +153,8 @@ def build_conversation_runtime(
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
+    if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
+        raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -213,6 +217,7 @@ def build_conversation_runtime(
                 app, auth_service, agent_coordinator, health_store=agent_health_store,
                 provider_health_store=provider_health_store,
                 proactive_alert_store=proactive_alert_store,
+                notification_preference_store=notification_preference_store,
             )
         return ConversationRuntime(app, application)
     except Exception:
