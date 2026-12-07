@@ -83,6 +83,19 @@ class ConversationRuntime:
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
+    @property
+    def health(self) -> dict:
+        """Expose host scheduler liveness without leaking worker task data."""
+        scheduler = (
+            self.incident_scheduler_deployment.health()
+            if self.incident_scheduler_deployment is not None else {"status": "not_configured"}
+        )
+        return {
+            "status": "degraded" if self._incident_scheduler_shutdown_error else "ready",
+            "incident_scheduler": scheduler,
+            "shutdown_error": self._incident_scheduler_shutdown_error,
+        }
+
     def close(self) -> None:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
