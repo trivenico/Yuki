@@ -186,6 +186,17 @@ class RecoveryEvidenceArchiver:
 
         conflicts = sorted(run_id for run_id, values in fingerprints.items() if len(values) > 1)
         duplicates = sorted(run_id for run_id, count in occurrences.items() if count > 1 and run_id not in conflicts)
+        pagination_gaps = []
+        if verified and verified[0].get("after") is not None:
+            pagination_gaps.append("first_archive_page_cursor_missing")
+        for index, page in enumerate(verified):
+            if page.get("has_more"):
+                expected = page.get("next_cursor")
+                following = verified[index + 1].get("after") if index + 1 < len(verified) else None
+                if expected is None or following != expected:
+                    pagination_gaps.append("archive_page_sequence_gap")
+            elif index + 1 < len(verified) and verified[index + 1].get("after") is not None:
+                pagination_gaps.append("archive_page_sequence_discontinuity")
         try:
             inventory = self.store.prepared_evidence_inventory()
             local = {entry["run_id"]: entry["receipt_sha256"] for entry in inventory["entries"]}
@@ -205,12 +216,12 @@ class RecoveryEvidenceArchiver:
             local_inventory = {"available": False}
 
         complete = (not missing and not conflicts and not mismatched and not rejected
-                    and local_inventory.get("available", True))
+                    and not pagination_gaps and local_inventory.get("available", True))
         if not verified:
             recommendation = "no_authenticated_archive"
         elif conflicts or mismatched:
             recommendation = "conflicting_archive_evidence_requires_operator_review"
-        elif missing:
+        elif missing or pagination_gaps:
             recommendation = "archive_coverage_incomplete"
         elif rejected:
             recommendation = "some_archive_receipts_rejected"
@@ -224,6 +235,7 @@ class RecoveryEvidenceArchiver:
             "covered_record_count": len(set(fingerprints)),
             "missing_run_ids": missing, "foreign_or_stale_run_ids": foreign,
             "duplicate_run_ids": duplicates, "conflicting_run_ids": conflicts,
-            "mismatched_run_ids": mismatched, "coverage_complete": complete,
+            "mismatched_run_ids": mismatched, "pagination_gaps": pagination_gaps,
+            "coverage_complete": complete,
             "recommendation": recommendation,
         }
