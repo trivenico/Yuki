@@ -85,6 +85,26 @@ the host runner must enforce its own wall-clock deadline, CPU/memory quotas,
 network egress policy, read-only production credential boundary, and cleanup.
 A timeout or worker crash must never be converted into a PASS result.
 
+### POSIX sandbox command adapter
+
+`automation/recovery_rehearsal_subprocess.py` provides optional typed adapters
+for backup verification and isolated rehearsal. The command is an argv sequence
+(no shell), its executable must resolve to a host-allowlisted absolute path, and
+the child receives only a small JSON request plus a sanitized environment. The
+adapter uses a dedicated process group, a hard wall-clock timeout, bounded JSON
+response validation, and kills the process group after timeout. It never forwards
+the host process environment or production credentials.
+
+The configured launcher remains the security boundary. Its fixed arguments and
+host policy must enforce container/user namespaces, read-only filesystems,
+CPU/memory/process/file quotas, network egress denial, and absence of production
+database credentials and notification-provider credentials. The Python adapter
+does not claim to implement these controls itself; deployments must not configure
+a plain interpreter or arbitrary script as the sandbox launcher. POSIX is
+required. The host must also provide a bounded scratch filesystem for temporary
+stdout/stderr capture. This adapter is opt-in and is not automatically enabled by
+runtime construction.
+
 The backup verifier, isolated runner, archive adapter, and signing key are trusted
 host integrations; the orchestration layer cannot prove their honesty. Operators
 must implement backup validation against independently accessible backup media
