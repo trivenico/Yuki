@@ -83,12 +83,23 @@ class AuthenticatedRecurringAutomationAPI:
                     return await self._respond(send, 200, {"jobs": [self._job(job) for job in jobs]})
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
 
-            match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,64})(?:/(pause|resume|cancel|occurrences))?", path)
+            match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,64})(?:/(pause|resume|cancel|occurrences|audit))?", path)
             if match is None:
                 return await self._respond(send, 404, {"error": "not_found"})
             job_id, action = match.groups()
             if not _JOB_ID.fullmatch(job_id):
                 return await self._respond(send, 404, {"error": "not_found"})
+            if action == "audit" and method == "GET":
+                if await asyncio.to_thread(self.store.get, job_id, owner_id=user.user_id) is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                query = self._query(scope)
+                if set(query) - {"limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                events = await asyncio.to_thread(
+                    self.store.list_audit_events, job_id, owner_id=user.user_id,
+                    limit=self._limit(query.get("limit", "50")),
+                )
+                return await self._respond(send, 200, {"events": events})
             if action == "occurrences" and method == "GET":
                 if await asyncio.to_thread(self.store.get, job_id, owner_id=user.user_id) is None:
                     return await self._respond(send, 404, {"error": "not_found"})
