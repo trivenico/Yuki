@@ -182,6 +182,36 @@ class AgentRegistryAPITests(unittest.TestCase):
                          ["submitted", "approved", "revoked"])
         self.assertEqual(audit["events"][0]["actor_id"], "user-1")
 
+    def test_manifest_governance_catalog_is_admin_only_and_includes_terminal_states(self):
+        manifest = {
+            "agent_id": "reviewed", "name": "Reviewed", "version": "1.0.0",
+            "capabilities": ["inspect"], "action": "emit", "permissions": [],
+        }
+        _, submitted, _ = self.request(
+            "POST", "/v1/agent-manifests", token="user", body={"manifest": manifest},
+        )
+        digest = submitted["manifest"]["digest"]
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/reviewed/1.0.0/review",
+            token="admin", body={"digest": digest, "approve": True},
+        )[0], 200)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/reviewed/1.0.0/revoke",
+            token="admin", body={"digest": digest},
+        )[0], 200)
+        status, result, _ = self.request(
+            "GET", "/v1/agent-manifests/governance", token="admin",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([item["state"] for item in result["manifests"]], ["revoked"])
+        self.assertEqual(result["manifests"][0]["reviewed_by"], "admin-1")
+        self.assertEqual(self.request(
+            "GET", "/v1/agent-manifests/governance", token="operator",
+        )[0], 403)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/governance", token="admin",
+        )[0], 405)
+
     def test_activation_api_is_admin_gated_and_uses_pinned_approved_manifest(self):
         manifest = {
             "agent_id": "translator", "name": "Translator", "version": "1.0.0",
