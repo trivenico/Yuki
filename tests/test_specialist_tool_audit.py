@@ -63,6 +63,26 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.get_reliability_metrics(window_seconds=59)
 
+    def test_daily_reliability_trends_flag_degradation_conservatively(self):
+        for index in range(5):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "research"})
+            event_type = "invocation_failed" if index == 0 else "invocation_completed"
+            outcome = "failed" if index == 0 else "completed"
+            self.store.append(correlation_id=correlation, event_type=event_type,
+                              outcome=outcome, payload={"agent_id": "research"})
+        trends = self.store.get_reliability_trends(days=7)
+        research = next(item for item in trends["agents"] if item["agent_id"] == "research")
+        today = datetime.now(timezone.utc).date().isoformat()
+        daily = next(item for item in research["days"] if item["date"] == today)
+        self.assertEqual(daily["terminal_events"], 5)
+        self.assertEqual(daily["failure_rate"], 0.2)
+        self.assertEqual(daily["signal"], "degradation")
+        self.assertTrue(trends["sampled"] is False)
+        with self.assertRaises(ValueError):
+            self.store.get_reliability_trends(days=31)
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with sqlite3.connect(self.path) as db:
