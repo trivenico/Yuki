@@ -729,6 +729,67 @@
       button.disabled = false;
     }
   };
+  const recordCheckpointRecoveryReview = async () => {
+    const button = $("record-checkpoint-recovery-review");
+    const input = $("checkpoint-recovery-receipts");
+    const evidence = $("checkpoint-recovery-evidence");
+    const decision = $("checkpoint-recovery-decision");
+    const history = $("checkpoint-recovery-review-history");
+    if (!button || !input || !evidence || !decision || !history || !state.user) return;
+    let receipts;
+    try {
+      const parsed = JSON.parse(input.value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+          !Array.isArray(parsed.receipts) || parsed.receipts.length < 1 || parsed.receipts.length > 25) {
+        throw new Error("Provide 1–25 receipts in a receipts array.");
+      }
+      receipts = parsed.receipts;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}$/.test(evidence.value.trim())) {
+        throw new Error("Enter a bounded, non-secret evidence reference.");
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Review not recorded: " + error.message));
+      return;
+    }
+    if (decision.value === "approved_for_manual_recovery" &&
+        !window.confirm("This records approval for a separately controlled manual recovery only. It does not restore data. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/reviews",
+        { method: "POST", body: JSON.stringify({
+          receipts, decision: decision.value, evidence_ref: evidence.value.trim()
+        }) }
+      );
+      toast("Operator recovery review recorded · " + result.recovery_review.review_id);
+      const listed = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/reviews?limit=50"
+      );
+      history.replaceChildren();
+      (listed.reviews || []).forEach((review) => {
+        const card = recurringNode("article", "agent-review-card");
+        card.append(
+          recurringNode("strong", "", String(review.decision || "").replaceAll("_", " ")),
+          recurringNode("p", "recurring-detail",
+            (review.reviewed_at || "") + " · " + (review.actor_id || "Operator") +
+            " · " + (review.evidence_ref || "No evidence reference")),
+          recurringNode("p", "agent-review-digest",
+            "Candidate sequence " + (review.candidate_sequence ?? "none") +
+            " · assessment SHA-256 " + (review.assessment_sha256 || "unavailable")),
+          recurringNode("p", "provider-health-note",
+            "Audit record only · automatic restore was not performed")
+        );
+        history.append(card);
+      });
+      if (!(listed.reviews || []).length) {
+        history.append(recurringNode("p", "integration-empty", "No operator reviews recorded."));
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Review failed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
   const searchSpecialistAudit = async () => {
     const results = $("specialist-audit-results");
     if (!results || !state.user) return;
@@ -1660,6 +1721,7 @@
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
   $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
   $("assess-checkpoint-recovery")?.addEventListener("click", () => assessCheckpointRecovery());
+  $("record-checkpoint-recovery-review")?.addEventListener("click", () => recordCheckpointRecoveryReview());
   $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
