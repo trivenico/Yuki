@@ -104,6 +104,36 @@ class HealthAwareAgentRouterTests(unittest.TestCase):
                 subtasks=[self.subtask],
             )
 
+    def test_advance_reselects_before_creating_any_runtime_task(self):
+        self._healthy("research", "provider-a")
+        self._healthy("research2", "provider-b")
+        self.coordinator.set_health_router(self.router)
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="health-reroute-before-dispatch",
+            subtasks=[self.subtask],
+        )
+        self.assertEqual(plan.subtasks[0].agent_id, "research")
+        self.provider_health.record_probe(provider_id="provider-a", available=False)
+
+        advanced = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(advanced.subtasks[0].agent_id, "research2")
+        self.assertIsNotNone(advanced.subtasks[0].task_id)
+
+    def test_advance_keeps_task_pending_when_all_health_candidates_disappear(self):
+        self._healthy("research", "provider-a")
+        self.coordinator.set_health_router(self.router)
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="health-pending-before-dispatch",
+            subtasks=[self.subtask],
+        )
+        self.provider_health.record_probe(provider_id="provider-a", available=False)
+
+        with self.assertRaises(AgentPlanError):
+            self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        current = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(current.subtasks[0].status, "pending")
+        self.assertIsNone(current.subtasks[0].task_id)
+
 
 if __name__ == "__main__":
     unittest.main()
