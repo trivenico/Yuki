@@ -45,6 +45,10 @@ class EventInboxStoreTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(results[0]["state"], "dispatched")
         self.assertNotEqual(results[0]["workflow_run_id"], results[1]["workflow_run_id"])
+        first_run = self.workflows.get(results[0]["workflow_run_id"])
+        second_run = self.workflows.get(results[1]["workflow_run_id"])
+        self.assertEqual(first_run.owner_hash, self.workflows.owner_digest("user-a"))
+        self.assertEqual(second_run.owner_hash, self.workflows.owner_digest("user-b"))
 
     def test_dispatch_creates_queued_run_and_preserves_approval(self):
         accepted = self.accept()
