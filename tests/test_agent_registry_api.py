@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from api.agents import AuthenticatedAgentRegistryAPI
-from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator\nfrom automation.agent_health import AgentHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -35,7 +35,7 @@ class AgentRegistryAPITests(unittest.TestCase):
                 actor in {"admin-1", "operator-1"} and action == "agent:read"
             ) or (actor == "admin-1" and action in {"agent:register", "agent:manage"}),
         )
-        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator)
+        self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))\n        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
 
     def request(self, method, path, *, token="admin", body=None):
         messages = [{"type": "http.request", "body": json.dumps(body).encode() if body is not None else b"", "more_body": False}]
@@ -90,6 +90,16 @@ class AgentRegistryAPITests(unittest.TestCase):
         valid = {"agent_id": "research", "name": "Duplicate", "capabilities": ["research"],
                  "action": "emit", "enabled": True}
         self.assertEqual(self.request("POST", "/v1/agents", body=valid)[0], 409)
+
+    def test_health_endpoint_reports_unknown_then_live_worker(self):
+        status, result, _ = self.request("GET", "/v1/agents/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["agents"][0]["status"], "unknown")
+        self.health.heartbeat(worker_id="worker-1", agent_ids=("research",), status="running")
+        status, result, _ = self.request("GET", "/v1/agents/health", token="operator")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["agents"][0]["status"], "healthy")
+        self.assertEqual(result["agents"][0]["active_workers"], 1)
 
     def test_unknown_agent_and_missing_auth(self):
         self.assertEqual(self.request(
