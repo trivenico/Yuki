@@ -23,7 +23,8 @@ class ContainerRuntimeRecoverySupervisor:
 
     def __init__(
         self, *, runtime_executable: str, allowed_runtime_executables: tuple[str, ...],
-        worker_host_id: str, signing_key_id: str, signing_key: bytes,
+        worker_host_id: str, expected_image_reference: str,
+        signing_key_id: str, signing_key: bytes,
         command_runner: Callable | None = None, process_checker: Callable | None = None,
         command_timeout_seconds: int = 30, stop_grace_seconds: int = 10,
     ):
@@ -43,7 +44,10 @@ class ContainerRuntimeRecoverySupervisor:
         if type(stop_grace_seconds) is not int or not 1 <= stop_grace_seconds <= 60:
             raise ValueError("recovery_supervisor_stop_grace_invalid")
         self.runtime_executable = executable
+        if not isinstance(expected_image_reference, str) or "@" not in expected_image_reference or not re.search(r"@sha256:[a-f0-9]{64}$", expected_image_reference):
+            raise ValueError("recovery_supervisor_image_reference_not_digest_pinned")
         self.worker_host_id = worker_host_id
+        self.expected_image_reference = expected_image_reference
         self.signing_key_id = signing_key_id
         self._key = signing_key
         if not callable(process_checker):
@@ -102,7 +106,7 @@ class ContainerRuntimeRecoverySupervisor:
                     or labels.get(self.LABEL_WORKER) != self.worker_host_id
                     or labels.get(self.LABEL_LEASE) != lease_digest
                     or labels.get(self.LABEL_RUN) != run_id
-                    or not isinstance(image, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image)
+                    or configured_image != self.expected_image_reference
                     or type(state.get("Running")) is not bool):
                 raise RuntimeError("recovery_supervisor_container_identity_mismatch")
         return records
