@@ -6,6 +6,7 @@ schedule work, send notifications, retry tasks, or authorize actions.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -636,8 +637,6 @@ class ProactiveAlertStore:
             "head_hash": integrity["head_hash"],
         }
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        signature = hashlib.sha256(b"").hexdigest()  # overwritten below; keeps payload construction explicit
-        import hmac
         signature = hmac.new(signing_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
         return {"payload": payload, "signature": signature}
 
@@ -664,7 +663,6 @@ class ProactiveAlertStore:
         if not isinstance(signature, str) or not re.fullmatch(r"[a-f0-9]{64}", signature):
             return False
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        import hmac
         expected = hmac.new(signing_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
