@@ -1879,7 +1879,7 @@
             try {
               await api("/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id) + "/dismiss", { method: "POST", body: "{}" });
               row.remove();
-              toast("Hidden for this session. It may appear again after refresh.");
+              toast("Suggestion dismissed for this owner. The decision is stored encrypted.");
             } catch (error) { toast(error.message); dismiss.disabled = false; }
           });
           row.append(info, inspect, dismiss);
