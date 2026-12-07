@@ -313,22 +313,31 @@ class RecurringJobStore:
                 SELECT * FROM recurring_jobs WHERE enabled=1 AND next_run_at<=?
                 ORDER BY next_run_at, job_id LIMIT ?
             """, (timestamp, limit)).fetchall()
+            created_count = 0
             for job in due_jobs:
-                scheduled = job["next_run_at"]
-                occurrence_id = secrets.token_urlsafe(18)
-                idem = "recurring:" + job["job_id"] + ":" + scheduled
-                db.execute("""
-                    INSERT OR IGNORE INTO recurring_occurrences (
-                        occurrence_id, job_id, scheduled_for, idempotency_key,
-                        state, created_at
-                    ) VALUES (?, ?, ?, ?, 'pending', ?)
-                """, (occurrence_id, job["job_id"], scheduled, idem, timestamp))
                 rule = _rule_from_json(job["rule_json"])
-                next_run = rule.next_after(datetime.fromisoformat(scheduled))
+                scheduled_dt = datetime.fromisoformat(job["next_run_at"])
+                # Catch up a single job across missed intervals, but cap the
+                # total number of new occurrences per poll to prevent a burst.
+                while scheduled_dt <= current and created_count < limit:
+                    scheduled = _iso(scheduled_dt)
+                    occurrence_id = secrets.token_urlsafe(18)
+                    idem = "recurring:" + job["job_id"] + ":" + scheduled
+                    inserted = db.execute("""
+                        INSERT OR IGNORE INTO recurring_occurrences (
+                            occurrence_id, job_id, scheduled_for, idempotency_key,
+                            state, created_at
+                        ) VALUES (?, ?, ?, ?, 'pending', ?)
+                    """, (occurrence_id, job["job_id"], scheduled, idem, timestamp))
+                    if inserted.rowcount:
+                        created_count += 1
+                    scheduled_dt = rule.next_after(scheduled_dt)
                 db.execute("""
                     UPDATE recurring_jobs SET next_run_at=?, updated_at=?, version=version+1
                     WHERE job_id=? AND version=?
-                """, (_iso(next_run), timestamp, job["job_id"], job["version"]))
+                """, (_iso(scheduled_dt), timestamp, job["job_id"], job["version"]))
+                if created_count >= limit:
+                    break
             rows = db.execute("""
                 SELECT * FROM recurring_occurrences WHERE state='pending'
                 ORDER BY scheduled_for, job_id LIMIT ?
@@ -363,7 +372,7 @@ class RecurringJobStore:
                 raise KeyError("recurring occurrence not found.")
             if row["state"] != "claimed" or row["claimed_by"] != worker_id:
                 raise RecurringJobConflict("occurrence is not leased to this worker.")
-            if not row["lease_expires_at"] or row["lease_expires_at"] < timestamp:
+            if not row["lease_expires_at"] or row["lease_expires_at"] <= timestamp:
                 raise RecurringJobConflict("occurrence lease expired.")
             db.execute("""
                 UPDATE recurring_occurrences SET state='dispatched', claimed_by=NULL, lease_expires_at=NULL
