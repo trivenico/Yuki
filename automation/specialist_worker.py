@@ -259,8 +259,10 @@ class SpecialistTaskWorker:
                     current = self.runtime.store.get(claimed.run_id)
                     if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                         raise RuntimeError("worker lease ownership was lost.")
-                    self.runtime.store.renew_lease(
-                        claimed.run_id, worker_id=self.worker_id,
+                    self.runtime.renew_lease(
+                        actor_id=self.service_actor_id,
+                        task_id=claimed.run_id,
+                        worker_id=self.worker_id,
                         expected_version=current.version,
                         lease_seconds=self.lease_seconds,
                     )
