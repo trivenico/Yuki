@@ -5,6 +5,7 @@ Memory is opt-in at the call site. No network, embeddings, or model training occ
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -62,6 +63,35 @@ class MemoryStore:
         with self._lock, file_lock(self.path):
             return [dict(item) for item in self._load()]
 
+    def duplicate_candidates(self, *, threshold: float = 0.85, limit: int = 100) -> list[dict]:
+        """Return deterministic duplicate suggestions; never merge or delete entries."""
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0.5 <= threshold <= 1.0:
+            raise ValueError("threshold must be between 0.5 and 1.0.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 2 <= limit <= 200:
+            raise ValueError("limit must be between 2 and 200.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()[-limit:]
+        token_sets = []
+        for entry in entries:
+            tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
+            token_sets.append(tokens)
+        candidates = []
+        for left in range(len(entries)):
+            if not token_sets[left]:
+                continue
+            for right in range(left + 1, len(entries)):
+                if entries[left].get("category", "note") != entries[right].get("category", "note") or not token_sets[right]:
+                    continue
+                union = token_sets[left] | token_sets[right]
+                score = len(token_sets[left] & token_sets[right]) / len(union)
+                if score >= threshold:
+                    candidates.append({
+                        "left_id": entries[left]["id"], "right_id": entries[right]["id"],
+                        "category": entries[left].get("category", "note"),
+                        "similarity": round(score, 4),
+                    })
+        candidates.sort(key=lambda item: (-item["similarity"], item["left_id"], item["right_id"]))
+        return candidates[:100]
     def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct one existing entry without changing its stable ID or creation time."""
         if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
