@@ -53,3 +53,96 @@ class ExecutivePlannerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_submission_routes_through_authorized_coordinator_without_dispatch(self):
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            store = WorkflowRunStore(database)
+            runtime = TaskRuntime(
+                store,
+                authorize=lambda actor, action, task: actor == "owner" and action in {
+                    "task:create", "task:read", "task:cancel"
+                },
+            )
+            coordinator = SpecialistAgentCoordinator(
+                runtime,
+                database,
+                [
+                    SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit"),
+                    SpecialistAgent("builder", "Builder", frozenset({"coding"}), "emit"),
+                    SpecialistAgent("tester", "Tester", frozenset({"testing"}), "emit"),
+                    SpecialistAgent("reporter", "Reporter", frozenset({"reporting"}), "emit"),
+                ],
+                authorize=lambda actor, action, resource: actor == "owner" and action in {
+                    "agent:plan", "agent:dispatch", "agent:read"
+                },
+            )
+            proposal = ExecutivePlanner().propose(
+                "Research and build a secure app, then test and report results"
+            )
+            plan = ExecutivePlanner().submit_proposal(
+                proposal,
+                coordinator=coordinator,
+                actor_id="owner",
+                idempotency_key="executive-proposal-1",
+            )
+            self.assertTrue(all(item.task_id is None for item in plan.subtasks))
+            self.assertTrue(all(item.requires_approval for item in plan.subtasks if item.subtask_id != "summary"))
+            self.assertFalse(any(item.status not in {"pending"} for item in plan.subtasks))
+
+    def test_submission_does_not_bypass_coordinator_authorization(self):
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            runtime = TaskRuntime(
+                WorkflowRunStore(database),
+                authorize=lambda *_: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                runtime, database,
+                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+                authorize=lambda *_: False,
+            )
+            proposal = ExecutivePlanner().propose("Research an unfamiliar topic")
+            with self.assertRaises(PermissionError):
+                ExecutivePlanner().submit_proposal(
+                    proposal, coordinator=coordinator, actor_id="owner",
+                    idempotency_key="denied-proposal",
+                )
+
+    def test_submission_rejects_tampered_proposal_and_candidate_metadata_is_not_authority(self):
+        from dataclasses import replace
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            runtime = TaskRuntime(WorkflowRunStore(database), authorize=lambda *_: True)
+            coordinator = SpecialistAgentCoordinator(
+                runtime, database,
+                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+                authorize=lambda *_: True,
+            )
+            planner = ExecutivePlanner()
+            proposal = planner.propose("Research a topic")
+            forged = replace(proposal, dispatchable=True)
+            with self.assertRaises(ValueError):
+                planner.submit_proposal(
+                    forged, coordinator=coordinator, actor_id="owner",
+                    idempotency_key="forged-proposal",
+                )
+
