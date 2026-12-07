@@ -109,6 +109,23 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "persisted_prepared_recovery_evidence_required"):
             self.store.clear_quarantine(actor_id="operator-1", termination_evidence=forged)
         self.assertEqual(self.store.health["state"], "quarantined")
+    def test_clearance_rejects_persisted_receipt_digest_tampering(self):
+        self.coordinator.prepare(evidence_ref="host/evidence/run-1")
+        import sqlite3
+        binding = self.store.quarantined_execution_identity_for_host_supervisor()
+        verified = self.supervisor.verify_receipt(
+            self.supervisor.receipt, lease_token=binding["lease_token"], run_id=binding["run_id"],
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("DROP TRIGGER recovery_execution_prepared_evidence_no_update")
+            db.execute(
+                "UPDATE recovery_execution_prepared_evidence SET receipt_sha256=? WHERE run_id=?",
+                ("f" * 64, "run-1"),
+            )
+        with self.assertRaisesRegex(ValueError, "persisted_prepared_recovery_evidence_mismatch"):
+            self.store.clear_quarantine(actor_id="operator-1", termination_evidence=verified)
+        self.assertEqual(self.store.health["state"], "quarantined")
+
 
     def test_archive_export_is_bounded_token_free_and_integrity_checked(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
