@@ -77,6 +77,19 @@ class AuthenticatedMemoryManagementAPI:
                     "contradiction_count": len(candidates["contradictions"]),
                 })
                 return await self._respond(send, 200, candidates)
+            if operation == "review_history":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                try:
+                    limit = int(query.get("limit", ["100"])[0])
+                    history = await asyncio.to_thread(memory.review_dismissal_history, limit=limit)
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_limit"})
+                await self._audit(owner_id, "review_dismissal_history", "completed", {"entry_count": len(history)})
+                return await self._respond(send, 200, {"history": history})
             if operation == "dismiss":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -213,6 +226,8 @@ class AuthenticatedMemoryManagementAPI:
             return "list", None
         if path == _PREFIX + "/review":
             return "review", None
+        if path == _PREFIX + "/review/history":
+            return "review_history", None
         match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})/dismiss", path)
         if match:
             return "dismiss", (match.group(1), match.group(2))
