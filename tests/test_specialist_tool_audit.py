@@ -141,6 +141,47 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         self.assertNotIn("sparse", [item["agent_id"] for item in
                                     self.store.list_reliability_incidents()])
 
+    def test_incident_scan_schedule_lease_completion_and_backoff(self):
+        now = datetime(2026, 12, 7, 8, tzinfo=timezone.utc)
+        initial = self.store.get_incident_scan_schedule()
+        self.assertFalse(initial["enabled"])
+        configured = self.store.configure_incident_scan_schedule(
+            enabled=True, interval_seconds=3600, now=now,
+        )
+        self.assertEqual(configured["next_run_at"], now.isoformat())
+        lease = self.store.claim_due_incident_scan(worker_id="scan-a", now=now)
+        self.assertIsNotNone(lease)
+        self.assertIsNone(self.store.claim_due_incident_scan(
+            worker_id="scan-b", now=now + timedelta(seconds=1),
+        ))
+        failed = self.store.fail_incident_scan(
+            lease_token=lease["lease_token"], now=now + timedelta(seconds=2),
+        )
+        self.assertEqual(failed["consecutive_failures"], 1)
+        self.assertEqual(failed["next_run_at"],
+                         (now + timedelta(seconds=62)).isoformat())
+        next_lease = self.store.claim_due_incident_scan(
+            worker_id="scan-b", now=now + timedelta(seconds=62),
+        )
+        self.assertIsNotNone(next_lease)
+        completed = self.store.complete_incident_scan(
+            lease_token=next_lease["lease_token"], now=now + timedelta(seconds=63),
+        )
+        self.assertEqual(completed["consecutive_failures"], 0)
+        self.assertEqual(completed["last_run_at"],
+                         (now + timedelta(seconds=63)).isoformat())
+        disabled = self.store.configure_incident_scan_schedule(
+            enabled=False, interval_seconds=3600, now=now + timedelta(seconds=64),
+        )
+        self.assertIsNone(disabled["next_run_at"])
+        self.assertIsNone(self.store.claim_due_incident_scan(
+            worker_id="scan-c", now=now + timedelta(days=1),
+        ))
+        with self.assertRaises(ValueError):
+            self.store.configure_incident_scan_schedule(
+                enabled=True, interval_seconds=30, now=now,
+            )
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with sqlite3.connect(self.path) as db:
