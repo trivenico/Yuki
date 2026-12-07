@@ -1905,7 +1905,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadMemoryReview(); await loadMemoryRetention(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadMemoryReview(); await loadMemoryRetention(); await loadMemoryRetentionPolicy(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -1929,6 +1929,32 @@
       toast(error.message);
       await loadProviderStatus();
     } finally { select.disabled = false; }
+  });
+  const loadMemoryRetentionPolicy = async () => {
+    const category = $("memory-retention-category");
+    const days = $("memory-retention-days");
+    if (!category || !days || !state.user) return;
+    try {
+      const policy = await api("/v1/memory/retention/policy");
+      days.value = policy.category_days?.[category.value] ?? "";
+    } catch (error) { toast("Unable to load encrypted retention profile: " + error.message); }
+  };
+  $("memory-retention-category")?.addEventListener("change", () => loadMemoryRetentionPolicy());
+  $("save-memory-retention-policy")?.addEventListener("click", async () => {
+    const category = $("memory-retention-category")?.value;
+    const raw = $("memory-retention-days")?.value.trim();
+    const days = raw === "" ? null : Number(raw);
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      toast("Choose no expiry or a whole number from 1 to 3650 days.");
+      return;
+    }
+    try {
+      await api("/v1/memory/retention/policy", {
+        method: "PUT", body: JSON.stringify({ category, days })
+      });
+      toast("Retention profile saved. Existing memories were not changed.");
+      await loadMemoryRetentionPolicy();
+    } catch (error) { toast(error.message); }
   });
   const loadMemoryRetention = async () => {
     const panel = $("memory-retention-list");
