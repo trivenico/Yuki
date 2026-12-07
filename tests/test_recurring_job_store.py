@@ -106,7 +106,7 @@ class RecurringJobStoreTests(unittest.TestCase):
         job = self.create()
         paused = self.store.pause(job.job_id, expected_version=job.version, now=self.now)
         self.assertFalse(paused.enabled)
-        self.assertIsNone(self.store.claim_due(worker_id="worker", now=self.now + timedelta(days=2)))
+        self.assertEqual(self.store.claim_due(worker_id="worker", now=self.now + timedelta(days=2)), [])
         resumed = self.store.resume(paused.job_id, expected_version=paused.version, now=self.now)
         self.assertTrue(resumed.enabled)
         self.assertEqual(resumed.version, paused.version + 1)
