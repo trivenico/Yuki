@@ -16,7 +16,9 @@ from api.workflows import AuthenticatedWorkflowAPI
 from api.coding_execution import AuthenticatedCodingExecutionAPI
 from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
 from api.coding_tasks import AuthenticatedCodingTaskAPI
+from api.agents import AuthenticatedAgentRegistryAPI
 from automation.workflow_store import WorkflowRunStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
 from core.coding_task_execution import CodingTaskExecutionStore
 from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
@@ -91,6 +93,7 @@ def build_conversation_runtime(
     workflow_runs: WorkflowRunStore | None = None,
     coding_execution_store: CodingTaskExecutionStore | None = None,
     coding_task_store: CodingTaskStore | None = None,
+    agent_coordinator: SpecialistAgentCoordinator | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -134,6 +137,8 @@ def build_conversation_runtime(
         raise TypeError("coding_execution_store must be a CodingTaskExecutionStore")
     if coding_task_store is not None and not isinstance(coding_task_store, CodingTaskStore):
         raise TypeError("coding_task_store must be a CodingTaskStore")
+    if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
+        raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -185,6 +190,8 @@ def build_conversation_runtime(
             app = AuthenticatedCodingExecutionHistoryAPI(app, auth_service, coding_execution_store)
         if coding_task_store is not None:
             app = AuthenticatedCodingTaskAPI(app, auth_service, coding_task_store)
+        if agent_coordinator is not None:
+            app = AuthenticatedAgentRegistryAPI(app, auth_service, agent_coordinator)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
