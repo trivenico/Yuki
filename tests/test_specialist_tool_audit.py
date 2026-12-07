@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import tempfile
 import unittest
 import uuid
@@ -85,14 +85,18 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
             self.store.get_reliability_trends(days=31)
 
     def test_incidents_deduplicate_update_and_recover(self):
-        for index in range(5):
-            correlation = str(uuid.uuid4())
-            self.store.append(correlation_id=correlation, event_type="invocation_started",
-                              outcome="started", payload={"agent_id": "research"})
-            event_type = "invocation_failed" if index == 0 else "invocation_completed"
-            outcome = "failed" if index == 0 else "completed"
-            self.store.append(correlation_id=correlation, event_type=event_type,
-                              outcome=outcome, payload={"agent_id": "research"})
+        for day_offset in (1, 0):
+            occurred_at = (datetime.now(timezone.utc) - timedelta(days=day_offset)).isoformat()
+            for index in range(5):
+                correlation = str(uuid.uuid4())
+                self.store.append(correlation_id=correlation, event_type="invocation_started",
+                                  outcome="started", payload={"agent_id": "research"},
+                                  occurred_at=occurred_at)
+                event_type = "invocation_failed" if index == 0 else "invocation_completed"
+                outcome = "failed" if index == 0 else "completed"
+                self.store.append(correlation_id=correlation, event_type=event_type,
+                                  outcome=outcome, payload={"agent_id": "research"},
+                                  occurred_at=occurred_at)
         first = self.store.evaluate_reliability_incidents()
         self.assertEqual(len(first["created"]), 1)
         second = self.store.evaluate_reliability_incidents()
