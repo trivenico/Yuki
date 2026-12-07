@@ -70,3 +70,12 @@ For every proposed upstream code reuse, create a small intake record containing:
 Do not copy code from a source with no clear license, or from GPL/AGPL/SSPL/BSL or other reciprocal/restricted terms, without a separate compatibility decision. Do not import model weights, datasets, prompts, generated assets or skills under the source-code license assumption; each artifact has its own terms. Pin dependencies, review install/build scripts, scan the exact revision, and test in isolation before allowing runtime access.
 
 **No upstream source code has been copied by this audit.** This is an evidence-backed selection and design review, not an assertion that any of these projects are already integrated. The next implementation should be the smallest high-value conformance/evaluation improvement, not a wholesale framework migration.
+
+
+## Retrieval benchmark implementation update
+
+The first retrieval evaluation slice is now implemented in `evaluation/retrieval_benchmark.py` with tests in `tests/test_retrieval_benchmark.py`, and the Phase 91 GitHub Actions matrix runs that test suite. It evaluates an injected search adapter against owner-supplied relevant-document judgments and reports macro Recall@k, Precision@k, MRR, nDCG@k and hit rate.
+
+The report stores query SHA-256 digests and aggregate/per-case metrics, not query text or document IDs. Inputs, result counts, IDs, case count and top-k are bounded; duplicate IDs and malformed adapter output fail closed. The benchmark is deterministic for a fixed timestamp and input ordering is normalized before digesting. Provenance remains explicitly unverified: this is a scoring harness, not proof that judgments are correct, not an embedding implementation, and not a model/retriever promotion mechanism.
+
+Next, run the same fixed, privacy-safe corpus against Yuki's current lexical `VectorMemory.search` adapter and one candidate embedding/retrieval adapter. Compare retrieval quality, latency, resource use, deletion behavior and data residency before adding any runtime dependency. No third-party retrieval implementation has been copied into Yuki in this slice.
