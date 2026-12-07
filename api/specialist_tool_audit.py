@@ -11,6 +11,7 @@ from urllib.parse import parse_qs
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 
 _PREFIX = "/v1/specialist-tool-audit"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -23,7 +24,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                  proactive_alert_store: ProactiveAlertStore | None = None, *,
                  reconciliation_checkpoint_signing_key: bytes | None = None,
                  reconciliation_checkpoint_key_id: str | None = None,
-                 checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None):
+                 checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
+                 recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
@@ -45,6 +47,9 @@ class AuthenticatedSpecialistToolAuditAPI:
             or checkpoint_archiver.key_id != reconciliation_checkpoint_key_id
         ):
             raise ValueError("checkpoint_archiver_signing_configuration_mismatch")
+        if recovery_rehearsal_verifier is not None and not isinstance(recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier):
+            raise TypeError('recovery_rehearsal_verifier_invalid')
+        self.recovery_rehearsal_verifier = recovery_rehearsal_verifier
         self.checkpoint_archiver = checkpoint_archiver
         self.proactive_alert_store = proactive_alert_store
         self.reconciliation_checkpoint_signing_key = reconciliation_checkpoint_signing_key
@@ -244,25 +249,33 @@ class AuthenticatedSpecialistToolAuditAPI:
                         if not message.get("more_body", False):
                             break
                     payload = json.loads(body.decode("utf-8"))
-                    expected = {
-                        "review_id", "backup_verification_ref", "rehearsal_evidence_ref",
-                        "isolated_environment_ref", "rehearsal_passed",
-                    }
+                    expected = {"review_id", "evidence_receipt"}
                     if not isinstance(payload, dict) or set(payload) != expected:
                         return await self._respond(send, 400, {"error": "invalid_payload"})
+                    if self.recovery_rehearsal_verifier is None:
+                        return await self._respond(send, 503, {"error": "rehearsal_evidence_verifier_unavailable"})
                     try:
+                        review = await asyncio.to_thread(
+                            self.proactive_alert_store.get_checkpoint_recovery_review,
+                            review_id=payload["review_id"],
+                        )
+                        if review is None:
+                            return await self._respond(send, 404, {"error": "recovery_review_not_found"})
+                        verified_evidence = await asyncio.to_thread(
+                            self.recovery_rehearsal_verifier.verify,
+                            receipt=payload["evidence_receipt"], review=review,
+                        )
                         gate = await asyncio.to_thread(
                             self.proactive_alert_store.authorize_checkpoint_recovery_gate,
                             review_id=payload["review_id"], approver_id=approver_id,
-                            backup_verification_ref=payload["backup_verification_ref"],
-                            rehearsal_evidence_ref=payload["rehearsal_evidence_ref"],
-                            isolated_environment_ref=payload["isolated_environment_ref"],
-                            rehearsal_passed=payload["rehearsal_passed"],
+                            verified_evidence=verified_evidence,
                         )
                     except ValueError as exc:
                         return await self._respond(send, 400, {"error": str(exc)})
                     except sqlite3.IntegrityError:
-                        return await self._respond(send, 409, {"error": "recovery_gate_already_recorded"})
+                        return await self._respond(send, 409, {"error": "recovery_gate_or_rehearsal_run_already_recorded"})
+                    except Exception:
+                        return await self._respond(send, 503, {"error": "rehearsal_evidence_verification_unavailable"})
                     return await self._respond(send, 201, {
                         "recovery_gate": gate,
                         "warning": "This records manual recovery authorization only; no restore or replay was performed.",
