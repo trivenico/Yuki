@@ -250,3 +250,35 @@ runtime, process supervisor and bounded command timeout remain part of the
 trusted operational boundary. If no worker host is injected, the existing
 host-managed adapter mode remains available for compatibility and does not
 claim this supervised readiness guarantee.
+
+
+
+### Durable recovery rehearsal execution lease
+
+`automation.recovery_execution_lease.RecoveryExecutionLeaseStore` provides a
+transactional SQLite singleton lease for the dedicated recovery worker. The
+producer can be configured with this store and a worker-host identity; it then
+acquires the lease before backup verification, holds it across rehearsal and
+evidence archival, and releases its exact token on completion. A second worker
+cannot acquire while the lease is active. Lease events are append-only and the
+database file is created with owner-only permissions.
+
+An expired lease is moved to `quarantined` and is never automatically handed
+to another worker: the previous process may still be running despite losing
+its lease heartbeat or host connectivity. The original holder may release its
+own token after it has actually exited. Otherwise an operator must record a
+bounded evidence reference and explicitly attest that the previous process has
+terminated before clearing quarantine. This is an operational assertion, not
+remote process attestation; deployments must verify termination through their
+host supervisor before clearing it.
+
+The lease store uses SQLite on a local filesystem and is single-host only. It
+must not be shared across multiple worker hosts or network filesystems. A
+multi-host deployment requires a shared transactional database and distributed
+lease/fencing design. The lease is a coordination safeguard, not a substitute
+for process-group termination, container cleanup, hard adapter deadlines or
+the effective-isolation integration test. Configure the lease duration to
+cover the maximum expected backup, rehearsal and evidence archival window;
+if it expires mid-run, the store quarantines new work rather than permitting
+overlap. No API route or user task can acquire, heartbeat, release or clear
+these leases.
