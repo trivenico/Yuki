@@ -253,3 +253,31 @@ success, a later attempt can occur; the host must rely on provider idempotency
 or reconciliation rather than assuming exactly-once delivery. This change
 does not configure provider credentials, resolve arbitrary destinations, or
 start a worker automatically.
+
+
+## Supervised incident notification pipeline
+
+The existing host-managed `SpecialistIncidentSchedulerDeployment` can supervise
+the complete incident notification cycle by injecting both a
+`SpecialistIncidentNotificationProjector` and a
+`ProactiveNotificationWorker` into `SpecialistIncidentSchedulerWorker`.
+They must be supplied together and share the same `ProactiveAlertStore`.
+For each due scan, the worker evaluates incidents, projects lifecycle events
+into owner outboxes, then runs one bounded dispatcher cycle over its
+host-configured owner batch. Health reports whether the pipeline is configured
+and the configured owner batch size.
+
+This path remains opt-in: the deployment must be explicitly injected into the
+ASGI runtime and started through lifespan, and the durable incident scan
+schedule is disabled by default. Without both pipeline dependencies, the
+scheduler only evaluates incidents as before. No delivery adapter or worker
+starts during import or construction.
+
+The dispatcher cycle is bounded by its configured owner batch (maximum 500),
+and the projector limits each event page to 500. Hosts with larger owner
+populations should partition work across explicitly provisioned worker
+instances with non-overlapping ownership and shared transactional storage;
+the current SQLite setup is single-host only. External provider acceptance
+followed by a crash before settlement remains an uncertain outcome: provider
+idempotency or reconciliation is required; this lifecycle does not promise
+exactly-once delivery.
