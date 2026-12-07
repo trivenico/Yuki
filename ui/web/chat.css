@@ -84,3 +84,7 @@
 
 
 .agent-governance-subheading{margin:12px 0 6px;padding-top:10px;border-top:1px solid var(--line);font-size:9px;letter-spacing:1px;color:var(--muted);font-weight:700}.agent-review-card .provider-health-note{margin:8px 0;padding:8px;border-left:2px solid var(--danger);background:#24191c;color:#e6b7bd;font-size:10px;line-height:1.5}
+
+
+.agent-operations-panel{border-top:1px solid var(--line);margin:12px 0;padding-top:8px}.agent-operations-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0}.agent-operations-metric{min-width:0;padding:10px;background:#171a20;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:4px}.agent-operations-metric[data-status="good"]{border-color:#294b3b}.agent-operations-metric[data-status="warning"]{border-color:#604b30}.agent-operations-label{font-size:8px;letter-spacing:.9px;color:var(--muted);font-weight:700}.agent-operations-value{font-size:18px;line-height:1.2;overflow-wrap:anywhere}.agent-operations-detail{font-size:9px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
+@media(min-width:900px){.agent-operations-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
