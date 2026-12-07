@@ -203,3 +203,18 @@ hash chain and record action metadata plus SHA-256 owner/entry digests; they
 never include memory text. The API is available only when both the owner-scoped
 provider and audit store are injected. The SQLite audit ledger remains a
 single-host facility.
+
+
+## Desktop memory controls
+
+The authenticated desktop conversation facade exposes owner-session-checked
+operations for memory consent, bounded listing, explicit writes, correction,
+single-entry deletion, versioned export, and confirmed full deletion. Each
+operation revalidates the live desktop identity; UI callers never supply an
+owner identifier. Write and context consent remain session-scoped. Logging out
+revokes both forms of consent before the durable conversation runtime closes.
+Full deletion requires an explicit `confirmed=True` call and clears entries
+without deleting the encrypted store's key association. These desktop facade
+operations are local to the already authenticated desktop session; server API
+management continues to use the authenticated HTTP API and append-only audit
+ledger.
