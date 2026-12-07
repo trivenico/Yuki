@@ -157,6 +157,26 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "running")
         self.store.renew_lease = original_renew
 
+
+    def test_heartbeat_requires_task_runtime_lease_permission(self):
+        task_id = self.create_task()
+        restricted = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, _task: (
+                actor in {"alice", "worker-service"}
+                and action in {"task:create", "task:read", "task:complete", "task:fail"}
+            ),
+        )
+        worker = SpecialistTaskWorker(
+            restricted, worker_id="restricted-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (__import__("time").sleep(0.25), "result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.05,
+        )
+        with self.assertRaisesRegex(RuntimeError, "lease was lost"):
+            worker.run_once()
+        self.assertEqual(self.store.get(task_id).state, "running")
+
     def test_lease_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda _: "ok"}, lease_seconds=0)
