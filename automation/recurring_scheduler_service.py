@@ -14,6 +14,7 @@ import fcntl
 from pathlib import Path
 import signal
 import socket
+import stat
 import threading
 from typing import Mapping
 
@@ -21,6 +22,7 @@ from automation.recurring_dispatcher import RecurringTaskDispatcher
 from automation.recurring_job_store import RecurringJobStore
 from automation.recurring_scheduler import RecurringSchedulerWorker
 from automation.workflow_store import WorkflowRunStore
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 @dataclass(frozen=True)
@@ -86,8 +88,16 @@ def configure_logging() -> logging.Logger:
 def acquire_process_lock(database_path: str) -> int:
     """Acquire a non-blocking, host-local singleton lock for this SQLite worker."""
     lock_path = database_path + ".scheduler.lock"
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+    if os.name == "posix":
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(lock_path, flags, 0o600)
     try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("Recurring scheduler lock must be a regular single-link file.")
+        if os.name == "posix":
+            os.fchmod(descriptor, 0o600)
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
         os.close(descriptor)
@@ -125,6 +135,13 @@ def main() -> int:
     lock_descriptor = None
     try:
         settings = load_settings()
+        settings = SchedulerServiceSettings(
+            database_path=prepare_private_sqlite_path(settings.database_path),
+            worker_id=settings.worker_id,
+            poll_interval_seconds=settings.poll_interval_seconds,
+            lease_seconds=settings.lease_seconds,
+            batch_limit=settings.batch_limit,
+        )
         lock_descriptor = acquire_process_lock(settings.database_path)
         scheduler = build_scheduler(settings)
     except Exception as exc:
