@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import tempfile
+import sqlite3
 import unittest
 from pathlib import Path
 
@@ -160,6 +161,192 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             expected_version=1,
         ))
+
+
+    def test_disconnect_fences_authorization_started_in_previous_generation(self):
+        generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 1)
+        self.store()
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="late.access", refresh_token="late.refresh",
+                expires_at=2000, scopes=[], expected_generation=generation,
+            )
+        next_generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(next_generation, generation + 1)
+        self.vault.store(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            access_token="new.access", refresh_token=None, expires_at=2000,
+            scopes=[], expected_generation=next_generation,
+        )
+        self.assertEqual(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ).access_token, "new.access")
+
+
+    def test_old_refresh_cannot_overwrite_reauthorized_credential(self):
+        self.store()
+        old = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(old.lifecycle_generation, 1)
+        self.vault.disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 2)
+        self.vault.store(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            access_token="new.access", refresh_token="refresh.token-1",
+            expires_at=2000, scopes=[], expected_generation=generation,
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.rotate(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                expected_version=1, expected_refresh_token="refresh.token-1",
+                expected_generation=old.lifecycle_generation,
+                access_token="stale.access", refresh_token="stale.refresh",
+                expires_at=3000, scopes=[],
+            )
+        current = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        self.assertEqual(current.access_token, "new.access")
+        self.assertEqual(current.lifecycle_generation, 2)
+
+
+    def test_legacy_lifecycle_schema_migrates_to_allow_revoking(self):
+        # Recreate the pre-lease schema with existing lifecycle metadata.
+        with sqlite3.connect(self.path) as db:
+            db.execute("""CREATE TABLE oauth_credential_lifecycle (
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation > 0),
+                state TEXT NOT NULL CHECK(state IN ('available', 'connected', 'disconnected')),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, provider_id, account_id)
+            )""")
+            db.execute("""INSERT INTO oauth_credential_lifecycle
+                VALUES ('owner-a', 'upwork', 'acct-1', 7, 'connected', 900)""")
+
+        migrated = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32, clock=lambda: 1000
+        )
+        self.assertEqual(migrated.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ), 7)
+        migrated.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        with migrated._connect() as db:
+            state = db.execute("""SELECT state FROM oauth_credential_lifecycle
+                WHERE owner_id='owner-a' AND provider_id='upwork' AND account_id='acct-1'""").fetchone()[0]
+        self.assertEqual(state, "revoking")
+
+    def test_dispatch_lease_is_fenced_and_disconnect_waits_for_release(self):
+        self.store()
+        credential = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        lease = self.vault.acquire_dispatch_lease(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            generation=credential.lifecycle_generation,
+        )
+        self.assertEqual(self.vault.active_dispatch_count(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ), 1)
+        self.vault.begin_disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_lifecycle_not_dispatchable"):
+            self.vault.acquire_dispatch_lease(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                generation=credential.lifecycle_generation,
+            )
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_dispatches_not_drained"):
+            self.vault.finalize_disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            )
+        self.assertTrue(self.vault.release_dispatch_lease(lease))
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.assertIsNone(self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1"))
+
+
+    def test_disconnect_without_existing_lifecycle_row_can_finalize(self):
+        self.assertEqual(self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="new-account",
+        ), 1)
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="new-account",
+        ))
+
+    def test_repeated_disconnect_from_disconnected_state_is_idempotent(self):
+        self.assertTrue(self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        generation = self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.assertEqual(generation, 2)
+        self.assertTrue(self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.assertIsNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+
+    def test_disconnect_from_disconnected_state_invalidates_old_authorization(self):
+        self.vault.disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        stale_generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.vault.begin_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.vault.finalize_disconnect(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="late.access", refresh_token=None, expires_at=2000,
+                scopes=[], expected_generation=stale_generation,
+            )
+
+    def test_authorization_store_is_blocked_while_disconnect_is_draining(self):
+        generation = self.vault.authorization_generation(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        )
+        self.store()
+        self.vault.begin_disconnect(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        with self.assertRaisesRegex(OAuthCredentialError, "stale_authorization_generation"):
+            self.vault.store(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+                access_token="late.access", refresh_token=None, expires_at=2000,
+                scopes=[], expected_generation=generation + 1,
+            )
+
+
+    def test_direct_disconnect_cannot_delete_credential_with_active_lease(self):
+        self.store()
+        credential = self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
+        lease = self.vault.acquire_dispatch_lease(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            generation=credential.lifecycle_generation,
+        )
+        with self.assertRaisesRegex(OAuthCredentialError, "credential_dispatches_not_drained"):
+            self.vault.disconnect(
+                owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+            )
+        self.assertIsNotNone(self.vault.get(
+            owner_id="owner-a", provider_id="upwork", account_id="acct-1",
+        ))
+        self.vault.release_dispatch_lease(lease)
 
     def test_rejects_expired_tokens_and_invalid_scopes(self):
         with self.assertRaisesRegex(OAuthCredentialError, "invalid_token_expiry"):

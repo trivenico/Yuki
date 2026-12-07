@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore, Lock
+from contextlib import nullcontext
+from threading import BoundedSemaphore, Event, Lock
 from typing import Callable, Mapping
 from uuid import uuid4
 
@@ -87,6 +88,13 @@ def build_handlers_from_provider_manager(
     the same privacy gate. Agents with a preference list use that strict list;
     cloud routing requires the caller's explicit allow_cloud opt-in. A route
     failure never falls back to another provider.
+
+    A manager that exposes routed adapter creation must also expose
+    release_routed_adapter(adapter). The handler factory validates this before
+    creating a routed adapter, then returns any adapters it created if later
+    composition fails. The manager's create_routed_adapter() must itself be
+    exception-safe: if it allocates resources and raises before returning an
+    adapter, it must clean up those unpublished resources internally.
     """
     if not isinstance(agent_roles, Mapping) or not agent_roles or len(agent_roles) > 32:
         raise ValueError("agent_roles must be a non-empty bounded mapping.")
@@ -112,37 +120,90 @@ def build_handlers_from_provider_manager(
         normalized_preferences[agent_id] = tuple(name.strip().lower() for name in names)
 
     selected_factory = getattr(provider_manager, "create_selected_adapter", None)
+    lease_factory = getattr(provider_manager, "lease_adapter", None)
     if not callable(selected_factory):
         raise TypeError("provider_manager must expose create_selected_adapter().")
+    if not callable(lease_factory):
+        raise TypeError("provider_manager must expose lease_adapter() for request-scoped lifetime safety.")
     routed_factory = getattr(provider_manager, "create_routed_adapter", None)
     cache = {}
     handlers = {}
-    for agent_id, role in agent_roles.items():
-        preferences = normalized_preferences.get(agent_id)
-        cache_key = ("routed", preferences, allow_cloud) if preferences else ("selected",)
-        if cache_key not in cache:
-            if preferences:
-                if not callable(routed_factory):
-                    raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
-                cache[cache_key] = routed_factory(
-                    required=("text",), preference=preferences, allow_cloud=allow_cloud,
-                )
-            else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
+    created_routed_adapters = []
+    try:
+        for agent_id, role in agent_roles.items():
+            preferences = normalized_preferences.get(agent_id)
+            cache_key = ("routed", preferences, allow_cloud) if preferences else ("selected",)
+            if cache_key not in cache:
+                if preferences:
+                    if not callable(routed_factory):
+                        raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
+                    release = getattr(provider_manager, "release_routed_adapter", None)
+                    if not callable(release):
+                        raise TypeError(
+                            "provider_manager must expose release_routed_adapter() "
+                            "before routed adapters can be created."
+                        )
+                    adapter = routed_factory(
+                        required=("text",), preference=preferences, allow_cloud=allow_cloud,
                     )
+                    if adapter is not None:
+                        created_routed_adapters.append(adapter)
+                    cache[cache_key] = adapter
                 else:
-                    cache[cache_key] = selected_factory()
-            if cache[cache_key] is None:
-                raise RuntimeError("no provider is available for a specialist agent.")
-        role_handlers = build_provider_specialist_handlers(cache[cache_key])
-        handlers[agent_id] = role_handlers[role]
-    return handlers
+                    current_factory = getattr(provider_manager, "current", None)
+                    current_info = current_factory() if callable(current_factory) else None
+                    selected_name = getattr(current_info, "name", None)
+                    if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
+                        release = getattr(provider_manager, "release_routed_adapter", None)
+                        if not callable(release):
+                            raise TypeError(
+                                "provider_manager must expose release_routed_adapter() "
+                                "before routed adapters can be created."
+                            )
+                        adapter = routed_factory(
+                            required=("text",), preference=(selected_name,),
+                            allow_cloud=allow_cloud,
+                        )
+                        if adapter is not None:
+                            created_routed_adapters.append(adapter)
+                        cache[cache_key] = adapter
+                    else:
+                        # Selected adapters are borrowed from the manager and
+                        # are never released by this handler factory.
+                        cache[cache_key] = selected_factory()
+                if cache[cache_key] is None:
+                    raise RuntimeError("no provider is available for a specialist agent.")
+            adapter = cache[cache_key]
+            role_handler = build_provider_specialist_handlers(adapter)[role]
+
+            def leased_handler(request: str, *, _adapter=adapter, _handler=role_handler) -> str:
+                with lease_factory(_adapter):
+                    return _handler(request)
+
+            handlers[agent_id] = leased_handler
+        return handlers
+    except Exception as build_error:
+        # Routed adapters are created for this composition, but their lifetime
+        # is still controlled by the provider manager. Ask that manager to
+        # release them; never call close() on an object whose ownership may be
+        # shared or manager-scoped.
+        release = getattr(provider_manager, "release_routed_adapter", None)
+        cleanup_errors = []
+        if callable(release):
+            seen = set()
+            for adapter in reversed(created_routed_adapters):
+                if id(adapter) in seen:
+                    continue
+                seen.add(id(adapter))
+                try:
+                    release(adapter)
+                except Exception as cleanup_error:
+                    cleanup_errors.append(cleanup_error)
+        if cleanup_errors:
+            raise RuntimeError(
+                "specialist handler construction failed and routed provider cleanup was incomplete"
+            ) from build_error
+        raise
 
 
 class SpecialistTaskWorker:
@@ -178,6 +239,7 @@ class SpecialistTaskWorker:
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        stop_event: Event | None = None, claim_guard=None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -204,8 +266,8 @@ class SpecialistTaskWorker:
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
             )
-            while permits.acquire(blocking=False):
-                result = worker.run_once()
+            while not (stop_event is not None and stop_event.is_set()) and permits.acquire(blocking=False):
+                result = worker.run_once(stop_event=stop_event, claim_guard=claim_guard)
                 if result is None:
                     permits.release()
                     return
@@ -218,30 +280,40 @@ class SpecialistTaskWorker:
                 future.result()
         return tuple(results)
 
-    def run_once(self) -> TaskRecord | None:
-        """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
-        if claimed is None:
+    def run_once(self, *, stop_event: Event | None = None, claim_guard=None) -> TaskRecord | None:
+        """Claim and execute one task using a one-time lease credential."""
+        with claim_guard if claim_guard is not None else nullcontext():
+            if stop_event is not None and stop_event.is_set():
+                return None
+            claim = self.runtime.claim_next(
+                actor_id=self.service_actor_id, worker_id=self.worker_id,
+            )
+        if claim is None:
             return None
+        claimed = claim.task
 
-        agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
+        agent_id = self._agent_id(claimed.name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
         if handler is None:
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 error_code="unknown_specialist",
             )
 
         try:
-            if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
+            if len(claimed.steps) != 1 or claimed.steps[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
-            argument = claimed.definition[0].get("argument", "")
+            argument = claimed.steps[0].get("argument", "")
+            if not self.runtime.store.is_execution_authorized(
+                claimed.task_id, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation,
+                lease_token=claim.lease_token,
+            ):
+                raise PermissionError("specialist task authorization is no longer valid.")
             output = handler(argument)
-            # A running handler may not be interruptible (for example, an in-flight
-            # provider request). If an operator cancels while it runs, do not try to
-            # complete the now-terminal task or turn cancellation into a pool error.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
@@ -253,19 +325,19 @@ class SpecialistTaskWorker:
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 result=envelope,
             )
         except Exception:
-            # Redact provider/handler details; never persist secrets or prompt contents
-            # from exception messages into task error state.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.task_id)
             if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                 raise
             return self.runtime.fail(
-                actor_id=self.service_actor_id, task_id=claimed.run_id,
+                actor_id=self.service_actor_id, task_id=claimed.task_id,
                 expected_version=current.version, worker_id=self.worker_id,
+                lease_generation=claimed.lease_generation, lease_token=claim.lease_token,
                 error_code="specialist_handler_failed",
             )
 

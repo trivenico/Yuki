@@ -31,7 +31,10 @@ def action_result(text="safe note"):
 class ApprovalCoordinatorTests(unittest.TestCase):
     def setUp(self):
         self.planner = FakePlanner()
-        self.coordinator = ApprovalCoordinator()
+        self._audit_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._audit_tmp.cleanup)
+        audit = SQLiteApprovalAuditLog(str(Path(self._audit_tmp.name) / "audit.sqlite3"))
+        self.coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), audit_log=audit)
         self.pending = self.coordinator.record(
             self.planner, action_result(), actor="owner", session_id="session-a"
         )
@@ -43,12 +46,21 @@ class ApprovalCoordinatorTests(unittest.TestCase):
             session_id=session_id, confirm=confirm,
         )
 
+    def test_missing_audit_sink_fails_closed_before_pending_approval(self):
+        coordinator = ApprovalCoordinator()
+        with self.assertRaisesRegex(RuntimeError, "could not be audited"):
+            coordinator.record(
+                self.planner, action_result(), actor="owner", session_id="session-a"
+            )
+        self.assertEqual(coordinator._pending, {})
+        self.assertEqual(self.planner.executed, [])
+
     def test_audit_failure_does_not_leave_pending_request_available(self):
         class BrokenAudit:
             def append(self, **_event):
                 raise OSError("audit unavailable")
 
-        coordinator = ApprovalCoordinator(audit_log=BrokenAudit())
+        coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), audit_log=BrokenAudit())
         with self.assertRaisesRegex(RuntimeError, "could not be audited"):
             coordinator.record(
                 self.planner, action_result(), actor="owner", session_id="session-a"
@@ -63,7 +75,7 @@ class ApprovalCoordinatorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
-            coordinator = ApprovalCoordinator(pending_store=store, audit_log=BrokenAudit())
+            coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), pending_store=store, audit_log=BrokenAudit())
             with self.assertRaisesRegex(RuntimeError, "could not be audited"):
                 coordinator.record(
                     self.planner, action_result(), actor="owner", session_id="session-a"
@@ -79,7 +91,7 @@ class ApprovalCoordinatorTests(unittest.TestCase):
                 if event_type == "approved":
                     raise OSError("audit unavailable")
 
-        coordinator = ApprovalCoordinator(audit_log=SelectiveAudit())
+        coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), audit_log=SelectiveAudit())
         pending = coordinator.record(
             self.planner, action_result(), actor="owner", session_id="session-a"
         )
@@ -96,7 +108,7 @@ class ApprovalCoordinatorTests(unittest.TestCase):
                 if event_type == "executed":
                     raise OSError("audit unavailable")
 
-        coordinator = ApprovalCoordinator(audit_log=SelectiveAudit())
+        coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), audit_log=SelectiveAudit())
         pending = coordinator.record(
             self.planner, action_result(), actor="owner", session_id="session-a"
         )
@@ -106,6 +118,23 @@ class ApprovalCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(outcome.status, "recovery_required")
         self.assertEqual(len(self.planner.executed), 1)
+
+    def test_missing_guarded_executor_never_calls_legacy_planner(self):
+        audit = SQLiteApprovalAuditLog(
+            str(Path(self._audit_tmp.name) / "no-executor-audit.sqlite3")
+        )
+        coordinator = ApprovalCoordinator(audit_log=audit)
+        pending = coordinator.record(
+            self.planner, action_result(), actor="owner", session_id="session-a"
+        )
+        outcome = coordinator.approve(
+            self.planner, pending.pending_id, actor="owner", session_id="session-a",
+            confirm=lambda _action: True,
+        )
+        self.assertEqual(outcome.status, "guarded_executor_unavailable")
+        self.assertEqual(self.planner.executed, [])
+        events = [event["event_type"] for event in reversed(audit.list_events())]
+        self.assertEqual(events, ["requested", "approved", "execution_blocked"])
 
     def test_record_requires_explicit_approval_before_execution(self):
         self.assertEqual(self.pending.status, "pending_approval")
@@ -144,7 +173,7 @@ class ApprovalCoordinatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pending_store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
             audit_log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
-            coordinator = ApprovalCoordinator(pending_store=pending_store, audit_log=audit_log)
+            coordinator = ApprovalCoordinator(guarded_executor=lambda planner, action, actor, session_id: planner.execute_approved_action(action), pending_store=pending_store, audit_log=audit_log)
             pending = coordinator.record(
                 self.planner, action_result("persisted"), actor="owner", session_id="session-a"
             )

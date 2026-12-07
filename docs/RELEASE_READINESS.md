@@ -18,6 +18,10 @@
 
 These workstream estimates are rounded and overlap in places; they should not be summed or treated as precise measurements. The overall estimate is rounded to the nearest five percentage points.
 
+## Product scope: single-user local-first assistant
+
+Yuki's intended MVP is for one owner on one trusted local installation. It does not require Yuki account registration, password sign-in, team membership, or multi-user account administration. The local OS profile and private Yuki data directory form the installation boundary. External services remain separate: connecting Google, GitHub, or another provider still requires that provider's OAuth consent or API credential where applicable. Those external credentials must be encrypted locally and remain scoped to the provider/account. This product-scope decision does not remove internal authorization, approval, audit, or process-isolation controls.
+
 ## What you can use now
 
 Yuki is a **restricted developer preview**, not a finished JARVIS-style assistant. The current repository documents a Python CLI and starter launchers. Basic local workflows—guarded skills, local notes/memory, planning proposals and selected read-only integrations—are available in the current codebase, subject to dependencies and configuration. Follow the setup instructions in [README](../README.md) and [portable SSD guide](PORTABLE_SSD.md).

@@ -13,7 +13,7 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve", "task:lease:renew", "task:claim"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
@@ -129,6 +129,31 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.store.get(other.task_id).state, "queued")
         self.assertEqual(self.store.get(unapproved.task_id).state, "queued")
 
+    def test_evented_approval_expires_before_worker_claim(self):
+        definition = [{
+            "name": "protected", "action": "emit", "argument": "work",
+            "requires_approval": True,
+        }]
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="evented-approval-expiry",
+            name="protected-task", steps=definition,
+        )
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=task.task_id, session_id="session-expiry",
+            expected_version=task.version,
+        )
+        self.assertIsNotNone(self.store.get(task.task_id).approved_expires_at)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET approved_expires_at=? WHERE run_id=?",
+                ("2000-01-01T00:00:00+00:00", task.task_id),
+            )
+        self.assertIsNone(self.store.claim_next(worker_id="worker-expired"))
+        self.assertEqual(
+            [event.kind for event in self.store.list_task_events(task.task_id)],
+            ["task.created", "task.approved"],
+        )
+
     def test_approval_and_audit_event_roll_back_together(self):
         definition = [{"name": "protected", "action": "emit", "argument": "work",
                        "requires_approval": True}]
@@ -222,6 +247,152 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(WorkflowConflict):
             self.runtime.complete(actor_id="alice", task_id=task.task_id,
                 expected_version=claimed.version, worker_id="worker-a", result={})
+
+    def test_expired_lease_cannot_fail(self):
+        task = self.create()
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.task_id,),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                error_code="worker_failed",
+            )
+
+
+
+
+
+    def test_runtime_claim_returns_token_separate_from_task_record(self):
+        task = self.create("runtime-claim-facade")
+        claim = self.runtime.claim_next(actor_id="alice", worker_id="worker-facade")
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim.task.task_id, task.task_id)
+        self.assertFalse(hasattr(claim.task, "lease_token"))
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-facade",
+            lease_generation=claim.task.lease_generation, lease_token=claim.lease_token,
+        ))
+        with self.assertRaises(PermissionError):
+            self.runtime.claim_next(actor_id="supervisor", worker_id="worker-facade")
+
+
+    def test_credential_backed_progress_and_artifact_require_current_lease(self):
+        task = self.create("credential-event-fencing")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.record_progress(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, message="missing token",
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.record_artifact(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, artifact_type="report",
+                reference="artifact://stale",
+                worker_id="worker-a", lease_generation=claim.run.lease_generation,
+                lease_token="x" * len(claim.lease_token),
+            )
+        progress = self.runtime.record_progress(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, message="valid progress",
+            worker_id="worker-a", lease_generation=claim.run.lease_generation,
+            lease_token=claim.lease_token,
+        )
+        artifact = self.runtime.record_artifact(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=progress.version, artifact_type="report",
+            reference="artifact://valid", worker_id="worker-a",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        )
+        self.assertEqual(artifact.version, progress.version + 1)
+        events = self.runtime.events(actor_id="alice", task_id=task.task_id)
+        self.assertEqual([e.kind for e in events[-2:]], ["task.progress", "task.artifact"])
+
+
+    def test_runtime_renews_credential_backed_lease_without_changing_epoch(self):
+        task = self.create("runtime-credential-renew")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        renewed = self.runtime.renew_lease(
+            actor_id="alice", task_id=task.task_id, worker_id="worker-a",
+            expected_version=claim.run.version,
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+        )
+        self.assertEqual(renewed.lease_generation, claim.run.lease_generation)
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-a",
+            lease_generation=renewed.lease_generation, lease_token=claim.lease_token,
+        ))
+
+
+    def test_credential_backed_claim_requires_token_for_completion_and_failure(self):
+        task = self.create("credential-backed-terminal")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        self.assertEqual(claim.run.run_id, task.task_id)
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a", result={"ok": True},
+            )
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a",
+                error_code="worker_failed",
+            )
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, worker_id="worker-a",
+            lease_generation=claim.run.lease_generation, lease_token=claim.lease_token,
+            result={"ok": True},
+        )
+        self.assertEqual(completed.state, "succeeded")
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT lease_token_hash FROM workflow_runs WHERE run_id=?", (task.task_id,)
+            ).fetchone()
+        self.assertIsNone(row["lease_token_hash"])
+
+    def test_wrong_credential_cannot_fail_credential_backed_claim(self):
+        task = self.create("credential-backed-failure")
+        claim = self.store.claim_next_with_credential(worker_id="worker-a")
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.fail(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.run.version, worker_id="worker-a",
+                lease_generation=claim.run.lease_generation,
+                lease_token="x" * len(claim.lease_token), error_code="worker_failed",
+            )
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claim.run.version, worker_id="worker-a",
+            lease_generation=claim.run.lease_generation,
+            lease_token=claim.lease_token, error_code="worker_failed",
+        )
+        self.assertEqual(failed.state, "failed")
+
+
+    def test_running_task_cannot_be_cancelled_without_worker_stop_protocol(self):
+        task = self.create("running-cancel-fenced")
+        claim = self.runtime.claim_next(actor_id="alice", worker_id="worker-a")
+        self.assertEqual(claim.task.task_id, task.task_id)
+        with self.assertRaises(WorkflowTransitionError):
+            self.runtime.cancel(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claim.task.version,
+            )
+        current = self.store.get(task.task_id)
+        self.assertEqual(current.state, "running")
+        self.assertEqual(current.lease_owner, "worker-a")
+        self.assertTrue(self.store.verify_lease_credential(
+            task.task_id, worker_id="worker-a",
+            lease_generation=claim.task.lease_generation,
+            lease_token=claim.lease_token,
+        ))
 
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()
@@ -329,6 +500,105 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([event.kind for event in self.store.list_task_events(task.task_id)],
                          ["task.created"])
 
+
+    def test_store_requires_exact_lease_owner_for_terminal_transition(self):
+        task = self.create("atomic-owner-guard")
+        claimed = self.claim(task)
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.transition_with_event(
+                task.task_id, expected_version=claimed.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="alice", event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, worker_id="worker-imposter",
+            )
+
+    def test_store_atomically_rejects_expired_lease_terminal_transition(self):
+        task = self.create("atomic-expiry-guard")
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.task_id,),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                task.task_id, expected_version=claimed.version,
+                to_state="succeeded", event_kind="task.completed",
+                actor_id="alice", event_payload={"state_version": claimed.version + 1},
+                result={"ok": True}, worker_id="worker-a",
+            )
+        unchanged = self.store.get(task.task_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+
+    def test_concurrent_retries_create_one_child_and_one_event(self):
+        task = self.create("retry-concurrent")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(actor_id="alice", task_id=task.task_id,
+                                   expected_version=claimed.version, worker_id="worker-a",
+                                   error_code="provider_error")
+        barrier = __import__("threading").Barrier(6)
+        results = []
+        errors = []
+
+        def retry():
+            try:
+                barrier.wait(timeout=3)
+                results.append(self.runtime.retry_failed(
+                    actor_id="alice", task_id=task.task_id,
+                    expected_version=failed.version,
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [__import__("threading").Thread(target=retry) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 6)
+        self.assertEqual(len({item.task_id for item in results}), 1)
+        events = self.store.list_task_events(results[0].task_id)
+        self.assertEqual([event.kind for event in events], ["task.created"])
+        self.assertEqual(events[0].payload["retry_of"], task.task_id)
+
+    def test_retry_rejects_idempotency_key_occupied_without_matching_provenance(self):
+        task = self.create("retry-key-collision-source")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(actor_id="alice", task_id=task.task_id,
+                                   expected_version=claimed.version, worker_id="worker-a",
+                                   error_code="provider_error")
+        self.store.create(
+            idempotency_key=f"retry:{task.task_id}:{failed.version}",
+            workflow_name="test-task", definition=self.steps,
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
+                                      expected_version=failed.version)
+
+    def test_retry_and_creation_event_roll_back_together(self):
+        task = self.create("retry-atomic-audit")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(actor_id="alice", task_id=task.task_id,
+                                   expected_version=claimed.version, worker_id="worker-a",
+                                   error_code="provider_error")
+        with self.store._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_retry_audit BEFORE INSERT ON task_events
+                WHEN NEW.kind='task.created'
+                AND NEW.payload_json LIKE '%\"retry_of\"%'
+                BEGIN SELECT RAISE(ABORT, 'injected retry audit failure'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
+                                      expected_version=failed.version)
+        with self.store._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM workflow_runs WHERE idempotency_key=?",
+                (f"retry:{task.task_id}:{failed.version}",),
+            ).fetchone()[0], 0)
 
 if __name__ == "__main__":
     unittest.main()

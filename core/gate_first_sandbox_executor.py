@@ -274,7 +274,7 @@ class GateFirstDockerSandboxExecutor:
                     cleanup_ok = False
             if container is not None:
                 try:
-                    cleanup_ok = self.docker_client.remove(container_name=container.name) and cleanup_ok
+                    cleanup_ok = self.docker_client.remove(container=container) and cleanup_ok
                 except Exception:
                     cleanup_ok = False
             try:

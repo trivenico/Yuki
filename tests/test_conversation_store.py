@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +54,33 @@ class ConversationStoreTests(unittest.TestCase):
                 role="user", content="intrude", idempotency_key="x",
             )
 
+    def test_concurrent_same_version_writers_return_store_conflict(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        barrier = Barrier(2)
+        conversation_id = self.conversation["conversation_id"]
+
+        def append(content, key):
+            barrier.wait(timeout=5)
+            try:
+                return self.store.append_message(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    role="user", content=content, idempotency_key=key,
+                    expected_version=0,
+                )["created"]
+            except ConversationConflict:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(
+                lambda item: append(*item),
+                (("first contender", "race-a"), ("second contender", "race-b")),
+            ))
+        self.assertCountEqual(outcomes, [True, False])
+        messages = self.store.list_messages(owner_id=self.owner, conversation_id=conversation_id)
+        self.assertEqual(len(messages), 1)
+
     def test_optimistic_version_rejects_stale_writer(self):
         self.append("user", "First", "first", 0)
         with self.assertRaises(ConversationConflict):
@@ -69,6 +97,97 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(first["message"]["message_id"], replay["message"]["message_id"])
         with self.assertRaises(ConversationConflict):
             self.append("user", "Different payload", "request-1", 1)
+
+    def test_assistant_response_and_terminal_status_commit_atomically(self):
+        user = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="user", content="Complete this", idempotency_key="atomic-complete",
+            expected_version=0, generation_request_id="atomic-complete",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                """CREATE TRIGGER reject_completed_status
+                   BEFORE UPDATE OF status ON conversation_generation_runs
+                   WHEN NEW.status='completed'
+                   BEGIN SELECT RAISE(ABORT, 'injected status failure'); END"""
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.append_assistant_and_finish_generation(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                request_id="atomic-complete", content="Done",
+                expected_version=user["version"],
+            )
+        self.assertEqual(self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [user["message"]])
+        self.assertEqual(len(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        )), 1)
+        with self.store._connect() as db:
+            db.execute("DROP TRIGGER reject_completed_status")
+        result = self.store.append_assistant_and_finish_generation(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            request_id="atomic-complete", content="Done",
+            expected_version=user["version"],
+        )
+        self.assertTrue(result["created"])
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [])
+
+    def test_interruption_message_and_generation_status_commit_atomically(self):
+        user = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="user", content="Interrupted work", idempotency_key="atomic-interrupt",
+            expected_version=0, generation_request_id="atomic-interrupt",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                """CREATE TRIGGER reject_interruption_status
+                   BEFORE UPDATE OF status ON conversation_generation_runs
+                   WHEN NEW.status='interrupted'
+                   BEGIN SELECT RAISE(ABORT, 'injected status failure'); END"""
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.append_interruption_and_finish_generation(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                request_id="atomic-interrupt", expected_version=user["version"],
+            )
+        self.assertEqual(self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [user["message"]])
+        self.assertEqual(len(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        )), 1)
+        with self.store._connect() as db:
+            db.execute("DROP TRIGGER reject_interruption_status")
+        result = self.store.append_interruption_and_finish_generation(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            request_id="atomic-interrupt", expected_version=user["version"],
+        )
+        self.assertEqual(result["message"]["role"], "assistant")
+        self.assertTrue(result["created"])
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"]
+        ), [])
+
+    def test_get_message_by_id_is_not_limited_to_recent_history(self):
+        original = self.append("user", "Original", "original", 0)
+        for index in range(205):
+            self.append("user", f"later {index}", f"later-{index}", index + 1)
+        found = self.store.get_message(
+            owner_id=self.owner,
+            conversation_id=self.conversation["conversation_id"],
+            message_id=original["message"]["message_id"],
+        )
+        self.assertEqual(found["content"], "Original")
+        with self.assertRaises(ConversationNotFound):
+            self.store.get_message(
+                owner_id=self.other_owner,
+                conversation_id=self.conversation["conversation_id"],
+                message_id=original["message"]["message_id"],
+            )
 
     def test_conversation_history_is_paginated(self):
         for i in range(5):
@@ -296,6 +415,32 @@ class ConversationStoreTests(unittest.TestCase):
             )
             self.assertTrue(accepted["created"])
             self.assertEqual(accepted["message"]["content"], "Current response")
+
+    def test_committed_assistant_append_replays_after_lease_release(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="worker-retry", ttl_seconds=30,
+        )
+        first = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="assistant", content="Persisted response",
+            idempotency_key="assistant:ambiguous-commit", expected_version=0,
+            lease_token="worker-retry",
+        )
+        self.assertTrue(first["created"])
+        self.assertTrue(self.store.release_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="worker-retry",
+        ))
+        replay = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="assistant", content="Persisted response",
+            idempotency_key="assistant:ambiguous-commit", expected_version=0,
+            lease_token="worker-retry",
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(replay["message"]["message_id"], first["message"]["message_id"])
 
     def test_expired_lease_cannot_persist_assistant_even_before_reclaim(self):
         from unittest.mock import patch

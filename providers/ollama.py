@@ -60,7 +60,7 @@ class OllamaProvider:
             return False
         try:
             body = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return False
         models = body.get("models") if isinstance(body, dict) else None
         if not isinstance(models, list):
@@ -137,7 +137,7 @@ class OllamaProvider:
         try:
             body = json.loads(raw.decode("utf-8"))
             message = body["message"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, KeyError, TypeError) as exc:
             raise RuntimeError("Ollama returned an unsupported chat response.") from exc
         if not isinstance(message, dict):
             raise RuntimeError("Ollama returned an invalid chat message.")
@@ -242,7 +242,7 @@ class OllamaProvider:
                         continue
                     try:
                         chunk = json.loads(line.decode("utf-8"))
-                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                         raise RuntimeError("Ollama returned a malformed stream event.") from exc
                     if not isinstance(chunk, dict) or not isinstance(chunk.get("done"), bool):
                         raise RuntimeError("Ollama returned an invalid stream event.")
@@ -323,7 +323,7 @@ class OllamaProvider:
             raise RuntimeError("Ollama response exceeded the 2 MB limit.")
         try:
             body = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise RuntimeError("Ollama returned invalid JSON.") from exc
         text = body.get("response") if isinstance(body, dict) else None
         if not isinstance(text, str) or not text.strip():

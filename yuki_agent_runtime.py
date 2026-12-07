@@ -6,6 +6,8 @@ own tool permissions and sandbox boundaries.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import sqlite3
 import uuid
@@ -103,12 +105,67 @@ class TaskStore:
                     details_json TEXT NOT NULL
                 );
             """)
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(agent_tasks)")
+            }
+            if "approved_digest" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN approved_digest TEXT")
+                # Existing boolean approvals cannot prove which exact payload was
+                # reviewed. Fail closed and require a fresh approval for them.
+                stale = db.execute(
+                    "SELECT id FROM agent_tasks WHERE approval_required=1 AND approved=1"
+                ).fetchall()
+                db.execute(
+                    "UPDATE agent_tasks SET approved=0 WHERE approval_required=1 AND approved=1"
+                )
+                for item in stale:
+                    self._event(db, item["id"], "approval_invalidated_legacy", {
+                        "reason": "approval_not_bound_to_execution_envelope",
+                    })
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
         db.execute(
             "INSERT INTO agent_task_events(task_id, at, event, details_json) VALUES(?,?,?,?)",
             (task_id, _stamp(), event, json.dumps(details or {}, ensure_ascii=False, sort_keys=True)),
+        )
+
+    @staticmethod
+    def _approval_digest(row) -> str:
+        """Bind approval to the immutable execution-relevant task envelope."""
+        envelope = {
+            "task_id": row["id"],
+            "task_type": row["task_type"],
+            "payload_json": row["payload_json"],
+            "deadline_at": row["deadline_at"],
+            "max_attempts": row["max_attempts"],
+            "budget_tokens": row["budget_tokens"],
+            "budget_seconds": row["budget_seconds"],
+            "approval_required": bool(row["approval_required"]),
+        }
+        canonical = json.dumps(
+            envelope, ensure_ascii=False, allow_nan=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+
+    def _fail_mutated_approved_attempt(self, db, row, now: str) -> dict[str, Any]:
+        """Fail closed if an approved execution envelope changes after dispatch.
+
+        Once a worker has been dispatched, mutation makes the external outcome
+        ambiguous. Do not permit a later completion or automatic retry.
+        """
+        db.execute(
+            """UPDATE agent_tasks SET status='failed',approved=0,approved_digest=NULL,
+               worker_id=NULL,lease_expires_at=NULL,result_json=NULL,updated_at=?,error=?
+               WHERE id=?""",
+            (now, "approved execution envelope changed during execution; outcome unknown", row["id"]),
+        )
+        self._event(db, row["id"], "approval_digest_mismatch_during_execution", {
+            "attempt": row["attempts"], "automatic_replay": False,
+        })
+        return self._decode(
+            db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone()
         )
 
     @staticmethod
@@ -194,8 +251,14 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "queued":
                 raise ValueError("only queued tasks can be approved")
-            db.execute("UPDATE agent_tasks SET approved=1,updated_at=? WHERE id=?", (_stamp(), task_id))
-            self._event(db, task_id, "approved", {"approved_by": approved_by.strip()})
+            digest = self._approval_digest(row)
+            db.execute(
+                "UPDATE agent_tasks SET approved=1,approved_digest=?,updated_at=? WHERE id=?",
+                (digest, _stamp(), task_id),
+            )
+            self._event(db, task_id, "approved", {
+                "approved_by": approved_by.strip(), "approval_digest": digest,
+            })
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
     def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
@@ -207,20 +270,24 @@ class TaskStore:
         lease = _stamp(now + timedelta(seconds=lease_seconds))
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
-            # Reclaim expired leases. A task is requeued only if its retry budget remains.
+            # An expired running lease has an ambiguous external outcome: the
+            # handler may have completed a side effect before crashing. Never
+            # automatically replay it. Require owner reconciliation/new task.
             expired = db.execute(
                 "SELECT * FROM agent_tasks WHERE status='running' AND lease_expires_at <= ?",
                 (now_text,),
             ).fetchall()
             for row in expired:
-                status = "queued" if row["attempts"] < row["max_attempts"] else "failed"
-                if row["deadline_at"] and row["deadline_at"] <= now_text:
-                    status = "failed"
+                status = "failed"
+                error = "execution outcome unknown after worker lease expiry; automatic replay disabled"
                 db.execute("""
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
-                """, (status, now_text, "worker lease expired", row["id"]))
-                self._event(db, row["id"], "lease_expired", {"next_status": status})
+                """, (status, now_text, error, row["id"]))
+                self._event(db, row["id"], "lease_expired_outcome_unknown", {
+                    "next_status": status, "automatic_replay": False,
+                    "attempt": row["attempts"],
+                })
             # Expired queued jobs are failed before claiming.
             overdue = db.execute(
                 "SELECT id FROM agent_tasks WHERE status='queued' AND deadline_at IS NOT NULL AND deadline_at <= ?",
@@ -232,13 +299,32 @@ class TaskStore:
                     (now_text, "task deadline expired before execution", row["id"]),
                 )
                 self._event(db, row["id"], "deadline_expired")
-            row = db.execute("""
+            candidates = db.execute("""
                 SELECT * FROM agent_tasks
                 WHERE status='queued' AND approved=1
                   AND (deadline_at IS NULL OR deadline_at > ?)
                   AND attempts < max_attempts
-                ORDER BY created_at, id LIMIT 1
-            """, (now_text,)).fetchone()
+                ORDER BY created_at, id
+            """, (now_text,)).fetchall()
+            row = None
+            for candidate in candidates:
+                if candidate["approval_required"]:
+                    expected_digest = self._approval_digest(candidate)
+                    if (
+                        not candidate["approved_digest"]
+                        or not hmac.compare_digest(candidate["approved_digest"], expected_digest)
+                    ):
+                        db.execute(
+                            "UPDATE agent_tasks SET status='failed',approved=0,approved_digest=NULL,"
+                            "worker_id=NULL,lease_expires_at=NULL,updated_at=?,error=? WHERE id=?",
+                            (now_text, "approved task changed after approval; execution blocked", candidate["id"]),
+                        )
+                        self._event(db, candidate["id"], "approval_digest_mismatch", {
+                            "automatic_replay": False,
+                        })
+                        continue
+                row = candidate
+                break
             if row is None:
                 return None
             db.execute("""
@@ -248,7 +334,10 @@ class TaskStore:
             self._event(db, row["id"], "claimed", {"worker_id": worker_id.strip(), "attempt": row["attempts"] + 1})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone())
 
-    def heartbeat(self, task_id: str, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any]:
+    def heartbeat(
+        self, task_id: str, worker_id: str, *, lease_generation: int,
+        lease_seconds: int = 60,
+    ) -> dict[str, Any]:
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
@@ -259,32 +348,80 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
-            if row["status"] != "running" or row["worker_id"] != worker_id.strip():
-                raise ValueError("task is not owned by this running worker")
+            if (
+                isinstance(lease_generation, bool)
+                or not isinstance(lease_generation, int)
+                or lease_generation < 1
+                or row["attempts"] != lease_generation
+                or row["status"] != "running"
+                or row["worker_id"] != worker_id.strip()
+            ):
+                raise ValueError("task is not owned by this current worker attempt")
+            if row["approval_required"] and (
+                not row["approved_digest"]
+                or not hmac.compare_digest(
+                    row["approved_digest"], self._approval_digest(row)
+                )
+            ):
+                return self._fail_mutated_approved_attempt(db, row, now)
             if row["deadline_at"] and row["deadline_at"] <= now:
-                db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
-                           (now, "task deadline expired", task_id))
-                self._event(db, task_id, "deadline_expired")
-                return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
+                db.execute(
+                    """UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
+                       lease_expires_at=NULL,result_json=NULL,error=? WHERE id=?""",
+                    (now, "task deadline expired", task_id),
+                )
+                self._event(db, task_id, "deadline_expired", {
+                    "attempt": row["attempts"],
+                })
+                return self._decode(
+                    db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+                )
+            if row["lease_expires_at"] is None or row["lease_expires_at"] <= now:
+                db.execute(
+                    """UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
+                       lease_expires_at=NULL,result_json=NULL,error=? WHERE id=?""",
+                    (now, "execution outcome unknown after worker lease expiry; automatic replay disabled", task_id),
+                )
+                self._event(db, task_id, "lease_expired_outcome_unknown", {
+                    "next_status": "failed", "automatic_replay": False,
+                    "attempt": row["attempts"],
+                })
+                return self._decode(
+                    db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+                )
             db.execute("UPDATE agent_tasks SET lease_expires_at=?,updated_at=? WHERE id=?", (lease, now, task_id))
             self._event(db, task_id, "heartbeat", {"worker_id": worker_id.strip()})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
-    def complete(self, task_id: str, worker_id: str, result: Any) -> dict[str, Any]:
+    def complete(
+        self, task_id: str, worker_id: str, result: Any, *, lease_generation: int
+    ) -> dict[str, Any]:
         try:
             result_json = json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True)
         except (TypeError, ValueError) as exc:
             raise ValueError("result must be JSON-compatible and finite") from exc
-        return self._finish(task_id, worker_id, "succeeded", result_json=result_json)
+        return self._finish(
+            task_id, worker_id, "succeeded", lease_generation=lease_generation,
+            result_json=result_json,
+        )
 
-    def fail(self, task_id: str, worker_id: str, error: str, *, retryable: bool = True) -> dict[str, Any]:
+    def fail(
+        self, task_id: str, worker_id: str, error: str, *, lease_generation: int,
+        retryable: bool = True,
+    ) -> dict[str, Any]:
         if not isinstance(error, str) or not error.strip():
             raise ValueError("error must be non-empty text")
         if not isinstance(retryable, bool):
             raise TypeError("retryable must be a boolean")
-        return self._finish(task_id, worker_id, "failed", error=error.strip()[:1000], retryable=retryable)
+        return self._finish(
+            task_id, worker_id, "failed", lease_generation=lease_generation,
+            error=error.strip()[:1000], retryable=retryable,
+        )
 
-    def _finish(self, task_id, worker_id, status, *, result_json=None, error=None, retryable=False):
+    def _finish(
+        self, task_id, worker_id, status, *, lease_generation,
+        result_json=None, error=None, retryable=False,
+    ):
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
         now = _stamp()
@@ -293,8 +430,32 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
-            if row["status"] != "running" or row["worker_id"] != worker_id.strip():
-                raise ValueError("task is not owned by this running worker")
+            if (
+                isinstance(lease_generation, bool)
+                or not isinstance(lease_generation, int)
+                or lease_generation < 1
+                or row["attempts"] != lease_generation
+                or row["status"] != "running"
+                or row["worker_id"] != worker_id.strip()
+            ):
+                raise ValueError("task is not owned by this current worker attempt")
+            if row["lease_expires_at"] is None or row["lease_expires_at"] <= now:
+                db.execute("""
+                    UPDATE agent_tasks SET status='failed',updated_at=?,worker_id=NULL,
+                        lease_expires_at=NULL,result_json=NULL,error=? WHERE id=?
+                """, (now, "execution outcome unknown after worker lease expiry; automatic replay disabled", task_id))
+                self._event(db, task_id, "lease_expired_outcome_unknown", {
+                    "next_status": "failed", "automatic_replay": False,
+                    "attempt": row["attempts"],
+                })
+                return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
+            if row["approval_required"] and (
+                not row["approved_digest"]
+                or not hmac.compare_digest(
+                    row["approved_digest"], self._approval_digest(row)
+                )
+            ):
+                return self._fail_mutated_approved_attempt(db, row, now)
             if row["deadline_at"] and row["deadline_at"] <= now:
                 status, error, result_json = "failed", "task deadline expired", None
                 retryable = False
@@ -321,9 +482,13 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] in TERMINAL:
                 return self._decode(row)
+            if row["status"] == "running":
+                raise ValueError(
+                    "running task cannot be cancelled safely; wait for the worker to finish"
+                )
             db.execute("""
                 UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,
-                    lease_expires_at=NULL,error=? WHERE id=?
+                    lease_expires_at=NULL,error=? WHERE id=? AND status='queued'
             """, (now, "cancelled by request", task_id))
             self._event(db, task_id, "cancelled", {"requested_by": requested_by.strip()[:200]})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())

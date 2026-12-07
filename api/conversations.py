@@ -22,7 +22,27 @@ from core.conversation_store import (
 )
 
 _MAX_BODY_BYTES = 24_000
+_BODY_READ_TIMEOUT_SECONDS = 30.0
+
+
+class RequestBodyTimeout(TimeoutError):
+    """Raised when an HTTP request body is not completed within its deadline."""
+
+
+class SyncWorkCapacityExhausted(RuntimeError):
+    """Raised instead of adding more work to the shared executor queue."""
+
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+
+def _unique_json_object(pairs):
+    """Reject duplicate keys at every object depth instead of silently taking the last."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
 
 
 class YukiConversationAPI:
@@ -53,6 +73,12 @@ class YukiConversationAPI:
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
         self._active_lock = threading.Lock()
+        # ConversationService serializes its generation critical section per
+        # instance. Reject excess API work before submitting it to asyncio's
+        # shared executor, rather than queueing unbounded worker/heartbeat tasks.
+        self._generation_slot = threading.BoundedSemaphore(1)
+        # Bound ordinary synchronous API offloads before they enter the pool.
+        self._sync_work_slot = threading.BoundedSemaphore(8)
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
     async def __call__(self, scope, receive, send):
@@ -66,7 +92,7 @@ class YukiConversationAPI:
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
-                    issued = await asyncio.to_thread(
+                    issued = await self._run_sync(
                         self.auth.authenticate, payload["username"], payload["password"]
                     )
                 except (AuthenticationError, ValueError):
@@ -86,7 +112,7 @@ class YukiConversationAPI:
                 user, token = await self._principal(scope)
                 if user is None:
                     return await self._respond(send, 401, {"error": "authentication_required"})
-                await asyncio.to_thread(self.auth.revoke_session, token)
+                await self._run_sync(self.auth.revoke_session, token)
                 return await self._respond(send, 200, {"logged_out": True})
 
             user, _ = await self._principal(scope)
@@ -154,7 +180,7 @@ class YukiConversationAPI:
                     return await self._respond(send, 500, {"error": "provider_catalog_unavailable"})
 
             if method == "GET" and path == "/v1/conversations":
-                items = await asyncio.to_thread(
+                items = await self._run_sync(
                     self.conversations.list, owner_id=user.user_id, limit=50
                 )
                 return await self._respond(send, 200, {"conversations": items})
@@ -163,7 +189,7 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) - {"title"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                conversation = await asyncio.to_thread(
+                conversation = await self._run_sync(
                     self.conversations.create,
                     owner_id=user.user_id,
                     title=payload.get("title", "New conversation"),
@@ -181,7 +207,7 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 # Ownership is checked before cancellation; callers cannot cancel
                 # another user's generation by guessing a conversation or request ID.
-                await asyncio.to_thread(
+                await self._run_sync(
                     self.conversations.store.get_conversation,
                     owner_id=user.user_id, conversation_id=conversation_id,
                 )
@@ -220,7 +246,7 @@ class YukiConversationAPI:
                     after_sequence = int(after) if after is not None else None
                 except (TypeError, ValueError):
                     return await self._respond(send, 400, {"error": "invalid_pagination"})
-                messages = await asyncio.to_thread(
+                messages = await self._run_sync(
                     self.conversations.history,
                     owner_id=user.user_id,
                     conversation_id=match.group(1),
@@ -241,22 +267,97 @@ class YukiConversationAPI:
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
-                result = await asyncio.to_thread(
-                    self.conversations.reply,
-                    owner_id=user.user_id,
-                    conversation_id=match.group(1),
-                    user_text=payload["content"],
-                    request_id=payload["request_id"],
-                    expected_version=payload["expected_version"],
-                    tools=tools,
-                )
-                return await self._respond(send, 200, result)
+                if not self._generation_slot.acquire(blocking=False):
+                    return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+                active_key = (user.user_id, match.group(1), payload["request_id"])
+                cancellation = threading.Event()
+                with self._active_lock:
+                    already_active = active_key in self._active_generations
+                    if not already_active:
+                        self._active_generations[active_key] = cancellation
+                if already_active:
+                    self._generation_slot.release()
+                    return await self._respond(send, 409, {"error": "generation_already_active"})
+                worker = None
+                disconnect_watcher = None
+                try:
+                    # Task creation is inside the cleanup scope: even a scheduling
+                    # failure must retire the active reservation and admission slot.
+                    worker = asyncio.create_task(asyncio.to_thread(
+                        self.conversations.reply,
+                        owner_id=user.user_id,
+                        conversation_id=match.group(1),
+                        user_text=payload["content"],
+                        request_id=payload["request_id"],
+                        expected_version=payload["expected_version"],
+                        tools=tools,
+                        cancellation_requested=cancellation.is_set,
+                    ))
+
+                    async def watch_disconnect():
+                        while True:
+                            incoming = await receive()
+                            if incoming.get("type") == "http.disconnect":
+                                cancellation.set()
+                                return
+
+                    disconnect_watcher = asyncio.create_task(watch_disconnect())
+                    done, _ = await asyncio.wait(
+                        {worker, disconnect_watcher},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if disconnect_watcher in done and not worker.done():
+                        cancellation.set()
+                        # The synchronous worker must finish before releasing generation admission.
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
+                        return
+                    result = await asyncio.shield(worker)
+                    return await self._respond(send, 200, result)
+                except asyncio.CancelledError:
+                    cancellation.set()
+                    if worker is not None:
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
+                    raise
+                except BaseException:
+                    # If watcher creation or setup fails after the worker starts,
+                    # signal cancellation and retain the slot until its thread exits.
+                    cancellation.set()
+                    if worker is not None and not worker.done():
+                        try:
+                            await asyncio.shield(worker)
+                        except Exception:
+                            pass
+                    raise
+                finally:
+                    if disconnect_watcher is not None:
+                        disconnect_watcher.cancel()
+                        try:
+                            await disconnect_watcher
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception:
+                            # Receive failures are also a disconnect boundary.
+                            pass
+                    with self._active_lock:
+                        if self._active_generations.get(active_key) is cancellation:
+                            self._active_generations.pop(active_key, None)
+                    self._generation_slot.release()
 
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationNotFound:
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationConflict:
             return await self._respond(send, 409, {"error": "conversation_conflict"})
+        except RequestBodyTimeout:
+            return await self._respond(send, 408, {"error": "request_body_timeout"})
+        except SyncWorkCapacityExhausted:
+            return await self._respond(send, 503, {"error": "server_busy"})
         except (ValueError, ConversationError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
@@ -264,7 +365,19 @@ class YukiConversationAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
-        """Run synchronous generation off-loop and emit bounded SSE events."""
+        """Admit one generation before allocating executor/heartbeat work."""
+        if not self._generation_slot.acquire(blocking=False):
+            return await self._respond(send, 429, {"error": "generation_capacity_exhausted"})
+        try:
+            return await self._stream_reply_admitted(
+                send, receive=receive, owner_id=owner_id,
+                conversation_id=conversation_id, payload=payload, tools=tools,
+            )
+        finally:
+            self._generation_slot.release()
+
+    async def _stream_reply_admitted(self, send, *, receive, owner_id, conversation_id, payload, tools):
+        """Run admitted synchronous generation off-loop and emit bounded SSE events."""
         loop = asyncio.get_running_loop()
         events = asyncio.Queue(maxsize=64)
         cancellation = threading.Event()
@@ -274,6 +387,7 @@ class YukiConversationAPI:
                 return await self._respond(send, 409, {"error": "generation_already_active"})
             self._active_generations[active_key] = cancellation
         sentinel = object()
+        completion_tasks = []
 
         def publish(event):
             def enqueue():
@@ -311,25 +425,45 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                # Preserve queued terminal events while waiting for room.
+                # The response handler owns this task and cancels it if the
+                # client disconnects before the queue can accept the sentinel.
+                def finish_stream():
+                    completion_tasks.append(asyncio.create_task(events.put(sentinel)))
+                loop.call_soon_threadsafe(finish_stream)
 
-        await send({
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [
-                (b"content-type", b"text/event-stream; charset=utf-8"),
-                (b"cache-control", b"no-cache, no-store"),
-                (b"x-content-type-options", b"nosniff"),
-                (b"x-accel-buffering", b"no"),
-            ],
-        })
+        try:
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/event-stream; charset=utf-8"),
+                    (b"cache-control", b"no-cache, no-store"),
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-accel-buffering", b"no"),
+                ],
+            })
+        except BaseException:
+            # No worker was started, so retire the reservation immediately.
+            # This includes ASGI send failures and task cancellation.
+            with self._active_lock:
+                if self._active_generations.get(active_key) is cancellation:
+                    self._active_generations.pop(active_key, None)
+            raise
         worker = asyncio.create_task(asyncio.to_thread(run))
         async def watch_disconnect():
-            while True:
-                incoming = await receive()
-                if incoming.get("type") == "http.disconnect":
-                    cancellation.set()
-                    return
+            try:
+                while True:
+                    incoming = await receive()
+                    if incoming.get("type") == "http.disconnect":
+                        cancellation.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # ASGI transport receive failures are also a cancellation
+                # boundary; never leave generation running without a client.
+                cancellation.set()
         disconnect_watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
@@ -341,6 +475,15 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            cancellation.set()
+            # Task cancellation does not terminate asyncio.to_thread's thread.
+            # Wait for it before _stream_reply releases the generation slot.
+            try:
+                await asyncio.shield(worker)
+            except Exception:
+                pass
+            raise
         except Exception:
             cancellation.set()
             # A disconnected client must not turn the worker into an unobserved task.
@@ -352,24 +495,64 @@ class YukiConversationAPI:
                 await disconnect_watcher
             except asyncio.CancelledError:
                 pass
+            for completion_task in completion_tasks:
+                if not completion_task.done():
+                    completion_task.cancel()
+            if completion_tasks:
+                await asyncio.gather(*completion_tasks, return_exceptions=True)
+
+    async def _run_sync(self, function, /, *args, **kwargs):
+        """Run bounded synchronous API work without growing executor backlog."""
+        if not self._sync_work_slot.acquire(blocking=False):
+            raise SyncWorkCapacityExhausted("synchronous API work capacity exhausted")
+        worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+        try:
+            # Shield the executor future: cancelling the HTTP task cannot stop
+            # its worker thread, so retain admission until that thread finishes.
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(worker)
+            except Exception:
+                # Consume worker failure while preserving caller cancellation.
+                pass
+            raise
+        finally:
+            self._sync_work_slot.release()
 
     async def _principal(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        authorization_values = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+            and isinstance(value, bytes)
+        ]
+        # ASGI preserves repeated fields. Never let ordering decide which
+        # credential is authenticated when intermediaries may parse them
+        # differently. No Authorization field remains valid for public routes.
+        if len(authorization_values) > 1:
+            return None, None
+        authorization = (
+            authorization_values[0].decode("latin-1") if authorization_values else ""
+        )
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None
-        user = await asyncio.to_thread(self.auth.resolve_session, token)
+        user = await self._run_sync(self.auth.resolve_session, token)
         return user, token if user is not None else None
 
     @staticmethod
     async def _body(receive):
         chunks = bytearray()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _BODY_READ_TIMEOUT_SECONDS
         while True:
-            event = await receive()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise RequestBodyTimeout("request body read deadline exceeded")
+            try:
+                event = await asyncio.wait_for(receive(), timeout=remaining)
+            except asyncio.TimeoutError:
+                raise RequestBodyTimeout("request body read deadline exceeded") from None
             if event["type"] == "http.disconnect":
                 raise ValueError("client disconnected")
             if event["type"] != "http.request":
@@ -380,8 +563,13 @@ class YukiConversationAPI:
             if not event.get("more_body", False):
                 break
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            value = json.loads(
+                chunks.decode("utf-8") or "{}",
+                object_pairs_hook=_unique_json_object,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            # Deeply nested but byte-bounded JSON can exceed the decoder's
+            # recursion limit. Treat it as malformed input, not a server error.
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")

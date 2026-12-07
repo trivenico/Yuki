@@ -30,13 +30,112 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: python -m pip install --requirement requirements.txt
+        run: python -m pip install --requirement requirements.txt pytest
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile Python sources
         run: python -m compileall -q .
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Run complete Python test suite
+        run: python -m pytest -q
+
+
+  native-runner-protocol:
+    name: Native runner protocol / ${{ matrix.arch }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Compile native protocol with strict diagnostics
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/native_runner_protocol.c \
+            tests/native_runner_protocol_test.c -o native-runner-protocol-test
+      - name: Run native protocol conformance smoke test
+        run: ./native-runner-protocol-test
+      - name: Compile Linux transport boundary test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/native_runner_protocol.c \
+            evaluation/linux_runner_transport.c \
+            tests/linux_runner_transport_test.c -o linux-runner-transport-test
+      - name: Run Linux transport boundary test
+        run: ./linux-runner-transport-test
+      - name: Audit a statically linked native helper build
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -static \
+            -I evaluation evaluation/native_runner_protocol.c \
+            evaluation/linux_runner_transport.c \
+            evaluation/linux_runner_helper.c -o linux-runner-helper-static
+          readelf -l linux-runner-helper-static > native-runner-program-headers.txt
+          if grep -q 'INTERP' native-runner-program-headers.txt; then
+            echo "Static helper unexpectedly declares a dynamic interpreter" >&2
+            exit 1
+          fi
+          if readelf -d linux-runner-helper-static 2>/dev/null | grep -q 'NEEDED'; then
+            echo "Static helper unexpectedly declares dynamic dependencies" >&2
+            exit 1
+          fi
+          file linux-runner-helper-static
+          sha256sum linux-runner-helper-static
+      - name: Compile inert native helper and process handshake test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/native_runner_protocol.c \
+            evaluation/linux_runner_transport.c \
+            evaluation/linux_runner_helper.c -o linux-runner-helper
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/native_runner_protocol.c \
+            evaluation/linux_runner_transport.c \
+            tests/linux_runner_helper_test.c -o linux-runner-helper-test
+      - name: Run native helper process handshake test
+        run: ./linux-runner-helper-test ./linux-runner-helper
+      - name: Compile pidfd-backed native spawn adapter test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/native_runner_protocol.c \
+            evaluation/linux_runner_transport.c \
+            evaluation/linux_runner_spawn.c \
+            tests/linux_runner_spawn_test.c -o linux-runner-spawn-test
+      - name: Run pidfd-backed native spawn adapter test
+        run: ./linux-runner-spawn-test "$PWD/linux-runner-helper"
+      - name: Compile opaque lifecycle-only native runner ABI
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC \
+            -I evaluation -c evaluation/linux_runner_abi.c -o linux-runner-abi.o
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC \
+            -I evaluation -c evaluation/linux_runner_spawn.c -o linux-runner-spawn.o
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC \
+            -I evaluation -c evaluation/linux_runner_transport.c -o linux-runner-transport.o
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC \
+            -I evaluation -c evaluation/native_runner_protocol.c -o native-runner-protocol.o
+          cc -shared linux-runner-abi.o linux-runner-spawn.o \
+            linux-runner-transport.o native-runner-protocol.o -o libyuki_linux_runner.so
+          cc -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I evaluation evaluation/linux_runner_abi.c \
+            evaluation/linux_runner_spawn.c evaluation/linux_runner_transport.c \
+            evaluation/native_runner_protocol.c tests/linux_runner_abi_test.c \
+            -o linux-runner-abi-test
+      - name: Run opaque lifecycle-only ABI integration test
+        run: ./linux-runner-abi-test "$PWD/linux-runner-helper"
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Run Python protocol reference and golden-vector tests
+        run: python -m pytest -q tests/test_native_runner_protocol.py
+      - name: Run native runner ctypes boundary tests
+        run: python -m unittest discover -s tests -p test_linux_runner_ctypes.py -v
 
   installed-cli:
     name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}
@@ -44,8 +143,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-24.04-arm
+            python-version: "3.11"
+          - os: windows-latest
+            python-version: "3.11"
+          - os: macos-latest
+            python-version: "3.11"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -87,3 +197,31 @@ jobs:
         run: python -m pip check
       - name: Launch the native Qt runtime without a display server
         run: python -m ui.desktop.launch --smoke-test
+
+  gate-process-observer:
+    name: Gate process observer / Linux
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install project test dependencies
+        run: |
+          python -m pip install --requirement requirements.txt pytest
+      - name: Compile observer and protocol sources
+        run: |
+          python -m compileall -q core/gate_protocol.py core/gate_process_identity.py evaluation/gate_process_observer.py evaluation/linux_process_identity.py evaluation/linux_namespace_isolation.py evaluation/cgroup_v2_fd.py evaluation/cgroup_v2_membership.py
+      - name: Run gate identity, protocol, procfs, namespace, and cgroup tests
+        run: |
+          python -m pytest -q \
+            tests/test_gate_process_observer.py \
+            tests/test_execution_gate_docker_lifecycle.py \
+            tests/test_gate_process_identity.py \
+            tests/test_gate_protocol.py \
+            tests/test_linux_process_identity.py \
+            tests/test_linux_namespace_isolation.py \
+            tests/test_cgroup_v2_membership.py

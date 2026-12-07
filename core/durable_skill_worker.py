@@ -40,7 +40,7 @@ class DurableSkillWorker:
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
-    def _invoke_with_lease_heartbeat(self, task_id: str, skill_name: str, argument: str):
+    def _invoke_with_lease_heartbeat(self, task_id: str, skill_name: str, argument: str, lease_generation: int):
         stop = threading.Event()
         heartbeat_errors: list[Exception] = []
 
@@ -50,6 +50,7 @@ class DurableSkillWorker:
                     self.engine.heartbeat(
                         task_id,
                         self.worker_id,
+                        lease_generation=lease_generation,
                         lease_seconds=self.lease_seconds,
                     )
                 except Exception as error:
@@ -82,7 +83,8 @@ class DurableSkillWorker:
         # ambiguous failure. Require the submitter to set max_attempts=1.
         if task.get("task_type") != "skill.invoke":
             rejected = self.engine.reject(
-                task_id, self.worker_id, "unsupported_task_type"
+                task_id, self.worker_id, "unsupported_task_type",
+                lease_generation=task["attempts"]
             )
             return {
                 "task_id": task_id,
@@ -91,7 +93,8 @@ class DurableSkillWorker:
             }
         if task.get("max_attempts") != 1:
             rejected = self.engine.reject(
-                task_id, self.worker_id, "unsafe_retry_policy"
+                task_id, self.worker_id, "unsafe_retry_policy",
+                lease_generation=task["attempts"]
             )
             return {
                 "task_id": task_id,
@@ -110,7 +113,8 @@ class DurableSkillWorker:
             or len(payload["argument"]) > 20000
         ):
             rejected = self.engine.reject(
-                task_id, self.worker_id, "invalid_payload"
+                task_id, self.worker_id, "invalid_payload",
+                lease_generation=task["attempts"]
             )
             return {
                 "task_id": task_id,
@@ -121,7 +125,7 @@ class DurableSkillWorker:
         skill_name = payload["skill_name"]
         argument = payload["argument"]
         try:
-            result = self._invoke_with_lease_heartbeat(task_id, skill_name, argument)
+            result = self._invoke_with_lease_heartbeat(task_id, skill_name, argument, task["attempts"])
             if result.ok:
                 # Persist only status metadata, never skill output which may
                 # contain private data or credentials.
@@ -133,6 +137,7 @@ class DurableSkillWorker:
                         "status": result.status,
                         "skill_name": skill_name,
                     },
+                    lease_generation=task["attempts"],
                 )
                 return {
                     "task_id": task_id,
@@ -145,6 +150,7 @@ class DurableSkillWorker:
                 task_id,
                 self.worker_id,
                 result.status or "skill invocation failed",
+                lease_generation=task["attempts"],
                 retry_delay_seconds=0,
             )
             return {
@@ -169,6 +175,7 @@ class DurableSkillWorker:
                         task_id,
                         self.worker_id,
                         "worker invocation raised an exception",
+                        lease_generation=task["attempts"],
                         retry_delay_seconds=0,
                     )
                     persisted_state = current.get("state", "failed")

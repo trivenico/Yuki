@@ -40,7 +40,7 @@ class OIDCJWKSCache:
         self._maximum_entries = maximum_entries
         self._refresh_interval = minimum_refresh_interval_seconds
         self._entries = OrderedDict()
-        self._last_fetch = {}
+        self._last_fetch = OrderedDict()
         self._lock = threading.RLock()
 
     def invalidate(self, jwks_uri: str | None = None) -> None:
@@ -60,16 +60,26 @@ class OIDCJWKSCache:
         with self._lock:
             entry = self._entries.get(jwks_uri)
             fresh = entry is not None and now < entry[0]
-            if fresh and force_refresh:
-                last_fetch = self._last_fetch.get(jwks_uri, float("-inf"))
-                if now - last_fetch < self._refresh_interval:
-                    return deepcopy(entry[1])
-                fresh = False
-            if fresh:
+            if fresh and not force_refresh:
                 self._entries.move_to_end(jwks_uri)
                 return deepcopy(entry[1])
 
+            # Throttle every network attempt, including failed cold/expired
+            # cache fills, not only successful unknown-kid rotation probes.
+            last_fetch = self._last_fetch.get(jwks_uri, float("-inf"))
+            if now - last_fetch < self._refresh_interval:
+                if fresh:
+                    return deepcopy(entry[1])
+                # Never resurrect expired keys merely to satisfy backoff.
+                raise OIDCJWKSCacheError("oidc_jwks_unavailable")
+
             # Fetch while holding the lock: one refresh per URI at a time.
+            # Record attempts before I/O so failures and malformed documents
+            # cannot be used to amplify upstream requests.
+            self._last_fetch[jwks_uri] = now
+            self._last_fetch.move_to_end(jwks_uri)
+            while len(self._last_fetch) > self._maximum_entries:
+                self._last_fetch.popitem(last=False)
             try:
                 document = self._fetcher(jwks_uri)
             except Exception:

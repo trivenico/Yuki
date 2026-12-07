@@ -366,6 +366,226 @@ separately protected runner identity. No candidate execution or promotion is
 enabled by this module.
 
 
+## Cross-store execution evidence verification
+
+`evaluation/execution_evidence_binding.py` adds a read-time join between a completed `EvaluationRun` and a stored candidate execution manifest/receipt. It verifies the run record, loads the owner-scoped receipt by attempt ID, and requires exact owner, candidate ID/digest, benchmark ID/version/digest, manifest digest, artifact digest, and attempt bindings. Non-zero exit codes and timed-out attempts are rejected. The returned immutable binding contains the run record, manifest, artifact, and receipt digests for a future durable association.
+
+At the time this verifier was first introduced, execution receipt fields were not persisted in the run schema. The subsequent durable-binding milestone below supersedes that limitation: run records now store the exact attempt, manifest, artifact, and receipt digests, and candidate-evaluation links retain those values. The verifier now requires those persisted fields and reopens the receipt journal. The two SQLite stores are still not one atomic transaction. Receipt hashes remain caller-produced integrity evidence, not a trusted sandbox attestation or authenticated owner identity. The implementation cannot prove that the benchmark runner loaded the artifact bytes whose digest appears in the manifest.
+
+
+## Implemented milestone: durable execution-backed evaluation records
+
+`EvaluationRunStore.record(..., execution_attempt_id=..., receipt_store=...)` now supports creating a run only after loading and validating the referenced owner-scoped manifest/receipt pair. It requires exact owner, candidate ID and candidate payload digest, benchmark ID/version/digest, and a successful non-timeout receipt. The run stores the attempt ID, manifest digest, artifact digest, and receipt digest in additive SQLite columns. Those fields participate in request identity and the immutable run record digest. Legacy rows migrate with empty execution fields and retain their previous verification semantics.
+
+Candidate evaluation links now persist the same four execution evidence fields. `attach_evaluation` requires the receipt store when linking an execution-backed run and checks the receipt association. `list_evaluations` compares the link against the immutable run and reopens the receipt journal to verify the manifest and receipt digests. Legacy non-execution evaluation links remain supported and are not represented as execution-backed.
+
+This improves durable association but does not make the separate run, receipt, and candidate-registry SQLite writes one atomic transaction. A crash can leave a valid run without a candidate link; reconciliation must be explicit. The receipt remains caller-generated integrity evidence, not an independently signed sandbox attestation or proof that the runtime loaded the artifact bytes. The caller-supplied owner label is not authentication. Tests were authored for persistence across reopen and exact evidence joins; they have not been run locally.
+
+
+## Interrupted evaluation-link recovery
+
+`EvolutionCandidateRegistry.reconcile_evaluation_link(...)` provides an explicit, idempotent recovery operation for the expected interruption window where an immutable evaluation run committed but the separate candidate-registry link did not. It loads the existing owner-scoped run, checks its candidate identity, verifies any existing links, and otherwise reuses the normal `attach_evaluation` validation path. Repeated or concurrent recovery attempts return the already verified link rather than creating another evaluation. Execution-backed runs still require the receipt store and exact persisted receipt association.
+
+This operation does not rerun evaluation, synthesize missing receipts, change candidate review state, or automatically scan/reconcile all databases. Recovery must be invoked with an explicit owner, candidate, and run ID by a trusted orchestration path. It repairs only the missing registry association; it cannot make the separate SQLite commits atomic. If the receipt journal is missing or corrupt, recovery fails closed. A future supervisor can enumerate orphan runs and submit explicit recovery requests, but must preserve owner authorization and audit the action.
+
+
+## Evaluation recovery supervisor
+
+`evaluation/evaluation_recovery.py` adds a bounded owner-scoped recovery supervisor. Its `plan(...)` method inspects recent candidate-digest-bound runs, validates candidate state and any execution receipt association, and emits planned/already-linked/rejected items. Planning does not modify candidate or run stores. `apply(...)` is a separate explicit operation and delegates each planned item to the registry's idempotent reconciliation method, which rechecks current state and evidence at application time. This prevents a stale plan from bypassing a later candidate rejection or receipt change.
+
+Recovery outcomes are written to a separate SQLite audit journal with application-level UPDATE/DELETE-blocking triggers. This is useful operational history, not independently witnessed or tamper-proof audit evidence: a privileged database owner can replace the database or remove triggers. The supervisor accepts owner IDs as caller-supplied labels and does not authenticate the caller. Production composition must place planning and apply behind the authenticated owner-approval boundary; the module itself is not that boundary. The scan is bounded to the requested most-recent run window and deliberately skips legacy runs without a candidate digest. No automatic background repair, evaluation rerun, promotion, or runtime mutation is performed.
+
+
+## Independently signed runner-attestation boundary
+
+The evaluation/runner_attestations.py module defines an Ed25519 verification contract. It
+checks a public key pinned by trusted deployment configuration, owner and key identity,
+key validity/revocation, timestamp freshness and clock skew, manifest identity, the
+runner-reported digest of the artifact actually loaded, output digest, signature validity,
+and one-time nonce consumption.
+
+The verifier intentionally has no signing API. A valid signature establishes only that
+the corresponding private key signed the payload. It does not prove runner isolation or
+honesty unless the private key is available only to the trusted runner after it hashes
+the exact bytes it loads. Never place a runner private key in the general Yuki process,
+sign arbitrary caller-supplied digests, or treat a caller-provided runner label as
+authenticated identity.
+
+RunnerAttestationReplayStore atomically consumes (owner_id, key_id, nonce) in a private
+SQLite journal. Nonces are bounded URL-safe random values; old entries are pruned after
+bounded retention. The journal remains local application storage and privileged
+filesystem/database access can tamper with it. Production still needs separately
+protected runner identity, private-key custody, authenticated provisioning and
+rotation/revocation, independent audit witnessing, and trusted composition. Until
+those exist, attestations must not authorize candidate promotion, live self-modification,
+or deployment. Verification requires the optional cryptography dependency.
+
+Install the verifier's cryptographic implementation with `pip install .[runner-attestation]` (or the existing `production-storage` extra, which also includes `cryptography`). Test environments running `tests/test_runner_attestations.py` must install one of those extras.
+
+
+## Linux sealed artifact staging primitive
+
+`evaluation/runner_artifact_staging.py` adds a bounded Linux `memfd_create`
+staging primitive. It checks the manifest and exact artifact digest, writes the
+artifact into an anonymous memory-backed file, applies the kernel write/grow/shrink/
+seal locks, verifies the contents again through the descriptor, and rewinds it for
+the runner to consume. It avoids a mutable pathname between digest verification
+and handoff. The descriptor is an explicit resource and must be closed by its owner.
+
+The staging handle also exposes an explicit CLOEXEC descriptor duplicate for
+controlled subprocess handoff. The caller should pass only that descriptor via
+the subprocess API's `pass_fds` mechanism and close its copy promptly; it must
+not expose the descriptor through environment variables or unrelated children.
+This is a handoff primitive, not process isolation.
+
+
+This primitive is not a sandbox, does not establish runner identity, and does not
+protect against a compromised process that already holds the descriptor before
+sealing or has equivalent kernel privileges. A future runner supervisor must pass
+only this descriptor (for example, via a tightly controlled inherited file
+descriptor), run a dedicated unprivileged worker with no ambient credentials or
+network by default, and keep the Ed25519 private key in a separate protected
+signing service or runner identity. The general Yuki process must not receive
+signing capability. Non-Linux systems fail closed until an equivalent immutable
+artifact handoff is implemented. No candidate execution, promotion, or live
+self-modification is enabled by this staging module.
+
+
+## Runner isolation policy contract (not an enforcement implementation)
+
+`evaluation/runner_isolation_policy.py` defines a canonical, digest-bound
+`RunnerIsolationPolicy` for the future Linux supervisor. The policy requires a
+non-root UID/GID, a pinned seccomp-profile SHA-256 digest, default-deny networking,
+read-only root filesystem, no-new-privileges, all Linux capabilities dropped,
+and bounded CPU, memory, process count, wall time, output, and temporary storage.
+Boolean values are type-checked separately from integers, and any relaxation
+invalidates the policy.
+
+This is deliberately a policy data contract only. It does not create namespaces,
+mount filesystems, install seccomp filters, configure cgroups, drop credentials,
+or launch a child process. No execution path may treat a valid policy digest as
+proof that controls were enforced. The next supervisor milestone must apply the
+controls in a dedicated unprivileged launcher and independently inspect the
+resulting process/container state before execution. Until that exists, candidate
+execution remains disabled behind this boundary.
+
+## Linux artifact staging and isolation boundary (implemented contract)
+
+`evaluation/runner_artifact_staging.py` stages the exact candidate artifact bytes
+in a Linux memfd, applies the kernel write/size/seal locks, and verifies the
+digest again. A receiving side can verify the descriptor's file type, size,
+seals, and bytes without changing its shared file offset. The descriptor can
+be duplicated for an explicitly selected subprocess handoff.
+
+`evaluation/runner_isolation_policy.py` validates and fingerprints a
+least-privilege policy: non-root UID/GID, bounded CPU/memory/PID/wall-time/output
+limits, no network, read-only root filesystem, no-new-privileges, dropped
+capabilities, and a pinned seccomp-profile digest.
+
+These components are not an execution sandbox. The repository does not yet
+provide a trusted launcher that creates namespaces, mounts a read-only root,
+configures cgroups, installs seccomp, drops credentials, closes unrelated file
+descriptors, and independently verifies the effective controls. The policy's
+seccomp digest is only a syntactically validated pin; no profile is loaded or
+installed here. The memfd handoff is not a process boundary and does not prove
+which process consumed the descriptor. No candidate execution should be
+enabled on the strength of these contracts alone. A future supervisor must
+fail closed when any control cannot be applied and verified, and its runner
+signing key must not be available to the Yuki orchestrator.
+
+## Cgroup v2 resource-limit rendering
+
+RunnerIsolationPolicy.cgroup_v2_settings() renders the validated CPU quota, memory maximum, zero swap allowance, and PID maximum using cgroup v2 file syntax (cpu.max, memory.max, memory.swap.max, and pids.max). The CPU field is expressed in thousandths of one CPU; the renderer uses a 100,000-microsecond period and converts the configured value to quota microseconds. For example, 1,000 milli-CPU renders as 1000000 100000.
+
+This helper does not create or configure a cgroup. A future supervisor must create a private cgroup, write the values, read them back, verify controller availability and delegation, move the child into the cgroup before exec, and verify membership and effective limits. Failure at any step must prevent candidate execution. Rendering a valid cpu.max string is not enforcement.
+
+
+### Cgroup v2 resource-limit read-back verification
+
+`RunnerIsolationPolicy.cgroup_v2_settings()` renders the expected
+`cpu.max`, `memory.max`, `memory.swap.max`, and `pids.max` values.
+`verify_cgroup_v2_readback()` compares those values against the
+supervisor's read-back mapping and fails closed for missing, non-string,
+malformed, or mismatched entries, as well as an invalid policy digest.
+
+This is a narrow configuration check, not proof of effective isolation. A
+future supervisor must separately establish controller availability and
+delegation, create a dedicated cgroup, apply and read back the values, place
+the child in that cgroup before execution, and verify membership and effective
+limits. It must also account for parent-cgroup limits and races. No process
+launcher, cgroup mutation, or candidate execution is implemented by this
+helper.
+
+### Read-only cgroup v2 parent preflight
+
+evaluation/cgroup_v2_preflight.py provides inspect_cgroup_v2_parent(), a read-only prerequisite probe for a configured cgroup v2 parent. It checks for the cgroup v2 control files, required cpu, memory, and pids controllers, whether those controllers are already enabled for child cgroups, and whether the parent directory is writable/searchable by the current process. The probe never enables controllers, changes permissions, creates a child cgroup, or writes cgroup.procs. Tests use a temporary control-file fixture and an injected permission checker.
+
+A ready result is not an authorization to execute. It does not prove that the hierarchy is mounted at the expected host boundary, that parent limits leave sufficient capacity, that controller settings will remain stable, or that a child process can be placed before exec. Production must verify the actual mount and delegated subtree, create and configure a dedicated child, read back effective limits, place the child before untrusted code starts, and verify membership. Any missing prerequisite must stop execution; the probe must never try to repair host cgroup configuration automatically.
+
+### Parent cgroup resource-ceiling verification
+
+verify_parent_resource_ceiling() compares the validated runner policy with the parent cgroup's cpu.max, memory.max, memory.swap.max, and pids.max values. CPU quota is compared as a quota/period ratio rather than as raw quota text; finite memory and PID ceilings must accommodate the child policy, and kernel-reported max values are treated as unlimited. Missing, malformed, non-canonical, or insufficient values fail closed.
+
+This check does not reserve resources, account for sibling consumption, prove ancestor hierarchy ceilings, or guarantee runtime availability. The production supervisor must inspect every relevant ancestor, calculate effective ceilings, account for the child cgroup's own limits, and revalidate immediately before execution. It must not infer available capacity from this helper alone.
+
+### Full cgroup v2 ancestry verification
+
+The read-only `verify_cgroup_v2_ancestry()` contract verifies the dedicated child cgroup's exact policy read-back, then checks `cpu.max`, `memory.max`, `memory.swap.max`, and `pids.max` at every visible ancestor through the supplied cgroup mount root. It rejects paths outside the resolved mount root, excessive ancestry depth, unreadable/malformed control files, child read-back mismatches, and any ancestor ceiling that cannot accommodate the requested policy. The mount root itself is included.
+
+This is still a snapshot of configured ceilings, not a resource reservation or a complete proof of effective runtime capacity. Ancestors above the mounted hierarchy are not visible; sibling consumption and current memory/PID usage are not reserved; cgroup membership can change after inspection; and controllers may be affected by concurrent administrative changes. A production supervisor must bind the inspected mount to a trusted mount identity, inspect all visible ancestors, create and verify the child cgroup, place the process before exec, verify membership and effective controls immediately before launch, and continuously monitor enforcement. This helper does none of those actions and must never independently authorize execution.
+
+### Cgroup v2 mount identity and process-membership snapshot
+
+The read-only `verify_process_cgroup_membership()` contract parses the target process's unified `/proc/<pid>/cgroup` entry and mountinfo, requires exactly one matching cgroup2 mount, maps the kernel-reported cgroup path through the mount's root and mountpoint, and checks the expected directory's `cgroup.procs`. It records the mount ID and process start time, rejects malformed PID/path/mount records, and rechecks process start time, unified cgroup path, and cgroup.procs membership before returning success. Mountinfo octal path escapes are decoded strictly.
+
+This is a point-in-time snapshot only. It does not pin an open mount/cgroup directory descriptor, authenticate a caller-supplied expected path, prevent migration immediately after the final read, prove that the target process shares the verifier's mount namespace, or close PID-reuse and path-substitution races against a hostile concurrent administrator. The caller must use the target process's actual mount namespace (or a trusted namespace-bound mount handle), compare the returned mount identity against trusted deployment state, retain directory descriptors, and use a supervisor-controlled fork/exec protocol that places the child into the verified cgroup before untrusted code can run. Never treat this helper's boolean result alone as permission to execute a candidate.
+
+
+### Production runner activation gate
+
+The current runner work is a set of verification primitives and an injected ordering contract, not an executable sandbox. Do not connect candidate evaluation to a live worker until all of these gates are implemented and independently reviewed:
+
+- A privileged setup component creates a private cgroup and pinned directory descriptors; an unprivileged runner cannot choose or replace the trusted mount root.
+- The launcher pins the artifact descriptor, starts a blocked child, applies and reads back the complete policy, verifies the child's cgroup membership through trusted descriptors, and only then releases exec.
+- The runner process has no network, secrets, host writable paths, inherited sensitive descriptors, or ambient capabilities; seccomp is loaded and its installed identity is checked rather than merely accepting a digest string.
+- Attestation signing keys are held by the trusted runner boundary, not by candidate code or the coordinator. The verifier pins key identity from deployment configuration and consumes replay nonces durably.
+- Timeout, termination, reap, output bounds, cgroup emptiness, and resource cleanup are verified on every exit path. Any uncertainty fails closed and blocks promotion.
+- Integration tests exercise the real Linux adapter in a disposable VM with adversarial fixtures; CI evidence and an explicit owner approval are required before enabling it.
+
+Until those gates exist, candidate execution remains disabled. A valid policy, receipt, or signature by itself does not prove isolation, correct artifact loading, or safe execution; the current abstractions must not be represented as a production sandbox. No automatic self-modification, promotion, or deployment is authorized by this design.
+
+
+### Runner cancellation cleanup
+
+The supervisor coordinator now handles Python process-control exceptions (for example, `KeyboardInterrupt`) through the same child abort/reap and cgroup-empty cleanup gates as ordinary failures, then re-raises the original control exception. This avoids silently converting cancellation into a normal failed-attempt result. A regression test covers cancellation while waiting for the child. This remains an adapter contract; it does not establish kernel-level cleanup guarantees until a production adapter exists.
+
+
+The cleanup path also preserves process-control exceptions raised during cleanup itself. It continues only the safe verification steps available, refuses cgroup removal when child reap or emptiness cannot be confirmed, and re-raises the interruption after cleanup attempts. Regression tests cover interruption during abort/reap and during the cgroup-empty check. This is best-effort orchestration: a real adapter still needs bounded, interruption-safe OS operations and an external supervisor for process death or host failure.
+### Supervisor-enforced sealed artifact boundary
+
+The runner supervisor now independently requires the pinned artifact descriptor to
+be a Linux memfd carrying all four required seals: `F_SEAL_WRITE`,
+`F_SEAL_GROW`, `F_SEAL_SHRINK`, and `F_SEAL_SEAL`. This check occurs before
+cgroup creation or any adapter call. Unsupported platforms, ordinary files,
+unsealed memfds, and descriptors whose seals cannot be read fail closed.
+The coordinator still verifies the authorized SHA-256 before staging, checks
+the child-to-artifact binding through the adapter, and re-hashes immediately
+before releasing the blocked child.
+
+This closes the earlier gap where the coordinator accepted any regular file
+and relied only on digest checks around staging. The staging API and supervisor
+now have a compatible contract: pass the descriptor returned by
+`stage_sealed_artifact()` (or a controlled duplicate), not the original source
+file. The caller remains responsible for closing its staging handle and any
+duplicate it creates.
+
+This is still not a production sandbox. The injected adapter must prove that
+the blocked child consumes the exact sealed descriptor and cannot substitute
+another executable or artifact. A trusted Linux launcher, namespace and
+seccomp enforcement, descriptor allowlisting, protected runner identity,
+real-adapter disposable-VM tests, and CI evidence remain outstanding. Candidate
+execution stays disabled until the full activation gate is independently met.
+
 ## Implemented milestone: durable execution receipt journal
 
 Added `evaluation/execution_receipt_store.py`, an owner-scoped SQLite journal

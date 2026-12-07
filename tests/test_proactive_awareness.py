@@ -72,3 +72,21 @@ def test_bounds_snapshot_sizes():
             tasks=[Task(str(i), "task", "queued") for i in range(101)],
             workers=[],
         )
+
+
+
+@pytest.mark.parametrize("tasks,workers", [
+    ([Task("x", "name", [])], []),
+    ([], [Worker("worker-x", {})]),
+])
+def test_rejects_unhashable_task_and_worker_states(tasks, workers):
+    with pytest.raises(ValueError):
+        build_operational_awareness(current_goal="goal", tasks=tasks, workers=workers)
+
+
+def test_rejects_naive_observation_clock():
+    with pytest.raises(ValueError):
+        build_operational_awareness(
+            current_goal="goal", tasks=[], workers=[],
+            now=datetime(2026, 11, 23, 12),
+        )

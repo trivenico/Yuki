@@ -39,6 +39,14 @@ class TaskSummary:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    lease_generation: int
+
+
+@dataclass(frozen=True)
+class TaskLeaseClaim:
+    """Claim result; the bearer token is returned separately from ordinary task records."""
+    task: "TaskRecord"
+    lease_token: str
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,7 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    lease_generation: int
 
 
 class TaskRuntime:
@@ -86,7 +95,7 @@ class TaskRuntime:
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-                          run.lease_owner, run.lease_expires_at)
+                          run.lease_owner, run.lease_expires_at, run.lease_generation)
 
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
@@ -99,6 +108,22 @@ class TaskRuntime:
                                          payload={"name": run.workflow_name, "step_count": len(run.definition)},
                                          expected_version=run.version)
         return self._record(self.store.get(run.run_id))
+
+    def claim_next(
+        self, *, actor_id: str, worker_id: str, lease_seconds: int = 60,
+    ) -> TaskLeaseClaim | None:
+        """Claim one task and return its one-time lease credential to the worker."""
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("task claiming is not authorized.")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
+            raise ValueError("worker_id must be non-empty bounded text.")
+        claim = self.store.claim_next_with_credential(
+            worker_id=worker_id.strip(), lease_seconds=lease_seconds,
+        )
+        if claim is None:
+            return None
+        return TaskLeaseClaim(self._record(claim.run), claim.lease_token)
 
     def list_tasks(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -137,6 +162,7 @@ class TaskRuntime:
                 updated_at=run.updated_at,
                 lease_owner=run.lease_owner,
                 lease_expires_at=run.lease_expires_at,
+                lease_generation=run.lease_generation,
             )
             for run in runs
         ]
@@ -169,6 +195,9 @@ class TaskRuntime:
         import hashlib
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
+        # Commit a durable claim-time revocation marker before best-effort cleanup.
+        # claim_next and this write serialize through SQLite's immediate transaction.
+        self.store.revoke_approval_session(session_id)
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         revoked: list[TaskRecord] = []
         # Page by stable creation cursor, not a fixed recent-task window. Only
@@ -212,7 +241,9 @@ class TaskRuntime:
         )
 
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
-                        message: str, percent: int | None = None) -> TaskRecord:
+                        message: str, percent: int | None = None,
+                        worker_id: str | None = None, lease_generation: int | None = None,
+                        lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:progress", task_id):
             raise PermissionError("task progress update is not authorized.")
@@ -227,14 +258,16 @@ class TaskRuntime:
             raise WorkflowTransitionError("progress can only be recorded for a running task.")
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version, worker_id=worker_id,
+                                     lease_generation=lease_generation, lease_token=lease_token)
         return self._record(self.store.get(task_id))
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
         expected_version: int, lease_seconds: int = 60,
+        lease_generation: int | None = None, lease_token: str | None = None,
     ) -> TaskRecord:
-        """Renew the current worker lease with authorization and compare-and-swap."""
+        """Renew a lease; credential-backed claims require their generation and bearer token."""
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:lease:renew", task_id):
             raise PermissionError("task lease renewal is not authorized.")
@@ -242,14 +275,23 @@ class TaskRuntime:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        renewed = self.store.renew_lease(
-            task_id, worker_id=worker_id.strip(),
-            expected_version=expected_version, lease_seconds=lease_seconds,
-        )
+        if lease_generation is None or lease_token is None:
+            renewed = self.store.renew_lease(
+                task_id, worker_id=worker_id.strip(),
+                expected_version=expected_version, lease_seconds=lease_seconds,
+            )
+        else:
+            renewed = self.store.renew_lease_with_credential(
+                task_id, worker_id=worker_id.strip(),
+                lease_generation=lease_generation, lease_token=lease_token,
+                expected_version=expected_version, lease_seconds=lease_seconds,
+            )
         return self._record(renewed)
 
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
-                        artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
+                        artifact_type: str, reference: str, metadata: dict[str, Any] | None = None,
+                        worker_id: str | None = None, lease_generation: int | None = None,
+                        lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:artifact", task_id):
             raise PermissionError("task artifact update is not authorized.")
@@ -269,11 +311,13 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
-                                     expected_version=expected_version)
+                                     expected_version=expected_version, worker_id=worker_id,
+                                     lease_generation=lease_generation, lease_token=lease_token)
         return self._record(self.store.get(task_id))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
-                 worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
+                 worker_id: str, result: dict[str, Any] | list[Any],
+                 lease_generation: int | None = None, lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
@@ -288,11 +332,14 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
+            worker_id=worker_id, lease_generation=lease_generation,
+            lease_token=lease_token,
         )
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
-             worker_id: str, error_code: str) -> TaskRecord:
+             worker_id: str, error_code: str,
+             lease_generation: int | None = None, lease_token: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
@@ -301,12 +348,16 @@ class TaskRuntime:
             raise KeyError("task not found.")
         if run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
+        if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
+            raise WorkflowConflict("expired lease cannot fail task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
             raise ValueError("error_code must be a bounded identifier.")
         failed = self.store.transition_with_event(
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            worker_id=worker_id, lease_generation=lease_generation,
+            lease_token=lease_token,
         )
         return self._record(failed)
 
@@ -326,31 +377,15 @@ class TaskRuntime:
             raise ValueError("task_id must be non-empty bounded text.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        original = self.store.get(task_id)
-        if original is None:
-            raise KeyError("task not found.")
-        if original.version != expected_version:
-            raise WorkflowConflict("task version changed; reload before retrying.")
-        if original.state not in {"failed", "interrupted"}:
-            raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
-        # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
-        retried = self.store.create(
-            idempotency_key=retry_key,
-            workflow_name=original.workflow_name,
-            definition=original.definition,
+        from automation.task_retry import create_retry_from_source
+
+        retried = create_retry_from_source(
+            self.store,
+            source_task_id=task_id.strip(),
+            expected_version=expected_version,
+            actor_id=actor,
         )
-        existing_events = self.store.list_task_events(retried.run_id, limit=1)
-        if not existing_events:
-            self.store.append_task_event(
-                retried.run_id, kind="task.created", actor_id=actor,
-                payload={"name": retried.workflow_name, "step_count": len(retried.definition),
-                         "retry_of": original.run_id, "source_state": original.state,
-                         "source_version": original.version,
-                         "approval_required": self.store._requires_approval(original.definition)},
-                expected_version=retried.version,
-            )
-        return self._record(self.store.get(retried.run_id))
+        return self._record(retried)
 
     def recover_expired(self, *, actor_id: str, limit: int = 50) -> list[TaskRecord]:
         """Mark expired worker leases interrupted and journal each recovery; never replay them."""

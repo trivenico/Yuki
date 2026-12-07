@@ -10,7 +10,7 @@ from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
 )
 from automation.task_runtime import TaskRuntime
-from automation.workflow_store import WorkflowRunStore
+from automation.workflow_store import WorkflowRunStore, WorkflowTransitionError
 
 
 class FakeProvider:
@@ -18,6 +18,10 @@ class FakeProvider:
         self.output = output
         self.available = available
         self.prompts = []
+        self.close_calls = 0
+
+    def close(self):
+        self.close_calls += 1
 
     def is_available(self):
         return self.available
@@ -34,7 +38,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:claim"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -87,7 +91,34 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "succeeded")
 
-    def test_cancellation_during_handler_prevents_late_completion(self):
+    def test_session_revocation_after_claim_blocks_provider_invocation(self):
+        task_id = self.create_task(approval=True)
+        queued = self.store.get(task_id)
+        self.store.approve(
+            task_id, actor_id="reviewer", session_id="revoked-before-dispatch",
+            expected_version=queued.version,
+        )
+        original_claim = self.store.claim_next_with_credential
+
+        def claim_then_revoke(*, worker_id, lease_seconds=60):
+            claimed = original_claim(worker_id=worker_id, lease_seconds=lease_seconds)
+            if claimed is not None:
+                # Exercise the same public path used by desktop logout:
+                # mark the session revoked before auth credentials are retired.
+                self.runtime.revoke_session_approvals("revoked-before-dispatch")
+            return claimed
+
+        self.store.claim_next_with_credential = claim_then_revoke
+        calls = []
+        result = self.worker({
+            "code-review": lambda argument: calls.append(argument) or "must not be sent",
+        }).run_once()
+        self.assertEqual(calls, [])
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.error_code, "specialist_handler_failed")
+
+    def test_running_handler_cannot_be_cancelled_without_interrupting_execution(self):
         task_id = self.create_task()
         started = Event()
         release = Event()
@@ -97,24 +128,31 @@ class SpecialistWorkerTests(unittest.TestCase):
             started.set()
             if not release.wait(timeout=5):
                 raise TimeoutError("test handler timed out")
-            return "late provider response"
+            return "provider response"
 
         worker = self.worker({"code-review": slow_handler})
         thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
         thread.start()
-        self.assertTrue(started.wait(timeout=5), "worker did not start handler")
-        running = self.store.get(task_id)
-        cancelled = self.runtime.cancel(
-            actor_id="alice", task_id=task_id, expected_version=running.version,
-        )
-        self.assertEqual(cancelled.state, "cancelled")
-        release.set()
-        thread.join(timeout=5)
+        try:
+            self.assertTrue(started.wait(timeout=5), "worker did not start handler")
+            running = self.store.get(task_id)
+            with self.assertRaises(WorkflowTransitionError):
+                self.runtime.cancel(
+                    actor_id="alice", task_id=task_id, expected_version=running.version,
+                )
+            # A rejected cancellation must leave the live worker lease intact.
+            still_running = self.store.get(task_id)
+            self.assertEqual(still_running.state, "running")
+            self.assertEqual(still_running.lease_owner, "worker-a")
+        finally:
+            # Always release/join the test worker, including on assertion failure.
+            release.set()
+            thread.join(timeout=5)
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
-        self.assertEqual(outcome["result"].state, "cancelled")
-        self.assertEqual(self.store.get(task_id).state, "cancelled")
+        self.assertEqual(outcome["result"].state, "succeeded")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
-        self.assertEqual(events[-1].kind, "task.cancelled")
+        self.assertEqual(events[-1].kind, "task.completed")
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
@@ -157,6 +195,10 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def test_selected_provider_manager_is_wired_to_registered_agent_roles(self):
         class Manager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
+
             def create_selected_adapter(self):
                 return FakeProvider(output="provider result")
 
@@ -166,17 +208,58 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+
+    def test_specialist_handler_holds_manager_lease_for_provider_operation(self):
+        from contextlib import contextmanager
+
+        class LeaseManager:
+            def __init__(self):
+                self.adapter = FakeProvider(output="leased result")
+                self.active = 0
+            def create_selected_adapter(self):
+                return self.adapter
+            @contextmanager
+            def lease_adapter(self, adapter):
+                self.assert_adapter(adapter)
+                self.active += 1
+                try:
+                    yield adapter
+                finally:
+                    self.active -= 1
+            def assert_adapter(self, adapter):
+                if adapter is not self.adapter:
+                    raise ValueError("foreign adapter")
+
+        manager = LeaseManager()
+        original_generate = manager.adapter.generate
+        def generate(prompt):
+            if manager.active != 1:
+                raise AssertionError("provider call ran without its manager lease")
+            return original_generate(prompt)
+        manager.adapter.generate = generate
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"}
+        )
+        self.assertEqual(handlers["research-agent"]("Summarize this"), "leased result")
+        self.assertEqual(manager.active, 0)
+
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.calls = []
                 self.selected = FakeProvider(output="selected")
                 self.cloud = FakeProvider(output="cloud-routed")
+                self.released = []
             def create_selected_adapter(self):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
                 self.calls.append((required, preference, allow_cloud))
                 return self.cloud
+            def release_routed_adapter(self, adapter):
+                self.released.append(adapter)
 
         manager = RoutedManager()
         handlers = build_handlers_from_provider_manager(
@@ -188,15 +271,43 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(handlers["local-review"]("Review this"), "selected")
         self.assertEqual(handlers["cloud-research"]("Research this"), "cloud-routed")
         self.assertEqual(manager.calls, [(("text",), ("openai", "gemini"), True)])
+        self.assertEqual(manager.released, [])
+
+    def test_routed_manager_without_release_hook_fails_before_allocation(self):
+        class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
+            def __init__(self):
+                self.create_calls = 0
+            def create_selected_adapter(self):
+                raise AssertionError("selected adapter must not be used")
+            def create_routed_adapter(self, **kwargs):
+                self.create_calls += 1
+                return FakeProvider()
+
+        manager = RoutedManager()
+        with self.assertRaisesRegex(TypeError, "release_routed_adapter"):
+            build_handlers_from_provider_manager(
+                manager, {"research-agent": "research"},
+                provider_preferences={"research-agent": ("openai",)},
+                allow_cloud=True,
+            )
+        self.assertEqual(manager.create_calls, 0)
 
     def test_provider_preference_failures_never_fall_back_to_selected_provider(self):
         class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def __init__(self):
                 self.selected = FakeProvider(output="must-not-be-used")
             def create_selected_adapter(self):
                 return self.selected
             def create_routed_adapter(self, **kwargs):
                 raise RuntimeError("no eligible route")
+            def release_routed_adapter(self, adapter):
+                raise AssertionError("no adapter was returned to release")
 
         manager = RoutedManager()
         with self.assertRaisesRegex(RuntimeError, "no eligible route"):
@@ -211,6 +322,73 @@ class SpecialistWorkerTests(unittest.TestCase):
                 provider_preferences={"research-agent": ["openai"]},
             )
 
+    def test_failed_routed_handler_build_releases_only_manager_owned_adapters(self):
+        class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
+            def __init__(self):
+                self.created = FakeProvider()
+                self.released = []
+                self.calls = 0
+
+            def create_selected_adapter(self):
+                raise AssertionError("selected adapter must not be used")
+
+            def create_routed_adapter(self, *, required, preference, allow_cloud):
+                self.calls += 1
+                if preference == ("openai",):
+                    return self.created
+                raise RuntimeError("second route unavailable")
+
+            def release_routed_adapter(self, adapter):
+                self.released.append(adapter)
+
+        manager = RoutedManager()
+        with self.assertRaisesRegex(RuntimeError, "second route unavailable"):
+            build_handlers_from_provider_manager(
+                manager,
+                {"research-agent": "research", "coding-agent": "coding"},
+                provider_preferences={
+                    "research-agent": ("openai",),
+                    "coding-agent": ("ollama",),
+                },
+                allow_cloud=True,
+            )
+        self.assertEqual(manager.calls, 2)
+        self.assertEqual(manager.released, [manager.created])
+        self.assertEqual(manager.created.close_calls, 0)
+
+    def test_invalid_routed_adapter_is_returned_to_manager_for_release(self):
+        class InvalidAdapter:
+            pass
+
+        class RoutedManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
+            def __init__(self):
+                self.adapter = InvalidAdapter()
+                self.released = []
+
+            def create_selected_adapter(self):
+                raise AssertionError("selected adapter must not be used")
+
+            def create_routed_adapter(self, **kwargs):
+                return self.adapter
+
+            def release_routed_adapter(self, adapter):
+                self.released.append(adapter)
+
+        manager = RoutedManager()
+        with self.assertRaises(TypeError):
+            build_handlers_from_provider_manager(
+                manager,
+                {"research-agent": "research"},
+                provider_preferences={"research-agent": ("ollama",)},
+            )
+        self.assertEqual(manager.released, [manager.adapter])
+
     def test_provider_manager_role_map_fails_closed(self):
         class MissingManager:
             pass
@@ -218,6 +396,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             build_handlers_from_provider_manager(MissingManager(), {"agent": "coding"})
         class EmptyManager:
+            def lease_adapter(self, adapter):
+                from contextlib import nullcontext
+                return nullcontext(adapter)
             def create_selected_adapter(self):
                 return None
         with self.assertRaises(RuntimeError):

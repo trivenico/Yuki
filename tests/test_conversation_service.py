@@ -10,7 +10,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 
 
 class AllowNothing:
-    def authorize_tool(self, name):
+    def authorize_action(self, action):
         return False
 
 
@@ -207,6 +207,27 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_cancellation_during_model_call_is_persisted_as_cancelled(self):
+        cancelled = []
+        def model(**kwargs):
+            cancelled.append(True)
+            return {"text": "Late provider answer", "tool_calls": {"tool_calls": []}}
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Stop while waiting", request_id="cancel-during-model",
+            expected_version=0, tools=[], cancellation_requested=lambda: bool(cancelled),
+        )
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "Generation was stopped at your request.")
+        history = service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        )
+        self.assertEqual(history[-1]["content"], "Generation was stopped at your request.")
+
     def test_cancelled_generation_persists_explicit_stopped_status(self):
         result = self.service.reply(
             owner_id="owner-a",
@@ -267,6 +288,79 @@ class ConversationServiceTests(unittest.TestCase):
                          ["user", "assistant", "user", "assistant"])
         self.assertIn("interrupted", history[1]["content"])
 
+    def test_recovery_finds_original_user_message_beyond_recent_history_window(self):
+        original = self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="user", content="Original request", idempotency_key="old-request",
+            expected_version=0, generation_request_id="old-request",
+        )
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Original saved answer",
+            idempotency_key="assistant:old-request", expected_version=1,
+        )
+        for index in range(205):
+            self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="user", content=f"later message {index}",
+                idempotency_key=f"later-{index}", expected_version=index + 2,
+            )
+
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Original request", request_id="old-request",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], "Original saved answer")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+        self.assertEqual(self.observed, [])
+
+    def test_recovery_drains_more_than_one_hundred_running_generations(self):
+        version = 0
+        first_user_message = None
+        for index in range(101):
+            request_id = f"backlog-{index}"
+            user = self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="user", content=f"Request {index}", idempotency_key=request_id,
+                expected_version=version, generation_request_id=request_id,
+            )
+            if index == 0:
+                first_user_message = user["message"]
+            version = user["version"]
+            assistant = self.store.append_message(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                role="assistant", content=f"Answer {index}",
+                idempotency_key=f"assistant:{request_id}", expected_version=version,
+            )
+            version = assistant["version"]
+
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Request 0", request_id="backlog-0",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], "Answer 0")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+        self.assertEqual(self.observed, [])
+
+    def test_completed_and_cancelled_responses_commit_terminal_status(self):
+        completed = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Finish normally", request_id="atomic-service-complete",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+
     def test_interrupted_generation_is_reconciled_without_replaying_model(self):
         self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
@@ -314,6 +408,29 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("interrupted", history[1]["content"])
         self.assertEqual(len(self.observed), 1)
 
+
+    def test_recovery_preserves_interrupted_status_for_legacy_notice(self):
+        user = self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="user", content="Interrupted legacy run", idempotency_key="legacy-interrupt",
+            expected_version=0, generation_request_id="legacy-interrupt",
+        )
+        from core.conversation_store import INTERRUPTION_MESSAGE
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="assistant", content=INTERRUPTION_MESSAGE,
+            idempotency_key="assistant:legacy-interrupt", expected_version=user["version"],
+        )
+        replay = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Interrupted legacy run", request_id="legacy-interrupt",
+            expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], INTERRUPTION_MESSAGE)
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
 
     def test_recovery_marks_run_completed_if_assistant_was_already_persisted(self):
         user = self.store.append_message(

@@ -182,6 +182,24 @@ class OIDCIdentityTokenTests(unittest.TestCase):
             "provider-user-123",
         )
 
+    def test_enforces_discovered_signing_algorithm_policy(self):
+        self.verifier.bind_discovery_policy(
+            issuer="https://auth.example.com",
+            jwks_uri="https://auth.example.com/.well-known/jwks.json",
+            client_id="yuki-client",
+            allowed_algorithms=("ES256",),
+        )
+        with self.assertRaisesRegex(OIDCIdentityTokenError, "algorithm_or_key_invalid"):
+            self.verifier.verify(
+                id_token=self.token(), expected_nonce="nonce-value-1234567890",
+            )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.verifier.bind_discovery_policy(
+                issuer="https://attacker.example",
+                jwks_uri="https://auth.example.com/.well-known/jwks.json",
+                client_id="yuki-client", allowed_algorithms=("RS256",),
+            )
+
     def test_rejects_wrong_nonce_issuer_subject_audience_and_expiry(self):
         invalid = (
             (self.token(), "wrong-nonce-1234567890"),

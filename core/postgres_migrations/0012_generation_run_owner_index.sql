@@ -1,0 +1,1 @@
+CREATE INDEX idx_generation_runs_owner_status ON public.conversation_generation_runs(owner_id, status, updated_at);
