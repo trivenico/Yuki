@@ -174,6 +174,31 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertTrue(runtime._closed)
 
+    def test_runtime_owns_and_closes_injected_owner_memory_provider(self):
+        class Provider:
+            def __init__(self):
+                self.calls = []
+                self.close_count = 0
+            def __call__(self, owner_id):
+                self.calls.append(owner_id)
+                raise AssertionError("provider should be lazy until a chat turn")
+            def close(self):
+                self.close_count += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            memory_provider = Provider()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_for_owner=memory_provider,
+            )
+            self.assertIs(runtime.application.memory_provider, memory_provider)
+            self.assertEqual(memory_provider.calls, [])
+            runtime.close()
+            runtime.close()
+            self.assertEqual(memory_provider.close_count, 1)
+
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
