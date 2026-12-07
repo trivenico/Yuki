@@ -49,10 +49,10 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.assertEqual(
             self.store.notification_history(owner_id="owner-a")[0]["status"], "claimed",
         )
-        self.assertEqual(
-            self.store.claim_notification(owner_id="owner-a", now=later)["notification_id"],
-            item["notification_id"],
-        )
+        # An expired claim may have reached the provider. It is not
+        # automatically reclaimed or replayed by the dispatcher.
+        self.assertIsNone(self.store.claim_notification(owner_id="owner-a", now=later))
+        self.assertEqual(item["attempt"], 1)
 
     def test_delivers_with_stable_idempotency_key_and_records_receipt(self):
         calls = []
