@@ -110,6 +110,7 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         self.assertTrue(assessment["coverage_complete"])
         self.assertEqual(assessment["missing_run_ids"], [])
         self.assertEqual(assessment["covered_record_count"], 2)
+        self.assertEqual(assessment["pagination_gaps"], [])
 
     def test_inventory_reports_missing_archive_batches(self):
         self._insert_inventory_record("run-a", "2026-12-07T10:00:00+00:00")
@@ -119,6 +120,7 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         self.assertFalse(assessment["coverage_complete"])
         self.assertEqual(assessment["recommendation"], "archive_coverage_incomplete")
         self.assertEqual(assessment["missing_run_ids"], ["run-b"])
+        self.assertIn("archive_page_sequence_gap", assessment["pagination_gaps"])
 
     def test_receipt_signature_and_object_bytes_are_verified(self):
         receipt = self.archiver.archive_prepared_evidence()
