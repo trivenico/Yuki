@@ -17,7 +17,7 @@ Phase 85 adds a bounded execution bridge between Yuki's durable task queue and e
 
 The handlers do not execute generated code, invoke a shell, alter the workspace, or perform implicit network access. The research role only analyzes supplied material and must not fabricate citations or imply it browsed. The coding role creates proposed changes only. The testing role produces a test plan and does not claim to run tests. Reporting distinguishes supplied evidence from assumptions.
 
-Provider access is injected explicitly; provider availability is checked at execution time. No provider key or prompt text is written to logs by this module. The worker must be configured with a service identity authorized for task read/complete/fail. User-facing API code must not accept the service actor identity from an untrusted client.
+Provider access is injected explicitly; provider availability is checked at execution time. No provider key or prompt text is written to logs by this module. The worker must be configured with a service identity authorized for task read/complete/fail and the dedicated `task:lease:renew` capability. Heartbeat renewal goes through `TaskRuntime.renew_lease`, so the same fail-closed authorization callback and version checks protect lease extensions. User-facing API code must not accept the service actor identity from an untrusted client.
 
 ## Integration
 
