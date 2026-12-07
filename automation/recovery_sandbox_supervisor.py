@@ -95,6 +95,7 @@ class ContainerRuntimeRecoverySupervisor:
             raise RuntimeError("recovery_supervisor_inspect_invalid_json") from None
         if not isinstance(records, list) or len(records) != len(container_ids):
             raise RuntimeError("recovery_supervisor_inspect_count_mismatch")
+        inspected_ids = []
         for record in records:
             if not isinstance(record, dict):
                 raise RuntimeError("recovery_supervisor_inspect_record_invalid")
@@ -102,12 +103,18 @@ class ContainerRuntimeRecoverySupervisor:
             labels = config.get("Labels") or {}
             state = record.get("State") or {}
             configured_image = config.get("Image")
+            container_id = record.get("Id")
+            if not isinstance(container_id, str) or not re.fullmatch(r"[A-Fa-f0-9]{12,64}", container_id):
+                raise RuntimeError("recovery_supervisor_inspect_container_id_invalid")
+            inspected_ids.append(container_id)
             if (labels.get(self.LABEL_WORKER) != self.worker_host_id
                     or labels.get(self.LABEL_LEASE) != lease_digest
                     or labels.get(self.LABEL_RUN) != run_id
                     or configured_image != self.expected_image_reference
                     or type(state.get("Running")) is not bool):
                 raise RuntimeError("recovery_supervisor_container_identity_mismatch")
+        if sorted(inspected_ids) != sorted(container_ids):
+            raise RuntimeError("recovery_supervisor_inspect_identity_set_mismatch")
         return records
 
     def terminate_and_attest(self, *, lease_token: str, run_id: str, evidence_ref: str) -> dict:
