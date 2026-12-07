@@ -449,6 +449,25 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         )), 1)
         self.assertTrue(self.alert_store.verify_notification_reconciliation_chain()["valid"])
 
+    def test_signed_checkpoint_export_is_admin_only_and_host_configured(self):
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint"
+        self.assertEqual(self.request("POST", path, token="admin")[0], 503)
+        self.assertEqual(self.request("POST", path, token="operator")[0], 403)
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            reconciliation_checkpoint_signing_key=b"yuki-test-checkpoint-signing-key-material-32-bytes-min",
+            reconciliation_checkpoint_key_id="test-key-v1",
+        )
+        status, result = self.request("POST", path, token="admin")
+        self.assertEqual(status, 200)
+        checkpoint = result["checkpoint"]
+        self.assertEqual(checkpoint["payload"]["key_id"], "test-key-v1")
+        self.assertTrue(ProactiveAlertStore.verify_notification_reconciliation_checkpoint(
+            checkpoint,
+            signing_key=b"yuki-test-checkpoint-signing-key-material-32-bytes-min",
+        ))
+        self.assertEqual(self.request("GET", path, token="admin")[0], 405)
+
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
         status, result = self.request("GET", path, token="admin")
