@@ -16,7 +16,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db = str(Path(self.tmp.name) / "supervisor.sqlite3")
         self.store = WorkflowRunStore(db)
-        grants = {"task:create", "task:read", "task:progress", "task:artifact",
+        grants = {"task:create", "task:read", "task:claim", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel"}
         self.runtime = TaskRuntime(
             self.store,
