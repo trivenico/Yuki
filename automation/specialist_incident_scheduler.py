@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from threading import RLock
+from time import monotonic
 import threading
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
@@ -92,3 +94,124 @@ class SpecialistIncidentSchedulerWorker:
         finally:
             if on_health is not None:
                 on_health(self.health)
+
+
+class SpecialistIncidentSchedulerDeployment:
+    """Explicit host-process lifecycle for the incident scheduler worker.
+
+    The injected adapter must provide create_stop_event(), create_ready_event(),
+    and start(target, *, stop_event, ready_event, worker_id). Returned handles
+    must expose is_alive() and join(timeout). No process starts during import
+    or object construction.
+    """
+
+    def __init__(
+        self, worker: SpecialistIncidentSchedulerWorker, process_adapter, *,
+        worker_id: str | None = None, readiness_timeout_seconds: float = 15.0,
+        join_timeout_seconds: float = 10.0,
+    ) -> None:
+        if not isinstance(worker, SpecialistIncidentSchedulerWorker):
+            raise TypeError("worker_invalid")
+        for name in ("create_stop_event", "create_ready_event", "start"):
+            if not callable(getattr(process_adapter, name, None)):
+                raise TypeError("process_adapter_invalid")
+        for name, value in (("readiness_timeout_seconds", readiness_timeout_seconds),
+                            ("join_timeout_seconds", join_timeout_seconds)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 300:
+                raise ValueError(name + "_invalid")
+        selected_id = worker_id or worker.worker_id
+        if not isinstance(selected_id, str) or not selected_id.strip() or len(selected_id) > 200 or "\\x00" in selected_id:
+            raise ValueError("worker_id_invalid")
+        self.worker = worker
+        self.process_adapter = process_adapter
+        self.worker_id = selected_id.strip()
+        self.readiness_timeout_seconds = float(readiness_timeout_seconds)
+        self.join_timeout_seconds = float(join_timeout_seconds)
+        self._lock = RLock()
+        self._handle = None
+        self._stop_event = None
+        self._status = "stopped"
+
+    def start(self) -> dict:
+        with self._lock:
+            if self._handle is not None and self._handle.is_alive():
+                return self.health()
+            stop_event = self.process_adapter.create_stop_event()
+            ready_event = self.process_adapter.create_ready_event()
+            if not all(callable(getattr(stop_event, name, None))
+                       for name in ("set", "is_set", "wait")):
+                raise TypeError("process_stop_event_invalid")
+            if not callable(getattr(ready_event, "set", None)) or not callable(
+                getattr(ready_event, "wait", None)
+            ):
+                raise TypeError("process_ready_event_invalid")
+
+            def run_worker():
+                ready_event.set()
+                return self.worker.run_forever(stop_event)
+
+            handle = self.process_adapter.start(
+                run_worker, stop_event=stop_event, ready_event=ready_event,
+                worker_id=self.worker_id,
+            )
+            if not callable(getattr(handle, "is_alive", None)) or not callable(
+                getattr(handle, "join", None)
+            ):
+                stop_event.set()
+                raise TypeError("process_handle_invalid")
+            if not handle.is_alive():
+                handle.join(0)
+                raise RuntimeError("incident_scheduler_process_failed_to_start")
+            self._handle, self._stop_event = handle, stop_event
+            self._status = "starting"
+        deadline = monotonic() + self.readiness_timeout_seconds
+        while monotonic() < deadline:
+            if ready_event.wait(min(0.05, max(0.0, deadline - monotonic()))):
+                if not handle.is_alive():
+                    handle.join(0)
+                    with self._lock:
+                        self._status = "exited"
+                    raise RuntimeError("incident_scheduler_exited_during_startup")
+                with self._lock:
+                    self._status = "running"
+                return self.health()
+            if not handle.is_alive():
+                handle.join(0)
+                with self._lock:
+                    self._status = "exited"
+                raise RuntimeError("incident_scheduler_exited_before_ready")
+        stop_event.set()
+        handle.join(self.join_timeout_seconds)
+        with self._lock:
+            self._status = "readiness_timeout" if handle.is_alive() else "stopped"
+        raise TimeoutError("incident_scheduler_readiness_timeout")
+
+    def stop(self) -> dict:
+        with self._lock:
+            handle, stop_event = self._handle, self._stop_event
+            if handle is None:
+                self._status = "stopped"
+                return self.health()
+            stop_event.set()
+        handle.join(self.join_timeout_seconds)
+        with self._lock:
+            alive = handle.is_alive()
+            self._status = "stopping" if alive else "stopped"
+            if not alive:
+                self._handle = None
+                self._stop_event = None
+        return self.health()
+
+    def health(self) -> dict:
+        with self._lock:
+            handle = self._handle
+            status = self._status
+            alive = bool(handle and handle.is_alive())
+        if status == "running" and not alive:
+            status = "exited"
+        return {
+            "status": status,
+            "worker_id": self.worker_id,
+            "process_alive": alive,
+            "worker": self.worker.health,
+        }
