@@ -151,6 +151,10 @@ def build_handlers_from_provider_manager(
     if (provider_health_store is None) != (provider_ids is None):
         raise ValueError("provider health store and provider IDs must be configured together.")
     if provider_ids is not None:
+        if not callable(getattr(provider_health_store, "provider_available", None)) or not callable(
+            getattr(provider_health_store, "record_outcome", None)
+        ) or not callable(getattr(provider_health_store, "_validate_provider", None)):
+            raise TypeError("provider_health_store_invalid")
         if not isinstance(provider_ids, Mapping) or set(provider_ids) != set(agent_roles):
             raise ValueError("provider IDs must map every configured agent exactly once.")
         for configured_provider in provider_ids.values():
