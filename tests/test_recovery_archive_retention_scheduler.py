@@ -65,6 +65,19 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
             self.monitor.complete_scan(lease_token=first["lease_token"], now=self.now + timedelta(seconds=32))
         self.monitor.complete_scan(lease_token=second["lease_token"], now=self.now + timedelta(seconds=32))
 
+    def test_expired_lease_holder_cannot_complete_or_fail_without_reclaim(self):
+        self.monitor.configure_scan_schedule(enabled=True, now=self.now)
+        lease = self.monitor.claim_due_scan(worker_id="slow-worker", now=self.now, lease_seconds=30)
+        expired_at = self.now + timedelta(seconds=31)
+        with self.assertRaises(RuntimeError):
+            self.monitor.complete_scan(lease_token=lease["lease_token"], now=expired_at)
+        with self.assertRaises(RuntimeError):
+            self.monitor.fail_scan(lease_token=lease["lease_token"], now=expired_at)
+        self.assertEqual(self.monitor.get_scan_schedule()["consecutive_failures"], 0)
+        reclaimed = self.monitor.claim_due_scan(worker_id="replacement", now=expired_at)
+        self.assertIsNotNone(reclaimed)
+        self.assertNotEqual(reclaimed["lease_token"], lease["lease_token"])
+
     def test_failure_uses_bounded_exponential_backoff(self):
         self.monitor.configure_scan_schedule(enabled=True, interval_seconds=3600, now=self.now)
         lease = self.monitor.claim_due_scan(worker_id="worker", now=self.now)
