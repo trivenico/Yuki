@@ -61,6 +61,42 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "invalid_limit"})
                 await self._audit(owner_id, "list", "completed", {"entry_count": len(entries)})
                 return await self._respond(send, 200, {"memories": entries})
+            if operation == "retention":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                statuses = await asyncio.to_thread(memory.retention_status)
+                await self._audit(owner_id, "retention_preview", "completed", {
+                    "entry_count": len(statuses),
+                    "expired_count": sum(item["status"] == "expired" for item in statuses),
+                })
+                return await self._respond(send, 200, {"entries": statuses})
+            if operation == "retention_cleanup":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if (not isinstance(body, dict) or set(body) != {"memory_ids", "confirmation"}
+                        or body.get("confirmation") != "DELETE_EXPIRED_MEMORIES"
+                        or not isinstance(body.get("memory_ids"), list)):
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                memory_ids = body["memory_ids"]
+                if (not 1 <= len(memory_ids) <= 200
+                        or len(set(memory_ids)) != len(memory_ids)
+                        or any(not isinstance(item, str) or not item or len(item) > 128 for item in memory_ids)):
+                    return await self._respond(send, 400, {"error": "invalid_memory_selection"})
+                digests = [self._digest(item) for item in memory_ids]
+                await self._audit(owner_id, "retention_cleanup", "started", {
+                    "selected_count": len(memory_ids), "memory_id_digests": digests,
+                })
+                result = await asyncio.to_thread(memory.delete_expired, memory_ids)
+                await self._audit(owner_id, "retention_cleanup", "completed", {
+                    "deleted_count": len(result["deleted_ids"]),
+                    "skipped_count": len(result["skipped_ids"]),
+                    "memory_id_digests": digests,
+                })
+                return await self._respond(send, 200, {
+                    "deleted_count": len(result["deleted_ids"]),
+                    "skipped_count": len(result["skipped_ids"]),
+                })
             if operation == "review":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -224,6 +260,10 @@ class AuthenticatedMemoryManagementAPI:
     def _route(path):
         if path == _PREFIX:
             return "list", None
+        if path == _PREFIX + "/retention":
+            return "retention", None
+        if path == _PREFIX + "/retention/cleanup":
+            return "retention_cleanup", None
         if path == _PREFIX + "/review":
             return "review", None
         if path == _PREFIX + "/review/history":
