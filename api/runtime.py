@@ -18,7 +18,8 @@ from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
 from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.workflow_store import WorkflowRunStore
-from automation.agent_coordinator import SpecialistAgentCoordinator\nfrom automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from core.coding_task_execution import CodingTaskExecutionStore
 from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
@@ -93,7 +94,8 @@ def build_conversation_runtime(
     workflow_runs: WorkflowRunStore | None = None,
     coding_execution_store: CodingTaskExecutionStore | None = None,
     coding_task_store: CodingTaskStore | None = None,
-    agent_coordinator: SpecialistAgentCoordinator | None = None,\n    agent_health_store: AgentHealthStore | None = None,
+    agent_coordinator: SpecialistAgentCoordinator | None = None,
+    agent_health_store: AgentHealthStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -191,7 +193,9 @@ def build_conversation_runtime(
         if coding_task_store is not None:
             app = AuthenticatedCodingTaskAPI(app, auth_service, coding_task_store)
         if agent_coordinator is not None:
-            app = AuthenticatedAgentRegistryAPI(\n                app, auth_service, agent_coordinator, health_store=agent_health_store,\n            )
+            app = AuthenticatedAgentRegistryAPI(
+                app, auth_service, agent_coordinator, health_store=agent_health_store,
+            )
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
