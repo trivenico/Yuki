@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dependency-audit-${{ github.workflow }}-${{ github.ref }}
+  group: dependency-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
