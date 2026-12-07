@@ -99,6 +99,29 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=9999999",
         )[0], 400)
 
+    def test_reliability_trends_endpoint_is_authenticated_and_validated(self):
+        for index in range(5):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "planner"})
+            event_type = "invocation_denied" if index == 0 else "invocation_completed"
+            outcome = "denied" if index == 0 else "completed"
+            self.store.append(correlation_id=correlation, event_type=event_type,
+                              outcome=outcome, payload={"agent_id": "planner"})
+        status, result = self.request(
+            "GET", "/v1/specialist-tool-audit/trends", query=b"days=7",
+        )
+        self.assertEqual(status, 200)
+        planner = next(item for item in result["trends"]["agents"] if item["agent_id"] == "planner")
+        self.assertIn("degradation", [day["signal"] for day in planner["days"]])
+        self.assertEqual(result["trends"]["signal_policy"]["denied_counts_as_failure"], True)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/trends", token="user",
+        )[0], 403)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/trends", query=b"days=31",
+        )[0], 400)
+
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
