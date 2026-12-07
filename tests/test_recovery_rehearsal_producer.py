@@ -179,5 +179,52 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             producer.produce(review=self.review, now=self.now)
 
 
+    def test_worker_readiness_gates_backup_and_is_rechecked_before_rehearsal(self):
+        class Worker:
+            def __init__(self):
+                self.ready = False
+            @property
+            def health(self):
+                return {"status": "ready" if self.ready else "not_ready"}
+
+        worker = Worker()
+        producer = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=self.backup, rehearsal_runner=self.runner,
+            archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+            key_id="rehearsal-prod-v1", worker_host=worker,
+        )
+        with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+            producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.backup.calls, 0)
+        self.assertEqual(self.runner.calls, 0)
+
+        worker.ready = True
+        original_verify = self.backup.verify_backup
+        def verify_then_mark_worker_unready(*, review):
+            result = original_verify(review=review)
+            worker.ready = False
+            return result
+        self.backup.verify_backup = verify_then_mark_worker_unready
+        with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+            producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.backup.calls, 1)
+        self.assertEqual(self.runner.calls, 0)
+        self.assertEqual(self.archive.objects, {})
+
+    def test_worker_readiness_health_errors_fail_closed(self):
+        class BrokenWorker:
+            @property
+            def health(self):
+                raise OSError("private runtime detail")
+        producer = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=self.backup, rehearsal_runner=self.runner,
+            archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+            key_id="rehearsal-prod-v1", worker_host=BrokenWorker(),
+        )
+        with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+            producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.backup.calls, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
