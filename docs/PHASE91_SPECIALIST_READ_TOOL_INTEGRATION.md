@@ -487,3 +487,12 @@ The host may run `RecoveryArchiveRetentionMonitor` with the signed archive verif
 Alerts are deduplicated by archive object, exact version, classification and retention deadline. A later transition from expiring-soon to expired creates a distinct append-only event; repeat scans of the same condition do not flood the ledger. Operators can inspect the bounded alert history with `list_alerts`. This component records auditable operator alerts but does not itself deliver email, chat, or push notifications.
 
 The monitor never extends retention, deletes objects, modifies provider metadata, restores evidence, or clears execution quarantines. An unavailable or unverifiable archive is reported as a verification-failed alert rather than treated as healthy. The SQLite alert ledger is local single-host storage and must be backed up independently.
+
+
+#### Host-managed retention scan scheduling
+
+`RecoveryArchiveRetentionMonitor.configure_scan_schedule` persists a disabled-by-default schedule (default interval one hour; supported interval 60–604800 seconds). The host can explicitly enable it and provide a receipts inventory callback to `RecoveryArchiveRetentionScheduler`. The worker does not start automatically on import or construction; the process supervisor owns `run_forever` and shutdown.
+
+Each scan claims a transactional SQLite lease, requests a bounded receipt inventory, verifies and records alerts, then advances the next run. Failures use capped exponential retry backoff; an expired lease may be reclaimed because scans are read-only and alert insertion is deduplicated. Stale lease holders cannot complete a newer lease. Health reports completed cycles, last bounded result, last error class and persisted schedule without exposing lease tokens.
+
+The schedule and alert ledger use local SQLite and are single-host/local-filesystem only. Do not share these databases across hosts or network filesystems. For multi-host deployments, replace the lease/schedule persistence with a shared transactional database and distributed lease/fencing design. The host must ensure the receipts callback itself is bounded to 1–500 entries; no provider-wide discovery is assumed by this component.
