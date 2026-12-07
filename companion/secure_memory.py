@@ -11,6 +11,7 @@ import json
 import os
 import stat
 import hmac
+import math
 import tempfile
 from pathlib import Path
 
@@ -192,13 +193,13 @@ class EncryptedMemoryStore(MemoryStore):
             confidence = item.get("confidence")
             if confidence is not None and (
                 isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-                or not __import__("math").isfinite(confidence) or not 0.0 <= confidence <= 1.0
+                or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0
             ):
                 raise ValueError("Memory payload contains invalid confidence.")
             importance = item.get("importance", 0.5)
             if (
                 isinstance(importance, bool) or not isinstance(importance, (int, float))
-                or not __import__("math").isfinite(importance) or not 0.0 <= importance <= 1.0
+                or not math.isfinite(importance) or not 0.0 <= importance <= 1.0
             ):
                 raise ValueError("Memory payload contains invalid importance.")
             expires_at = item.get("expires_at")
