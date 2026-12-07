@@ -235,3 +235,16 @@ bridge and its active-operation lifecycle gate. They do not accept owner IDs
 from widgets. Memory actions are disabled when logout cleanup is incomplete,
 and controls reset on a new login. The export is written only to a user-selected
 path; the desktop UI does not upload it or transmit it to a service.
+
+
+## Memory duplicate suggestions
+
+The local memory store can inspect a bounded recent snapshot and return
+deterministic Jaccard token-similarity candidates. Suggestions are scoped to
+matching memory categories, return only opaque entry IDs/category/similarity,
+and are capped at 100 pairs. The default threshold is 0.85; callers may choose
+a threshold from 0.5 through 1.0 and inspect between 2 and 200 recent entries.
+This is a review aid, not an automatic consolidation mechanism: it does not
+rewrite, merge, rank as authoritative, or delete either memory. Any future
+merge workflow must present the candidate pair and proposed replacement to the
+owner and require an explicit approval before modifying stored entries.
