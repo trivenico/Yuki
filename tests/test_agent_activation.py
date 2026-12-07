@@ -67,6 +67,18 @@ class AgentActivationRegistryTests(unittest.TestCase):
                 expected_digest=approved2["digest"], now=self.now,
             )
 
+        permission_escalation = self.publish("1.2.0", permissions=["secrets:read"])
+        with self.assertRaises(AgentActivationConflict):
+            self.registry.activate(
+                actor_id="admin", agent_id="research", version="1.2.0",
+                expected_digest=permission_escalation["digest"], now=self.now,
+            )
+        with self.assertRaises(AgentActivationConflict):
+            self.registry.activate(
+                actor_id="admin", agent_id="research", version="1.2.0",
+                expected_digest="0" * 64, now=self.now,
+            )
+
     def test_activation_pins_approved_version_and_resolves_host_handler(self):
         first = self.publish("1.0.0")
         result = self.registry.activate(
