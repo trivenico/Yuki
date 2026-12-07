@@ -1,0 +1,46 @@
+name: Specialist worker service lifecycle
+
+on:
+  push:
+    branches: [feat/specialist-worker-service]
+    paths:
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/task_runtime.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - '.github/workflows/specialist-worker-service.yml'
+  pull_request:
+    paths:
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/task_runtime.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - '.github/workflows/specialist-worker-service.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specialist-worker-service-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile worker service
+        run: python -m compileall -q automation/worker_supervisor.py automation/specialist_worker.py automation/task_runtime.py automation/workflow_store.py tests/test_worker_supervisor_service.py
+      - name: Worker lifecycle tests
+        run: python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
+      - name: Existing recovery regression tests
+        run: python -m unittest discover -s tests -p 'test_worker_supervisor.py' -v
+      - name: Lease heartbeat regression tests
+        run: python -m unittest discover -s tests -p 'test_specialist_worker.py' -v
