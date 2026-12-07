@@ -91,6 +91,25 @@ class CheckpointArchiveTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"], "checkpoint_signature_invalid")
 
+
+    def test_recovery_assessment_selects_verified_candidate_without_mutation(self):
+        receipt = self.archiver.archive_checkpoint()
+        before = self.store.verify_notification_reconciliation_chain()
+        result = self.archiver.assess_recovery_candidates([receipt])
+        after = self.store.verify_notification_reconciliation_chain()
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["automatic_restore_performed"])
+        self.assertEqual(result["recommendation"], "candidate_matches_current_local_head")
+        self.assertEqual(result["candidate"]["checkpoint_sequence"], 0)
+        self.assertEqual(result["authenticated_checkpoints"], 1)
+        self.assertEqual(before, after)
+
+    def test_recovery_assessment_rejects_unbounded_candidate_batch(self):
+        with self.assertRaisesRegex(ValueError, "1_to_25"):
+            self.archiver.assess_recovery_candidates([])
+        with self.assertRaisesRegex(ValueError, "1_to_25"):
+            self.archiver.assess_recovery_candidates([{}] * 26)
+
     def test_rejects_adapter_without_immutable_retention(self):
         class WeakArchive:
             supports_immutable_retention = False
