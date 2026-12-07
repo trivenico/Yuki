@@ -5,7 +5,7 @@ history and silently breaking the verification chain. SQLite is single-host.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -182,7 +182,7 @@ class SpecialistToolAuditStore:
         if type(sample_limit) is not int or not 1 <= sample_limit <= 5_000:
             raise ValueError("sample_limit_out_of_range")
         now = datetime.now(timezone.utc)
-        window_start = now - __import__("datetime").timedelta(seconds=window_seconds)
+        window_start = now - timedelta(seconds=window_seconds)
         cutoff = window_start.isoformat()
         with self._connect() as db:
             grouped = db.execute("""
