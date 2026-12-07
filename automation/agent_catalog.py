@@ -162,6 +162,40 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
         return self._row_public(updated)
 
+    def revoke(self, *, reviewer_id: str, agent_id: str, version: str,
+               expected_digest: str, now: datetime | None = None) -> dict:
+        """Revoke an approved version using digest-guarded compare-and-set."""
+        reviewer_id = self._identity(reviewer_id, "reviewer_id")
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise ValueError("semantic_version_invalid")
+        if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
+            raise ValueError("expected_digest_invalid")
+        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
+                (agent_id, version),
+            ).fetchone()
+            if row is None:
+                raise KeyError("manifest_not_found")
+            if row["state"] != "approved" or row["digest"] != expected_digest:
+                raise AgentManifestConflict("manifest_revoke_conflict")
+            db.execute("""
+                UPDATE agent_manifest_versions
+                SET state='revoked', reviewed_at=?, reviewed_by=?
+                WHERE agent_id=? AND version=? AND state='approved' AND digest=?
+            """, (timestamp, reviewer_id, agent_id, version, expected_digest))
+            if db.total_changes != 1:
+                raise AgentManifestConflict("manifest_revoke_conflict")
+            updated = db.execute(
+                "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
+                (agent_id, version),
+            ).fetchone()
+        return self._row_public(updated)
+
     def get(self, *, agent_id: str, version: str) -> dict | None:
         with closing(self._connect()) as db:
             row = db.execute("""
