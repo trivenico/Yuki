@@ -355,15 +355,19 @@
     const statusNode = $("specialist-audit-status");
     const metricsNode = $("specialist-reliability-metrics");
     const trendsNode = $("specialist-reliability-trends");
+    const incidentsNode = $("specialist-reliability-incidents");
+    const evaluateButton = $("evaluate-specialist-incidents");
+    if (evaluateButton) evaluateButton.hidden = !(state.user && Array.isArray(state.user.permissions) && state.user.permissions.includes("agents:manage"));
     if (!statusNode || !state.user) return;
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
     if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
     if (trendsNode) trendsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading daily reliability trends…"));
-    const [statusResult, integrityResult, metricsResult, trendsResult] = await Promise.allSettled([
+    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
       api("/v1/specialist-tool-audit/integrity"),
       api("/v1/specialist-tool-audit/metrics?window_seconds=86400"),
-      api("/v1/specialist-tool-audit/trends?days=7")
+      api("/v1/specialist-tool-audit/trends?days=7"),
+      api("/v1/specialist-tool-audit/incidents?status=open&limit=100")
     ]);
     statusNode.replaceChildren();
     const addMetric = (container, label, value, detail, status) => {
@@ -483,6 +487,55 @@
           " terminal events per day. Degradation ≥20% failures; severe degradation ≥50%. " +
           "Denied invocations count as failures. Low-volume days remain insufficient data."));
       }
+    }
+    if (incidentsNode) {
+      incidentsNode.replaceChildren();
+      if (incidentsResult.status !== "fulfilled") {
+        incidentsNode.append(recurringNode("p", "integration-empty",
+          "Incident history unavailable: " + (incidentsResult.reason?.message || "request failed")));
+      } else {
+        const incidents = Array.isArray(incidentsResult.value.incidents) ? incidentsResult.value.incidents : [];
+        if (!incidents.length) {
+          incidentsNode.append(recurringNode("p", "integration-empty",
+            "No open specialist reliability incidents."));
+        }
+        incidents.forEach((incident) => {
+          const card = recurringNode("article", "agent-review-card");
+          const heading = recurringNode("div", "recurring-card-heading");
+          heading.append(
+            recurringNode("strong", "", (incident.agent_id || "Specialist") + " · " +
+              (incident.severity || "degradation").replaceAll("_", " ")),
+            recurringNode("span", "recurring-status", "OPEN")
+          );
+          card.append(heading);
+          card.append(recurringNode("p", "recurring-detail",
+            (Number(incident.failure_rate) * 100).toFixed(1) + "% failure · " +
+            incident.terminal_events + " terminal events"));
+          card.append(recurringNode("p", "agent-review-digest",
+            "First detected " + incident.first_detected_at + " · Last observed " + incident.last_observed_at));
+          incidentsNode.append(card);
+        });
+      }
+    }
+  };
+  const evaluateSpecialistIncidents = async () => {
+    const button = $("evaluate-specialist-incidents");
+    if (!button || !state.user || !Array.isArray(state.user.permissions) ||
+        !state.user.permissions.includes("agents:manage")) return;
+    button.disabled = true;
+    try {
+      const result = await api("/v1/specialist-tool-audit/incidents/evaluate", {
+        method: "POST", body: "{}"
+      });
+      const evaluation = result.evaluation || {};
+      toast("Incident evaluation complete · " + (evaluation.created || []).length +
+        " new · " + (evaluation.updated || []).length + " updated · " +
+        (evaluation.recovered || []).length + " recovered");
+      await loadSpecialistAuditStatus();
+    } catch (error) {
+      toast("Incident evaluation failed: " + error.message);
+    } finally {
+      button.disabled = false;
     }
   };
   const searchSpecialistAudit = async () => {
@@ -1414,6 +1467,7 @@
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
   $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
+  $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
