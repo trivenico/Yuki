@@ -13,6 +13,7 @@ import stat
 import hmac
 import math
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from companion.memory import MemoryStore
@@ -239,7 +240,7 @@ class EncryptedMemoryStore(MemoryStore):
     def _review_dismissal_path(self) -> Path:
         return self.path.with_name(self.path.name + ".review.enc")
 
-    def _read_dismissed_review_pairs_unlocked(self) -> set[tuple[str, str]]:
+    def _read_dismissed_review_records_unlocked(self) -> dict[tuple[str, str], str]:
         path = self._review_dismissal_path
         try:
             info = path.lstat()
@@ -247,7 +248,7 @@ class EncryptedMemoryStore(MemoryStore):
                 raise RuntimeError("Encrypted review state has an unsafe file shape.")
             envelope = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return set()
+            return {}
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError("Encrypted review state is unreadable.") from exc
         try:
@@ -260,24 +261,84 @@ class EncryptedMemoryStore(MemoryStore):
             raw = json.loads(self._aesgcm(self._key).decrypt(
                 nonce, ciphertext, _AAD + b":review-dismissals:v1"
             ).decode("utf-8"))
-            if not isinstance(raw, list) or len(raw) > 20_000:
-                raise ValueError("invalid review dismissal list")
-            pairs = set()
-            for pair in raw:
-                if (not isinstance(pair, list) or len(pair) != 2
-                        or not all(isinstance(value, str) and 1 <= len(value) <= 128 for value in pair)
-                        or pair[0] >= pair[1]):
-                    raise ValueError("invalid review dismissal pair")
-                pairs.add((pair[0], pair[1]))
-            return pairs
+            records = {}
+            if isinstance(raw, list):
+                if len(raw) > 20_000:
+                    raise ValueError("invalid legacy review dismissal list")
+                for pair in raw:
+                    if (not isinstance(pair, list) or len(pair) != 2
+                            or not all(isinstance(value, str) and 1 <= len(value) <= 128 for value in pair)
+                            or pair[0] >= pair[1]):
+                        raise ValueError("invalid legacy review dismissal pair")
+                    records[(pair[0], pair[1])] = "unknown"
+            elif isinstance(raw, dict) and raw.get("schema_version") == 2 and isinstance(raw.get("dismissals"), list):
+                if len(raw["dismissals"]) > 20_000:
+                    raise ValueError("invalid review dismissal history")
+                for item in raw["dismissals"]:
+                    if not isinstance(item, dict) or set(item) != {"pair", "dismissed_at"}:
+                        raise ValueError("invalid review dismissal record")
+                    pair, timestamp = item["pair"], item["dismissed_at"]
+                    if (not isinstance(pair, list) or len(pair) != 2
+                            or not all(isinstance(value, str) and 1 <= len(value) <= 128 for value in pair)
+                            or pair[0] >= pair[1] or not isinstance(timestamp, str) or len(timestamp) > 40):
+                        raise ValueError("invalid review dismissal record")
+                    records[(pair[0], pair[1])] = timestamp
+            else:
+                raise ValueError("invalid review dismissal payload")
+            return records
         except Exception as exc:
             raise RuntimeError("Encrypted review state authentication failed.") from exc
+
+    def _write_dismissed_review_records_unlocked(self, records: dict[tuple[str, str], str]) -> None:
+        path = self._review_dismissal_path
+        raw = {"schema_version": 2, "dismissals": [
+            {"pair": list(pair), "dismissed_at": timestamp}
+            for pair, timestamp in sorted(records.items())
+        ]}
+        nonce = os.urandom(12)
+        plaintext = json.dumps(raw, separators=(",", ":")).encode("utf-8")
+        ciphertext = self._aesgcm(self._key).encrypt(nonce, plaintext, _AAD + b":review-dismissals:v1")
+        envelope = json.dumps({"version": 1, "nonce": base64.b64encode(nonce).decode("ascii"),
+                               "ciphertext": base64.b64encode(ciphertext).decode("ascii")}, separators=(",", ":"))
+        if len(envelope.encode("utf-8")) > 1_000_000:
+            raise RuntimeError("Encrypted review state exceeds its safety limit.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".yuki-review-", suffix=".tmp", dir=str(path.parent))
+        try:
+            if os.name == "posix":
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(envelope)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_name, path)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        finally:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
 
     def dismissed_review_pairs(self) -> set[tuple[str, str]]:
         """Read owner-scoped dismissed pair IDs from a separately encrypted sidecar."""
         from core.json_file_store import file_lock
         with self._lock, file_lock(self._review_dismissal_path):
-            return self._read_dismissed_review_pairs_unlocked()
+            return set(self._read_dismissed_review_records_unlocked())
+
+    def review_dismissal_history(self, limit: int = 100) -> list[dict]:
+        """Return bounded owner-scoped dismissal history without memory text."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        from core.json_file_store import file_lock
+        with self._lock, file_lock(self._review_dismissal_path):
+            records = self._read_dismissed_review_records_unlocked()
+            return [{"left_id": pair[0], "right_id": pair[1], "dismissed_at": timestamp}
+                    for pair, timestamp in sorted(records.items(), key=lambda item: item[1], reverse=True)[:limit]]
 
     def restore_review_pair(self, left_id: str, right_id: str) -> bool:
         """Restore a previously dismissed pair to the review queue."""
@@ -289,46 +350,11 @@ class EncryptedMemoryStore(MemoryStore):
         pair = tuple(sorted((left_id, right_id)))
         path = self._review_dismissal_path
         with self._lock, file_lock(path):
-            dismissed = self._read_dismissed_review_pairs_unlocked()
+            dismissed = self._read_dismissed_review_records_unlocked()
             if pair not in dismissed:
                 return False
-            dismissed.remove(pair)
-            nonce = os.urandom(12)
-            plaintext = json.dumps(
-                [list(item) for item in sorted(dismissed)],
-                separators=(",", ":"),
-            ).encode("utf-8")
-            ciphertext = self._aesgcm(self._key).encrypt(
-                nonce, plaintext, _AAD + b":review-dismissals:v1"
-            )
-            envelope = json.dumps({
-                "version": 1,
-                "nonce": base64.b64encode(nonce).decode("ascii"),
-                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
-            }, separators=(",", ":"))
-            if len(envelope.encode("utf-8")) > 1_000_000:
-                raise RuntimeError("Encrypted review state exceeds its safety limit.")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temp_name = tempfile.mkstemp(prefix=".yuki-review-", suffix=".tmp", dir=str(path.parent))
-            try:
-                if os.name == "posix":
-                    os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    handle.write(envelope)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(temp_name, path)
-            except Exception:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
-                raise
-            finally:
-                try:
-                    os.unlink(temp_name)
-                except FileNotFoundError:
-                    pass
+            del dismissed[pair]
+            self._write_dismissed_review_records_unlocked(dismissed)
             return True
 
     def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
@@ -341,46 +367,15 @@ class EncryptedMemoryStore(MemoryStore):
         pair = tuple(sorted((left_id, right_id)))
         path = self._review_dismissal_path
         with self._lock, file_lock(path):
-            dismissed = self._read_dismissed_review_pairs_unlocked()
+            dismissed = self._read_dismissed_review_records_unlocked()
             if pair in dismissed:
                 return False
-            dismissed.add(pair)
-            nonce = os.urandom(12)
-            plaintext = json.dumps(
-                [list(item) for item in sorted(dismissed)],
-                separators=(",", ":"),
-            ).encode("utf-8")
-            ciphertext = self._aesgcm(self._key).encrypt(
-                nonce, plaintext, _AAD + b":review-dismissals:v1"
-            )
-            envelope = json.dumps({
-                "version": 1,
-                "nonce": base64.b64encode(nonce).decode("ascii"),
-                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
-            }, separators=(",", ":"))
-            if len(envelope.encode("utf-8")) > 1_000_000:
-                raise RuntimeError("Encrypted review state exceeds its safety limit.")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temp_name = tempfile.mkstemp(prefix=".yuki-review-", suffix=".tmp", dir=str(path.parent))
-            try:
-                if os.name == "posix":
-                    os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    handle.write(envelope)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(temp_name, path)
-            except Exception:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
-                raise
-            finally:
-                try:
-                    os.unlink(temp_name)
-                except FileNotFoundError:
-                    pass
+            dismissed[pair] = datetime.now(timezone.utc).isoformat()
+            if len(dismissed) > 20_000:
+                oldest = sorted(dismissed.items(), key=lambda item: item[1])[:len(dismissed) - 20_000]
+                for old_pair, _ in oldest:
+                    del dismissed[old_pair]
+            self._write_dismissed_review_records_unlocked(dismissed)
             return True
 
     def _save(self, entries: list[dict]) -> None:
