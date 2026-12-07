@@ -123,6 +123,34 @@ class MemoryStore:
             })
         return statuses
 
+    def delete_expired(self, memory_ids: list[str], *, now: datetime | None = None) -> dict:
+        """Delete only explicitly selected entries that are still expired at commit time."""
+        if (not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 200
+                or len(set(memory_ids)) != len(memory_ids)
+                or any(not isinstance(item, str) or not item or len(item) > 128 for item in memory_ids)):
+            raise ValueError("Select between 1 and 200 unique bounded memory IDs.")
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be a timezone-aware datetime.")
+        current = current.astimezone(timezone.utc)
+        selected = set(memory_ids)
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            retained, deleted, skipped = [], [], []
+            for item in entries:
+                if item["id"] not in selected:
+                    retained.append(item)
+                    continue
+                expiry = self._parse_expiry(item.get("expires_at"))
+                if expiry is not None and expiry <= current:
+                    deleted.append(item["id"])
+                else:
+                    retained.append(item)
+                    skipped.append(item["id"])
+            if deleted:
+                self._save(retained)
+        return {"deleted_ids": deleted, "skipped_ids": skipped}
+
     def list(self, limit: int = 50) -> list[dict]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200.")
