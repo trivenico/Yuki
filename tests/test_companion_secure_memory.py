@@ -310,6 +310,17 @@ class EncryptedMemoryTests(unittest.TestCase):
             {tuple(sorted((left["id"], right["id"])))},
         )
 
+    def test_review_dismissal_can_be_restored_after_restart(self):
+        left = self.store.add("left review candidate")
+        right = self.store.add("right review candidate")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertTrue(reopened.restore_review_pair(right["id"], left["id"]))
+        self.assertFalse(reopened.restore_review_pair(left["id"], right["id"]))
+        self.assertEqual(reopened.dismissed_review_pairs(), set())
+
     def test_encrypted_review_dismissal_rejects_tampered_sidecar(self):
         left = self.store.add("left")
         right = self.store.add("right")
