@@ -76,15 +76,16 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "invalid_consent"})
                 if "context_enabled" in body and type(body["context_enabled"]) is not bool:
                     return await self._respond(send, 400, {"error": "invalid_consent"})
+                if body.get("context_enabled", False) and not body["enabled"]:
+                    return await self._respond(send, 400, {"error": "memory_write_consent_required"})
+                await self._audit(owner_id, "consent", "started", {"enabled": body["enabled"], "context_enabled": bool(body.get("context_enabled", False))})
                 if body["enabled"]:
                     await asyncio.to_thread(memory.enable)
                 else:
                     await asyncio.to_thread(memory.disable)
                 if body.get("context_enabled", False):
-                    if not body["enabled"]:
-                        return await self._respond(send, 400, {"error": "memory_write_consent_required"})
                     await asyncio.to_thread(memory.enable_context)
-                elif "context_enabled" in body:
+                elif "context_enabled" in body or not body["enabled"]:
                     await asyncio.to_thread(memory.disable_context)
                 await self._audit(owner_id, "consent", "completed", {"enabled": body["enabled"], "context_enabled": bool(body.get("context_enabled", False))})
                 return await self._respond(send, 200, {"enabled": memory.enabled, "context_enabled": memory.context_enabled})
