@@ -242,6 +242,21 @@ class MemoryStore:
                     return dict(item)
             return None
 
+    def confirm(self, memory_id: str) -> dict | None:
+        """Record an explicit owner confirmation without changing memory text."""
+        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
+            raise ValueError("memory_id must be non-empty bounded text.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            for item in entries:
+                if item["id"] == memory_id:
+                    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+                    item["provenance"] = "owner_confirmed"
+                    item["confidence"] = 1.0
+                    self._save(entries)
+                    return dict(item)
+            return None
+
     def delete(self, memory_id: str) -> bool:
         if not isinstance(memory_id, str) or not memory_id.strip():
             return False
