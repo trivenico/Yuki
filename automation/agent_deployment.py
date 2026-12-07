@@ -89,7 +89,7 @@ class AgentDeploymentSupervisor:
 
     @staticmethod
     def _identity(value, field):
-        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\\x00" in value:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
             raise ValueError(field + "_invalid")
         return value.strip()
 
