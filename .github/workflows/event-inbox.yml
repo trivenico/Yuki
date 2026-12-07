@@ -7,6 +7,7 @@ on:
       - 'automation/event_inbox.py'
       - 'automation/event_dispatcher_worker.py'
       - 'automation/workflow_store.py'
+      - 'automation/workflow_approval.py'
       - 'tests/test_event_inbox.py'
       - 'tests/test_event_dispatcher_worker.py'
       - '.github/workflows/event-inbox.yml'
@@ -18,6 +19,7 @@ on:
       - 'tests/test_event_inbox.py'
       - 'tests/test_event_dispatcher_worker.py'
       - 'tests/test_workflow_store.py'
+      - 'tests/test_workflow_approval.py'
       - '.github/workflows/event-inbox.yml'
   workflow_dispatch:
 
@@ -41,3 +43,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_event_inbox.py' -v
       - name: Event dispatcher worker tests
         run: python -m unittest discover -s tests -p 'test_event_dispatcher_worker.py' -v
+      - name: Workflow ownership and approval tests
+        run: |
+          python -m unittest discover -s tests -p 'test_workflow_store.py' -v
+          python -m unittest discover -s tests -p 'test_workflow_approval.py' -v
