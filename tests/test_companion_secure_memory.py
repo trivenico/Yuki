@@ -146,6 +146,46 @@ class EncryptedMemoryTests(unittest.TestCase):
             facade.duplicate_candidates(threshold=0.49)
         with self.assertRaises(ValueError):
             facade.duplicate_candidates(limit=1)
+    def test_contradiction_candidates_are_conservative_read_only_and_category_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            facade = CompanionMemory(store)
+            positive = store.add("I prefer tea every morning", category="preference")
+            negative = store.add("I do not prefer tea every morning", category="preference")
+            store.add("I prefer tea every morning", category="note")
+            before = store.export_all()
+            candidates = facade.contradiction_candidates(min_overlap=0.5, limit=20)
+            self.assertEqual(len(candidates), 1)
+            candidate = candidates[0]
+            self.assertEqual({candidate["left_id"], candidate["right_id"]}, {positive["id"], negative["id"]})
+            self.assertIn("negation_polarity", candidate["signals"])
+            self.assertNotIn("text", candidate)
+            self.assertEqual(store.export_all(), before)
+
+    def test_contradiction_candidates_detect_opposing_terms_and_numeric_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("I prefer tea in the morning", category="preference")
+            store.add("I avoid tea in the morning", category="preference")
+            store.add("My daily target is 2 cups of tea", category="note")
+            store.add("My daily target is 4 cups of tea", category="note")
+            candidates = store.contradiction_candidates(min_overlap=0.5, limit=20)
+            self.assertEqual(len(candidates), 2)
+            signals = [set(item["signals"]) for item in candidates]
+            self.assertIn({"opposing_terms"}, signals)
+            self.assertIn({"different_numeric_values"}, signals)
+
+    def test_contradiction_candidate_validation_and_low_overlap_suppression(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("I like tea")
+            store.add("I do not like completely unrelated astronomy")
+            self.assertEqual(store.contradiction_candidates(), [])
+            with self.assertRaises(ValueError):
+                store.contradiction_candidates(min_overlap=0.2)
+            with self.assertRaises(ValueError):
+                store.contradiction_candidates(limit=1)
+
     def test_memory_correction_requires_explicit_consent(self):
         facade = CompanionMemory(self.store)
         created = self.store.add("Original")
