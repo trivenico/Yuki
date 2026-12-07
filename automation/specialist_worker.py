@@ -234,6 +234,7 @@ class SpecialistTaskWorker:
         handlers: Mapping[str, Callable[[str], str]],
         lease_seconds: int = 60,
         heartbeat_interval_seconds: float | None = None,
+        activation_registry: AgentActivationRegistry | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -243,6 +244,8 @@ class SpecialistTaskWorker:
             raise ValueError("service_actor_id must be bounded non-empty text.")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one explicit specialist handler is required.")
+        if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+            raise TypeError("activation_registry must be an AgentActivationRegistry")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -264,6 +267,7 @@ class SpecialistTaskWorker:
                 or heartbeat_interval_seconds >= lease_seconds):
             raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
         self.handlers = validated
+        self.activation_registry = activation_registry
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
 
@@ -296,6 +300,7 @@ class SpecialistTaskWorker:
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 lease_seconds=self.lease_seconds,
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
+                activation_registry=self.activation_registry,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -321,11 +326,14 @@ class SpecialistTaskWorker:
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
+        if self.activation_registry is not None:
+            active_binding = self.activation_registry.resolve(agent_id=agent_id)
+            handler = active_binding.handler if active_binding is not None else None
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
-                error_code="unknown_specialist",
+                error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
             )
 
         heartbeat_stop = Event()
