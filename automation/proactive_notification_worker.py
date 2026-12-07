@@ -72,10 +72,6 @@ class ProactiveNotificationWorker:
             raise TypeError("preference_store must be a NotificationPreferenceStore.")
         if channel not in {"email", "push", "in_app"}:
             raise ValueError("unsupported notification channel.")
-        if preference_store is not None and not isinstance(preference_store, NotificationPreferenceStore):
-            raise TypeError("preference_store must be a NotificationPreferenceStore.")
-        if channel not in {"email", "push", "in_app"}:
-            raise ValueError("unsupported notification channel.")
         if not callable(consent_for_owner) or not callable(deliver):
             raise TypeError("consent_for_owner and deliver must be callable.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
