@@ -73,7 +73,9 @@ class AuthenticatedWorkflowAPI:
                 return await self._respond(send, 200, {"workflows": [self._run(run) for run in runs]})
 
             trace_match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,64})/specialist-traces", path)
-            if trace_match and method == "GET":
+            if trace_match:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
                 if self.specialist_tool_audit_store is None:
                     return await self._respond(send, 503, {"error": "specialist_audit_unavailable"})
                 run_id = trace_match.group(1)
