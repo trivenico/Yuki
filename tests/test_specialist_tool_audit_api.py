@@ -554,6 +554,50 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertNotIn("signing_key", json.dumps(receipt))
         self.assertEqual(self.request("POST", path, token="operator")[0], 403)
 
+
+    def test_checkpoint_restore_verification_endpoint_is_admin_only(self):
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/verify"
+        self.assertEqual(self.request("POST", path, token="operator", body=b"{}")[0], 403)
+        self.assertEqual(self.request("GET", path, token="admin")[0], 405)
+        self.assertEqual(self.request("POST", path, token="admin", query=b"debug=1", body=b"{}")[0], 400)
+        self.assertEqual(self.request("POST", path, token="admin", body=b"{}")[0], 503)
+
+        class MemoryArchive:
+            supports_immutable_retention = True
+            def __init__(self):
+                self.objects = {}
+            def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+                self.objects[object_key] = ("v1", content)
+                return {
+                    "object_key": object_key, "version_id": "v1",
+                    "content_sha256": content_sha256,
+                    "retention_until": retention_until.isoformat(),
+                    "archived_at": datetime.now(timezone.utc).isoformat(),
+                }
+            def get(self, *, object_key, version_id):
+                version, content = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return content
+
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.alert_store, archive=MemoryArchive(),
+            signing_key=key, key_id="test-key-v1", retention_days=30,
+        )
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            reconciliation_checkpoint_signing_key=key,
+            reconciliation_checkpoint_key_id="test-key-v1",
+            checkpoint_archiver=archiver,
+        )
+        receipt = archiver.archive_checkpoint()
+        status, response = self.request("POST", path, token="admin", body=json.dumps(receipt).encode())
+        self.assertEqual(status, 200)
+        self.assertTrue(response["verification"]["valid"])
+        self.assertEqual(response["verification"]["checkpoint_sequence"], 0)
+        self.assertNotIn("signing_key", json.dumps(response))
+
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
         status, result = self.request("GET", path, token="admin")
