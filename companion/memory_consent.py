@@ -123,10 +123,26 @@ class CompanionMemory:
 
     def review_candidates(self, *, limit: int = 100) -> dict[str, list[dict]]:
         """Return bounded duplicate/conflict suggestions for explicit owner review."""
-        return {
+        result = {
             "duplicates": self._store.duplicate_candidates(limit=limit),
             "contradictions": self._store.contradiction_candidates(limit=limit),
         }
+        from companion.secure_memory import EncryptedMemoryStore
+        if isinstance(self._store, EncryptedMemoryStore):
+            dismissed = self._store.dismissed_review_pairs()
+            for key in ("duplicates", "contradictions"):
+                result[key] = [
+                    candidate for candidate in result[key]
+                    if tuple(sorted((candidate["left_id"], candidate["right_id"]))) not in dismissed
+                ]
+        return result
+
+    def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Persist a review dismissal only when the owner uses encrypted memory."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Durable review dismissal requires encrypted owner memory.")
+        return self._store.dismiss_review_pair(left_id, right_id)
 
     def inspect_pair(self, left_id: str, right_id: str) -> tuple[dict, dict] | None:
         """Load both original entries for review without changing either one."""
