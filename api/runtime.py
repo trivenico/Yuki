@@ -35,6 +35,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -138,6 +139,7 @@ def build_conversation_runtime(
     provider_health_store: ProviderHealthStore | None = None,
     proactive_alert_store: ProactiveAlertStore | None = None,
     notification_preference_store: NotificationPreferenceStore | None = None,
+    specialist_incident_subscription_store: SpecialistIncidentSubscriptionStore | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_activation_registry: AgentActivationRegistry | None = None,
     worker_fleet: SpecialistWorkerFleet | None = None,
@@ -197,6 +199,11 @@ def build_conversation_runtime(
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
     if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
         raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
+    if (specialist_incident_subscription_store is not None
+            and not isinstance(specialist_incident_subscription_store, SpecialistIncidentSubscriptionStore)):
+        raise TypeError("specialist_incident_subscription_store must be a SpecialistIncidentSubscriptionStore")
+    if specialist_incident_subscription_store is not None and agent_manifest_store is None:
+        raise ValueError("incident subscriptions require agent_manifest_store")
     if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
     if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
@@ -280,6 +287,7 @@ def build_conversation_runtime(
                 notification_preference_store=notification_preference_store,
                 agent_manifest_store=agent_manifest_store,
                 agent_activation_registry=agent_activation_registry,
+                specialist_incident_subscription_store=specialist_incident_subscription_store,
             )
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
