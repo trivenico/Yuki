@@ -56,6 +56,34 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         self.assertFalse(assessment["automatic_restore_performed"])
         self.assertEqual(assessment["candidate_count"], 1)
 
+    def test_archive_contains_token_free_prepared_evidence_and_verifies_records(self):
+        from automation.recovery_sandbox_termination import VerifiedSandboxTermination
+        lease = self.store.acquire(worker_host_id="worker-a", run_id="run-archive")
+        self.store.quarantine(lease_token=lease["lease_token"])
+        token_hash = hashlib.sha256(lease["lease_token"].encode()).hexdigest()
+        payload = {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": "supervisor-key",
+            "worker_host_id": "worker-a", "lease_token_sha256": token_hash,
+            "run_id": "run-archive", "evidence_ref": "host/evidence/run-archive",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "no_matching_processes": True, "no_matching_containers": True,
+        }
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        receipt = {"payload": payload, "signature": "signed-by-supervisor"}
+        verified = VerifiedSandboxTermination(
+            worker_host_id="worker-a", lease_token_sha256=token_hash,
+            run_id="run-archive", evidence_ref=payload["evidence_ref"],
+            observed_at=payload["observed_at"], receipt_sha256=digest,
+        )
+        self.store.persist_prepared_recovery(termination_evidence=verified, receipt=receipt)
+        archived = self.archiver.archive_prepared_evidence()
+        result = self.archiver.verify_archive(archived)
+        self.assertTrue(result["valid"])
+        raw = next(iter(self.archive.objects.values()))[0]
+        self.assertNotIn(lease["lease_token"].encode(), raw)
+        self.assertIn(b"run-archive", raw)
+        self.assertEqual(result["record_count"], 1)
+
     def test_receipt_signature_and_object_bytes_are_verified(self):
         receipt = self.archiver.archive_prepared_evidence()
         tampered = json.loads(json.dumps(receipt))
