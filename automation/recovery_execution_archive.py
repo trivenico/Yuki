@@ -146,7 +146,10 @@ class RecoveryEvidenceArchiver:
                 raise ValueError("recovery_archive_inventory_metadata_invalid") from None
             if (not isinstance(retention, datetime) or retention.tzinfo is None
                     or metadata["has_more"] not in ("true", "false") or count < 0
-                    or archived_at.tzinfo is None):
+                    or archived_at.tzinfo is None or not isinstance(after, (dict, type(None)))
+                    or not isinstance(page_next, (dict, type(None)))
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(metadata["content_sha256"]))
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(metadata["records_sha256"]))):
                 raise ValueError("recovery_archive_inventory_metadata_invalid")
             payload = {
                 "version": 1, "algorithm": "HMAC-SHA256", "key_id": self.key_id,
