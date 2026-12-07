@@ -86,3 +86,19 @@ change task state, grant authority, replay work, or imply that an invocation
 succeeded; the audit trace remains the source of invocation outcome evidence.
 The orchestrator must explicitly call this method—the existing specialist
 handler and task journal are not automatically coupled.
+
+## Administrator workflow timeline
+
+The web sidebar includes a manual-refresh, administrator-only workflow lifecycle
+panel backed by the authenticated read-only `GET /v1/workflows?limit=25` and
+`GET /v1/workflows/{run_id}/events?limit=100` routes. Operators can expand a
+run to inspect event kind, sequence, timestamp, and actor. The panel does not
+render workflow definitions, result payloads, or arbitrary progress messages.
+
+When an event contains the exact validated specialist invocation checkpoint
+format written by `AgentTaskJournal.record_specialist_invocation()`, the panel
+offers a direct action that fills the specialist ID and correlation UUID into
+the Specialist Tool Audit filters and loads the matching audit history. This
+connects the task lifecycle and tool evidence without treating a task event as
+proof of tool success. Both views remain read-only; workflow history is
+administrator-only under the current workflow API authorization policy.
