@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import secrets
+import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
