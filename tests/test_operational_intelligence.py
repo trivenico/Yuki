@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.incident_intelligence import IncidentIntelligenceStore
@@ -178,6 +179,33 @@ class OperationalIntelligenceTests(unittest.TestCase):
         self.assertEqual(insights["refresh_provider"]["verified_successes"], 1)
         self.assertEqual(insights["refresh_provider"]["unverified_completions"], 1)
         self.assertEqual(insights["restart_provider"]["verification_failures"], 1)
+
+
+    def test_assessment_surfaces_increasing_operational_risk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = IncidentIntelligenceStore(Path(directory) / "incidents.sqlite3")
+            now = datetime.now(timezone.utc)
+            for index in range(4):
+                store.observe(
+                    ResilienceMonitor([("provider_ready", lambda: False)]).run(),
+                    observed_at=now - timedelta(minutes=90, seconds=index),
+                )
+            for index in range(6):
+                store.observe(
+                    ResilienceMonitor([("provider_ready", lambda: False)]).run(),
+                    observed_at=now - timedelta(minutes=30, seconds=index),
+                )
+            assessment = OperationalIntelligence(
+                ResilienceMonitor([("provider_ready", lambda: False)]),
+                SelfHealingEngine(),
+                {},
+                incident_store=store,
+            ).assess()
+        risk, = assessment.operational_risks
+        self.assertEqual(risk["check_name"], "provider_ready")
+        self.assertEqual(risk["risk"], "high")
+        self.assertEqual(risk["current_window_failures"], 7)
+        self.assertEqual(risk["previous_window_failures"], 4)
 
 
 if __name__ == "__main__":
