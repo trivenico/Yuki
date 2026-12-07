@@ -75,9 +75,11 @@ class ConversationRuntimeTests(unittest.TestCase):
                 [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
                 authorize=lambda *_: True,
             )
+            health = AgentHealthStore(str(root / "agent-health.sqlite"))
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(), agent_coordinator=coordinator,
+                agent_health_store=health,
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.coordinator, coordinator)
