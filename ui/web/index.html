@@ -89,6 +89,16 @@
             <span class="agent-operations-subheading">ACTIVE SPECIALIST INCIDENTS</span>
             <button id="evaluate-specialist-incidents" class="quiet-button" type="button" hidden>Evaluate now</button>
           </div>
+          <div class="integration-heading">
+            <span id="specialist-incident-schedule-status" class="integration-empty">Scheduled scans disabled</span>
+            <select id="specialist-incident-schedule-interval" aria-label="Incident scan interval">
+              <option value="900">Every 15 minutes</option>
+              <option value="3600" selected>Every hour</option>
+              <option value="21600">Every 6 hours</option>
+              <option value="86400">Every 24 hours</option>
+            </select>
+            <button id="toggle-specialist-incident-schedule" class="quiet-button" type="button">Enable schedule</button>
+          </div>
           <div id="specialist-reliability-incidents" class="integration-list" aria-live="polite">
             <p class="integration-empty">Incident history loads on refresh.</p>
           </div>
