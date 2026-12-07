@@ -67,8 +67,10 @@ The request now accepts only the approved `review_id` and an immutable archive
 session and requires that approver to differ from the original reviewer.
 
 The host must inject a `RecoveryRehearsalEvidenceVerifier` into
-`build_conversation_runtime`. Its provider adapter must support immutable retention
-and exact-version reads; its key-ID-indexed HMAC keys are independently managed by
+`build_conversation_runtime`. Its provider adapter must support immutable retention,
+exact-version reads, and retention-metadata lookup for that exact version; the
+submitted receipt's retention timestamp is compared with provider metadata rather
+than trusted. Its key-ID-indexed HMAC keys are independently managed by
 the host and must be distinct from checkpoint signing keys. The verifier checks
 the exact object bytes and digest, HMAC signature, PASS result, time window,
 minimum remaining retention, review ID, candidate sequence/hash, and full
