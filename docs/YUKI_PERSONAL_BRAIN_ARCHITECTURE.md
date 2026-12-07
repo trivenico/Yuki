@@ -62,7 +62,7 @@ Do not store raw conversation history as a substitute for memory curation. Do no
 
 ## Attention and context budget
 
-Context selection is a first-class service. A request receives a fixed budget divided among system policy, current conversation, task state, retrieved memory, and tool evidence. Defaults must be conservative and configurable by deployment.
+Context selection is a first-class service. A request receives a fixed budget divided among system policy, current conversation, task state, retrieved memory, and tool evidence. Defaults must be conservative and configurable by deployment. The conversation service now selects a contiguous recent history suffix under a 24,000-character default budget and a 126-message ceiling. It drops older history first, never truncates a message, and never trades mandatory system policy for more history. Oversized recent messages stop selection rather than creating gaps in the retained timeline.
 
 Selection order:
 1. Mandatory system policy and active authorization state.
