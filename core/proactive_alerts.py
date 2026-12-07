@@ -85,6 +85,13 @@ class ProactiveAlertStore:
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_pending
                 ON proactive_notification_outbox(status, created_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS specialist_incident_projection_cursor (
+                    projection_name TEXT PRIMARY KEY,
+                    after_event_id TEXT,
+                    updated_at TEXT NOT NULL
+                )
+            """)
             outbox_columns = {
                 row[1] for row in db.execute("PRAGMA table_info(proactive_notification_outbox)")
             }
@@ -345,6 +352,60 @@ class ProactiveAlertStore:
                 WHERE owner_id = ? ORDER BY created_at DESC LIMIT ?
             """, (owner_id, limit)).fetchall()
         return [dict(row) for row in rows]
+
+
+    def enqueue_incident_event(self, *, owner_id: str, event: dict,
+                               now: datetime | None = None) -> str:
+        """Insert one incident event per owner; event identity is the dedupe key."""
+        owner_id = self._validate_text(owner_id, "owner_id", 200)
+        event_id = self._validate_text(event.get("event_id"), "event_id", 64)
+        agent_id = self._validate_text(event.get("agent_id"), "agent_id", 80)
+        transition = self._validate_text(event.get("transition"), "transition", 32)
+        severity = self._validate_text(event.get("severity"), "severity", 32)
+        if transition not in {"opened", "severity_changed", "recovered"}:
+            raise ValueError("incident_transition_invalid")
+        if severity not in {"low", "medium", "high", "critical"}:
+            raise ValueError("incident_severity_invalid")
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        notification_id = hashlib.sha256(
+            (owner_id + "\\0specialist-incident\\0" + event_id).encode("utf-8")
+        ).hexdigest()
+        fingerprint = hashlib.sha256(
+            ("specialist_incident\\0" + event_id).encode("utf-8")
+        ).hexdigest()
+        subject = f"{agent_id}:{transition}"
+        message = f"Specialist {agent_id} incident {transition.replace('_', ' ')} (severity: {severity})."
+        with closing(self._connect()) as db:
+            db.execute("""
+                INSERT OR IGNORE INTO proactive_notification_outbox
+                    (notification_id, owner_id, fingerprint, category, subject,
+                     message, created_at, status)
+                VALUES (?, ?, ?, 'specialist_incident', ?, ?, ?, 'pending')
+            """, (notification_id, owner_id, fingerprint, subject, message, timestamp))
+        return notification_id
+
+    def projection_cursor(self, *, projection_name: str) -> str | None:
+        projection_name = self._validate_text(projection_name, "projection_name", 100)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT after_event_id FROM specialist_incident_projection_cursor
+                WHERE projection_name=?
+            """, (projection_name,)).fetchone()
+        return None if row is None else row["after_event_id"]
+
+    def advance_projection_cursor(self, *, projection_name: str,
+                                  after_event_id: str, now: datetime | None = None) -> None:
+        projection_name = self._validate_text(projection_name, "projection_name", 100)
+        after_event_id = self._validate_text(after_event_id, "after_event_id", 64)
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        with closing(self._connect()) as db:
+            db.execute("""
+                INSERT INTO specialist_incident_projection_cursor
+                    (projection_name, after_event_id, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(projection_name) DO UPDATE SET
+                    after_event_id=excluded.after_event_id, updated_at=excluded.updated_at
+            """, (projection_name, after_event_id, timestamp))
 
     def acknowledge(
         self, *, owner_id: str, fingerprint: str, actor_id: str,
