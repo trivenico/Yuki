@@ -86,10 +86,12 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
-        if self.incident_scheduler_deployment is not None:
-            self.incident_scheduler_deployment.stop()
-        self.application.close()
-        self._closed = True
+        try:
+            if self.incident_scheduler_deployment is not None:
+                self.incident_scheduler_deployment.stop()
+        finally:
+            self.application.close()
+            self._closed = True
 
 
 def build_conversation_runtime(
