@@ -63,7 +63,7 @@ def run_smoke_test(*, config_loader: Callable, provider_factory: Callable, promp
         return SmokeReport(provider_name, "pass", elapsed, len(response_text), f"Real {mode} inference returned non-empty text; response content omitted from report.", streaming)
     except Exception as exc:
         elapsed = max(0.0, clock() - started)
-        return SmokeReport(provider_name, "fail", elapsed, 0, f"Smoke test failed ({type(exc).__name__}); details withheld.")
+        return SmokeReport(provider_name, "fail", elapsed, 0, f"Smoke test failed ({type(exc).__name__}); details withheld.", streaming)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
