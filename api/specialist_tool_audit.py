@@ -47,6 +47,30 @@ class AuthenticatedSpecialistToolAuditAPI:
                     self.audit_store.evaluate_reliability_incidents,
                 )
                 return await self._respond(send, 200, {"evaluation": result})
+            if path == _PREFIX + "/incidents/schedule":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if method == "GET":
+                    if query:
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    schedule = await asyncio.to_thread(
+                        self.audit_store.get_incident_scan_schedule,
+                    )
+                    return await self._respond(send, 200, {"schedule": schedule})
+                if method == "PUT":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    if set(query) != {"enabled", "interval_seconds"}:
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    enabled_value = query["enabled"][0]
+                    if enabled_value not in ("true", "false"):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    interval = int(query["interval_seconds"][0])
+                    schedule = await asyncio.to_thread(
+                        self.audit_store.configure_incident_scan_schedule,
+                        enabled=enabled_value == "true", interval_seconds=interval,
+                    )
+                    return await self._respond(send, 200, {"schedule": schedule})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if method != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX + "/incidents":
