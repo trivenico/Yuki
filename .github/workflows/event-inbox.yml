@@ -10,6 +10,8 @@ on:
       - 'automation/workflow_approval.py'
       - 'tests/test_event_inbox.py'
       - 'tests/test_event_dispatcher_worker.py'
+      - 'tests/test_workflow_store.py'
+      - 'tests/test_workflow_approval.py'
       - '.github/workflows/event-inbox.yml'
   pull_request:
     paths:
