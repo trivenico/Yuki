@@ -57,10 +57,17 @@ class AuthenticatedAgentRegistryAPI:
         self.notification_preference_store = notification_preference_store
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
             raise TypeError("agent_manifest_store must be an AgentManifestStore")
-        self.agent_manifest_store = agent_manifest_store
         if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
             raise TypeError("agent_activation_registry must be an AgentActivationRegistry")
+        if (agent_manifest_store is not None and agent_activation_registry is not None
+                and agent_activation_registry.catalog is not agent_manifest_store):
+            raise ValueError("agent_activation_registry must use the configured agent_manifest_store")
         self.agent_activation_registry = agent_activation_registry
+        self.agent_manifest_store = (
+            agent_manifest_store
+            if agent_manifest_store is not None
+            else (agent_activation_registry.catalog if agent_activation_registry is not None else None)
+        )
 
     def __getattr__(self, name):
         return getattr(self.app, name)
