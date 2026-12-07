@@ -450,3 +450,17 @@ Normal producer completion can release only an active lease. A quarantined
 lease can now be cleared only through the signed termination evidence and
 explicit operator approval path; possession of the former lease token is not
 sufficient.
+
+
+#### Atomic clearance bound to immutable prepared evidence
+
+The lease store's quarantine-clearance transaction now requires the exact
+prepared receipt row for the active quarantined run. It checks the worker ID,
+lease-token digest, run ID, evidence reference, observation timestamp and
+signed-payload digest against the typed supervisor result, then recomputes
+the digest from the persisted canonical receipt before changing lease state.
+Missing, mismatched or altered prepared evidence aborts the transaction and
+leaves quarantine intact. The operator-clearance event and lease-state change
+are committed together. This is an additional local integrity/binding check;
+the trusted coordinator must still verify the supervisor signature and
+freshness immediately before calling the store.
