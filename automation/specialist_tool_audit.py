@@ -190,13 +190,13 @@ class SpecialistToolAuditStore:
                        event_type, COUNT(*) AS event_count
                 FROM specialist_tool_audit
                 WHERE occurred_at >= ? AND event_type IN
-                    ('invocation_started','invocation_completed','invocation_failed')
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
                 GROUP BY agent_id, event_type
             """, (cutoff,)).fetchall()
             total = db.execute("""
                 SELECT COUNT(*) FROM specialist_tool_audit
                 WHERE occurred_at >= ? AND event_type IN
-                    ('invocation_started','invocation_completed','invocation_failed')
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
             """, (cutoff,)).fetchone()[0]
             rows = db.execute("""
                 SELECT sequence, event_type, payload_json
@@ -213,13 +213,14 @@ class SpecialistToolAuditStore:
             ):
                 continue
             item = agents.setdefault(agent_id, {
-                "agent_id": agent_id, "started": 0, "completed": 0, "failed": 0,
+                "agent_id": agent_id, "started": 0, "completed": 0, "failed": 0, "denied": 0,
                 "latency_samples": 0, "latency_min_ms": None,
                 "latency_max_ms": None, "latency_avg_ms": None,
             })
             key = {"invocation_started": "started",
                    "invocation_completed": "completed",
-                   "invocation_failed": "failed"}[row["event_type"]]
+                   "invocation_failed": "failed",
+                   "invocation_denied": "denied"}[row["event_type"]]
             item[key] = row["event_count"]
         latency_values = {agent_id: [] for agent_id in agents}
         terminal_rows = rows[:sample_limit]
