@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.incident_intelligence import IncidentIntelligenceStore
@@ -68,6 +69,28 @@ class IncidentIntelligenceTests(unittest.TestCase):
             for index in range(105):
                 store.observe(self.report(f"check_{index}", "unhealthy"))
             self.assertLessEqual(store.summary()["incident_fingerprints"], 100)
+
+
+    def test_trend_compares_adjacent_failure_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = IncidentIntelligenceStore(Path(directory) / "incidents.sqlite3")
+            now = datetime.now(timezone.utc)
+            for index in range(4):
+                store.observe(self.report("provider_ready", "unhealthy"), observed_at=now - timedelta(minutes=90, seconds=index))
+            for index in range(6):
+                store.observe(self.report("provider_ready", "unhealthy"), observed_at=now - timedelta(minutes=30, seconds=index))
+            trend, = store.trend(window_seconds=3600)
+            self.assertEqual(trend["current_window_failures"], 6)
+            self.assertEqual(trend["previous_window_failures"], 4)
+            self.assertEqual(trend["trend"], "increasing")
+
+    def test_trend_rejects_naive_timestamp_and_invalid_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = IncidentIntelligenceStore(Path(directory) / "incidents.sqlite3")
+            with self.assertRaises(ValueError):
+                store.observe(self.report("ready", "error"), observed_at=datetime.now())
+            with self.assertRaises(ValueError):
+                store.trend(window_seconds=1)
 
 
 if __name__ == "__main__":
