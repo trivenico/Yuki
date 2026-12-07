@@ -76,3 +76,16 @@ metrics does not convert a completed provider response into a task failure.
 Provider health gating remains authoritative before invocation. The explicit
 probe that establishes freshness is still performed by the trusted health
 monitor/application setup; this wrapper does not invent or schedule probes.
+
+
+## Authenticated provider health diagnostics
+
+When a `ProviderHealthStore` is supplied alongside the specialist coordinator
+to `build_conversation_runtime`, the authenticated API exposes
+`GET /v1/providers/health`. It requires the existing `agents:read`
+permission (read-only operator/admin access) and returns only provider ID,
+circuit state, probe freshness, availability, consecutive failures, and
+bounded outcome/latency metrics. It does not expose prompts, task payloads,
+exception text, credentials, or a control to probe/reset a provider. Missing
+configuration returns 503; unauthorized callers receive 403. The endpoint is
+diagnostic only and cannot change provider routing or grant execution rights.
