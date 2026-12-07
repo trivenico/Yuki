@@ -94,6 +94,19 @@ class AuthenticatedSpecialistToolAuditAPI:
                     decision=payload["decision"], evidence_ref=payload["evidence_ref"],
                 )
                 return await self._respond(send, 200, {"reconciliation": result})
+            if path == _PREFIX + "/notification-reconciliation/integrity":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "notification_reconciliation_unavailable"})
+                integrity = await asyncio.to_thread(
+                    self.proactive_alert_store.verify_notification_reconciliation_chain,
+                )
+                return await self._respond(send, 200, {"integrity": integrity})
             if path == _PREFIX + "/notification-operations":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
