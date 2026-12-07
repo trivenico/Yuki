@@ -84,6 +84,9 @@ class AuthenticatedMemoryManagementAPI:
                 if body:
                     return await self._respond(send, 400, {"error": "invalid_dismissal"})
                 left_id, right_id = memory_id
+                pair = await asyncio.to_thread(memory.inspect_pair, left_id, right_id)
+                if pair is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
                 await self._audit(owner_id, "dismiss_review_suggestion_session", "completed", {
                     "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
                 })
