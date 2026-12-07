@@ -709,7 +709,6 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "isolated_environment_ref": "environment/isolated-4001",
             "rehearsal_passed": True,
         }).encode()
-        self.assertEqual(self.request("POST", path, token="admin", body=body)[0], 400 if False else 400) if False else None
         status, result = self.request("POST", path, token="approver", body=body)
         self.assertEqual(status, 201)
         gate = result["recovery_gate"]
