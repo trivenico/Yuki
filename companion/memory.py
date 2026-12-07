@@ -97,6 +97,7 @@ class MemoryStore:
             item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
                     "category": category, "text": text.strip(), "importance": importance,
                     "expires_at": expiry.isoformat() if expiry else None,
+                    "retention_pinned": False,
                     "provenance": provenance, "confidence": confidence}
             entries.append(item)
             self._save(entries)
@@ -119,9 +120,27 @@ class MemoryStore:
                 "confidence": self._validate_confidence(item.get("confidence")),
                 "provenance": self._validate_provenance(item.get("provenance", "legacy_unknown")),
                 "expires_at": expiry.isoformat() if expiry else None,
-                "status": "expired" if expiry and expiry <= current else "active",
+                "retention_pinned": item.get("retention_pinned", False),
+                "status": ("pinned" if item.get("retention_pinned", False)
+                           else "expired" if expiry and expiry <= current else "active"),
             })
         return statuses
+
+    def set_retention_pinned(self, memory_id: str, pinned: bool) -> dict | None:
+        """Set an owner-controlled retention pin without changing memory content."""
+        if not isinstance(memory_id, str) or not memory_id or len(memory_id) > 128:
+            raise ValueError("memory_id must be non-empty bounded text.")
+        if type(pinned) is not bool:
+            raise ValueError("pinned must be a boolean.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            for item in entries:
+                if item["id"] == memory_id:
+                    item["retention_pinned"] = pinned
+                    item["retention_updated_at"] = datetime.now(timezone.utc).isoformat()
+                    self._save(entries)
+                    return dict(item)
+        return None
 
     def delete_expired(self, memory_ids: list[str], *, now: datetime | None = None) -> dict:
         """Delete only explicitly selected entries that are still expired at commit time."""
@@ -142,7 +161,7 @@ class MemoryStore:
                     retained.append(item)
                     continue
                 expiry = self._parse_expiry(item.get("expires_at"))
-                if expiry is not None and expiry <= current:
+                if expiry is not None and expiry <= current and not item.get("retention_pinned", False):
                     deleted.append(item["id"])
                 else:
                     retained.append(item)
