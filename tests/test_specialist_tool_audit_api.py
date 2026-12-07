@@ -782,7 +782,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         class Backup:
             def verify_backup(self, *, review):
-                return BackupVerificationResult(True, "backup/verified-api", "a" * 64, now)
+                return BackupVerificationResult(True, "backup/verified-api", "a" * 64, now - timedelta(minutes=1))
         class Runner:
             def run_rehearsal(self, *, review, backup):
                 completed = datetime.now(timezone.utc)
