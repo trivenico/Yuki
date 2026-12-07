@@ -72,8 +72,7 @@ class AuthenticatedAgentRegistryAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
             if path == _NOTIFICATION_PREFERENCES_PATH:
-                if not self._has(user, "agents:read"):
-                    return await self._respond(send, 403, {"error": "forbidden"})
+                # Any authenticated owner may manage only their own notification choices.
                 if self.notification_preference_store is None:
                     return await self._respond(send, 503, {"error": "notification_preferences_unavailable"})
                 if method == "GET":
