@@ -167,6 +167,105 @@ class EncryptedMemoryStore(MemoryStore):
         except Exception as exc:
             raise RuntimeError("Could not safely import the encrypted-memory key into the OS keyring.") from exc
 
+    @property
+    def _retention_policy_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".retention.enc")
+
+    def get_retention_policy(self) -> dict:
+        """Read owner-specific category defaults from an authenticated encrypted sidecar."""
+        path = self._retention_policy_path
+        with self._lock, file_lock(self.path):
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
+                    raise RuntimeError("Retention policy has an unsafe file shape.")
+                envelope = json.loads(path.read_text(encoding="utf-8"))
+                if (not isinstance(envelope, dict) or envelope.get("version") != 1
+                        or not isinstance(envelope.get("nonce"), str)
+                        or not isinstance(envelope.get("ciphertext"), str)):
+                    raise ValueError("invalid retention policy envelope")
+                nonce = base64.b64decode(envelope["nonce"], validate=True)
+                ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
+                if len(nonce) != 12 or len(ciphertext) < 16:
+                    raise ValueError("invalid retention policy ciphertext")
+                plaintext = self._aesgcm(self._key).decrypt(
+                    nonce, ciphertext, _AAD + b":retention-policy:v1"
+                )
+                policy = json.loads(plaintext.decode("utf-8"))
+                if not isinstance(policy, dict) or set(policy) != {"schema_version", "category_days"}:
+                    raise ValueError("invalid retention policy payload")
+                days = policy["category_days"]
+                if (policy["schema_version"] != 1 or not isinstance(days, dict)
+                        or set(days) != {"note", "preference", "lesson"}):
+                    raise ValueError("invalid retention policy categories")
+                for value in days.values():
+                    if value is not None and (type(value) is not int or not 1 <= value <= 3650):
+                        raise ValueError("invalid retention policy duration")
+                return {"schema_version": 1, "category_days": dict(days)}
+            except FileNotFoundError:
+                return {"schema_version": 1, "category_days": {
+                    "note": None, "preference": None, "lesson": None,
+                }}
+            except Exception as exc:
+                if isinstance(exc, RuntimeError):
+                    raise
+                raise RuntimeError("Encrypted retention policy could not be authenticated.") from exc
+
+    def set_retention_policy(self, category: str, days: int | None) -> dict:
+        """Set one category's default expiry; existing memories are never rewritten."""
+        if category not in {"note", "preference", "lesson"}:
+            raise ValueError("category must be note, preference, or lesson.")
+        if days is not None and (type(days) is not int or not 1 <= days <= 3650):
+            raise ValueError("days must be null or an integer from 1 to 3650.")
+        with self._lock, file_lock(self.path):
+            current = self.get_retention_policy()
+            current["category_days"][category] = days
+            nonce = os.urandom(12)
+            plaintext = json.dumps(current, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ciphertext = self._aesgcm(self._key).encrypt(
+                nonce, plaintext, _AAD + b":retention-policy:v1"
+            )
+            envelope = json.dumps({
+                "version": 1, "nonce": base64.b64encode(nonce).decode("ascii"),
+                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+            }, separators=(",", ":"))
+            path = self._retention_policy_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=".yuki-retention-", suffix=".tmp", dir=str(path.parent))
+            try:
+                if os.name == "posix":
+                    os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(envelope)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp_name, path)
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+            return {"schema_version": 1, "category_days": dict(current["category_days"])}
+
+    def add(self, text: str, *, category: str = "note", importance: float = 0.5,
+            expires_at: str | None = None, provenance: str = "owner_explicit",
+            confidence: float | None = None) -> dict:
+        """Apply the current category default only when the owner supplied no expiry."""
+        if expires_at is None:
+            days = self.get_retention_policy()["category_days"].get(category)
+            if days is not None:
+                expires_at = (datetime.now(timezone.utc) + __import__("datetime").timedelta(days=days)).isoformat()
+        return super().add(
+            text, category=category, importance=importance, expires_at=expires_at,
+            provenance=provenance, confidence=confidence,
+        )
+
     @staticmethod
     def _validate_entries(entries: object) -> list[dict]:
         """Apply the same bounded entry contract before accepting decrypted data."""
