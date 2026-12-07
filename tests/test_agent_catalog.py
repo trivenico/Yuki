@@ -66,9 +66,10 @@ class AgentManifestStoreTests(unittest.TestCase):
     def test_manifest_content_is_canonical_across_list_order(self):
         other = dict(self.manifest)
         other["capabilities"] = list(reversed(other["capabilities"]))
+        other["permissions"] = list(reversed(other["permissions"]))
+        second_store = AgentManifestStore(str(Path(self.tmp.name) / "second.sqlite3"))
         a = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
-        other["version"] = "1.2.1"
-        b = self.store.submit(owner_id="owner-a", manifest=other, now=self.now)
+        b = second_store.submit(owner_id="owner-a", manifest=other, now=self.now)
         self.assertEqual(a["digest"], b["digest"])
 
     def test_owner_and_state_filters_are_bounded(self):
