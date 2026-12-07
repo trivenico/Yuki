@@ -652,6 +652,83 @@
       button.disabled = false;
     }
   };
+  const assessCheckpointRecovery = async () => {
+    const button = $("assess-checkpoint-recovery");
+    const input = $("checkpoint-recovery-receipts");
+    const results = $("checkpoint-recovery-results");
+    if (!button || !input || !results || !state.user) return;
+    let payload;
+    try {
+      payload = JSON.parse(input.value);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+          !Array.isArray(payload.receipts) || payload.receipts.length < 1 ||
+          payload.receipts.length > 25) {
+        throw new Error("Provide a JSON object with 1–25 receipts in a receipts array.");
+      }
+    } catch (error) {
+      results.replaceChildren(recurringNode("p", "integration-empty",
+        "Invalid receipt JSON: " + error.message));
+      return;
+    }
+    button.disabled = true;
+    results.replaceChildren(recurringNode("p", "integration-empty",
+      "Verifying archived checkpoint objects and local ledger prefixes…"));
+    try {
+      const response = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/assess",
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+      const assessment = response.recovery_assessment || {};
+      results.replaceChildren();
+      const summary = recurringNode("article", "agent-review-card");
+      summary.append(
+        recurringNode("strong", "", "Recovery recommendation"),
+        recurringNode("p", "recurring-detail",
+          String(assessment.recommendation || "No recommendation returned").replaceAll("_", " ")),
+        recurringNode("p", "agent-review-digest",
+          (assessment.authenticated_checkpoints || 0) + " authenticated of " +
+          (assessment.receipts_assessed || 0) + " receipts assessed"),
+        recurringNode("p", "provider-health-note",
+          "Read-only assessment · automatic restore: " +
+          (assessment.automatic_restore_performed === true ? "reported" : "not performed"))
+      );
+      if (Array.isArray(assessment.conflicting_signed_sequences) &&
+          assessment.conflicting_signed_sequences.length) {
+        summary.append(recurringNode("p", "recurring-detail",
+          "Conflicting signed sequences: " + assessment.conflicting_signed_sequences.join(", ")));
+      }
+      results.append(summary);
+      (Array.isArray(assessment.assessments) ? assessment.assessments : []).forEach((item) => {
+        const card = recurringNode("article", "agent-review-card");
+        const label = item.valid ? "Verified local prefix" :
+          item.signature_verified ? "Authenticated checkpoint · local history issue" : "Not authenticated";
+        card.append(
+          recurringNode("strong", "", "Receipt " + (Number(item.index) + 1) + " · " + label),
+          recurringNode("p", "recurring-detail",
+            "Sequence " + (item.checkpoint_sequence ?? "unknown") + " · " +
+            String(item.reason || "verified").replaceAll("_", " ")),
+          recurringNode("p", "agent-review-digest",
+            "Local entries " + (item.local_chain_entries ?? "unknown") +
+            (item.checkpoint_is_current_head ? " · current local head" : ""))
+        );
+        if (item.object_key) card.append(recurringNode("p", "recurring-detail",
+          "Object " + item.object_key + (item.version_id ? " · version " + item.version_id : "")));
+        results.append(card);
+      });
+      if (!assessment.candidate) {
+        results.append(recurringNode("p", "provider-health-note",
+          "No recovery candidate was selected. Resolve conflicts or invalid evidence before any recovery operation."));
+      } else {
+        results.append(recurringNode("p", "provider-health-note",
+          "A candidate is evidence for operator review, not an instruction to restore or promote a database."));
+      }
+    } catch (error) {
+      results.replaceChildren(recurringNode("p", "integration-empty",
+        "Recovery assessment failed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
   const searchSpecialistAudit = async () => {
     const results = $("specialist-audit-results");
     if (!results || !state.user) return;
@@ -1582,6 +1659,7 @@
   $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
   $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
+  $("assess-checkpoint-recovery")?.addEventListener("click", () => assessCheckpointRecovery());
   $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
