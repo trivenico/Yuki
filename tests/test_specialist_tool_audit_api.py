@@ -655,7 +655,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         status, result = self.request("POST", path, token="admin", body=body)
         self.assertEqual(status, 201)
         review = result["recovery_review"]
-        self.assertEqual(review["actor_id"], "admin-user")
+        self.assertEqual(review["actor_id"], "operator-123")
         self.assertFalse(review["automatic_restore_performed"])
         status, history = self.request("GET", path, token="admin")
         self.assertEqual(status, 200)
