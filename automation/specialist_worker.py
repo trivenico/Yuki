@@ -99,6 +99,10 @@ def observe_provider_handler(
     validate_agent(agent_id)
 
     def observed(request: str) -> str:
+        # Reject malformed task input before consulting or penalizing provider health.
+        if (not isinstance(request, str) or not request.strip()
+                or len(request) > _MAX_INPUT_CHARS or "\\x00" in request):
+            raise ValueError("specialist input must be bounded non-empty text.")
         if health_store.provider_available(provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
