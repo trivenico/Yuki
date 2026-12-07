@@ -445,6 +445,59 @@
       container.append(card);
     });
   };
+  const renderUnifiedSpecialistTraces = (container, result) => {
+    container.replaceChildren();
+    const traces = Array.isArray(result.traces) ? result.traces : [];
+    if (!traces.length) {
+      container.append(recurringNode("p", "integration-empty",
+        result.task_events_has_more
+          ? "No specialist invocation is linked in this event page. More task events remain; inspect the lifecycle timeline for later checkpoints."
+          : "No linked specialist invocation was found in the available task events."));
+      return;
+    }
+    traces.forEach((trace) => {
+      const card = recurringNode("article", "workflow-specialist-trace-card");
+      const heading = recurringNode("div", "recurring-card-heading");
+      heading.append(
+        recurringNode("strong", "", "Specialist · " + trace.agent_id),
+        recurringNode("span", "recurring-status",
+          trace.audit_has_more ? "Partial audit trace" : "Audit page loaded")
+      );
+      card.append(heading);
+      card.append(recurringNode("p", "recurring-detail",
+        "Task event #" + trace.task_event_sequence + " · " + trace.correlation_id));
+      const auditEvents = Array.isArray(trace.audit_events) ? trace.audit_events : [];
+      if (!auditEvents.length) {
+        card.append(recurringNode("p", "integration-empty",
+          "Audit evidence is unavailable for this correlation. Treat this trace as incomplete."));
+      } else {
+        auditEvents.forEach((event) => {
+          card.append(recurringNode("p", "workflow-specialist-audit-event",
+            "#" + event.sequence + " · " + (event.event_type || "Audit event") + " · " +
+            (event.outcome || "outcome unavailable") + " · " + (event.occurred_at || "timestamp unavailable")));
+        });
+      }
+      if (trace.audit_has_more) {
+        card.append(recurringNode("p", "provider-health-note",
+          "Showing the first 50 correlated audit events. Additional evidence remains."));
+      }
+      const inspect = recurringNode("button", "quiet-button",
+        trace.audit_has_more ? "Open full audit history" : "Open audit history");
+      inspect.type = "button";
+      inspect.addEventListener("click", () => {
+        $("specialist-audit-agent").value = trace.agent_id;
+        $("specialist-audit-correlation").value = trace.correlation_id;
+        searchSpecialistAudit();
+        $("specialist-audit-results").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      card.append(inspect);
+      container.append(card);
+    });
+    if (result.task_events_has_more) {
+      container.append(recurringNode("p", "provider-health-note",
+        "This trace view scanned only the current 20-task-event page. Additional task events may contain more specialist checkpoints."));
+    }
+  };
   const loadWorkflowTimeline = async () => {
     const list = $("workflow-timeline-list");
     const panel = $("workflow-timeline-panel");
@@ -494,6 +547,27 @@
           } finally { inspect.disabled = false; }
         });
         card.append(inspect);
+        const specialistInspect = recurringNode("button", "quiet-button", "Inspect specialist execution");
+        specialistInspect.type = "button";
+        specialistInspect.addEventListener("click", async () => {
+          specialistInspect.disabled = true;
+          let tracePanel = card.querySelector(".workflow-specialist-traces");
+          if (tracePanel) tracePanel.remove();
+          tracePanel = recurringNode("div", "workflow-specialist-traces");
+          tracePanel.append(recurringNode("p", "integration-empty", "Loading correlated specialist audit evidence…"));
+          card.append(tracePanel);
+          try {
+            const traceResult = await api("/v1/workflows/" +
+              encodeURIComponent(workflow.run_id) + "/specialist-traces?limit=20");
+            renderUnifiedSpecialistTraces(tracePanel, traceResult);
+          } catch (error) {
+            tracePanel.replaceChildren(recurringNode("p", "integration-empty",
+              error.message === "forbidden"
+                ? "This workflow trace is not available to the current account."
+                : "Unified specialist trace unavailable: " + error.message));
+          } finally { specialistInspect.disabled = false; }
+        });
+        card.append(specialistInspect);
         list.append(card);
       });
     } catch (error) {
