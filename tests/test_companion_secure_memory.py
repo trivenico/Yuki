@@ -81,6 +81,28 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(len(before), 3)
             self.assertEqual(store.export_all(), before)
 
+    def test_expired_entries_remain_listable_but_are_not_context_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            facade = CompanionMemory(store)
+            facade.enable()
+            expired = facade.remember("old expired topic", expires_at="2000-01-01T00:00:00Z")
+            active = facade.remember("current active topic", expires_at="2099-01-01T00:00:00Z")
+            facade.enable_context()
+            self.assertEqual({item["id"] for item in facade.list_memories(limit=10)}, {expired["id"], active["id"]})
+            self.assertEqual([item["id"] for item in facade.context_entries(query="", limit=10)], [active["id"]])
+
+    def test_invalid_persisted_metadata_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            store._save([{
+                "id": "bad", "created_at": "2025-01-01T00:00:00Z",
+                "text": "bad metadata", "importance": 2.0,
+            }])
+            with self.assertRaises(ValueError):
+                store.list()
+
     def test_provenance_and_confidence_are_explicit_and_legacy_safe(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
