@@ -790,6 +790,63 @@
       button.disabled = false;
     }
   };
+  const authorizeCheckpointRecoveryGate = async () => {
+    const button = $("authorize-checkpoint-recovery-gate");
+    const history = $("checkpoint-recovery-gate-history");
+    const value = (id) => $(id)?.value.trim() || "";
+    if (!button || !history || !state.user) return;
+    const payload = {
+      review_id: value("checkpoint-recovery-review-id"),
+      backup_verification_ref: value("checkpoint-recovery-backup-ref"),
+      rehearsal_evidence_ref: value("checkpoint-recovery-rehearsal-ref"),
+      isolated_environment_ref: value("checkpoint-recovery-environment-ref"),
+      rehearsal_passed: $("checkpoint-recovery-rehearsal-passed")?.checked === true
+    };
+    if (!payload.review_id || !payload.rehearsal_passed ||
+        ![payload.backup_verification_ref, payload.rehearsal_evidence_ref,
+          payload.isolated_environment_ref].every((ref) =>
+            /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}$/.test(ref))) {
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Provide the approved review, three evidence references, and confirm a passed isolated rehearsal."));
+      return;
+    }
+    if (!window.confirm("This records independent manual recovery authorization only. No database restore or notification replay will occur. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates",
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+      toast("Independent recovery gate recorded · " + result.recovery_gate.gate_id);
+      const listed = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates?limit=50"
+      );
+      history.replaceChildren();
+      (listed.recovery_gates || []).forEach((gate) => {
+        const card = recurringNode("article", "agent-review-card");
+        card.append(
+          recurringNode("strong", "", "Manual recovery authorization recorded"),
+          recurringNode("p", "recurring-detail",
+            (gate.authorized_at || "") + " · independent approver " + (gate.approver_id || "")),
+          recurringNode("p", "agent-review-digest",
+            "Review " + (gate.review_id || "") + " · candidate sequence " + gate.candidate_sequence),
+          recurringNode("p", "provider-health-note",
+            "Backup: " + gate.backup_verification_ref + " · rehearsal: " +
+            gate.rehearsal_evidence_ref + " · isolated environment: " + gate.isolated_environment_ref),
+          recurringNode("p", "provider-health-note",
+            "Authorization record only · automatic restore was not performed")
+        );
+        history.append(card);
+      });
+      if (!(listed.recovery_gates || []).length) {
+        history.append(recurringNode("p", "integration-empty", "No independent recovery gates recorded."));
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Authorization failed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
   const searchSpecialistAudit = async () => {
     const results = $("specialist-audit-results");
     if (!results || !state.user) return;
@@ -1722,6 +1779,7 @@
   $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
   $("assess-checkpoint-recovery")?.addEventListener("click", () => assessCheckpointRecovery());
   $("record-checkpoint-recovery-review")?.addEventListener("click", () => recordCheckpointRecoveryReview());
+  $("authorize-checkpoint-recovery-gate")?.addEventListener("click", () => authorizeCheckpointRecoveryGate());
   $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
