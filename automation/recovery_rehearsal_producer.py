@@ -105,7 +105,7 @@ class RecoveryRehearsalEvidenceProducer:
         if execution_lease_store is not None:
             if worker_host is None:
                 raise ValueError("recovery_execution_lease_requires_worker_host")
-            if not callable(getattr(execution_lease_store, "acquire", None)) or not callable(getattr(execution_lease_store, "release", None)):
+            if not callable(getattr(execution_lease_store, "acquire", None)) or not callable(getattr(execution_lease_store, "release", None)) or not callable(getattr(execution_lease_store, "quarantine", None)):
                 raise TypeError("recovery_execution_lease_store_invalid")
         if type(execution_lease_seconds) is not int or not 60 <= execution_lease_seconds <= 86400:
             raise ValueError("recovery_execution_lease_seconds_out_of_range")
@@ -151,9 +151,22 @@ class RecoveryRehearsalEvidenceProducer:
             now=now,
         )
         try:
-            return self._produce_under_existing_controls(review=review, now=now)
-        finally:
-            self.execution_lease_store.release(lease_token=lease["lease_token"])
+            result = self._produce_under_existing_controls(review=review, now=now)
+        except BaseException:
+            # The runner may have started an external process before raising.
+            # Never make that execution slot available without termination proof.
+            try:
+                self.execution_lease_store.quarantine(
+                    lease_token=lease["lease_token"],
+                    reason="execution_outcome_uncertain",
+                )
+            except Exception:
+                # Preserve the original failure; a still-active lease remains
+                # non-reassignable until its expiry triggers quarantine.
+                pass
+            raise
+        self.execution_lease_store.release(lease_token=lease["lease_token"])
+        return result
 
     def _produce_under_existing_controls(self, *, review: dict, now: datetime | None = None) -> dict:
         self._require_worker_ready()
