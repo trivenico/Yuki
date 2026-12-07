@@ -20,6 +20,8 @@ class RecoveryExecutionLeaseStore:
     def __init__(self, database_path: str):
         if not isinstance(database_path, str) or not database_path:
             raise ValueError("recovery_lease_database_path_required")
+        if database_path != ":memory:" and not os.path.isabs(database_path):
+            raise ValueError("recovery_lease_database_path_must_be_absolute")
         self.database_path = database_path
         if database_path != ":memory:":
             path = Path(database_path)
@@ -27,8 +29,7 @@ class RecoveryExecutionLeaseStore:
             existed = path.exists()
             with self._connect() as connection:
                 self._initialize(connection)
-            if not existed:
-                os.chmod(path, 0o600)
+            os.chmod(path, 0o600)
         else:
             self._memory_connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
             self._memory_connection.row_factory = sqlite3.Row
