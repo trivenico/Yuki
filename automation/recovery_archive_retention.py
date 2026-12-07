@@ -64,6 +64,19 @@ class RecoveryArchiveRetentionMonitor:
             db.execute("""CREATE TRIGGER IF NOT EXISTS trg_recovery_retention_alerts_no_delete
                 BEFORE DELETE ON recovery_archive_retention_alerts
                 BEGIN SELECT RAISE(ABORT, 'recovery_retention_alerts_are_immutable'); END""")
+            db.execute("""CREATE TABLE IF NOT EXISTS recovery_archive_retention_schedule (
+                singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+                interval_seconds INTEGER NOT NULL DEFAULT 3600,
+                next_run_at TEXT,
+                last_run_at TEXT,
+                lease_token TEXT,
+                lease_expires_at TEXT,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0
+            )""")
+            db.execute("""INSERT OR IGNORE INTO recovery_archive_retention_schedule
+                (singleton_id,enabled,interval_seconds,next_run_at,last_run_at,lease_token,lease_expires_at,consecutive_failures)
+                VALUES(1,0,3600,NULL,NULL,NULL,NULL,0)""")
 
     @staticmethod
     def _now(value):
@@ -134,6 +147,98 @@ class RecoveryArchiveRetentionMonitor:
             "provider_retention_modified": False, "archive_deleted": False,
             "automatic_restore_performed": False,
         }
+
+
+    @staticmethod
+    def _schedule_time(value):
+        current = value or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("retention_schedule_time_must_be_aware")
+        return current.astimezone(timezone.utc)
+
+    def get_scan_schedule(self) -> dict:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
+        return {
+            "enabled": bool(row["enabled"]), "interval_seconds": row["interval_seconds"],
+            "next_run_at": row["next_run_at"], "last_run_at": row["last_run_at"],
+            "lease_active": bool(row["lease_token"] and row["lease_expires_at"]
+                                 and datetime.fromisoformat(row["lease_expires_at"]) > datetime.now(timezone.utc)),
+            "consecutive_failures": row["consecutive_failures"],
+        }
+
+    def configure_scan_schedule(self, *, enabled: bool, interval_seconds: int = 3600,
+                                 now: datetime | None = None) -> dict:
+        if type(enabled) is not bool:
+            raise ValueError("retention_schedule_enabled_must_be_boolean")
+        if type(interval_seconds) is not int or not 60 <= interval_seconds <= 604800:
+            raise ValueError("retention_schedule_interval_out_of_range")
+        current = self._schedule_time(now)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE recovery_archive_retention_schedule
+                SET enabled=?,interval_seconds=?,next_run_at=?,lease_token=NULL,
+                    lease_expires_at=NULL,consecutive_failures=0 WHERE singleton_id=1""",
+                (int(enabled), interval_seconds, current.isoformat() if enabled else None))
+            db.commit()
+        return self.get_scan_schedule()
+
+    def claim_due_scan(self, *, worker_id: str, now: datetime | None = None,
+                       lease_seconds: int = 120) -> dict | None:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 100:
+            raise ValueError("retention_scheduler_worker_id_invalid")
+        if type(lease_seconds) is not int or not 30 <= lease_seconds <= 3600:
+            raise ValueError("retention_scheduler_lease_seconds_invalid")
+        current = self._schedule_time(now)
+        import secrets
+        token = secrets.token_urlsafe(32)
+        expiry = current + timedelta(seconds=lease_seconds)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
+            if not row["enabled"] or not row["next_run_at"] or datetime.fromisoformat(row["next_run_at"]) > current:
+                db.rollback()
+                return None
+            if row["lease_token"] and row["lease_expires_at"] and datetime.fromisoformat(row["lease_expires_at"]) > current:
+                db.rollback()
+                return None
+            db.execute("""UPDATE recovery_archive_retention_schedule
+                SET lease_token=?,lease_expires_at=? WHERE singleton_id=1""",
+                (token, expiry.isoformat()))
+            db.commit()
+        return {"lease_token": token, "worker_id": worker_id, "expires_at": expiry.isoformat()}
+
+    def complete_scan(self, *, lease_token: str, now: datetime | None = None) -> dict:
+        current = self._schedule_time(now)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
+            if not row["lease_token"] or row["lease_token"] != lease_token:
+                db.rollback()
+                raise RuntimeError("retention_schedule_lease_not_owned")
+            next_run = current + timedelta(seconds=row["interval_seconds"])
+            db.execute("""UPDATE recovery_archive_retention_schedule SET last_run_at=?,
+                next_run_at=?,lease_token=NULL,lease_expires_at=NULL,consecutive_failures=0
+                WHERE singleton_id=1""", (current.isoformat(), next_run.isoformat()))
+            db.commit()
+        return self.get_scan_schedule()
+
+    def fail_scan(self, *, lease_token: str, now: datetime | None = None) -> dict:
+        current = self._schedule_time(now)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
+            if not row["lease_token"] or row["lease_token"] != lease_token:
+                db.rollback()
+                raise RuntimeError("retention_schedule_lease_not_owned")
+            failures = row["consecutive_failures"] + 1
+            backoff = min(row["interval_seconds"], 60 * (2 ** min(failures - 1, 10)))
+            next_run = current + timedelta(seconds=backoff)
+            db.execute("""UPDATE recovery_archive_retention_schedule SET next_run_at=?,
+                lease_token=NULL,lease_expires_at=NULL,consecutive_failures=? WHERE singleton_id=1""",
+                (next_run.isoformat(), failures))
+            db.commit()
+        return self.get_scan_schedule()
 
     def list_alerts(self, *, limit: int = 100) -> list[dict]:
         if type(limit) is not int or not 1 <= limit <= 500:
