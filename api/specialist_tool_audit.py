@@ -1,4 +1,4 @@
-"""Authenticated read-only operations API for specialist tool audit evidence."""
+"""Authenticated specialist audit, incident, and schedule operations API."""
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +14,7 @@ _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
 
 class AuthenticatedSpecialistToolAuditAPI:
-    """Expose bounded audit history, correlation traces, integrity and capacity."""
+    """Expose bounded audit evidence and manage incident detection schedules."""
 
     def __init__(self, app, auth_service, audit_store: SpecialistToolAuditStore):
         if not isinstance(audit_store, SpecialistToolAuditStore):
