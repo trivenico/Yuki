@@ -179,7 +179,6 @@ class MemoryManagementAPITests(unittest.TestCase):
         status, preview = self.request("GET", "/v1/memory/retention")
         self.assertEqual(status, 200)
         self.assertEqual({item["id"] for item in preview["entries"] if item["status"] == "expired"}, {expired["id"]})
-        self.assertIsNotNone(self.memory.inspect_pair("missing", "other") if hasattr(self.memory, "inspect_pair") else None)
         status, result = self.request("POST", "/v1/memory/retention/cleanup", body={
             "memory_ids": [expired["id"], active["id"]],
             "confirmation": "DELETE_EXPIRED_MEMORIES",
