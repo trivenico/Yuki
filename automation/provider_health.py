@@ -144,6 +144,13 @@ class ProviderHealthStore:
                 failures = 0
             elif not succeeded:
                 failures += 1
+                if opened_at is not None:
+                    try:
+                        opened = datetime.fromisoformat(opened_at)
+                        if opened.tzinfo is not None and datetime.now(timezone.utc) - opened >= timedelta(seconds=self.cooldown_seconds):
+                            opened_at = now
+                    except ValueError:
+                        opened_at = now
             if failures >= self.failure_threshold:
                 opened_at = opened_at or now
                 probe_available = 0
