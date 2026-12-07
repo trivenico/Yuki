@@ -11,6 +11,7 @@ on:
       - "tests/test_coding_tasks_api.py"
       - "tests/test_api_runtime.py"
       - "api/runtime.py"
+      - "docs/CODING_TASK_API.md"
       - ".github/workflows/coding-task-ownership.yml"
   push:
     branches: [main]
