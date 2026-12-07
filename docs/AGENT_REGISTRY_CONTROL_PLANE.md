@@ -146,3 +146,27 @@ force-kills a process, restarts a worker, or replays a task. Start the fleet
 during the POSIX adapter's single-threaded bootstrap phase, before starting
 threaded API servers or provider clients. Health snapshots report process
 liveness only.
+
+
+## POSIX host bootstrap and fleet preflight
+
+Use `start_posix_worker_fleet(fleet)` from
+`automation.worker_host_bootstrap` during the host's single-threaded main
+bootstrap, before starting the API server, telemetry exporters, or provider
+clients that may create threads. The helper rejects non-main-thread and
+multi-threaded invocation, and rejects deployments that do not use the
+concrete POSIX multiprocessing adapter. There is no thread fallback.
+
+Before creating the first child, the fleet revalidates every worker's trusted
+activation binding and confirms that no member is already managed. This
+prevents a later invalid specialist from being discovered only after earlier
+workers have started. Each process manager repeats its own activation check
+at launch, and the worker rechecks activation before each handler invocation;
+revocation can still race with startup, so per-task enforcement remains
+authoritative.
+
+Register `stop_worker_fleet(fleet)` with the host's graceful shutdown hook.
+It requests cooperative stops in reverse fleet order and returns a result for
+every member. A `stopping` or `stop_failed` result is not a confirmed shutdown;
+the host must keep the process alive long enough for follow-up inspection and
+must not report a clean shutdown while workers remain unresolved.
