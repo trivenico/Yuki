@@ -1,18 +1,21 @@
-"""POSIX subprocess adapter for host-configured recovery rehearsal sandboxes.
+"""POSIX subprocess adapter for a host-enforced recovery rehearsal sandbox.
 
-The configured launcher is a trusted security boundary (for example, a container
-runtime or a dedicated sandbox wrapper). This adapter adds resource limits,
-sanitized environment, bounded output, timeout and process-group cleanup; it is
-not itself a sandbox and refuses non-POSIX hosts.
+The launcher is the security boundary and must enforce the declared image,
+filesystem, network, credential and workload resource policies. This module
+adds a minimal environment, bounded launcher output, timeout and process-group
+cleanup. It is not itself a container or network sandbox.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import tempfile
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Sequence
 
 from automation.recovery_rehearsal_producer import (
@@ -21,12 +24,43 @@ from automation.recovery_rehearsal_producer import (
 )
 
 
+@dataclass(frozen=True)
+class SandboxIsolationProfile:
+    profile_id: str
+    image_digest: str
+    network_disabled: bool
+    read_only_root: bool
+    production_credentials_absent: bool
+    provider_credentials_absent: bool
+    cpu_limit: int
+    memory_limit_bytes: int
+    pids_limit: int
+    scratch_limit_bytes: int
+
+    def __post_init__(self):
+        if not isinstance(self.profile_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", self.profile_id):
+            raise ValueError("sandbox_profile_id_invalid")
+        if not isinstance(self.image_digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", self.image_digest):
+            raise ValueError("sandbox_image_must_be_digest_pinned")
+        for name in ("network_disabled", "read_only_root", "production_credentials_absent", "provider_credentials_absent"):
+            if getattr(self, name) is not True:
+                raise ValueError("sandbox_profile_" + name + "_required")
+        for name, value, low, high in (
+            ("cpu_limit", self.cpu_limit, 1, 64),
+            ("memory_limit_bytes", self.memory_limit_bytes, 64 * 1024 * 1024, 64 * 1024 * 1024 * 1024),
+            ("pids_limit", self.pids_limit, 1, 4096),
+            ("scratch_limit_bytes", self.scratch_limit_bytes, 1024 * 1024, 10 * 1024 * 1024 * 1024),
+        ):
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError("sandbox_profile_" + name + "_out_of_range")
+
+
 class SandboxedRecoveryCommand:
     def __init__(
         self,
         *,
         argv: Sequence[str],
-        isolation_profile_id: str,
+        isolation_profile: SandboxIsolationProfile,
         timeout_seconds: int = 900,
         output_bytes: int = 1024 * 1024,
         executable_paths: Sequence[str] = (),
@@ -41,8 +75,8 @@ class SandboxedRecoveryCommand:
         allowed = {os.path.realpath(path) for path in executable_paths}
         if executable not in allowed or not os.path.isabs(argv[0]):
             raise ValueError("sandbox_executable_not_allowlisted")
-        if not isinstance(isolation_profile_id, str) or not isolation_profile_id.strip():
-            raise ValueError("sandbox_isolation_profile_required")
+        if not isinstance(isolation_profile, SandboxIsolationProfile):
+            raise TypeError("sandbox_isolation_profile_required")
         for name, value, low, high in (
             ("timeout_seconds", timeout_seconds, 1, 3600),
             ("output_bytes", output_bytes, 1024, 16 * 1024 * 1024),
@@ -50,7 +84,7 @@ class SandboxedRecoveryCommand:
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(name + "_out_of_range")
         self.argv = tuple(argv)
-        self.isolation_profile_id = isolation_profile_id
+        self.profile = isolation_profile
         self.timeout_seconds = timeout_seconds
         self.output_bytes = output_bytes
 
@@ -65,8 +99,23 @@ class SandboxedRecoveryCommand:
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",
             "HOME": "/nonexistent",
-            "YUKI_ISOLATION_PROFILE": self.isolation_profile_id,
+            "YUKI_ISOLATION_PROFILE": self.profile.profile_id,
+            "YUKI_SANDBOX_IMAGE_DIGEST": self.profile.image_digest,
+            "YUKI_SANDBOX_NETWORK_DISABLED": "1",
+            "YUKI_SANDBOX_READ_ONLY_ROOT": "1",
+            "YUKI_SANDBOX_PRODUCTION_CREDENTIALS": "absent",
+            "YUKI_SANDBOX_PROVIDER_CREDENTIALS": "absent",
+            "YUKI_SANDBOX_CPU_LIMIT": str(self.profile.cpu_limit),
+            "YUKI_SANDBOX_MEMORY_LIMIT_BYTES": str(self.profile.memory_limit_bytes),
+            "YUKI_SANDBOX_PIDS_LIMIT": str(self.profile.pids_limit),
+            "YUKI_SANDBOX_SCRATCH_LIMIT_BYTES": str(self.profile.scratch_limit_bytes),
         }
+
+        def launcher_limits():
+            import resource
+            resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_bytes + 1, self.output_bytes + 1))
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             process = subprocess.Popen(
@@ -78,6 +127,7 @@ class SandboxedRecoveryCommand:
                 cwd="/",
                 close_fds=True,
                 start_new_session=True,
+                preexec_fn=launcher_limits,
             )
             try:
                 process.communicate(input=payload, timeout=self.timeout_seconds)
@@ -90,8 +140,6 @@ class SandboxedRecoveryCommand:
                 raise TimeoutError("recovery_sandbox_timeout") from None
             stdout_file.seek(0)
             output = stdout_file.read(self.output_bytes + 1)
-            stderr_file.seek(0)
-            error_output = stderr_file.read(min(self.output_bytes, 4096))
             if len(output) > self.output_bytes:
                 raise ValueError("recovery_sandbox_output_too_large")
             if process.returncode != 0:
@@ -116,14 +164,14 @@ class SandboxedRecoveryBackupVerifier:
             "candidate_sequence": review["candidate_sequence"],
             "candidate_head_hash": review["candidate_head_hash"],
             "assessment_sha256": review["assessment_sha256"],
-            "isolation_profile_id": self.command.isolation_profile_id,
+            "isolation_profile_id": self.command.profile.profile_id,
         }
         result = self.command.execute(request)
         required = {
             "verified", "evidence_ref", "backup_digest", "verified_at",
             "independent_source_check", "isolation_profile_id",
         }
-        if set(result) != required or result["isolation_profile_id"] != self.command.isolation_profile_id:
+        if set(result) != required or result["isolation_profile_id"] != self.command.profile.profile_id:
             raise ValueError("backup_sandbox_response_shape_invalid")
         try:
             verified_at = datetime.fromisoformat(result["verified_at"].replace("Z", "+00:00"))
@@ -149,7 +197,7 @@ class SandboxedIsolatedRecoveryRehearsalRunner:
             "assessment_sha256": review["assessment_sha256"],
             "backup_verification_ref": backup.evidence_ref,
             "backup_digest": backup.backup_digest,
-            "isolation_profile_id": self.command.isolation_profile_id,
+            "isolation_profile_id": self.command.profile.profile_id,
             "production_access": False,
             "provider_delivery": False,
         }
@@ -159,7 +207,7 @@ class SandboxedIsolatedRecoveryRehearsalRunner:
             "completed_at", "isolation_attested", "production_mutation_performed",
             "provider_delivery_attempted", "isolation_profile_id",
         }
-        if set(result) != required or result["isolation_profile_id"] != self.command.isolation_profile_id:
+        if set(result) != required or result["isolation_profile_id"] != self.command.profile.profile_id:
             raise ValueError("rehearsal_sandbox_response_shape_invalid")
         try:
             started = datetime.fromisoformat(result["started_at"].replace("Z", "+00:00"))
