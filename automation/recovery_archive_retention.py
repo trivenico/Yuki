@@ -33,6 +33,10 @@ class RecoveryArchiveRetentionMonitor:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = path
         self._initialize()
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            raise ValueError("retention_monitor_database_permissions_unavailable") from None
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
@@ -80,7 +84,8 @@ class RecoveryArchiveRetentionMonitor:
                 payload = receipt.get("payload", {}) if isinstance(receipt, dict) else {}
                 object_key = payload.get("object_key") if isinstance(payload, dict) else None
                 version_id = payload.get("version_id") if isinstance(payload, dict) else None
-                if not isinstance(object_key, str) or not isinstance(version_id, str):
+                if (not isinstance(object_key, str) or not object_key or len(object_key) > 1024
+                        or not isinstance(version_id, str) or not version_id or len(version_id) > 512):
                     rejected += 1
                     continue
                 try:
