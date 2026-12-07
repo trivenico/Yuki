@@ -147,6 +147,30 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
         self.assertEqual(result["state"], "retry_scheduled")
         self.assertEqual(result["error_code"], "ValueError")
 
+    def test_inventory_page_budget_and_duplicate_versions_fail_closed(self):
+        class EmptyPages(Verifier):
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                return {"receipts": [], "next_cursor": "cursor-" + str(cursor or "start")}
+        self.monitor.archiver = EmptyPages()
+        self.monitor.configure_scan_schedule(enabled=True, now=self.now)
+        worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="bounded-worker",
+                                                    max_inventory_pages=2)
+        result = worker.run_once(now=self.now)
+        self.assertEqual(result["state"], "retry_scheduled")
+        self.assertEqual(result["error_code"], "ValueError")
+
+        class DuplicatePages(Verifier):
+            def discover_archive_receipts(self, *, limit, cursor=None):
+                return {"receipts": [receipt], "next_cursor": "next" if cursor is None else None}
+        receipt = {"payload": {"object_key": "archive/repeated", "version_id": "v1"}}
+        self.monitor.archiver = DuplicatePages()
+        self.monitor.configure_scan_schedule(enabled=True, now=self.now + timedelta(seconds=1))
+        duplicate_worker = RecoveryArchiveRetentionScheduler(monitor=self.monitor, worker_id="duplicate-worker",
+                                                               inventory_page_size=1, max_inventory_items=2)
+        duplicate = duplicate_worker.run_once(now=self.now + timedelta(seconds=1))
+        self.assertEqual(duplicate["state"], "retry_scheduled")
+        self.assertEqual(duplicate["error_code"], "ValueError")
+
     def test_provider_failure_schedules_retry(self):
         self.monitor.configure_scan_schedule(enabled=True, interval_seconds=3600, now=self.now)
         def unavailable():
