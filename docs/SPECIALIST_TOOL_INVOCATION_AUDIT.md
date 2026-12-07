@@ -146,3 +146,24 @@ Operators with `agents:read` or `agents:manage` can inspect the bounded `GET /v1
 Incident scans can be configured through `GET /v1/specialist-tool-audit/incidents/schedule` and the `PUT` variant with `enabled=true|false` and `interval_seconds`. Configuration requires `agents:manage`; intervals are bounded from 60 seconds to seven days. The schedule is persisted in the specialist audit SQLite database, disabled by default, and uses transactional leases so multiple supervised workers cannot claim the same due scan concurrently. A failed scan releases its lease and retries with capped exponential backoff; successful scans advance the next run by the configured interval.
 
 `automation.specialist_incident_scheduler.SpecialistIncidentSchedulerWorker` is a host-supervised worker. It does not start on import, during API construction, or as a side effect of enabling the schedule. The deployment host can inject a `SpecialistIncidentSchedulerDeployment` into `build_conversation_runtime`; ASGI lifespan startup then starts the host-adapter process and lifespan shutdown requests a cooperative stop and joins it. The deployment is not constructed implicitly. The host adapter must provide process-shareable stop/readiness events and a handle with liveness/join methods. The deployment host must monitor its health snapshot and apply an appropriate termination grace period. Its operations use the same single-host SQLite constraint as the audit store; multi-host deployments need shared transactional persistence and distributed leases. The recurring workflow dispatcher remains enqueue-only and is not repurposed to execute incident scans.
+
+## Owner-scoped specialist incident subscriptions
+
+`core.specialist_incident_subscriptions.SpecialistIncidentSubscriptionStore`
+provides a persistent opt-in relationship between an authenticated owner and
+a specialist ID. Subscriptions are disabled until explicitly enabled, are
+isolated by owner, and can be disabled immediately. The store exposes a
+bounded identity-only subscriber lookup for a specialist; it does not expose
+incident payloads or grant access to audit history. This is a separate SQLite
+store and is single-host/local-filesystem only.
+
+This is the ownership foundation for future incident notification projection,
+not an automatic delivery integration. The host must derive the owner from its
+authenticated session before calling `set_subscription`; clients must never
+supply another owner's identity. The incident evaluator does not yet emit a
+durable transition event or call this store, and no notification is sent by
+subscription changes. The next integration must atomically persist incident
+open/escalation/recovery transitions, project them only to subscribed owners,
+check each owner's enabled notification preference at dispatch time, and use
+the existing owner-scoped outbox with its lease and uncertain-delivery
+semantics. No provider destination or consent is inferred from a subscription.
