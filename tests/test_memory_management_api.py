@@ -167,20 +167,16 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertTrue(any(event["payload"].get("action") == "confirm" for event in events))
 
 
-    def test_review_dismissal_is_audited_and_explicitly_session_scoped(self):
+    def test_dismissal_fails_closed_when_memory_backend_is_not_encrypted(self):
         self.memory.enable()
         left = self.memory.remember("I prefer tea each morning", category="preference")
         right = self.memory.remember("I do not prefer tea each morning", category="preference")
         path = "/v1/memory/review/" + left["id"] + "/" + right["id"] + "/dismiss"
         status, result = self.request("POST", path)
-        self.assertEqual(status, 200)
-        self.assertEqual(result, {"dismissed": True, "scope": "current_session"})
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "memory_management_unavailable")
         self.assertIsNotNone(self.memory.inspect_pair(left["id"], right["id"]))
         events = self.audit.list_events(limit=20)
-        self.assertTrue(any(
-            event["payload"].get("action") == "dismiss_review_suggestion_session"
-            for event in events
-        ))
         serialized = json.dumps([event["payload"] for event in events])
         self.assertNotIn("I prefer tea each morning", serialized)
 
