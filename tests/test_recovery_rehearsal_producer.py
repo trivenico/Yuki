@@ -251,6 +251,8 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
 
         class Worker:
+            def __init__(self, store):
+                self.execution_lease_store = store
             config = type("Config", (), {
                 "worker_host_id": "worker-a",
                 "profile": object(),
@@ -269,6 +271,7 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         self.runner.command = command
         with tempfile.TemporaryDirectory() as directory:
             store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            worker = Worker(store)
             producer = RecoveryRehearsalEvidenceProducer(
                 backup_verifier=self.backup, rehearsal_runner=self.runner,
                 archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
@@ -280,6 +283,45 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             self.assertEqual(store.health["state"], "released")
             self.assertEqual([event["event_type"] for event in store.list_events()],
                              ["released", "acquired"])
+
+    def test_failed_production_quarantines_execution_lease(self):
+        import tempfile
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+
+        class Worker:
+            def __init__(self, store):
+                self.execution_lease_store = store
+            config = type("Config", (), {
+                "worker_host_id": "worker-a", "profile": object(),
+                "build_launcher": lambda _self: type("Launcher", (), {
+                    "build_argv": lambda _launcher: ("/usr/bin/container-runtime", "run", "pinned-image")
+                })(),
+            })()
+            @property
+            def health(self):
+                return {"status": "ready"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            worker = Worker(store)
+            profile = Worker.config.profile
+            command = type("Command", (), {
+                "argv": Worker.config.build_launcher().build_argv(), "profile": profile
+            })()
+            self.backup.command = command
+            self.runner.command = command
+            self.runner.passed = False
+            producer = RecoveryRehearsalEvidenceProducer(
+                backup_verifier=self.backup, rehearsal_runner=self.runner,
+                archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+                key_id="rehearsal-prod-v1", worker_host=worker,
+                execution_lease_store=store,
+            )
+            with self.assertRaisesRegex(ValueError, "isolated_rehearsal_failed"):
+                producer.produce(review=self.review, now=self.now)
+            self.assertEqual(store.health["state"], "quarantined")
+            with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
+                store.acquire(worker_host_id="worker-b", now=self.now)
 
     def test_execution_lease_configuration_requires_worker_host(self):
         from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
