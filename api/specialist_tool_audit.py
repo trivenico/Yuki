@@ -55,6 +55,16 @@ class AuthenticatedSpecialistToolAuditAPI:
                 return await self._respond(send, 200, {
                     "events": list(events), "capacity": status,
                 })
+            if path == _PREFIX + "/metrics":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"window_seconds"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                window_seconds = int(query.get("window_seconds", ["86400"])[0])
+                metrics = await asyncio.to_thread(
+                    self.audit_store.get_reliability_metrics,
+                    window_seconds=window_seconds,
+                )
+                return await self._respond(send, 200, {"metrics": metrics})
             if path == _PREFIX + "/status":
                 status = await asyncio.to_thread(self.audit_store.get_status)
                 return await self._respond(send, 200, {"capacity": status})
