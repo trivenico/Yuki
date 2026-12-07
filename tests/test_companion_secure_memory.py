@@ -293,5 +293,34 @@ class EncryptedMemoryTests(unittest.TestCase):
             EncryptedMemoryStore(self.path, keyring_module=keyring, aesgcm_class=self.aesgcm)
 
 
+    def test_review_dismissal_is_encrypted_and_survives_store_restart(self):
+        left = self.store.add("left review candidate")
+        right = self.store.add("right review candidate")
+        self.assertTrue(self.store.dismiss_review_pair(left["id"], right["id"]))
+        self.assertFalse(self.store.dismiss_review_pair(right["id"], left["id"]))
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        raw = sidecar.read_text(encoding="utf-8")
+        self.assertNotIn(left["id"], raw)
+        self.assertNotIn(right["id"], raw)
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertEqual(
+            reopened.dismissed_review_pairs(),
+            {tuple(sorted((left["id"], right["id"])))},
+        )
+
+    def test_encrypted_review_dismissal_rejects_tampered_sidecar(self):
+        left = self.store.add("left")
+        right = self.store.add("right")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        envelope = json.loads(sidecar.read_text(encoding="utf-8"))
+        envelope["ciphertext"] = base64.b64encode(b"x" * 64).decode("ascii")
+        sidecar.write_text(json.dumps(envelope), encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            self.store.dismissed_review_pairs()
+
+
 if __name__ == "__main__":
     unittest.main()
