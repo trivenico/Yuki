@@ -1834,7 +1834,19 @@
             } catch (error) { toast(error.message); }
             finally { inspect.disabled = false; }
           });
-          row.append(info, inspect);
+          const dismiss = document.createElement("button");
+          dismiss.className = "integration-action";
+          dismiss.type = "button";
+          dismiss.textContent = "Hide this suggestion";
+          dismiss.addEventListener("click", async () => {
+            dismiss.disabled = true;
+            try {
+              await api("/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id) + "/dismiss", { method: "POST", body: "{}" });
+              row.remove();
+              toast("Hidden for this session. It may appear again after refresh.");
+            } catch (error) { toast(error.message); dismiss.disabled = false; }
+          });
+          row.append(info, inspect, dismiss);
           list.append(row);
         });
       });
