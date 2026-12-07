@@ -206,7 +206,7 @@ class CodingTaskStore:
                 rows = db.execute("SELECT * FROM coding_tasks ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
         return [self._record(row) for row in rows]
 
-    def update_plan(self, task_id: str, *, expected_version: int, plan: list[dict[str, str]]) -> CodingTask:
+    def update_plan(self, task_id: str, *, expected_version: int, plan: list[dict[str, str]], owner_id: str | None = None) -> CodingTask:
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         if not isinstance(plan, list) or len(plan) > 50:
@@ -219,22 +219,22 @@ class CodingTaskStore:
             description = self._bounded_text(step.get("description"), "step description", 2000)
             clean.append({"title": title, "description": description})
         return self._mutate(task_id, expected_version, "draft", "draft",
-                            {"plan_json": json.dumps(clean, ensure_ascii=True)})
+                            {"plan_json": json.dumps(clean, ensure_ascii=True)}, owner_hash=self.owner_digest(owner_id) if owner_id is not None else None, enforce_owner=owner_id is not None)
 
-    def attach_patch(self, task_id: str, *, expected_version: int, patch: str) -> CodingTask:
+    def attach_patch(self, task_id: str, *, expected_version: int, patch: str, owner_id: str | None = None) -> CodingTask:
         if not isinstance(patch, str) or not patch or len(patch.encode("utf-8")) > _MAX_PATCH or "\x00" in patch:
             raise ValueError("patch must be non-empty text no larger than 256 KiB and NUL-free.")
         if not patch.startswith("diff --git "):
             raise ValueError("patch must be a unified Git diff beginning with 'diff --git '.")
         digest = hashlib.sha256(patch.encode("utf-8")).hexdigest()
         return self._mutate(task_id, expected_version, "draft", "draft",
-                            {"patch": patch, "patch_sha256": digest, "review": None})
+                            {"patch": patch, "patch_sha256": digest, "review": None}, owner_hash=self.owner_digest(owner_id) if owner_id is not None else None, enforce_owner=owner_id is not None)
 
     def transition(self, task_id: str, *, expected_version: int, new_state: str,
-                   review: str | None = None) -> CodingTask:
+                   review: str | None = None, owner_id: str | None = None) -> CodingTask:
         if new_state not in _STATES:
             raise ValueError("Unknown coding task state.")
-        current = self.get(task_id)
+        current = self.get_for_owner(task_id, owner_id=owner_id) if owner_id is not None else self.get(task_id)
         if current.version != expected_version:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
         if new_state not in _TRANSITIONS[current.state]:
@@ -242,16 +242,16 @@ class CodingTaskStore:
         updates = {"review": review}
         if review is not None:
             updates["review"] = self._bounded_text(review, "review", 8000)
-        return self._mutate(task_id, expected_version, current.state, new_state, updates)
+        return self._mutate(task_id, expected_version, current.state, new_state, updates, owner_hash=self.owner_digest(owner_id) if owner_id is not None else None, enforce_owner=owner_id is not None)
 
     def _mutate(self, task_id: str, expected_version: int, expected_state: str,
-                new_state: str, updates: dict[str, Any]) -> CodingTask:
+                new_state: str, updates: dict[str, Any], *, owner_hash: str | None = None, enforce_owner: bool = False) -> CodingTask:
         now = datetime.now(timezone.utc).isoformat()
         allowed_columns = {"state", "plan_json", "patch", "patch_sha256", "review", "updated_at", "version"}
         if set(updates) - allowed_columns:
             raise ValueError("Unsupported update field.")
         with self._connect() as db:
-            row = db.execute("SELECT state, version FROM coding_tasks WHERE task_id=?", (task_id,)).fetchone()
+            row = db.execute("SELECT state, version FROM coding_tasks WHERE task_id=?" + (" AND owner_hash=?" if enforce_owner else ""), (task_id, owner_hash) if enforce_owner else (task_id,)).fetchone()
             if row is None:
                 raise KeyError("Coding task not found.")
             if row["version"] != expected_version or row["state"] != expected_state:
@@ -260,8 +260,8 @@ class CodingTaskStore:
             fields.update({"state": new_state, "updated_at": now, "version": expected_version + 1})
             assignments = ", ".join(f"{name}=?" for name in fields)
             cur = db.execute(
-                f"UPDATE coding_tasks SET {assignments} WHERE task_id=? AND version=? AND state=?",
-                (*fields.values(), task_id, expected_version, expected_state),
+                f"UPDATE coding_tasks SET {assignments} WHERE task_id=? AND version=? AND state=?" + (" AND owner_hash=?" if enforce_owner else ""),
+                (*fields.values(), task_id, expected_version, expected_state, owner_hash) if enforce_owner else (*fields.values(), task_id, expected_version, expected_state),
             )
             if cur.rowcount != 1:
                 raise CodingTaskConflict("Task changed concurrently; reload before retrying.")
@@ -273,10 +273,10 @@ class CodingTaskStore:
             return False
         return secrets.compare_digest(hashlib.sha256(task.patch.encode("utf-8")).hexdigest(), task.patch_sha256)
 
-    def delete(self, task_id: str, *, expected_version: int) -> None:
+    def delete(self, task_id: str, *, expected_version: int, owner_id: str | None = None) -> None:
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         with self._connect() as db:
-            cur = db.execute("DELETE FROM coding_tasks WHERE task_id=? AND version=?", (task_id, expected_version))
+            cur = db.execute("DELETE FROM coding_tasks WHERE task_id=? AND version=?" + (" AND owner_hash=?" if owner_id is not None else ""), (task_id, expected_version, self.owner_digest(owner_id)) if owner_id is not None else (task_id, expected_version))
             if cur.rowcount != 1:
                 raise CodingTaskConflict("Task changed or does not exist.")
