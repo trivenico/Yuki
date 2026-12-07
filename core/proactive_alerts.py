@@ -86,6 +86,21 @@ class ProactiveAlertStore:
                 ON proactive_notification_outbox(status, created_at)
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS proactive_notification_reconciliation (
+                    reconciliation_id TEXT PRIMARY KEY,
+                    notification_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('confirmed_delivered','confirmed_not_delivered')),
+                    evidence_ref TEXT NOT NULL,
+                    decided_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_notification_reconciliation_history
+                ON proactive_notification_reconciliation(notification_id, decided_at DESC)
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_incident_projection_cursor (
                     projection_name TEXT PRIMARY KEY,
                     after_event_id TEXT,
@@ -386,6 +401,88 @@ class ProactiveAlertStore:
                 "counts_by_status":counts,"oldest_created_at_by_status":oldest,
                 **result,
                 "expired_lease_semantics":"uncertain_provider_outcome"}
+
+    def list_expired_notification_claims(self, *, now: datetime | None = None,
+                                        limit: int = 100) -> list[dict]:
+        """List expired claims for operator reconciliation; omit message and destination."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200.")
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT notification_id, owner_id, category, created_at,
+                       attempts, lease_expires_at, last_error_type
+                FROM proactive_notification_outbox
+                WHERE status='claimed' AND lease_expires_at <= ?
+                ORDER BY lease_expires_at ASC LIMIT ?
+            """, (timestamp, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def reconcile_expired_notification(self, *, notification_id: str, actor_id: str,
+                                       decision: str, evidence_ref: str,
+                                       now: datetime | None = None) -> dict:
+        """Record an explicit provider-reconciliation decision for one expired claim.
+
+        The operator is responsible for verifying provider state. No provider call
+        occurs here. A confirmed non-delivery decision returns the item to pending.
+        """
+        notification_id = self._validate_text(notification_id, "notification_id", 64)
+        actor_id = self._validate_text(actor_id, "actor_id", 200)
+        evidence_ref = self._validate_text(evidence_ref, "evidence_ref", 300)
+        if decision not in {"confirmed_delivered", "confirmed_not_delivered"}:
+            raise ValueError("decision must confirm delivered or not delivered.")
+        observed_at = self._parse_now(now)
+        timestamp = observed_at.isoformat(timespec="seconds")
+        reconciliation_id = str(uuid.uuid4())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT owner_id, lease_expires_at, attempts
+                FROM proactive_notification_outbox
+                WHERE notification_id=? AND status='claimed'
+            """, (notification_id,)).fetchone()
+            if row is None or row["lease_expires_at"] is None or row["lease_expires_at"] > timestamp:
+                db.rollback()
+                raise ValueError("notification_not_expired_or_not_claimed")
+            db.execute("""
+                INSERT INTO proactive_notification_reconciliation
+                    (reconciliation_id, notification_id, owner_id, actor_id,
+                     decision, evidence_ref, decided_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (reconciliation_id, notification_id, row["owner_id"], actor_id,
+                  decision, evidence_ref, timestamp))
+            if decision == "confirmed_delivered":
+                db.execute("""
+                    UPDATE proactive_notification_outbox
+                    SET status='delivered', delivered_at=?, lease_token_hash=NULL,
+                        lease_expires_at=NULL, next_attempt_at=NULL,
+                        last_error_type=NULL
+                    WHERE notification_id=? AND status='claimed'
+                """, (timestamp, notification_id))
+            else:
+                db.execute("""
+                    UPDATE proactive_notification_outbox
+                    SET status='pending', lease_token_hash=NULL,
+                        lease_expires_at=NULL, next_attempt_at=?,
+                        last_error_type='OperatorConfirmedNotDelivered'
+                    WHERE notification_id=? AND status='claimed'
+                """, (timestamp, notification_id))
+            db.commit()
+        return {"reconciliation_id": reconciliation_id,
+                "notification_id": notification_id, "decision": decision,
+                "actor_id": actor_id, "evidence_ref": evidence_ref,
+                "decided_at": timestamp}
+
+    def notification_reconciliation_history(self, *, notification_id: str) -> list[dict]:
+        notification_id = self._validate_text(notification_id, "notification_id", 64)
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT reconciliation_id, notification_id, actor_id, decision,
+                       evidence_ref, decided_at
+                FROM proactive_notification_reconciliation
+                WHERE notification_id=? ORDER BY decided_at ASC
+            """, (notification_id,)).fetchall()
+        return [dict(row) for row in rows]
 
     def notification_history(self, *, owner_id: str, limit: int = 50) -> list[dict]:
         owner_id = self._validate_text(owner_id, "owner_id", 200)
