@@ -376,13 +376,13 @@ class ProactiveAlertStore:
         subject = f"{agent_id}:{transition}"
         message = f"Specialist {agent_id} incident {transition.replace('_', ' ')} (severity: {severity})."
         with closing(self._connect()) as db:
-            db.execute("""
+            changed = db.execute("""
                 INSERT OR IGNORE INTO proactive_notification_outbox
                     (notification_id, owner_id, fingerprint, category, subject,
                      message, created_at, status)
                 VALUES (?, ?, ?, 'specialist_incident', ?, ?, ?, 'pending')
-            """, (notification_id, owner_id, fingerprint, subject, message, timestamp))
-        return notification_id
+            """, (notification_id, owner_id, fingerprint, subject, message, timestamp)).rowcount
+        return changed == 1
 
     def projection_cursor(self, *, projection_name: str) -> str | None:
         projection_name = self._validate_text(projection_name, "projection_name", 100)
