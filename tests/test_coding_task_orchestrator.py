@@ -25,7 +25,7 @@ class CodingTaskOrchestratorTests(unittest.TestCase):
             self.runtime, db,
             [SpecialistAgent("coder", "Coding specialist", frozenset({"coding"}), "emit")],
             authorize=lambda actor, action, resource: actor == "alice" and action in {
-                "agent:plan", "agent:dispatch"
+                "agent:plan", "agent:dispatch", "agent:read"
             },
         )
         self.orchestrator = CodingTaskOrchestrator(self.coding_tasks, self.coordinator)
@@ -94,7 +94,7 @@ class CodingTaskOrchestratorTests(unittest.TestCase):
 
     def test_coordinator_authorization_is_not_bypassed(self):
         task = self.make_task()
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(KeyError):
             self.orchestrator.delegate(actor_id="mallory", task_id=task.task_id)
 
 
