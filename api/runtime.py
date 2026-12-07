@@ -292,7 +292,9 @@ def build_conversation_runtime(
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
         if specialist_tool_audit_store is not None:
-            app = AuthenticatedSpecialistToolAuditAPI(app, auth_service, specialist_tool_audit_store)
+            app = AuthenticatedSpecialistToolAuditAPI(
+                app, auth_service, specialist_tool_audit_store, proactive_alert_store,
+            )
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
         application.close()
