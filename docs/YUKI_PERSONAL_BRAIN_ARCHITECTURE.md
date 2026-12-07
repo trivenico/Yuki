@@ -305,8 +305,13 @@ and default to importance 0.5 with no expiry. Expired entries are excluded from
 chat-context retrieval, but remain visible to explicit memory listing, export,
 and retention review. The retention inspector reports active/expired state
 without deleting or rewriting data; deletion remains an explicit owner action.
-Expiry is metadata, not an automatic purge schedule. Memory content remains
-untrusted reference material and cannot affect authorization or policy.
+Expiry is metadata, not an automatic purge schedule. Owners may explicitly pin
+an entry to protect it from retention cleanup; pins are stored with the memory
+record, default to false for legacy entries, and are rechecked under the same
+write lock as deletion. A pin does not extend expiry or make the memory trusted.
+Only the authenticated owner can change the pin, and cleanup still requires an
+explicit selected-ID confirmation. Memory content remains untrusted reference
+material and cannot affect authorization or policy.
 
 
 ## Memory provenance and confidence
