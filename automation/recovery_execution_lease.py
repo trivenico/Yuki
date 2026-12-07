@@ -244,6 +244,18 @@ class RecoveryExecutionLeaseStore:
             return {"state": row["state"] if row else "idle"}
 
     @property
+    def quarantined_execution_identity_for_host_supervisor(self) -> dict:
+        """Return secret execution binding only to the trusted host supervisor."""
+        with self._connect() as db:
+            row = db.execute("SELECT lease_token,worker_host_id,run_id,state FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+        if not row or row["state"] != "quarantined":
+            raise RuntimeError("recovery_execution_lease_not_quarantined")
+        return {
+            "lease_token": row["lease_token"],
+            "worker_host_id": row["worker_host_id"],
+            "run_id": row["run_id"],
+        }
+
     def health(self) -> dict:
         with self._connect() as db:
             row = db.execute("SELECT state,worker_host_id,expires_at,quarantine_reason FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
