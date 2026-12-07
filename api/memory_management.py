@@ -132,6 +132,18 @@ class AuthenticatedMemoryManagementAPI:
                 if updated is None:
                     return await self._respond(send, 404, {"error": "not_found"})
                 return await self._respond(send, 200, {"memory": updated})
+            if operation == "confirm":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if body:
+                    return await self._respond(send, 400, {"error": "invalid_confirmation"})
+                await self._audit(owner_id, "confirm", "started", {"memory_id_digest": self._digest(memory_id)})
+                confirmed = await asyncio.to_thread(memory.confirm, memory_id)
+                await self._audit(owner_id, "confirm", "completed" if confirmed else "failed", {"memory_id_digest": self._digest(memory_id)})
+                if confirmed is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"memory": confirmed})
             if operation == "delete":
                 if method != "DELETE":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -175,6 +187,9 @@ class AuthenticatedMemoryManagementAPI:
         match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})", path)
         if match:
             return "correct", match.group(1)
+        match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})/confirm", path)
+        if match:
+            return "confirm", match.group(1)
         match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})/delete", path)
         if match:
             return "delete", match.group(1)
