@@ -198,7 +198,7 @@ class AgentManifestStore:
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("expected_digest_invalid")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
