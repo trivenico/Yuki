@@ -1,0 +1,87 @@
+"""Explicit host-managed scheduler for immutable archive retention scans.
+
+The scheduler owns no thread at import/construction time. Its SQLite schedule
+lease is single-host/local-filesystem only; provider scans remain read-only.
+"""
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timezone
+from time import monotonic
+
+
+class RecoveryArchiveRetentionScheduler:
+    def __init__(self, *, monitor, receipts_provider, worker_id: str,
+                 poll_interval_seconds: float = 10.0, lease_seconds: int = 120):
+        if not callable(getattr(monitor, "claim_due_scan", None)):
+            raise TypeError("retention_monitor_schedule_interface_invalid")
+        if not callable(receipts_provider):
+            raise TypeError("retention_receipts_provider_required")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 100:
+            raise ValueError("retention_scheduler_worker_id_invalid")
+        if isinstance(poll_interval_seconds, bool) or not isinstance(poll_interval_seconds, (int, float)) or not 0.1 <= poll_interval_seconds <= 300:
+            raise ValueError("retention_scheduler_poll_interval_invalid")
+        if type(lease_seconds) is not int or not 30 <= lease_seconds <= 3600:
+            raise ValueError("retention_scheduler_lease_seconds_invalid")
+        self.monitor = monitor
+        self.receipts_provider = receipts_provider
+        self.worker_id = worker_id.strip()
+        self.poll_interval_seconds = float(poll_interval_seconds)
+        self.lease_seconds = lease_seconds
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._cycles = 0
+        self._last_error_code = None
+        self._last_scan_at = None
+        self._last_scan_result = None
+
+    def run_once(self, *, now: datetime | None = None) -> dict:
+        lease = self.monitor.claim_due_scan(worker_id=self.worker_id, now=now,
+                                            lease_seconds=self.lease_seconds)
+        if lease is None:
+            return {"state": "not_due"}
+        try:
+            receipts = self.receipts_provider()
+            result = self.monitor.scan(receipts, now=now)
+            self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
+            with self._lock:
+                self._cycles += 1
+                self._last_error_code = None
+                self._last_scan_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+                self._last_scan_result = {
+                    "scanned": result["scanned"], "alerts_created": result["alerts_created"],
+                    "already_alerted": result["already_alerted"],
+                    "invalid_receipts": result["invalid_receipts"],
+                }
+            return {"state": "completed", **result}
+        except Exception as exc:
+            try:
+                self.monitor.fail_scan(lease_token=lease["lease_token"], now=now)
+            except Exception:
+                pass
+            code = type(exc).__name__[:80]
+            with self._lock:
+                self._last_error_code = code
+            return {"state": "retry_scheduled", "error_code": code}
+
+    def health(self) -> dict:
+        with self._lock:
+            return {
+                "status": "degraded" if self._last_error_code else "ready",
+                "worker_id": self.worker_id, "completed_cycles": self._cycles,
+                "last_error_code": self._last_error_code,
+                "last_scan_at": self._last_scan_at,
+                "last_scan_result": self._last_scan_result,
+                "schedule": self.monitor.get_scan_schedule(),
+            }
+
+    def run_forever(self, *, stop_event=None, on_health=None) -> None:
+        stop = stop_event or self._stop
+        while not stop.is_set():
+            self.run_once()
+            if on_health is not None:
+                on_health(self.health())
+            stop.wait(self.poll_interval_seconds)
+
+    def stop(self) -> None:
+        self._stop.set()
