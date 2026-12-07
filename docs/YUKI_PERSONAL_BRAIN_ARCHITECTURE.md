@@ -183,3 +183,23 @@ distributed ownership/lease semantics before enabling persistent memory across
 instances. The provider's unit tests use a fake encrypted-store subclass to
 exercise isolation without requiring an OS keyring in CI; production encryption
 is provided by `EncryptedMemoryStore`.
+
+
+## Authenticated memory management lifecycle
+
+When an owner-scoped memory provider and the specialist audit ledger are both
+configured, the runtime exposes `/v1/memory`. The API derives the owner only
+from the verified bearer session; request bodies and query parameters cannot
+select another owner. The API supports bounded listing, explicit JSON export,
+session-scoped write/context consent, correction, individual deletion, and
+full deletion guarded by the exact `DELETE_ALL_MEMORIES` confirmation value.
+
+Correction continues to require write consent. Deletion is a separate explicit
+user action and does not require enabling future writes. Full deletion clears
+the encrypted store's entries but retains the encrypted file and key association.
+Memory export contains versioned entry data only and never includes encryption
+keys or ciphertext. Audit events use the existing append-only specialist audit
+hash chain and record action metadata plus SHA-256 owner/entry digests; they
+never include memory text. The API is available only when both the owner-scoped
+provider and audit store are injected. The SQLite audit ledger remains a
+single-host facility.
