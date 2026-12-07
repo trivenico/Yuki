@@ -10,13 +10,13 @@ on:
       - "api/agents.py"
       - "core/auth.py"
       - "automation/agent_coordinator.py"
-      - "automation/agent_health.py"
+      - "automation/agent_health.py"\n      - "automation/provider_health.py"
       - "automation/worker_supervisor.py"
       - "automation/coding_task_orchestrator.py"
       - "tests/test_coding_execution_history_api.py"
       - "tests/test_coding_tasks_api.py"
       - "tests/test_agent_registry_api.py"
-      - "tests/test_agent_health.py"
+      - "tests/test_agent_health.py"\n      - "tests/test_provider_health.py"
       - "tests/test_worker_supervisor_service.py"
       - "tests/test_coding_task_orchestrator.py"
       - "tests/test_api_runtime.py"
@@ -43,4 +43,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run coding task ownership tests
-        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_agent_health tests.test_worker_supervisor_service tests.test_api_runtime -v
+        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_agent_health tests.test_provider_health tests.test_worker_supervisor_service tests.test_api_runtime -v
