@@ -208,5 +208,28 @@ class OperationalIntelligenceTests(unittest.TestCase):
         self.assertEqual(risk["previous_window_failures"], 4)
 
 
+    def test_assessment_surfaces_dependency_root_cause_candidates(self):
+        monitor = ResilienceMonitor([
+            ("database", lambda: False),
+            ("api", lambda: False),
+            ("worker", lambda: False),
+            ("cache", lambda: True),
+        ])
+        assessment = OperationalIntelligence(
+            monitor,
+            SelfHealingEngine(),
+            {},
+            dependency_graph={
+                "database": ["api", "worker"],
+                "cache": ["api", "worker"],
+            },
+        ).assess()
+        candidate, = assessment.root_cause_candidates
+        self.assertEqual(candidate["dependency"], "database")
+        self.assertEqual(candidate["confidence"], "high")
+        self.assertEqual(candidate["affected_checks"], ["api", "worker"])
+        self.assertIn("root_cause_candidates", assessment.to_dict())
+
+
 if __name__ == "__main__":
     unittest.main()
