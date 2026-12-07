@@ -100,8 +100,9 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
         self.assertIn("--label=io.yuki.recovery.worker=worker-a", joined)
         self.assertIn("--label=io.yuki.recovery.lease=" + hashlib.sha256(token.encode()).hexdigest(), joined)
         self.assertIn("--label=io.yuki.recovery.run=run-456", joined)
-        with self.assertRaisesRegex(RuntimeError, "sandbox_execution_identity_already_bound"):
-            command.bind_execution_identity(worker_host_id="worker-a", lease_token=token, run_id="run-456")
+        command.bind_execution_identity(worker_host_id="worker-a", lease_token=token, run_id="run-789")
+        self.assertEqual(sum(item.startswith("--label=io.yuki.recovery.run=") for item in command.argv), 1)
+        self.assertIn("--label=io.yuki.recovery.run=run-789", command.argv)
 
     def test_container_runtime_rejects_partial_execution_identity(self):
         launcher = ContainerRuntimeSandbox(
