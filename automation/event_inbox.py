@@ -7,6 +7,7 @@ approval enforcement and execution lifecycle.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -37,7 +38,7 @@ class EventInboxStore:
 
     def __init__(self, database_path: str | Path):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS event_inbox (
@@ -70,6 +71,18 @@ class EventInboxStore:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
         return db
+
+    @contextmanager
+    def _connection(self):
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _hash(value: str) -> str:
