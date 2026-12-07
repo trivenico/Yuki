@@ -124,7 +124,8 @@ class AuthenticatedWorkflowAPITests(unittest.TestCase):
         self.audit.append(correlation_id=correlation, event_type="invocation_started",
                           outcome="started", payload={"agent_id":"research","actor_id":"worker"})
         self.audit.append(correlation_id=correlation, event_type="tool_execution",
-                          outcome="completed", payload={"agent_id":"research","tool":"workspace.read"})
+                          outcome="completed", payload={"agent_id":"research","actor_id":"worker",
+                                                        "tool":"workspace.read"})
         status, body = self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
                                     token=self.one_session.token)
         self.assertEqual(status, 200)
