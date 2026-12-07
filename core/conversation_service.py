@@ -14,6 +14,7 @@ from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
+from core.context_assembler import assemble_recent_history
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -310,10 +311,10 @@ class ConversationService:
                     user_message=user_result["message"],
                 )
 
-            history = [
+            history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
-            ]
+            ])
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             self.store.update_generation_checkpoint(
                 owner_id=owner_id, conversation_id=conversation_id,
