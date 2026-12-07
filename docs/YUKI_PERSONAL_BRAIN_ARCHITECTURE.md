@@ -272,3 +272,18 @@ unknown rather than being fabricated. Imported records may be tagged
 `legacy_unknown`. Model-inferred provenance is deliberately not accepted by
 the store: conversation content is not silently promoted into durable memory.
 Encrypted-store validation applies the same bounded metadata contract.
+
+
+## Memory contradiction review candidates
+
+The local store can surface bounded, deterministic *possible conflict* candidates
+when same-category entries share enough normalized lexical context and exhibit
+a narrow conflict signal: changed negation polarity, a small curated set of
+opposing terms, or different numeric values. Results contain opaque entry IDs,
+category, shared-context overlap, and signal labels only; memory text is not
+copied into the candidate record. This heuristic is intentionally incomplete
+and may produce false positives or miss paraphrases. It is not semantic
+reasoning, truth adjudication, or confidence scoring. It never edits, merges,
+deletes, or suppresses either entry. The owner must inspect both original
+entries and decide whether either needs correction; no automatic resolution
+is permitted.
