@@ -20,7 +20,9 @@ service, not a public route or an alternate authorization mechanism.
 The coordinator independently checks `agent:plan` and `agent:dispatch`
 authorization. The task runtime separately enforces task creation, read,
 approval, and worker permissions. This adapter does not elevate either
-principal or service identity.
+principal or service identity. It does not add these permissions to the built-in
+`user` role; production API wiring must explicitly grant the intended principal
+both agent-planning and task-creation permissions through the trusted policy.
 
 ## Safety boundaries
 
