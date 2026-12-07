@@ -37,6 +37,7 @@ class FakeHandle:
 class FakeProcessAdapter:
     def __init__(self):
         self.handles = []
+        self.exit_immediately = False
 
     def create_stop_event(self):
         return FakeStopEvent()
@@ -46,6 +47,8 @@ class FakeProcessAdapter:
         handle.target = target
         handle.stop_event = stop_event
         handle.worker_id = worker_id
+        if self.exit_immediately:
+            handle.alive = False
         self.handles.append(handle)
         return handle
 
@@ -97,6 +100,13 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.handles), 1)
         self.assertTrue(callable(self.adapter.handles[0].target))
         self.assertIs(self.worker.activation_registry, self.registry)
+
+    def test_start_rejects_process_that_exits_before_start_returns(self):
+        self.adapter.exit_immediately = True
+        with self.assertRaisesRegex(RuntimeError, "worker_process_failed_to_start"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(self.manager.snapshot(), ())
+        self.assertEqual(self.adapter.handles[0].join_calls, [0])
 
     def test_start_rejects_worker_without_activation_registry(self):
         legacy = SpecialistTaskWorker(
