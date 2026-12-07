@@ -55,3 +55,27 @@ controlled manual recovery procedure. It does not restore or promote a database,
 replay notifications, authorize provider delivery, or guarantee that a recovery
 will succeed. Any future restore executor must be a distinct, explicitly
 authorized workflow with its own backups, dry-run, validation, and approval gates.
+
+
+## Independent recovery gate
+
+A second, distinct admin operator can record an independent recovery gate through
+`POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates`.
+The gate must reference an existing `approved_for_manual_recovery` review and
+requires three bounded evidence references: verified backup, successful isolated
+restore rehearsal, and isolated environment. The API derives the approver identity
+from the authenticated session. The approver must differ from the original reviewer.
+The store rejects a failed rehearsal and allows only one gate per review.
+
+Gate records are stored in a separate append-only SQLite table with UPDATE/DELETE
+triggers. They bind the original review's candidate sequence, checkpoint hash, and
+full-assessment digest to the independent approver and evidence references.
+Admins can list the latest 1–100 gates. These references are operator attestations:
+the service does not independently inspect backup media or validate the rehearsal
+environment. Evidence must be checked through the organization's trusted backup
+and recovery procedures.
+
+A recorded gate authorizes consideration of a separately controlled manual recovery
+procedure only. It does not invoke a restore executor, alter production state, replay
+notifications, or grant provider credentials. No automated restore executor is
+implemented by this slice.
