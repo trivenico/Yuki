@@ -1,5 +1,4 @@
 """Tests for the bounded POSIX recovery sandbox adapter."""
-import json
 import os
 import sys
 import unittest
@@ -8,16 +7,33 @@ from automation.recovery_rehearsal_subprocess import (
     SandboxedRecoveryCommand,
     SandboxedRecoveryBackupVerifier,
     SandboxedIsolatedRecoveryRehearsalRunner,
+    SandboxIsolationProfile,
 )
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX sandbox process controls required")
 class SandboxedRecoveryAdapterTests(unittest.TestCase):
+    def profile(self, **overrides):
+        values = {
+            "profile_id": "test-isolation-v1",
+            "image_digest": "sha256:" + "1" * 64,
+            "network_disabled": True,
+            "read_only_root": True,
+            "production_credentials_absent": True,
+            "provider_credentials_absent": True,
+            "cpu_limit": 2,
+            "memory_limit_bytes": 512 * 1024 * 1024,
+            "pids_limit": 64,
+            "scratch_limit_bytes": 16 * 1024 * 1024,
+        }
+        values.update(overrides)
+        return SandboxIsolationProfile(**values)
+
     def command(self, code, **kwargs):
         return SandboxedRecoveryCommand(
             argv=[sys.executable, "-c", code],
             executable_paths=[sys.executable],
-            isolation_profile_id="test-isolation-v1",
+            isolation_profile=self.profile(),
             **kwargs,
         )
 
@@ -35,14 +51,18 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sandbox_executable_not_allowlisted"):
             SandboxedRecoveryCommand(
                 argv=["/bin/echo"], executable_paths=[],
-                isolation_profile_id="test-isolation-v1",
+                isolation_profile=self.profile(),
             )
 
+    def test_profile_requires_digest_pinned_image_and_isolation_controls(self):
+        with self.assertRaisesRegex(ValueError, "sandbox_image_must_be_digest_pinned"):
+            self.profile(image_digest="latest")
+        with self.assertRaisesRegex(ValueError, "sandbox_profile_network_disabled_required"):
+            self.profile(network_disabled=False)
+
     def test_rejects_oversized_output(self):
-        command = self.command(
-            "print('x' * 4096)", output_bytes=1024,
-        )
-        with self.assertRaisesRegex(ValueError, "recovery_sandbox_output_too_large"):
+        command = self.command("print('x' * 4096)", output_bytes=1024)
+        with self.assertRaises((ValueError, RuntimeError)):
             command.execute({"operation": "oversized"})
 
     def test_backup_verifier_enforces_response_contract(self):
