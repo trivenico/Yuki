@@ -55,6 +55,24 @@ class SpecialistToolAuditStore:
                 ON specialist_tool_incidents(agent_id) WHERE status = 'open'
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS specialist_incident_scan_schedule (
+                    schedule_id INTEGER PRIMARY KEY CHECK(schedule_id = 1),
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+                    interval_seconds INTEGER NOT NULL CHECK(interval_seconds BETWEEN 60 AND 604800),
+                    next_run_at TEXT,
+                    last_run_at TEXT,
+                    lease_token TEXT,
+                    lease_expires_at TEXT,
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            db.execute("""
+                INSERT OR IGNORE INTO specialist_incident_scan_schedule(
+                    schedule_id, enabled, interval_seconds, next_run_at,
+                    last_run_at, lease_token, lease_expires_at, consecutive_failures
+                ) VALUES(1,0,3600,NULL,NULL,NULL,NULL,0)
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_tool_audit (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id TEXT NOT NULL UNIQUE,
@@ -343,6 +361,130 @@ class SpecialistToolAuditStore:
                 "denied_counts_as_failure": True,
             },
         }
+
+    @staticmethod
+    def _schedule_now(value: datetime | None) -> datetime:
+        current = value or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("incident_schedule_datetime_must_be_aware")
+        return current.astimezone(timezone.utc)
+
+    def get_incident_scan_schedule(self) -> dict:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM specialist_incident_scan_schedule WHERE schedule_id=1"
+            ).fetchone()
+        return {
+            "enabled": bool(row["enabled"]),
+            "interval_seconds": row["interval_seconds"],
+            "next_run_at": row["next_run_at"],
+            "last_run_at": row["last_run_at"],
+            "lease_expires_at": row["lease_expires_at"],
+            "consecutive_failures": row["consecutive_failures"],
+        }
+
+    def configure_incident_scan_schedule(
+        self, *, enabled: bool, interval_seconds: int,
+        now: datetime | None = None,
+    ) -> dict:
+        if not isinstance(enabled, bool):
+            raise ValueError("incident_schedule_enabled_invalid")
+        if type(interval_seconds) is not int or not 60 <= interval_seconds <= 604800:
+            raise ValueError("incident_schedule_interval_out_of_range")
+        current = self._schedule_now(now)
+        next_run = current.isoformat() if enabled else None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                UPDATE specialist_incident_scan_schedule
+                SET enabled=?, interval_seconds=?, next_run_at=?,
+                    lease_token=NULL, lease_expires_at=NULL,
+                    consecutive_failures=0
+                WHERE schedule_id=1
+            """, (int(enabled), interval_seconds, next_run))
+        return self.get_incident_scan_schedule()
+
+    def claim_due_incident_scan(
+        self, *, worker_id: str, now: datetime | None = None,
+        lease_seconds: int = 60,
+    ) -> dict | None:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+            raise ValueError("incident_schedule_worker_id_invalid")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("incident_schedule_lease_invalid")
+        current = self._schedule_now(now)
+        timestamp = current.isoformat()
+        token = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM specialist_incident_scan_schedule WHERE schedule_id=1"
+            ).fetchone()
+            if not row["enabled"] or not row["next_run_at"] or row["next_run_at"] > timestamp:
+                return None
+            if row["lease_expires_at"] and row["lease_expires_at"] > timestamp:
+                return None
+            expires = (current + timedelta(seconds=lease_seconds)).isoformat()
+            changed = db.execute("""
+                UPDATE specialist_incident_scan_schedule
+                SET lease_token=?, lease_expires_at=?
+                WHERE schedule_id=1 AND enabled=1
+            """, (token, expires)).rowcount
+            if changed != 1:
+                return None
+        return {"worker_id": worker_id.strip(), "lease_token": token,
+                "claimed_at": timestamp, "lease_expires_at": expires}
+
+    def complete_incident_scan(
+        self, *, lease_token: str, now: datetime | None = None,
+    ) -> dict:
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("incident_schedule_lease_token_invalid")
+        current = self._schedule_now(now)
+        timestamp = current.isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT interval_seconds, enabled FROM specialist_incident_scan_schedule "
+                "WHERE schedule_id=1 AND lease_token=?", (lease_token,)
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("incident_schedule_lease_lost")
+            next_run = (current + timedelta(seconds=row["interval_seconds"])).isoformat() if row["enabled"] else None
+            db.execute("""
+                UPDATE specialist_incident_scan_schedule
+                SET last_run_at=?, next_run_at=?, lease_token=NULL,
+                    lease_expires_at=NULL, consecutive_failures=0
+                WHERE schedule_id=1 AND lease_token=?
+            """, (timestamp, next_run, lease_token))
+        return self.get_incident_scan_schedule()
+
+    def fail_incident_scan(
+        self, *, lease_token: str, now: datetime | None = None,
+    ) -> dict:
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("incident_schedule_lease_token_invalid")
+        current = self._schedule_now(now)
+        timestamp = current.isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT interval_seconds, consecutive_failures, enabled "
+                "FROM specialist_incident_scan_schedule WHERE schedule_id=1 AND lease_token=?",
+                (lease_token,),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("incident_schedule_lease_lost")
+            failures = row["consecutive_failures"] + 1
+            delay = min(row["interval_seconds"], 60 * (2 ** min(failures - 1, 10)))
+            next_run = (current + timedelta(seconds=delay)).isoformat() if row["enabled"] else None
+            db.execute("""
+                UPDATE specialist_incident_scan_schedule
+                SET next_run_at=?, lease_token=NULL, lease_expires_at=NULL,
+                    consecutive_failures=?
+                WHERE schedule_id=1 AND lease_token=?
+            """, (next_run, failures, lease_token))
+        return self.get_incident_scan_schedule()
 
     def evaluate_reliability_incidents(self, *, minimum_terminal_events: int = 5) -> dict:
         """Idempotently manage incidents using repeated daily degradation or a severe spike."""
