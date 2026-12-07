@@ -85,6 +85,11 @@ class ProactiveAlertStore:
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_pending
                 ON proactive_notification_outbox(status, created_at)
             """)
+            outbox_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(proactive_notification_outbox)")
+            }
+            if "next_attempt_at" not in outbox_columns:
+                db.execute("ALTER TABLE proactive_notification_outbox ADD COLUMN next_attempt_at TEXT")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -238,7 +243,8 @@ class ProactiveAlertStore:
                 SELECT notification_id, category, subject, message, attempts
                 FROM proactive_notification_outbox
                 WHERE owner_id = ? AND attempts < ? AND (
-                    status = 'pending' OR
+                    (status = 'pending' AND
+                     COALESCE(next_attempt_at, created_at) <= ?) OR
                     (status = 'claimed' AND lease_expires_at <= ?)
                 )
                 ORDER BY created_at ASC LIMIT 1
@@ -307,17 +313,23 @@ class ProactiveAlertStore:
                     UPDATE proactive_notification_outbox
                     SET status = 'delivered', delivered_at = ?,
                         lease_token_hash = NULL, lease_expires_at = NULL,
-                        last_error_type = NULL
+                        next_attempt_at = NULL, last_error_type = NULL
                     WHERE notification_id = ? AND owner_id = ?
                 """, (observed_at.isoformat(timespec="seconds"), notification_id, owner_id))
             else:
                 next_status = "pending" if row["attempts"] < max_attempts else "failed"
+                retry_at = (
+                    (observed_at + timedelta(seconds=min(300, 5 * (2 ** min(row["attempts"], 6)))))
+                    .isoformat(timespec="seconds")
+                    if next_status == "pending" else None
+                )
                 db.execute("""
                     UPDATE proactive_notification_outbox
                     SET status = ?, lease_token_hash = NULL,
-                        lease_expires_at = NULL, last_error_type = ?
+                        lease_expires_at = NULL, next_attempt_at = ?,
+                        last_error_type = ?
                     WHERE notification_id = ? AND owner_id = ?
-                """, (next_status, error_type or "DeliveryFailed", notification_id, owner_id))
+                """, (next_status, retry_at, error_type or "DeliveryFailed", notification_id, owner_id))
             db.commit()
         return True
 
