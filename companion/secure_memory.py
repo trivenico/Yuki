@@ -235,6 +235,99 @@ class EncryptedMemoryStore(MemoryStore):
             raise RuntimeError("Encrypted memory authentication failed; data was not changed.") from exc
         return self._validate_entries(entries)
 
+    @property
+    def _review_dismissal_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".review.enc")
+
+    def dismissed_review_pairs(self) -> set[tuple[str, str]]:
+        """Read owner-scoped dismissed pair IDs from a separately encrypted sidecar."""
+        from core.json_file_store import file_lock
+        path = self._review_dismissal_path
+        with self._lock, file_lock(path):
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1_000_000:
+                    raise RuntimeError("Encrypted review state has an unsafe file shape.")
+                envelope = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return set()
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError("Encrypted review state is unreadable.") from exc
+            try:
+                if not isinstance(envelope, dict) or envelope.get("version") != 1:
+                    raise ValueError("invalid review envelope")
+                nonce = base64.b64decode(envelope["nonce"], validate=True)
+                ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
+                if len(nonce) != 12 or len(ciphertext) < 16:
+                    raise ValueError("invalid review ciphertext")
+                raw = json.loads(self._aesgcm(self._key).decrypt(
+                    nonce, ciphertext, _AAD + b":review-dismissals:v1"
+                ).decode("utf-8"))
+                if not isinstance(raw, list) or len(raw) > 20_000:
+                    raise ValueError("invalid review dismissal list")
+                pairs = set()
+                for pair in raw:
+                    if (not isinstance(pair, list) or len(pair) != 2
+                            or not all(isinstance(value, str) and 1 <= len(value) <= 128 for value in pair)
+                            or pair[0] >= pair[1]):
+                        raise ValueError("invalid review dismissal pair")
+                    pairs.add((pair[0], pair[1]))
+                return pairs
+            except Exception as exc:
+                raise RuntimeError("Encrypted review state authentication failed.") from exc
+
+    def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Persist a pair dismissal without exposing IDs in plaintext storage."""
+        from core.json_file_store import file_lock
+        if (not isinstance(left_id, str) or not isinstance(right_id, str)
+                or not left_id or not right_id or left_id == right_id
+                or len(left_id) > 128 or len(right_id) > 128):
+            raise ValueError("Two distinct bounded memory IDs are required.")
+        pair = tuple(sorted((left_id, right_id)))
+        path = self._review_dismissal_path
+        with self._lock, file_lock(path):
+            dismissed = self.dismissed_review_pairs()
+            if pair in dismissed:
+                return False
+            dismissed.add(pair)
+            nonce = os.urandom(12)
+            plaintext = json.dumps(
+                [list(item) for item in sorted(dismissed)],
+                separators=(",", ":"),
+            ).encode("utf-8")
+            ciphertext = self._aesgcm(self._key).encrypt(
+                nonce, plaintext, _AAD + b":review-dismissals:v1"
+            )
+            envelope = json.dumps({
+                "version": 1,
+                "nonce": base64.b64encode(nonce).decode("ascii"),
+                "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+            }, separators=(",", ":"))
+            if len(envelope.encode("utf-8")) > 1_000_000:
+                raise RuntimeError("Encrypted review state exceeds its safety limit.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=".yuki-review-", suffix=".tmp", dir=str(path.parent))
+            try:
+                if os.name == "posix":
+                    os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(envelope)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp_name, path)
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+            return True
+
     def _save(self, entries: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         nonce = os.urandom(12)
