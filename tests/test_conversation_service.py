@@ -253,6 +253,13 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Generation was stopped at your request.")
         self.assertEqual(result["version"], 2)
         self.assertEqual(len(model_calls), 1)
+        self.assertEqual(
+            self.store.list_interrupted_generations(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+            ),
+            [],
+        )
 
         replay = service.reply(
             owner_id="owner-a",
