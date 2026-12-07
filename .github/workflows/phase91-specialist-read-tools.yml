@@ -27,7 +27,7 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile specialist tool adapter and tests
-        run: python -m compileall -q automation/specialist_read_tool_adapter.py automation/manifest_authorized_read_tools.py automation/specialist_tool_audit.py automation/authorized_read_tools.py automation/agent_activation.py automation/agent_catalog.py automation/specialist_worker.py tests/test_specialist_read_tool_adapter.py tests/test_manifest_authorized_read_tools.py tests/test_specialist_tool_audit.py
+        run: python -m compileall -q automation/specialist_read_tool_adapter.py automation/manifest_authorized_read_tools.py automation/specialist_tool_audit.py api/specialist_tool_audit.py api/runtime.py automation/authorized_read_tools.py automation/agent_activation.py automation/agent_catalog.py automation/specialist_worker.py tests/test_specialist_read_tool_adapter.py tests/test_manifest_authorized_read_tools.py tests/test_specialist_tool_audit.py
       - name: Test specialist read-tool adapter
         run: python -m unittest discover -s tests -p 'test_specialist_read_tool_adapter.py' -v
       - name: Test specialist tool audit ledger
