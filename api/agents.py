@@ -10,7 +10,8 @@ import asyncio
 import json
 import re
 
-from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator\nfrom automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 
 _PREFIX = "/v1/agents"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -21,10 +22,14 @@ _MAX_BODY = 8_000
 class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
-    def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,\n                 health_store: AgentHealthStore | None = None):
+    def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
+                 health_store: AgentHealthStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
-        if health_store is not None and not isinstance(health_store, AgentHealthStore):\n            raise TypeError("health_store must be an AgentHealthStore")\n        self.app, self.auth, self.coordinator = app, auth_service, coordinator\n        self.health_store = health_store
+        if health_store is not None and not isinstance(health_store, AgentHealthStore):
+            raise TypeError("health_store must be an AgentHealthStore")
+        self.app, self.auth, self.coordinator = app, auth_service, coordinator
+        self.health_store = health_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
