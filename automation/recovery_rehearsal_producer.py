@@ -137,6 +137,7 @@ class RecoveryRehearsalEvidenceProducer:
             "candidate_head_hash": review["candidate_head_hash"],
             "assessment_sha256": review["assessment_sha256"],
             "backup_verification_ref": backup_ref,
+            "backup_verification_sha256": backup.backup_digest,
             "isolated_environment_ref": environment_ref,
             "started_at": started.isoformat(), "completed_at": completed.isoformat(),
             "result": "PASS", "validation_sha256": rehearsal.validation_sha256,
