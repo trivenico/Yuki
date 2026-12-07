@@ -47,6 +47,7 @@ class WorkerSupervisor:
     def __init__(
         self, runtime: TaskRuntime, worker: SpecialistTaskWorker, *,
         max_tasks_per_cycle: int = 10, recovery_limit: int = 50, max_workers: int = 1,
+        agent_health_store: AgentHealthStore | None = None,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -144,6 +145,16 @@ class WorkerSupervisor:
             )
 
         def publish() -> None:
+            if self.agent_health_store is not None:
+                try:
+                    self.agent_health_store.heartbeat(
+                        worker_id=self.worker.worker_id,
+                        agent_ids=self.worker.handlers.keys(), status=status,
+                        last_error_code=last_error_code if status == "degraded" else None,
+                    )
+                except Exception:
+                    # Telemetry persistence must never prevent task processing.
+                    pass
             if on_health is not None:
                 on_health(snapshot())
 
