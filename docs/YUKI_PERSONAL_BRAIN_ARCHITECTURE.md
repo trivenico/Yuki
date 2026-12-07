@@ -218,3 +218,20 @@ without deleting the encrypted store's key association. These desktop facade
 operations are local to the already authenticated desktop session; server API
 management continues to use the authenticated HTTP API and append-only audit
 ledger.
+
+
+## Native desktop memory review
+
+The PySide6 desktop now has a dedicated Memory tab. It displays at most 50 saved
+entries for the authenticated profile, lets the user inspect and correct a
+selected entry, delete one entry after confirmation, export the versioned JSON
+document, or delete all entries after a separate destructive-action prompt.
+A separate session-only toggle controls explicit write/correction consent;
+the existing Chat toggle independently controls whether saved memories may be
+included in reply context. Neither toggle enables automatic capture.
+
+All UI operations pass through the shared authenticated desktop controller
+bridge and its active-operation lifecycle gate. They do not accept owner IDs
+from widgets. Memory actions are disabled when logout cleanup is incomplete,
+and controls reset on a new login. The export is written only to a user-selected
+path; the desktop UI does not upload it or transmit it to a service.
