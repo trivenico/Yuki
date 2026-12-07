@@ -12,11 +12,18 @@ from time import monotonic
 
 class RecoveryArchiveRetentionScheduler:
     def __init__(self, *, monitor, receipts_provider, worker_id: str,
-                 poll_interval_seconds: float = 10.0, lease_seconds: int = 120):
+                 poll_interval_seconds: float = 10.0, lease_seconds: int = 120,
+                 inventory_page_size: int = 100, max_inventory_items: int = 500):
         if not callable(getattr(monitor, "claim_due_scan", None)):
             raise TypeError("retention_monitor_schedule_interface_invalid")
-        if not callable(receipts_provider):
-            raise TypeError("retention_receipts_provider_required")
+        if receipts_provider is not None and not callable(receipts_provider):
+            raise TypeError("retention_receipts_provider_invalid")
+        if receipts_provider is None and not callable(getattr(getattr(monitor, "archiver", None), "discover_archive_receipts", None)):
+            raise TypeError("retention_archive_inventory_not_supported")
+        if type(inventory_page_size) is not int or not 1 <= inventory_page_size <= 500:
+            raise ValueError("retention_inventory_page_size_invalid")
+        if type(max_inventory_items) is not int or not 1 <= max_inventory_items <= 500:
+            raise ValueError("retention_inventory_max_items_invalid")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 100:
             raise ValueError("retention_scheduler_worker_id_invalid")
         if isinstance(poll_interval_seconds, bool) or not isinstance(poll_interval_seconds, (int, float)) or not 0.1 <= poll_interval_seconds <= 300:
@@ -25,6 +32,8 @@ class RecoveryArchiveRetentionScheduler:
             raise ValueError("retention_scheduler_lease_seconds_invalid")
         self.monitor = monitor
         self.receipts_provider = receipts_provider
+        self.inventory_page_size = inventory_page_size
+        self.max_inventory_items = max_inventory_items
         self.worker_id = worker_id.strip()
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.lease_seconds = lease_seconds
@@ -41,8 +50,35 @@ class RecoveryArchiveRetentionScheduler:
         if lease is None:
             return {"state": "not_due"}
         try:
-            receipts = self.receipts_provider()
+            if self.receipts_provider is not None:
+                receipts = self.receipts_provider()
+            else:
+                receipts = []
+                cursor = None
+                seen_cursors = set()
+                while len(receipts) < self.max_inventory_items:
+                    page = self.monitor.archiver.discover_archive_receipts(
+                        limit=min(self.inventory_page_size, self.max_inventory_items - len(receipts)),
+                        cursor=cursor,
+                    )
+                    if not isinstance(page, dict) or not isinstance(page.get("receipts"), list):
+                        raise ValueError("retention_inventory_page_invalid")
+                    receipts.extend(page["receipts"])
+                    next_cursor = page.get("next_cursor")
+                    if next_cursor is None:
+                        break
+                    if next_cursor == cursor or next_cursor in seen_cursors:
+                        raise ValueError("retention_inventory_cursor_cycle")
+                    seen_cursors.add(next_cursor)
+                    cursor = next_cursor
+                if not receipts:
+                    self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
+                    return {"state": "completed", "scanned": 0, "alerts_created": 0,
+                            "already_alerted": 0, "invalid_receipts": 0}
             result = self.monitor.scan(receipts, now=now)
+            result["inventory_truncated"] = (
+                self.receipts_provider is None and len(receipts) >= self.max_inventory_items
+            )
             self.monitor.complete_scan(lease_token=lease["lease_token"], now=now)
             with self._lock:
                 self._cycles += 1
