@@ -59,8 +59,10 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
 
     def test_provider_inventory_discovers_and_reconstructs_exact_signed_versions(self):
         now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
-        first = self.archiver.archive_prepared_evidence(now=now)
-        second = self.archiver.archive_prepared_evidence(now=now + timedelta(minutes=1))
+        self._insert_inventory_record("inventory-a", "2026-12-07T10:00:00+00:00")
+        self._insert_inventory_record("inventory-b", "2026-12-07T11:00:00+00:00")
+        first = self.archiver.archive_prepared_evidence(limit=1, now=now)
+        second = self.archiver.archive_prepared_evidence(limit=1, after=first["payload"]["next_cursor"], now=now + timedelta(minutes=1))
         page = self.archiver.discover_archive_receipts(limit=1)
         self.assertEqual(page["count"], 1)
         self.assertIsNotNone(page["next_cursor"])
