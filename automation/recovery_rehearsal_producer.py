@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import inspect
 import json
 import re
 import uuid
@@ -90,7 +91,7 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError("retention_days_out_of_range")
         if type(max_rehearsal_seconds) is not int or not 1 <= max_rehearsal_seconds <= 86400:
             raise ValueError("max_rehearsal_seconds_out_of_range")
-        if worker_host is not None and not isinstance(worker_host, RecoverySandboxReadiness):
+        if worker_host is not None and inspect.getattr_static(worker_host, "health", None) is None:
             raise TypeError("recovery_worker_host_readiness_invalid")
         if worker_host is not None:
             try:
