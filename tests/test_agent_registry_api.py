@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -37,7 +38,10 @@ class AgentRegistryAPITests(unittest.TestCase):
             ) or (actor == "admin-1" and action in {"agent:register", "agent:manage"}),
         )
         self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))
-        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
+        self.provider_health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite"))
+        self.app = AuthenticatedAgentRegistryAPI(
+            None, FakeAuth(), self.coordinator, self.health, self.provider_health,
+        )
 
     def request(self, method, path, *, token="admin", body=None):
         messages = [{"type": "http.request", "body": json.dumps(body).encode() if body is not None else b"", "more_body": False}]
@@ -108,6 +112,32 @@ class AgentRegistryAPITests(unittest.TestCase):
             "PATCH", "/v1/agents/missing/enabled", body={"enabled": False},
         )[0], 404)
         self.assertEqual(self.request("GET", "/v1/agents", token="invalid")[0], 401)
+
+
+    def test_provider_health_endpoint_is_read_only_and_permission_gated(self):
+        self.provider_health.record_probe(provider_id="provider-a", available=True)
+        self.provider_health.record_outcome(
+            provider_id="provider-a", agent_id="research",
+            succeeded=True, latency_ms=25,
+        )
+        status, result, headers = self.request("GET", "/v1/providers/health", token="operator")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["providers"][0]["provider_id"], "provider-a")
+        self.assertTrue(result["providers"][0]["available"])
+        self.assertEqual(result["providers"][0]["outcome_count"], 1)
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        self.assertEqual(self.request("GET", "/v1/providers/health", token="user")[0], 403)
+        self.assertEqual(self.request("POST", "/v1/providers/health")[0], 405)
+
+    def test_provider_health_endpoint_fails_closed_when_not_configured(self):
+        app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
+        original = self.app
+        self.app = app
+        try:
+            self.assertEqual(self.request("GET", "/v1/providers/health")[0], 503)
+        finally:
+            self.app = original
+
 
 
 if __name__ == "__main__":
