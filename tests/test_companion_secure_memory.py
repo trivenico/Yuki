@@ -57,6 +57,7 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertIsNone(store.update("missing", "Not present"))
 
     def test_encrypted_retention_policy_persists_and_applies_only_to_new_memories(self):
+        existing = self.store.add("saved before policy")
         policy = self.store.get_retention_policy()
         self.assertEqual(policy["category_days"], {"note": None, "preference": None, "lesson": None})
         updated = self.store.set_retention_policy("preference", 30)
@@ -75,7 +76,7 @@ class EncryptedMemoryTests(unittest.TestCase):
         reopened.set_retention_policy("preference", None)
         no_expiry = reopened.add("profile disabled", category="preference")
         self.assertIsNone(no_expiry["expires_at"])
-        self.assertEqual(datetime.fromisoformat(item["created_at"]), datetime.fromisoformat(item["created_at"]))
+        self.assertIsNone(reopened.get(existing["id"])["expires_at"])
 
     def test_encrypted_store_rejects_non_boolean_retention_pin_metadata(self):
         with self.assertRaises(RuntimeError):
