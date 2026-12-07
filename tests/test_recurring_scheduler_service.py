@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,7 @@ class RecurringSchedulerServiceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_settings({**base, key: value})
 
+    @unittest.skipUnless(os.name == "posix", "scheduler singleton lock uses POSIX flock")
     def test_process_lock_rejects_a_second_scheduler_for_same_database(self):
         with tempfile.TemporaryDirectory() as directory:
             database = str(Path(directory) / "recurring.sqlite3")
