@@ -111,6 +111,18 @@
           <div id="checkpoint-recovery-results" class="integration-list" aria-live="polite">
             <p class="integration-empty">No recovery assessment has been run.</p>
           </div>
+          <label class="provider-health-note" for="checkpoint-recovery-decision">Operator review decision</label>
+          <select id="checkpoint-recovery-decision" aria-label="Recovery review decision">
+            <option value="deferred">Defer for further evidence</option>
+            <option value="rejected">Reject candidate</option>
+            <option value="approved_for_manual_recovery">Approve for separately controlled manual recovery</option>
+          </select>
+          <label class="provider-health-note" for="checkpoint-recovery-evidence">Evidence reference (non-secret identifier)</label>
+          <input id="checkpoint-recovery-evidence" type="text" maxlength="300" autocomplete="off" placeholder="incident/REC-1234">
+          <button id="record-checkpoint-recovery-review" class="quiet-button" type="button">Record operator review</button>
+          <div id="checkpoint-recovery-review-history" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No operator reviews recorded.</p>
+          </div>
 
           <div class="agent-operations-subheading">QUARANTINED NOTIFICATION CLAIMS</div>
           <div id="notification-reconciliation-list" class="integration-list" aria-live="polite">
