@@ -186,6 +186,22 @@ class ProactiveAlertStore:
                     FOREIGN KEY(review_id) REFERENCES proactive_checkpoint_recovery_reviews(review_id)
                 )
             """)
+            gate_columns = {row[1] for row in db.execute("PRAGMA table_info(proactive_checkpoint_recovery_gates)")}
+            for column, declaration in (
+                ("rehearsal_run_id", "TEXT"),
+                ("rehearsal_evidence_sha256", "TEXT"),
+                ("rehearsal_signer_key_id", "TEXT"),
+                ("rehearsal_object_key", "TEXT"),
+                ("rehearsal_version_id", "TEXT"),
+                ("rehearsal_completed_at", "TEXT"),
+            ):
+                if column not in gate_columns:
+                    db.execute("ALTER TABLE proactive_checkpoint_recovery_gates ADD COLUMN " + column + " " + declaration)
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_checkpoint_recovery_gates_rehearsal_run
+                ON proactive_checkpoint_recovery_gates(rehearsal_run_id)
+                WHERE rehearsal_run_id IS NOT NULL
+            """)
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_checkpoint_recovery_gates_history
                 ON proactive_checkpoint_recovery_gates(authorized_at DESC)
@@ -847,30 +863,29 @@ class ProactiveAlertStore:
             """, (limit,)).fetchall()
         return [dict(row) for row in rows]
 
-    def authorize_checkpoint_recovery_gate(
-        self, *, review_id: str, approver_id: str, backup_verification_ref: str,
-        rehearsal_evidence_ref: str, isolated_environment_ref: str,
-        rehearsal_passed: bool, now: datetime | None = None,
-    ) -> dict:
-        """Record independent four-eyes authorization after manual evidence checks.
+    def get_checkpoint_recovery_review(self, *, review_id: str) -> dict | None:
+        review_id = self._validate_text(review_id, "review_id", 64)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT review_id, actor_id, decision, candidate_sequence,
+                       candidate_head_hash, assessment_sha256, reviewed_at
+                FROM proactive_checkpoint_recovery_reviews WHERE review_id=?
+            """, (review_id,)).fetchone()
+        return None if row is None else dict(row)
 
-        Evidence references are operator attestations, not machine-verified proofs.
-        This method never restores, promotes, or replays application state.
-        """
+    def authorize_checkpoint_recovery_gate(
+        self, *, review_id: str, approver_id: str, verified_evidence,
+        now: datetime | None = None,
+    ) -> dict:
+        """Record four-eyes authorization bound to independently verified rehearsal evidence."""
+        from automation.recovery_rehearsal_evidence import VerifiedRecoveryRehearsalEvidence
+
         review_id = self._validate_text(review_id, "review_id", 64)
         approver_id = self._validate_text(approver_id, "approver_id", 200)
-        refs = {}
-        for field, value in (
-            ("backup_verification_ref", backup_verification_ref),
-            ("rehearsal_evidence_ref", rehearsal_evidence_ref),
-            ("isolated_environment_ref", isolated_environment_ref),
-        ):
-            value = self._validate_text(value, field, 300)
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", value):
-                raise ValueError(f"{field}_invalid")
-            refs[field] = value
-        if type(rehearsal_passed) is not bool or not rehearsal_passed:
-            raise ValueError("isolated_rehearsal_must_pass")
+        if not isinstance(verified_evidence, VerifiedRecoveryRehearsalEvidence):
+            raise ValueError("verified_rehearsal_evidence_required")
+        if verified_evidence.review_id != review_id:
+            raise ValueError("rehearsal_review_binding_mismatch")
         authorized_at = self._parse_now(now).isoformat(timespec="seconds")
         gate_id = str(uuid.uuid4())
         with closing(self._connect()) as db:
@@ -887,22 +902,44 @@ class ProactiveAlertStore:
                 raise ValueError("independent_approver_required")
             if review["candidate_sequence"] is None or not review["candidate_head_hash"]:
                 raise ValueError("authenticated_recovery_candidate_required")
+            if (
+                verified_evidence.candidate_sequence != review["candidate_sequence"]
+                or verified_evidence.candidate_head_hash != review["candidate_head_hash"]
+                or verified_evidence.assessment_sha256 != review["assessment_sha256"]
+            ):
+                raise ValueError("rehearsal_candidate_binding_mismatch")
             db.execute("""
                 INSERT INTO proactive_checkpoint_recovery_gates
                     (gate_id, review_id, approver_id, backup_verification_ref,
                      rehearsal_evidence_ref, isolated_environment_ref, candidate_sequence,
-                     candidate_head_hash, assessment_sha256, authorized_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (gate_id, review_id, approver_id, refs["backup_verification_ref"],
-                  refs["rehearsal_evidence_ref"], refs["isolated_environment_ref"],
-                  review["candidate_sequence"], review["candidate_head_hash"],
-                  review["assessment_sha256"], authorized_at))
+                     candidate_head_hash, assessment_sha256, authorized_at,
+                     rehearsal_run_id, rehearsal_evidence_sha256, rehearsal_signer_key_id,
+                     rehearsal_object_key, rehearsal_version_id, rehearsal_completed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                gate_id, review_id, approver_id, verified_evidence.backup_verification_ref,
+                verified_evidence.evidence_object_key, verified_evidence.isolated_environment_ref,
+                review["candidate_sequence"], review["candidate_head_hash"],
+                review["assessment_sha256"], authorized_at, verified_evidence.run_id,
+                verified_evidence.evidence_sha256, verified_evidence.signer_key_id,
+                verified_evidence.evidence_object_key, verified_evidence.evidence_version_id,
+                verified_evidence.completed_at,
+            ))
             db.commit()
         return {
             "gate_id": gate_id, "review_id": review_id, "approver_id": approver_id,
-            **refs, "candidate_sequence": review["candidate_sequence"],
+            "backup_verification_ref": verified_evidence.backup_verification_ref,
+            "rehearsal_evidence_ref": verified_evidence.evidence_object_key,
+            "isolated_environment_ref": verified_evidence.isolated_environment_ref,
+            "candidate_sequence": review["candidate_sequence"],
             "candidate_head_hash": review["candidate_head_hash"],
             "assessment_sha256": review["assessment_sha256"],
+            "rehearsal_run_id": verified_evidence.run_id,
+            "rehearsal_evidence_sha256": verified_evidence.evidence_sha256,
+            "rehearsal_signer_key_id": verified_evidence.signer_key_id,
+            "rehearsal_object_key": verified_evidence.evidence_object_key,
+            "rehearsal_version_id": verified_evidence.evidence_version_id,
+            "rehearsal_completed_at": verified_evidence.completed_at,
             "authorized_at": authorized_at, "manual_recovery_authorized": True,
             "automatic_restore_performed": False,
         }
@@ -914,7 +951,9 @@ class ProactiveAlertStore:
             rows = db.execute("""
                 SELECT gate_id, review_id, approver_id, backup_verification_ref,
                        rehearsal_evidence_ref, isolated_environment_ref,
-                       candidate_sequence, candidate_head_hash, assessment_sha256, authorized_at
+                       candidate_sequence, candidate_head_hash, assessment_sha256, authorized_at,
+                       rehearsal_run_id, rehearsal_evidence_sha256, rehearsal_signer_key_id,
+                       rehearsal_object_key, rehearsal_version_id, rehearsal_completed_at
                 FROM proactive_checkpoint_recovery_gates
                 ORDER BY authorized_at DESC, gate_id DESC LIMIT ?
             """, (limit,)).fetchall()
