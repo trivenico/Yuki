@@ -23,6 +23,28 @@ _ACCOUNT = "default"
 _AAD = b"yuki-companion-memory:v1"
 
 
+def _read_bounded_regular_file(path: Path, max_bytes: int) -> bytes:
+    """Read a bounded single-link regular file without following symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size < 0
+            or info.st_size > max_bytes
+        ):
+            raise ValueError("unsafe bounded file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError("bounded file exceeded limit while reading")
+        return data
+    finally:
+        os.close(fd)
+
+
 class EncryptedMemoryStore(MemoryStore):
     VERSION = 1
     MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -142,17 +164,11 @@ class EncryptedMemoryStore(MemoryStore):
             # validate it before installing the portable key into the OS keyring.
             retention_path = memory_file.with_name(memory_file.name + ".retention.enc")
             try:
-                retention_info = retention_path.lstat()
+                retention_bytes = _read_bounded_regular_file(retention_path, 16_384)
             except FileNotFoundError:
-                retention_info = None
-            if retention_info is not None:
-                if (
-                    not stat.S_ISREG(retention_info.st_mode)
-                    or retention_info.st_nlink != 1
-                    or retention_info.st_size > 16_384
-                ):
-                    raise ValueError("invalid encrypted retention policy file")
-                retention_envelope = json.loads(retention_path.read_text(encoding="utf-8"))
+                retention_bytes = None
+            if retention_bytes is not None:
+                retention_envelope = json.loads(retention_bytes.decode("utf-8"))
                 if (
                     not isinstance(retention_envelope, dict)
                     or set(retention_envelope) != {"version", "nonce", "ciphertext"}
