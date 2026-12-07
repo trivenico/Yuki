@@ -190,24 +190,36 @@
         list.append(recurringNode("p", "integration-empty", "No provider health records yet."));
         return;
       }
-      const alerts = [];
-      providers.forEach((provider) => {
-        const failures = Number.isInteger(provider.consecutive_failures) ? provider.consecutive_failures : 0;
-        if (provider.probe_fresh !== true) alerts.push({ provider, message: "Probe missing or stale", severity: "warning" });
-        if (provider.circuit_state === "open" || provider.circuit_state === "half_open") {
-          alerts.push({ provider, message: "Circuit " + provider.circuit_state, severity: "critical" });
-        }
-        if (failures >= 3) alerts.push({ provider, message: failures + " consecutive failures", severity: "warning" });
-      });
+      const alertData = await api("/v1/providers/alerts");
+      const alerts = Array.isArray(alertData.alerts) ? alertData.alerts : [];
       if (alerts.length) {
-        list.append(recurringNode("p", "integration-subheading", "ALERTS · " + alerts.length));
+        list.append(recurringNode("p", "integration-subheading", "RECORDED ALERTS · " + alerts.length));
         alerts.forEach((alert) => {
           const row = recurringNode("div", "provider-health-row provider-health-alert");
-          row.dataset.severity = alert.severity;
-          row.append(
-            recurringNode("strong", "", alert.provider.provider_id),
-            recurringNode("span", "", alert.message)
-          );
+          row.dataset.severity = alert.category === "provider_circuit_open" ? "critical" : "warning";
+          const title = recurringNode("strong", "", alert.subject);
+          const detail = recurringNode("span", "", alert.message);
+          row.append(title, detail);
+          if (alert.acknowledged_at) {
+            row.append(recurringNode("span", "provider-alert-acknowledged",
+              "Acknowledged by " + alert.acknowledged_by));
+          } else {
+            const acknowledge = recurringNode("button", "provider-alert-acknowledge", "Acknowledge");
+            acknowledge.type = "button";
+            acknowledge.addEventListener("click", async () => {
+              acknowledge.disabled = true;
+              try {
+                await api("/v1/providers/alerts/" + encodeURIComponent(alert.fingerprint) + "/acknowledge", {
+                  method: "POST", body: "{}"
+                });
+                await loadProviderHealth();
+              } catch (error) {
+                acknowledge.disabled = false;
+                toast("Could not acknowledge alert: " + error.message);
+              }
+            });
+            row.append(acknowledge);
+          }
           list.append(row);
         });
       } else {
