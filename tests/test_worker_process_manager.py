@@ -19,6 +19,23 @@ class FakeStopEvent:
     def set(self):
         self.stopped = True
 
+    def is_set(self):
+        return self.stopped
+
+    def wait(self, timeout):
+        return self.stopped
+
+
+class FakeReadyEvent:
+    def __init__(self):
+        self.ready = False
+
+    def set(self):
+        self.ready = True
+
+    def wait(self, timeout):
+        return self.ready
+
 
 class FakeHandle:
     def __init__(self):
@@ -38,17 +55,28 @@ class FakeProcessAdapter:
     def __init__(self):
         self.handles = []
         self.exit_immediately = False
+        self.signal_ready = True
+        self.exit_before_ready = False
 
     def create_stop_event(self):
         return FakeStopEvent()
 
-    def start(self, target, *, stop_event, worker_id):
+    def create_ready_event(self):
+        return FakeReadyEvent()
+
+    def start(self, target, *, stop_event, ready_event, worker_id):
         handle = FakeHandle()
         handle.target = target
         handle.stop_event = stop_event
+        handle.ready_event = ready_event
         handle.worker_id = worker_id
         if self.exit_immediately:
             handle.alive = False
+        elif self.exit_before_ready:
+            handle.alive = False
+        elif self.signal_ready:
+            # Model the child process completing supervisor initialization.
+            ready_event.set()
         self.handles.append(handle)
         return handle
 
@@ -92,14 +120,17 @@ class WorkerProcessManagerTests(unittest.TestCase):
             agent_health_store=AgentHealthStore(str(root / "health.sqlite")),
         )
         self.adapter = FakeProcessAdapter()
-        self.manager = WorkerProcessManager(self.registry, self.adapter)
+        self.manager = WorkerProcessManager(
+            self.registry, self.adapter, readiness_timeout_seconds=0.1,
+        )
 
-    def test_start_uses_host_adapter_and_activation_enforced_supervisor(self):
+    def test_start_requires_supervisor_readiness_handshake(self):
         state = self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertEqual(state["status"], "running")
         self.assertEqual(len(self.adapter.handles), 1)
         self.assertTrue(callable(self.adapter.handles[0].target))
         self.assertIs(self.worker.activation_registry, self.registry)
+        self.assertTrue(self.adapter.handles[0].ready_event.ready)
 
     def test_start_rejects_process_that_exits_before_start_returns(self):
         self.adapter.exit_immediately = True
@@ -107,6 +138,26 @@ class WorkerProcessManagerTests(unittest.TestCase):
             self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertEqual(self.manager.snapshot(), ())
         self.assertEqual(self.adapter.handles[0].join_calls, [0])
+
+    def test_start_rejects_process_that_exits_before_readiness(self):
+        self.adapter.signal_ready = False
+        self.adapter.exit_before_ready = True
+        with self.assertRaisesRegex(RuntimeError, "worker_process_exited_before_ready"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(self.manager.snapshot(), ())
+
+    def test_readiness_timeout_requests_stop_and_tracks_unresponsive_process(self):
+        self.adapter.signal_ready = False
+        with self.assertRaisesRegex(TimeoutError, "worker_readiness_timeout"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker")["status"],
+            "starting_failed_stopping",
+        )
+        self.assertTrue(self.adapter.handles[0].stop_event.stopped)
+        self.assertEqual(
+            self.manager.request_stop(worker_id="research-worker")["status"], "stopped",
+        )
 
     def test_start_rejects_worker_without_activation_registry(self):
         legacy = SpecialistTaskWorker(
