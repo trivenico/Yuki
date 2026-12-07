@@ -54,3 +54,25 @@ an invocation may have begun; this component does not attempt fallback.
 These stores use SQLite on a single host/local filesystem. Multi-host deployment
 requires shared transactional storage and distributed coordination. Worker
 heartbeat freshness and provider probe freshness are separate required signals.
+
+
+## Provider invocation telemetry
+
+`automation.specialist_worker.observe_provider_handler` wraps a configured
+provider-backed specialist handler. The wrapper requires a fresh positive
+provider health record before invoking the handler, measures elapsed time with
+a monotonic clock, and records success or a stable failure code against the
+trusted provider and agent IDs. It never retries the handler. An open, stale,
+or missing provider health record blocks invocation before the provider call.
+
+`build_handlers_from_provider_manager` can enable this behavior with both
+`provider_health_store` and a complete trusted `provider_ids` mapping. The
+mapping must cover every configured agent exactly once; it is not accepted
+from task input or model output. Existing callers that omit both options retain
+their previous behavior.
+
+Outcome persistence is best-effort telemetry: a database failure while writing
+metrics does not convert a completed provider response into a task failure.
+Provider health gating remains authoritative before invocation. The explicit
+probe that establishes freshness is still performed by the trusted health
+monitor/application setup; this wrapper does not invent or schedule probes.
