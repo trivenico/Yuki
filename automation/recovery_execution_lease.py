@@ -34,12 +34,17 @@ class RecoveryExecutionLeaseStore:
             self._memory_connection.row_factory = sqlite3.Row
             self._initialize(self._memory_connection)
 
+    @contextmanager
     def _connect(self):
         if self.database_path == ":memory:":
-            return self._memory_connection
+            yield self._memory_connection
+            return
         connection = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def _initialize(connection):
