@@ -54,7 +54,7 @@ class CodingTaskExecutionStore:
                         patch_sha256: str, command_sha256: str) -> str:
         """Durably reserve an attempt before side effects; keys are single-use."""
         if (not isinstance(execution_key, str) or not 8 <= len(execution_key) <= 200
-                or "\\x00" in execution_key):
+                or "\x00" in execution_key):
             raise CodingTaskExecutionError("execution_key must be bounded single-use text")
         for value, field in ((task_id, "task_id"), (patch_sha256, "patch_sha256"),
                              (command_sha256, "command_sha256")):
