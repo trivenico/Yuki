@@ -120,7 +120,7 @@ class SpecialistIncidentSchedulerDeployment:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 300:
                 raise ValueError(name + "_invalid")
         selected_id = worker_id or worker.worker_id
-        if not isinstance(selected_id, str) or not selected_id.strip() or len(selected_id) > 200 or "\\x00" in selected_id:
+        if not isinstance(selected_id, str) or not selected_id.strip() or len(selected_id) > 200 or "\x00" in selected_id:
             raise ValueError("worker_id_invalid")
         self.worker = worker
         self.process_adapter = process_adapter
