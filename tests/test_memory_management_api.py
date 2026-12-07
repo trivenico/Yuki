@@ -77,7 +77,7 @@ class MemoryManagementAPITests(unittest.TestCase):
     def test_correction_requires_explicit_write_consent(self):
         saved = self.memory._store.add("Existing note")
         status, _ = self.request("PATCH", "/v1/memory/" + saved["id"], body={"text": "Changed"})
-        self.assertEqual(status, 400)
+        self.assertEqual(status, 403)
         self.assertEqual(self.memory.list_memories()[0]["text"], "Existing note")
 
 
