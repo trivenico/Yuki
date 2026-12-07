@@ -12,6 +12,7 @@ from typing import Mapping
 from core.resilience import HealthReport, ResilienceMonitor
 from core.recovery_decision_intelligence import RecoveryDecisionIntelligence
 from core.predictive_operational_intelligence import PredictiveOperationalIntelligence
+from core.root_cause_intelligence import RootCauseIntelligence
 from core.self_healing import RecoveryProposal, RecoveryResult, SelfHealingEngine
 
 
@@ -44,6 +45,7 @@ class OperationalAssessment:
             "incident_status": self.incident_status,
             "recovery_insights": [dict(item) for item in self.recovery_insights],
             "operational_risks": [dict(item) for item in self.operational_risks],
+            "root_cause_candidates": [dict(item) for item in self.root_cause_candidates],
         }
 
 
@@ -103,7 +105,7 @@ class OperationalIntelligence:
             for method in ("observe", "recent")
         ):
             raise TypeError("incident_store must provide observe(report) and recent(limit).")
-        self._monitor = monitor
+        if dependency_graph is None:\n            dependency_graph = {}\n        if not isinstance(dependency_graph, Mapping):\n            raise TypeError("dependency_graph must be a mapping.")\n        graph = {}\n        for dependency, dependents in dependency_graph.items():\n            if (\n                not isinstance(dependency, str) or not dependency.strip() or len(dependency) > 80\n                or not isinstance(dependents, (tuple, list)) or len(dependents) > 100\n                or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in dependents)\n            ):\n                raise ValueError("Dependency graph entries must contain bounded names.")\n            graph[dependency] = tuple(dict.fromkeys(dependents))\n        self._dependency_graph = graph\n        self._monitor = monitor
         self._recovery = recovery
         self._rules = rules
         self._audit_log = audit_log
