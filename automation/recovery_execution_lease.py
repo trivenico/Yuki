@@ -373,18 +373,33 @@ class RecoveryExecutionLeaseStore:
             checked += 1
         return {"valid": True, "checked_records": checked}
 
-    def export_prepared_evidence_archive(self, *, limit: int = 100) -> dict:
-        """Return a bounded, token-free integrity bundle for external immutable archival."""
+    def export_prepared_evidence_archive(self, *, limit: int = 100, after: dict | None = None) -> dict:
+        """Return a bounded, token-free page for immutable archival."""
         import hashlib
         import json
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("recovery_archive_export_limit_invalid")
+        if after is not None:
+            if (not isinstance(after, dict) or set(after) != {"persisted_at", "run_id"}
+                    or not isinstance(after["persisted_at"], str)
+                    or not isinstance(after["run_id"], str) or not after["run_id"]):
+                raise ValueError("recovery_archive_cursor_invalid")
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at "
-                "FROM recovery_execution_prepared_evidence ORDER BY persisted_at,run_id LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if after is None:
+                rows = db.execute(
+                    "SELECT run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at "
+                    "FROM recovery_execution_prepared_evidence ORDER BY persisted_at,run_id LIMIT ?",
+                    (limit + 1,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at "
+                    "FROM recovery_execution_prepared_evidence WHERE persisted_at>? OR (persisted_at=? AND run_id>?) "
+                    "ORDER BY persisted_at,run_id LIMIT ?",
+                    (after["persisted_at"], after["persisted_at"], after["run_id"], limit + 1),
+                ).fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         records = [{
             "run_id": row["run_id"], "worker_host_id": row["worker_host_id"],
             "lease_token_sha256": row["lease_token_sha256"], "receipt": json.loads(row["receipt_json"]),
@@ -392,9 +407,32 @@ class RecoveryExecutionLeaseStore:
             "observed_at": row["observed_at"], "persisted_at": row["persisted_at"],
         } for row in rows]
         body = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        next_cursor = None
+        if rows and has_more:
+            next_cursor = {"persisted_at": rows[-1]["persisted_at"], "run_id": rows[-1]["run_id"]}
         return {"version": 1, "record_count": len(records), "records": records,
                 "records_sha256": hashlib.sha256(body.encode()).hexdigest(),
-                "has_more": len(records) == limit}
+                "has_more": has_more, "after": after, "next_cursor": next_cursor}
+
+    def prepared_evidence_inventory(self) -> dict:
+        """Return a bounded-identity inventory for archive coverage reconciliation."""
+        import hashlib
+        import json
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT run_id,worker_host_id,lease_token_sha256,receipt_sha256,persisted_at "
+                "FROM recovery_execution_prepared_evidence ORDER BY persisted_at,run_id LIMIT ?",
+                (self.max_prepared_records + 1,),
+            ).fetchall()
+        if len(rows) > self.max_prepared_records:
+            raise RuntimeError("recovery_prepared_evidence_inventory_over_capacity")
+        entries = [{"run_id": row["run_id"], "worker_host_id": row["worker_host_id"],
+                    "lease_token_sha256": row["lease_token_sha256"],
+                    "receipt_sha256": row["receipt_sha256"], "persisted_at": row["persisted_at"]}
+                   for row in rows]
+        canonical = json.dumps(entries, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return {"record_count": len(entries), "entries": entries,
+                "inventory_sha256": hashlib.sha256(canonical.encode()).hexdigest()}
 
     def load_prepared_recovery(self) -> dict:
         import hashlib
